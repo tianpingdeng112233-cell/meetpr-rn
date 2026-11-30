@@ -53,6 +53,7 @@ export const ExerciseRefSchema = z.object({
 }).strict();
 export type ExerciseRef = z.infer<typeof ExerciseRefSchema>;
 export const ChatMessageSchema = z.object({
+  removed: z.boolean().optional(),
   id: UuidSchema, conversation_id: UuidSchema, seq: z.number().int().positive(), sender_id: UuidSchema,
   kind: z.enum(['text', 'image', 'set_ref']), body: z.string().nullish(), client_id: z.string(), created_at: TimestampSchema,
   attachment_id: UuidSchema.nullish(), image_url: z.string().url().nullish(), image_expires_in: z.number().nullish(),
@@ -65,7 +66,15 @@ export const ChatMessagesSchema = z.object({ messages: z.array(ChatMessageSchema
 export const SendTextSchema = z.object({ kind: z.literal('text'), body: z.string().trim().min(1).max(4000), client_id: z.string().min(1) }).strict();
 export type Conversation = z.infer<typeof ConversationSchema>;
 export type ChatMessage = z.infer<typeof ChatMessageSchema>;
+export const reportReasons = ['harassment', 'sexual', 'ad_fraud', 'illegal', 'other'] as const;
+const ReportSchema = z.object({
+  reason: z.enum(reportReasons),
+  explanation: z.string().max(500).optional(),
+  items: z.array(z.object({ kind: z.enum(['message', 'feedback']), id: UuidSchema })).max(50),
+});
+export type ContentReport = z.infer<typeof ReportSchema>;
 export const chatRepository = {
+  report: (id: string, report: ContentReport) => authenticatedRequest(`/conversations/${UuidSchema.parse(id)}/reports`, { method: 'POST', body: ReportSchema.parse(report) }),
   list: () => authenticatedRequest('/conversations', { schema: z.object({ conversations: z.array(ConversationSchema) }) }),
   open: (otherUserId: string) => authenticatedRequest('/conversations', { method: 'POST', body: { other_user_id: UuidSchema.parse(otherUserId) }, schema: z.object({ conversation: ConversationSchema }) }),
   messages: (id: string, query: { since_seq?: number; before_seq?: number; limit?: number } = {}) => authenticatedRequest(`/conversations/${UuidSchema.parse(id)}/messages${encodeQuery({ limit: 50, ...query })}`, { schema: ChatMessagesSchema }),

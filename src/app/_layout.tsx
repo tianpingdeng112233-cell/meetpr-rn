@@ -173,13 +173,13 @@ function ThemedRoot() {
   }, []);
 
   return (
-    <QueryProvider>
-      <NavigationThemeProvider value={navigationTheme}>
+    <NavigationThemeProvider value={navigationTheme}>
+      <AndroidUpdateSession enabled={splashGone && bootstrapped && privacyChecked && !privacyNoticeVisible} onBlockingChange={setUpdateBlocked} />
+      <QueryProvider>
         <StatusBar style={scheme === 'light' ? 'dark' : 'light'} />
         <StartupOverlayContext.Provider value={!splashGone || !privacyChecked || privacyNoticeVisible || updateBlocked}>
           <BadgeCaptureHost><RootNavigator /></BadgeCaptureHost>
         </StartupOverlayContext.Provider>
-        <AndroidUpdateSession enabled={splashGone && bootstrapped && privacyChecked && !privacyNoticeVisible} onBlockingChange={setUpdateBlocked} />
         <TrainingReminderSession />
         <PlanNotificationSession />
         <VideoUploadNotificationSession />
@@ -189,8 +189,8 @@ function ThemedRoot() {
           visible={splashGone && privacyNoticeVisible}
         />
         {splashGone ? null : <LaunchSplash onGone={() => setSplashGone(true)} ready={launchReady} />}
-      </NavigationThemeProvider>
-    </QueryProvider>
+      </QueryProvider>
+    </NavigationThemeProvider>
   );
 }
 

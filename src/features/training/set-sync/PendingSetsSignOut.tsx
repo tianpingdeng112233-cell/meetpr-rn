@@ -10,7 +10,6 @@ import { pendingSetCount, useSetSync } from './runtime';
 export function PendingSetsSignOut() {
   const studentId = useSessionStore(state => state.user?.id ?? '');
   const client = useQueryClient();
-  const colors = useColors();
   const { queue, snapshot } = useSetSync(studentId);
   const count = pendingSetCount(snapshot.pending);
   const [visible, setVisible] = useState(false);
@@ -34,23 +33,31 @@ export function PendingSetsSignOut() {
     <AppButton variant="secondary" icon="logout" label={t('student.myProfileView.copy013')} disabled={busy} onPress={() => {
       void queue.ready.then(() => { if (queue.pending().length) setVisible(true); else return logout(); });
     }} />
-    {visible ? <Modal visible transparent animationType="none" onRequestClose={cancel}>
+    {visible ? <PendingSetsDialog count={count} uploading={uploading} cancel={cancel} body={t('student.setSync.logoutBody')}
+      uploadLabel={t('student.setSync.uploadLogout')} onUpload={() => { setUploading(true); queue.sendNow(undefined, true); }} skip={() => void logout()} /> : null}
+  </>;
+}
+
+export function PendingSetsDialog({ count, uploading, cancel, body, uploadLabel, onUpload, skip }: {
+  count: number; uploading: boolean; cancel: () => void; body: string; uploadLabel: string; onUpload: () => void; skip?: () => void;
+}) {
+  const colors = useColors();
+  return <Modal visible transparent animationType="none" onRequestClose={cancel}>
       <View style={{ flex: 1, justifyContent: 'center', padding: spacing.xl, backgroundColor: colors.numberPadScrim }}>
         <View accessibilityViewIsModal style={{ backgroundColor: colors.surfaceCard, borderRadius: radius.card, overflow: 'hidden' }}>
           <View style={{ padding: spacing.xl, gap: spacing.sm }}>
             <Text style={{ ...font.body(fontMetrics.size18, 'bold'), color: colors.textPrimary }}>{t('student.setSync.logoutTitle', [count])}</Text>
-            <Text style={{ ...font.body(fontMetrics.size14), color: colors.textSecondary }}>{t('student.setSync.logoutBody')}</Text>
+            <Text style={{ ...font.body(fontMetrics.size14), color: colors.textSecondary }}>{body}</Text>
             {uploading ? <View accessibilityRole="progressbar" accessibilityLabel={t('student.setSync.logoutProgress', [count])} style={{ flexDirection: 'row', gap: spacing.sm }}>
               <ActivityIndicator color={colors.goldText} /><Text style={{ color: colors.goldText }}>{t('student.setSync.logoutProgress', [count])}</Text>
             </View> : null}
           </View>
-          <SignOutAction label={t('student.setSync.uploadLogout')} primary onPress={() => { setUploading(true); queue.sendNow(undefined, true); }} />
-          <SignOutAction label={t('student.setSync.logoutNow')} onPress={() => { void logout(); }} />
+          <SignOutAction label={uploadLabel} primary onPress={onUpload} />
+          {skip ? <SignOutAction label={t('student.setSync.logoutNow')} onPress={skip} /> : null}
           <SignOutAction label={t('student.added.cancel')} onPress={cancel} />
         </View>
       </View>
-    </Modal> : null}
-  </>;
+    </Modal>;
 }
 
 function SignOutAction({ label, primary, onPress }: { label: string; primary?: boolean; onPress: () => void }) {

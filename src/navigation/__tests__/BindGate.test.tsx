@@ -8,13 +8,15 @@ import * as Clipboard from 'expo-clipboard';
 import { AppState, Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
-import { ApiError } from '@/api/client';
+import { ApiError, apiRequest } from '@/api/client';
 import { bindRepository, onboardingRepository, plansRepository, type BindRequest, type OnboardingProfile } from '@/api/domains';
 import * as buildTrack from '@/config/build-track';
 import { inviteStashStorage } from '@/features/onboarding/storage';
 import { plan as makePlan } from '@/domain/plan/test-fixtures';
 import { saveWorkoutSnapshot } from '@/features/training/set-sync/workout-snapshot';
 
+import { accountRepository } from '@/api/domains/account';
+import { unbindTrainingCoach, useBindingUpdates } from '@/features/onboarding/offline-binding';
 import { BindGate } from '../BindGate';
 
 jest.mock('@react-native-async-storage/async-storage', () => {
@@ -323,7 +325,37 @@ test.each<[Locale, string | null, string, string]>([
 });
 
 
-test('same account with a saved workout can remount offline after an accepted binding', async () => {
+test.each([false, true])('unbind conflict reconciles the gate and cold start (previous lost receipt: %s)', async lostReceipt => {
+  const accepted = { ...pendingRequest, status: 'accepted' as const, coach_display_name: 'Alex' };
+  jest.mocked(bindRepository.mine).mockResolvedValue({ bind_request: accepted });
+  await renderGate();
+  expect(hasText('tabs')).toBe(true);
+  const post = jest.spyOn(accountRepository, 'unbind');
+  if (lostReceipt) {
+    post.mockRejectedValueOnce(new ApiError('network', 'receipt lost'));
+    await expect(unbindTrainingCoach(STUDENT_ID, accepted.id, () => true)).rejects.toThrow('receipt lost');
+  }
+  jest.spyOn(globalThis, 'fetch').mockResolvedValue({
+    ok: false, status: 409, text: async () => JSON.stringify({ error: 'NO_ACTIVE_BINDING' }),
+  } as Response);
+  post.mockImplementation(() => apiRequest('/student/unbind', { method: 'POST' }));
+  jest.mocked(bindRepository.mine).mockResolvedValue({ bind_request: {
+    ...accepted, status: 'cancelled', ended_at: '2026-11-30T11:00:00Z',
+  } });
+  await act(async () => { await unbindTrainingCoach(STUDENT_ID, accepted.id, () => true); });
+  const expectGate = () => {
+    expect(codeField()).toBeDefined();
+    const notice = t('student.bindGateViewModel.unlinkedNamed', ['Alex']);
+    expect(renderer.root.findAllByType(Text).some(node => String(node.props.children).includes(notice))).toBe(!lostReceipt);
+  };
+  expectGate();
+  act(() => renderer.unmount());
+  useBindingUpdates.setState({}, true);
+  await renderGate();
+  expectGate();
+});
+
+test.each([false, true])('offline training with a saved workout survives cold start (failed unbind: %s)', async failedUnbind => {
   const accepted = { ...pendingRequest, status: 'accepted' as const };
   jest.mocked(bindRepository.mine).mockResolvedValue({ bind_request: accepted });
   jest.mocked(onboardingRepository.get).mockResolvedValue(completedProfile);
@@ -335,6 +367,11 @@ test('same account with a saved workout can remount offline after an accepted bi
   act(() => renderer.unmount());
   jest.mocked(bindRepository.mine).mockRejectedValue(new ApiError('network', 'offline'));
   jest.mocked(onboardingRepository.get).mockRejectedValue(new ApiError('network', 'offline'));
+  if (failedUnbind) {
+    jest.spyOn(accountRepository, 'unbind').mockRejectedValue(new ApiError('network', 'offline'));
+    await expect(unbindTrainingCoach(STUDENT_ID, accepted.id, () => true)).rejects.toThrow('offline');
+    useBindingUpdates.setState({}, true);
+  }
   await renderGate();
   expect(hasText('tabs')).toBe(true);
 });

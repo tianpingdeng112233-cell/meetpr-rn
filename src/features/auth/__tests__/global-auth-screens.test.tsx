@@ -31,7 +31,8 @@ const mockRequestReset = jest.fn<() => Promise<void>>();
 const mockResetPassword = jest.fn<(value: unknown) => Promise<void>>();
 jest.mock('@/api/auth', () => ({ requestSignupCode: (input: { email: string }) => mockSignupCode(input), requestPasswordReset: () => mockRequestReset(), resetPassword: (value: unknown) => mockResetPassword(value) }));
 jest.mock('@/api/session', () => ({
-  useSessionStore: { getState: () => ({ loginWithEmail: mockLogin, registerWithEmail: mockRegister, loginWithGoogle: jest.fn() }) },
+  useSessionStore: Object.assign((select: (state: { authenticationError: null }) => unknown) => select({ authenticationError: null }),
+    { getState: () => ({ loginWithEmail: mockLogin, registerWithEmail: mockRegister, loginWithGoogle: jest.fn() }) }),
 }));
 jest.mock('../google-oauth', () => ({ useGoogleOAuth: () => mockGoogle }));
 let mockParams: Record<string, string | undefined> = {};
