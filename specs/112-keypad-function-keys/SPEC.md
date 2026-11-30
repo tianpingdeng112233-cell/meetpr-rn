@@ -68,6 +68,8 @@
 - [ ] 简中、繁中、英文三语文案齐全（英文：Add warm-up set / Fill up / Fill down / Warm-up set n，繁体走生成流程）。
 - [ ] 安卓模拟器 `meetpr-cn-accept`（或自起 meetpr16@5570）与 iOS 模拟器 `iPhone 17e` 截图存证，深浅两色各一张。
 
+- Android 跟进 iOS #517：首次成功「加一组」或「加热身组」，仅在新增行短暂演示真实左滑删除。两种入口（含自加动作的追加组）按本机学员共享一次。保留数字键盘焦点，滚动、换日或离开中止。减弱动态效果显示静态提示，TalkBack 使用播报及原生移除操作。创建整个动作、只读和新增失败不触发。
+
 ## 测试 seam
 
 - RN：`src/features/training/__tests__/all-day-view.test.tsx`（面板形态、换格结算、一键改、加热身组、长按完成丢弃空热身组）与 `number-pad-visibility.test.tsx`；取值规则沿用 `src/design/number-pad.ts` 单测。记组请求带 `is_warmup` 在现有 API 层测试里断言。

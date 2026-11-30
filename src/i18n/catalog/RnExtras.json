@@ -1,4 +1,7 @@
 {
+"training.swipeHint.waitForSync": {"en": "Wait for this set to finish syncing, then delete it.", "zh": "等这一组同步完成后，再试一次删除。"},
+"training.swipeHint.text": {"en": "After editing, swipe left on this set to delete it.", "zh": "结束编辑后，左滑这一组即可删除。"},
+"training.swipeHint.announcement": {"en": "After editing, choose Remove set from Actions.", "zh": "结束编辑后，可在操作中选择移除这组。"},
 "cycleOutlook.title": {"en": "Entire cycle", "zh": "整个周期"},
 "cycleOutlook.partial": {"en": "Scheduled {0} / {1} weeks", "zh": "已排 {0} / {1} 周"},
 "cycleOutlook.unscheduled": {"en": "Unscheduled", "zh": "未排"},

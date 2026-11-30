@@ -1,5 +1,7 @@
 # PARITY — 1:1 复刻台账
 
+> **2026-11-30 · 下一班 Android 包候选** 首次「加一组」或「加热身组」时，在新增行演示左滑删除，两个入口按本机学员共用一次。中文 CN Demo 模拟器已验两种动画、静态提示和真实左滑移除热身草稿。对应 iOS [#517](https://github.com/tianpingdeng112233-cell/meetpr/pull/517)。[实装与验收](docs/journal/2026-11-30-112-first-added-swipe-android.md)
+
 > **2026-11-30 · 下一班 Android 包候选** 学员打开教练 tab 时直接显示首条未读反馈或聊天末尾。见[复现与验收](docs/journal/2026-11-30-108-coach-tab-entry.md)。
 
 > **2026-11-28 · CN19 已公开发布。** 公开 CN16 已收到下载更新提示，两个下载地址的 APK 均匹配签名产物。签名、升级和公网验证见[本包记录](docs/journal/2026-11-28-release-cn19.md)。

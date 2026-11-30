@@ -4,7 +4,7 @@ import { prescriptionDifferences } from '@/domain/plan/prescription-result';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BackHandler, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
+import { AddedSetSwipeRow, type AddedSetSwipeOffer } from './AddedSetSwipeRow';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { font, GradientFill, useColors } from '@/design';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
@@ -34,7 +34,8 @@ function TimelineConnector({ exerciseId, current, color }: { exerciseId: string;
   </View>;
 }
 
-export function AllDayBody({ onVideoActivity, sheet, editable, studentId, title, exerciseName, allowsRIR, onSave, onToggle, onExpand, onNote, onAddWarmup, onAddSet, onRemoveSet, onAddExercise, onRemoveExercise, ensureSetLog, editor, onEffortChoice, unit = 'kg' }: {
+export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, studentId, title, exerciseName, allowsRIR, onSave, onToggle, onExpand, onNote, onAddWarmup, onAddSet, onRemoveSet, onAddExercise, onRemoveExercise, ensureSetLog, editor, onEffortChoice, unit = 'kg' }: {
+  swipeOffer?: AddedSetSwipeOffer | null;
   onVideoActivity?: (stableSetId: string, active: boolean) => void;
   onEffortChoice?: (row: WorkoutSetDraft) => void;
   unit?: 'kg' | 'lb'; onExpand: (id: string) => void;
@@ -118,7 +119,8 @@ export function AllDayBody({ onVideoActivity, sheet, editable, studentId, title,
                 const warmup = row.kind === 'warmup';
                 const ordinal = (warmup ? warmups : workingRows).findIndex(item => item.stableSetId === row.stableSetId) + 1;
                 const active = editing?.row.stableSetId === row.stableSetId;
-                const removable = editable && !active && (row.kind === 'extra' || warmup);
+                const studentRow = row.kind === 'extra' || warmup || (row.kind === 'added' && row.setIndex > 0);
+                const removable = editable && !active && studentRow;
                 const display = active ? editing.row : row;
                 const badge = {
                   exerciseName: name, setOrdinal: row.setIndex + 1,
@@ -180,12 +182,9 @@ export function AllDayBody({ onVideoActivity, sheet, editable, studentId, title,
                   </View>
                   {row.planSet.coach_note ? <Text style={{ paddingHorizontal: 8, ...font.body(11), color: colors.goldText }}>{t('training.allDay.coachNote', [row.planSet.coach_note])}</Text> : null}
                 </View>;
-                return removable ? <ReanimatedSwipeable key={row.stableSetId} testID={`all-day-swipe-${row.stableSetId}`} overshootLeft={false} overshootRight={false}
-                  renderRightActions={(_progress, _translation, swipeable) => <Pressable accessibilityRole="button" accessibilityLabel={t('student.added.removeSet')}
-                    onPress={() => { swipeable.close(); onRemoveSet(row); }}
-                    style={{ minWidth: 72, minHeight: 44, paddingHorizontal: 16, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.dangerFill }}>
-                    <Text style={{ ...font.body(13, 'semibold'), color: colors.inkOnCTAFill }}>{t('student.added.deleteAction')}</Text>
-                  </Pressable>}>{rowContent}</ReanimatedSwipeable> : rowContent;
+                return editable && studentRow ? <AddedSetSwipeRow key={row.stableSetId} enabled={removable} rowId={row.stableSetId}
+                  offer={swipeOffer?.rowId === row.stableSetId ? swipeOffer : null}
+                  onRemove={() => onRemoveSet(row)}>{rowContent}</AddedSetSwipeRow> : rowContent;
               })}
             </View>
             </GestureHandlerRootView>

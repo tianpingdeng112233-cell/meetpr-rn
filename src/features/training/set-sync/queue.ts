@@ -159,11 +159,21 @@ export class SetSyncQueue {
     const originalWeights = { ...this.state.originalWeights }; delete originalWeights[stableSetId];
     this.state = { ...this.state, drafts, originalWeights }; this.emit(); await this.persist();
   }
-  async remove(input: { stableSetId: string; dayId: string; log: SetLog }) {
+  async remove(input: { stableSetId: string; dayId: string; log: SetLog }, mode: 'queued' | 'afterConfirmation' = 'queued') {
     await this.ready;
     if (this.disposed) throw new Error('Set sync stopped');
     const entry: PendingSet = { ...input, exerciseId: input.log.exercise_id, loggedDate: input.log.logged_date,
       id: ++this.sequence, remove: true, status: 'pending', attempts: 0, retryAt: 0 };
+    if (mode === 'afterConfirmation') {
+      return this.sends.enqueue(async () => {
+        if (this.disposed || this.deps.isActive?.() === false) throw new Error('Set sync stopped');
+        if (isLocalSetId(entry.log.id) || this.pending().some(pending => pending.stableSetId === input.stableSetId)) return 'syncing' as const;
+        await this.deps.send(entry, async () => {});
+        if (this.disposed || this.deps.isActive?.() === false) throw new Error('Set sync stopped');
+        this.state = { ...this.state, confirmed: { ...this.state.confirmed, [input.stableSetId]: entry } };
+        this.emit(); await this.persist();
+      });
+    }
     const originalWeights = { ...this.state.originalWeights }; delete originalWeights[input.stableSetId];
     this.state = { ...this.state, pending: [...this.state.pending, entry], originalWeights }; this.emit();
     await this.persist(); this.kick();
