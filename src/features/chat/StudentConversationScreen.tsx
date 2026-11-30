@@ -461,8 +461,8 @@ export function StudentConversationScreen({ conversationId, coachId, coachName, 
       <View style={{ width: 40, height: 40, borderRadius: 20, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}><GradientFill direction="diagonal" stops={[{ color: colors.gold400, offset: 0 }, { color: colors.gold500, offset: 1 }]} /><Text style={{ ...font.body(20, 'bold'), color: colors.inkOnGold }}>{resolvedName.slice(0, 1)}</Text></View>
       <Text style={{ flex: 1, ...font.body(22, 'bold'), color: colors.textPrimary }}>{resolvedName}</Text>
       <Pressable accessibilityRole="button" accessibilityLabel={t('chat.more')} onPress={() => { setShowActions(false); report.setStep('menu'); }}
-        style={{ width: spacing.minimumHitTarget, height: spacing.minimumHitTarget, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: report.step === 'menu' ? colors.ctaBackground : colors.surfaceCard }}>
-        <MaterialCommunityIcons name="dots-horizontal" size={22} color={report.step === 'menu' ? colors.ctaText : colors.textPrimary} />
+        style={{ width: spacing.minimumHitTarget, height: spacing.minimumHitTarget, alignItems: 'center', justifyContent: 'center' }}>
+        <MaterialCommunityIcons name="dots-horizontal" size={22} color={colors.textPrimary} />
       </Pressable>
     </View>}
     <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} scrollEventThrottle={16}
