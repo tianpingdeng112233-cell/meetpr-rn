@@ -1,8 +1,11 @@
+import * as toast from '@/design/Toast';
+import { radius, spacing } from '@/design';
+import { FeedbackPressable } from '@/design/FeedbackPressable';
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import { ApiError } from '@/api/client';
 import { ChatMessageSchema, chatRepository, toSetRefWire, type ChatMessage } from '@/api/domains/chat';
 import { planKeys } from '@/api/domains/plans';
-import { FeedbackItemSchema } from '@/api/domains/feedback';
+import { feedbackKeys, FeedbackItemSchema } from '@/api/domains/feedback';
 import { authenticatedRequest, useSessionStore } from '@/api/session';
 import { dashboardPlanSeenKey } from '@/features/chat/plan-seen';
 import { EMPTY_VIDEO_UPLOAD } from '@/features/training/video-upload/model';
@@ -14,7 +17,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { isValidElement, type ReactNode } from 'react';
-import { Alert, AppState, Pressable, ScrollView, StyleSheet, Text, TextInput, type AppStateStatus } from 'react-native';
+import { Alert, AppState, BackHandler, Pressable, ScrollView, StyleSheet, Text, TextInput, type AppStateStatus } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { studentChatKeys, useOpenCoachChat } from '../open-coach-chat';
 import { canonicalBody, displayFirstLine } from '../set-ref';
@@ -40,7 +43,7 @@ jest.mock('@/api/session', () => ({
 }));
 jest.mock('@/api/domains/chat', () => ({
   ...jest.requireActual<typeof import('@/api/domains/chat')>('@/api/domains/chat'),
-  chatRepository: { list: jest.fn(), messages: jest.fn(), send: jest.fn(), sendSetRef: jest.fn(), read: jest.fn(), open: jest.fn() },
+  chatRepository: { report: jest.fn(), list: jest.fn(), messages: jest.fn(), send: jest.fn(), sendSetRef: jest.fn(), read: jest.fn(), open: jest.fn() },
 }));
 const studentId = '10000000-0000-4000-8000-000000000000';
 const conversationId = '20000000-0000-4000-8000-000000000000';
@@ -80,7 +83,7 @@ const initialAppState = AppState.currentState;
 beforeEach(() => {
   jest.clearAllMocks();
   AppState.currentState = 'active';
-  useSetRefStagingStore.setState({ intents: {} });
+  useSetRefStagingStore.setState({ intents: {}, blockedNotices: [] });
   feedbackItems = []; plans = [];
   boundCoach = { status: 'accepted', coach_id: coachId, coach_display_name: 'Alex' };
   setLocaleOverride('en');
@@ -446,6 +449,142 @@ test.each([null, { id: coachId, exercise_name: 'Other clip', set_index: 0 }])('e
 });
 
 const staged: SetRefSendIntent = { conversationId, clientId: 'staged-id', setRef: { v: 1, source: 'logged', exerciseName: 'Squat', setNumber: 1, weightKg: '80', reps: 5, rpe: '8', dayDate: '2026-09-05', setLogId: studentId }, body: '', video: null };
+test('a blocked picker question stays editable and a double tap sends the edited group once', async () => {
+  const original = 'Check the depth?\nSecond line';
+  useSetRefStagingStore.getState().stage({ ...staged, autoSend: true, body: canonicalBody(staged.setRef, original) });
+  const send = jest.mocked(chatRepository.sendSetRef)
+    .mockRejectedValueOnce(new ApiError('backend', 'CONTENT_BLOCKED', { code: 'CONTENT_BLOCKED', status: 422 }))
+    .mockResolvedValueOnce({ message: message('sent-set', 3, studentId, 'edited') });
+  await renderScreen();
+  expect(renderer.root.findByType(TextInput).props.value).toBe(original);
+  await act(async () => renderer.root.findByType(TextInput).props.onChangeText('Edited?'));
+  const button = renderer.root.find(node => node.props.accessibilityLabel === t('student.studentBlackGoldChatView.copy007') && node.props.onPress);
+  await act(async () => { await Promise.all([button.props.onPress(), button.props.onPress()]); });
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[1][1]).toMatchObject({ body: canonicalBody(staged.setRef, 'Edited?'), setRef: staged.setRef });
+  expect(send.mock.calls[1][1].clientID).not.toBe(staged.clientId);
+  expect(useSetRefStagingStore.getState().intents[conversationId]).toBeUndefined();
+});
+
+test.each(['composer', 'retry first', 'retry blocked'] as const)('editing after a network failure sends a new share while the retry bubble keeps its original request (%s)', async action => {
+  const blocked = new ApiError('backend', 'CONTENT_BLOCKED', { code: 'CONTENT_BLOCKED', status: 422 });
+  useSetRefStagingStore.getState().stage({ ...staged, autoSend: true, body: canonicalBody(staged.setRef, 'Original?') });
+  let acknowledgeRetry!: () => void;
+  const send = jest.mocked(chatRepository.sendSetRef)
+    .mockRejectedValueOnce(blocked)
+    .mockRejectedValueOnce(new Error('offline'));
+  if (action !== 'composer') {
+    send.mockImplementationOnce(() => new Promise((resolve, reject) => {
+      acknowledgeRetry = () => action === 'retry blocked' ? reject(blocked) : resolve({ message: message('old', 3, studentId, 'First edit') });
+    }));
+  }
+  send.mockResolvedValueOnce({ message: message('new', 4, studentId, 'New question') });
+  await renderScreen();
+  const input = () => renderer.root.findByType(TextInput).props;
+  const submit = () => renderer.root.find(node => node.props.onPress && node.props.accessibilityLabel === t('student.studentBlackGoldChatView.copy007')).props.onPress();
+  await act(async () => input().onChangeText('First edit'));
+  await act(async () => { await submit(); });
+  expect(input().editable).toBe(true);
+  await act(async () => input().onChangeText('New question'));
+  if (action !== 'composer') {
+    const notice = jest.spyOn(toast, 'showToast');
+    const retryLabel = renderer.root.findAllByType(Text).find(node => node.props.children === t('student.studentBlackGoldChatView.copy026'))!;
+    let retry = retryLabel.parent!;
+    while (!retry.props.onPress) retry = retry.parent!;
+    await act(async () => { void retry.props.onPress(); });
+    expect(send).toHaveBeenNthCalledWith(3, ...send.mock.calls[1]);
+    await act(async () => acknowledgeRetry());
+    expect(notice).toHaveBeenCalledTimes(action === 'retry blocked' ? 1 : 0);
+    expect(input().value).toBe('New question');
+  }
+  await act(async () => { await submit(); });
+  const submitted = send.mock.lastCall![1];
+  expect(submitted.body).toBe(canonicalBody(staged.setRef, 'New question'));
+  expect(submitted.clientID).not.toBe(send.mock.calls[1][1].clientID);
+  expect(input().value).toBe('');
+});
+
+test.each(['blocked', 'success'])('the blocked question is locked until its edited resend settles: %s', async outcome => {
+  const blocked = new ApiError('backend', 'CONTENT_BLOCKED', { code: 'CONTENT_BLOCKED', status: 422 });
+  useSetRefStagingStore.getState().stage({ ...staged, autoSend: true, body: canonicalBody(staged.setRef, 'Original?') });
+  let finish!: () => void;
+  jest.mocked(chatRepository.sendSetRef).mockRejectedValueOnce(blocked).mockImplementationOnce(() =>
+    new Promise((resolve, reject) => {
+      finish = () => outcome === 'blocked' ? reject(blocked) : resolve({ message: message('resent', 3, studentId, 'Edited?') });
+    }));
+  await renderScreen();
+  const input = () => renderer.root.findByType(TextInput).props;
+  await act(async () => input().onChangeText('Edited?'));
+  const queuedChange = input().onChangeText;
+  await act(async () => {
+    void renderer.root.find(node => node.props.onPress && node.props.accessibilityLabel === t('student.studentBlackGoldChatView.copy007')).props.onPress();
+  });
+  expect(input().editable).toBe(false);
+  await act(async () => queuedChange('Late input'));
+  expect(input().value).toBe('Edited?');
+  await act(async () => finish());
+  expect(input().editable).not.toBe(false);
+  expect(input().value).toBe(outcome === 'blocked' ? 'Edited?' : '');
+});
+
+test('returning while an edited share is in flight keeps its question locked until the receipt', async () => {
+  const blocked = new ApiError('backend', 'CONTENT_BLOCKED', { code: 'CONTENT_BLOCKED', status: 422 });
+  useSetRefStagingStore.getState().stage({ ...staged, autoSend: true, body: canonicalBody(staged.setRef, 'Original?') });
+  let rejectSend!: (error: Error) => void;
+  const send = jest.mocked(chatRepository.sendSetRef).mockRejectedValueOnce(blocked)
+    .mockImplementationOnce(() => new Promise((_, reject) => { rejectSend = reject; }));
+  await renderScreen();
+  await act(async () => renderer.root.findByType(TextInput).props.onChangeText('Edited?'));
+  await act(async () => {
+    void renderer.root.find(node => node.props.onPress && node.props.accessibilityLabel === t('student.studentBlackGoldChatView.copy007')).props.onPress();
+  });
+  act(() => renderer.unmount());
+  await renderScreen();
+  expect(renderer.root.findByType(TextInput).props.editable).toBe(false);
+  const notice = jest.spyOn(toast, 'showToast');
+  await act(async () => rejectSend(blocked));
+  expect(notice).toHaveBeenCalledWith(t('chat.contentBlocked'), 'notice');
+  expect(renderer.root.findByType(TextInput).props.editable).not.toBe(false);
+  expect(renderer.root.findByType(TextInput).props.value).toBe('Edited?');
+  expect(send).toHaveBeenCalledTimes(2);
+  act(() => renderer.unmount());
+  await renderScreen();
+  expect(notice).toHaveBeenCalledTimes(1);
+});
+
+test('returning before the first picker receipt posts the share once and receives the result', async () => {
+  const body = canonicalBody(staged.setRef, 'Original?');
+  useSetRefStagingStore.getState().stage({ ...staged, autoSend: true, body });
+  let resolveSend!: (result: { message: ChatMessage }) => void;
+  const send = jest.mocked(chatRepository.sendSetRef).mockImplementation(() => new Promise(resolve => { resolveSend = resolve; }));
+  await renderScreen();
+  expect(send).toHaveBeenCalledTimes(1);
+  act(() => renderer.unmount());
+  await renderScreen();
+  expect(send).toHaveBeenCalledTimes(1);
+  await act(async () => resolveSend({ message: message('confirmed', 1, studentId, body) }));
+  expect(copy()).toContain(body);
+  expect(copy()).not.toContain(t('student.studentBlackGoldChatView.copy025'));
+  expect(useSetRefStagingStore.getState().intents[conversationId]).toBeUndefined();
+});
+
+test.each([false, true])('a picker rejection after unmount preserves the current draft without resending (replaced: %s)', async replaced => {
+  useSetRefStagingStore.getState().stage({ ...staged, autoSend: true, body: canonicalBody(staged.setRef, 'Original?') });
+  let rejectSend!: (error: Error) => void;
+  const send = jest.mocked(chatRepository.sendSetRef).mockImplementationOnce(() => new Promise((_, reject) => { rejectSend = reject; }));
+  await renderScreen();
+  expect(send).toHaveBeenCalledTimes(1);
+  act(() => renderer.unmount());
+  if (replaced) useSetRefStagingStore.getState().stage({ ...staged, clientId: 'replacement', pickerQuestion: 'New question?' });
+  const notice = jest.spyOn(toast, 'showToast');
+  await act(async () => rejectSend(new ApiError('backend', 'CONTENT_BLOCKED', { code: 'CONTENT_BLOCKED', status: 422 })));
+  expect(notice).not.toHaveBeenCalled();
+  await renderScreen();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(renderer.root.findByType(TextInput).props.value).toBe(replaced ? 'New question?' : 'Original?');
+  expect(copy()).not.toContain(t('student.studentBlackGoldChatView.copy026'));
+});
+
 test('staged composer accepts an optional note, sends the canonical body and clears on success', async () => {
   useSetRefStagingStore.getState().stage(staged);
   jest.mocked(chatRepository.sendSetRef).mockResolvedValue({ message: { ...message('sent-set', 3, studentId, canonicalBody(staged.setRef, 'Why?')), set_ref: staged.setRef } });
@@ -704,4 +843,205 @@ test('video picker remains available when the auxiliary conversation list fails'
   await act(async () => renderer.root.findAll(node => node.props.accessibilityRole === 'button' && node.props.accessibilityLabel === t('student.coachTab.add'))[0].props.onPress());
   await act(async () => renderer.root.findAll(node => node.props.accessibilityRole === 'button' && node.props.accessibilityLabel === t('chat.chooseVideo'))[0].props.onPress());
   expect(pick).toHaveBeenCalledWith(expect.objectContaining({ mediaTypes: ['videos'], allowsMultipleSelection: false }));
+});
+
+async function press(label: string) {
+  await act(async () => { await renderer.root.find(node => node.props.accessibilityLabel === label && typeof node.props.onPress === 'function').props.onPress(); });
+}
+
+test('report controls follow the shared hit target, inset and modal radius', async () => {
+  const layout: { minimumHitTarget: number; base: number } = spacing;
+  const corners: { modal: number } = radius;
+  jest.replaceProperty(layout, 'minimumHitTarget', 48);
+  jest.replaceProperty(layout, 'base', 18);
+  jest.replaceProperty(corners, 'modal', 24);
+  await renderScreen();
+  await press('More'); await press('Report');
+  const cancel = renderer.root.findAllByType(FeedbackPressable).find(node => node.props.accessibilityLabel === t('chat.cancel'))!;
+  expect(StyleSheet.flatten(cancel.props.style)).toMatchObject({ minWidth: 48, height: 48 });
+  await press('Next');
+  expect(StyleSheet.flatten(renderer.root.findByProps({ maxLength: 500 }).props.style)).toMatchObject({ padding: 18, borderRadius: 24 });
+});
+
+test('report selects only coach content, retains choices on back and submits after a failed attempt', async () => {
+  const receipt = jest.spyOn(toast, 'showToast');
+  plans = [{ id: 'plan', status: 'published', published_at: '2026-09-05T08:00:00Z', created_at: '2026-09-01T08:00:00Z' }];
+  feedbackItems = [
+    { id: 'f', coach_id: coachId, text: 'Form', posted_at: '2026-09-05T09:04:00Z', read_at: null },
+    { id: 'old', coach_id: coachId, text: 'wire placeholder', removed: true, posted_at: '2026-09-05T09:04:00Z', read_at: null },
+  ];
+  jest.mocked(chatRepository.messages).mockResolvedValue({ messages: [
+    message('a', 1, coachId, 'Coach text'), message('b', 2, studentId, 'Student text'),
+    { ...message('c', 3, coachId, 'wire placeholder'), removed: true },
+    { ...message('d', 4, coachId, ''), kind: 'image', image_url: 'https://example.test/image' },
+    { ...message('e', 5, coachId, '[视频]'), video_id: 'video', video_url: 'https://example.test/video' },
+  ], meta: { has_more: false } });
+  jest.mocked(chatRepository.report).mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined);
+  await renderScreen();
+  expect(copy().filter(value => value === 'This content has been removed')).toHaveLength(2);
+  await press('More'); await press('Report');
+  const boxes = () => renderer.root.findAllByType(FeedbackPressable).filter(node => node.props.accessibilityRole === 'checkbox');
+  expect(boxes()).toHaveLength(4);
+  await act(async () => boxes()[0].props.onPress());
+  await press('Next'); await press('Back');
+  expect(boxes()[0].props.accessibilityState?.checked).toBe(true);
+  await press('Next');
+  const submit = () => renderer.root.findAllByType(FeedbackPressable).find(node => node.props.accessibilityLabel === 'Submit')!;
+  expect(submit().props.disabled).toBe(true);
+  await press('Other');
+  await act(async () => renderer.root.findByType(TextInput).props.onChangeText('Context'));
+  await press('Submit');
+  expect(renderer.root.findByType(TextInput).props.value).toBe('Context');
+  await press('Submit');
+  expect(chatRepository.report).toHaveBeenLastCalledWith(conversationId, { reason: 'other', items: [{ kind: 'message', id: 'a' }], explanation: 'Context' });
+  expect(receipt).toHaveBeenCalledWith(t('chat.report.received'), 'receipt');
+  expect(copy()).toContain(t('student.coachTab.subtitle'));
+});
+
+test('a blocked text stays editable without a retry bubble and the edited link sends normally', async () => {
+  const notice = jest.spyOn(toast, 'showToast');
+  jest.mocked(chatRepository.send).mockRejectedValueOnce(new ApiError('backend', 'CONTENT_BLOCKED', { code: 'CONTENT_BLOCKED', status: 422 }))
+    .mockResolvedValueOnce({ message: message('ok', 1, studentId, 'https://example.test 13800138000') });
+  await renderScreen();
+  await act(async () => renderer.root.findByType(TextInput).props.onChangeText('blocked draft'));
+  await press(t('student.studentBlackGoldChatView.copy007'));
+  expect(renderer.root.findByType(TextInput).props.value).toBe('blocked draft');
+  expect(notice).toHaveBeenCalledWith(t('chat.contentBlocked'), 'notice');
+  expect(copy()).not.toContain(t('student.studentBlackGoldChatView.copy026'));
+  await act(async () => renderer.root.findByType(TextInput).props.onChangeText('https://example.test 13800138000'));
+  await press(t('student.studentBlackGoldChatView.copy007'));
+  expect(renderer.root.findByType(TextInput).props.value).toBe('');
+  expect(chatRepository.send).toHaveBeenLastCalledWith(conversationId, 'https://example.test 13800138000', expect.any(String));
+});
+
+test('an already selected feedback removed at the 50 item limit frees a place', async () => {
+  const rows = Array.from({ length: 51 }, (_, i) => ({
+    id: String(i), coach_id: coachId, text: 'Feedback ' + i, posted_at: '2026-09-05T09:04:00Z', read_at: null,
+  }));
+  feedbackItems = rows;
+  await renderScreen();
+  await press('More'); await press('Report');
+  const boxes = () => renderer.root.findAllByType(FeedbackPressable).filter(node => node.props.accessibilityRole === 'checkbox');
+  await act(async () => { boxes().filter(node => node.props.accessibilityLabel !== 'Feedback 50').forEach(node => node.props.onPress()); });
+  expect(copy()).toContain('50 selected');
+  await act(async () => { client.setQueryData(feedbackKeys.list(studentId), { items: [{ ...rows[0], removed: true }, ...rows.slice(1)] }); });
+  await waitForScreen(() => copy().includes('49 selected'));
+  await press('Feedback 50');
+  expect(copy()).toContain('50 selected');
+  await press('Next'); await press('Other'); await press('Submit');
+  const items = jest.mocked(chatRepository.report).mock.calls[0][1].items;
+  expect(items).toHaveLength(50);
+  expect(items).not.toContainEqual({ kind: 'feedback', id: '0' });
+  expect(items).toContainEqual({ kind: 'feedback', id: '50' });
+});
+
+test('keeps 50 selections across pagination and Android Back, then cancels and sends an empty report', async () => {
+  const handlers = new Set<() => boolean | null | undefined>();
+  jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_event, handler) => {
+    const pressBack = () => handler({ type: 'hardwareBackPress', timeStamp: Date.now() });
+    handlers.add(pressBack); return { remove: () => { handlers.delete(pressBack); } };
+  });
+  const page = Array.from({ length: 50 }, (_, i) => message(String(i + 2), i + 2, coachId, 'Coach ' + i));
+  jest.mocked(chatRepository.messages).mockResolvedValueOnce({ messages: page, meta: { has_more: true } })
+    .mockResolvedValue({ messages: [message('old', 1, coachId, 'Older')], meta: { has_more: false } });
+  await renderScreen();
+  await press('More'); await press('Report');
+  const boxes = () => renderer.root.findAllByType(FeedbackPressable).filter(node => node.props.accessibilityRole === 'checkbox');
+  await act(async () => { for (const box of boxes()) box.props.onPress(); });
+  await act(async () => renderer.root.findByType(ScrollView).props.onScrollBeginDrag());
+  expect(boxes()).toHaveLength(51);
+  const oldest = boxes().find(node => !node.props.accessibilityState?.checked)!;
+  await act(async () => oldest.props.onPress());
+  expect(copy()).toContain('50 selected');
+  await press('Next');
+  await act(async () => { expect([...handlers].at(-1)!()).toBe(true); });
+  expect(copy()).toContain('50 selected');
+  await act(async () => { expect([...handlers].at(-1)!()).toBe(true); });
+  expect(copy()).toContain(t('student.coachTab.subtitle'));
+  await press('More'); await press('Report'); await press('Next'); await press('Other'); await press('Submit');
+  expect(chatRepository.report).toHaveBeenLastCalledWith(conversationId, { reason: 'other', items: [] });
+});
+
+test('revisiting pages backwards by the lowest seq of each descending history response', async () => {
+  const listeners = new Set<(state: AppStateStatus) => void>();
+  jest.spyOn(AppState, 'addEventListener').mockImplementation((_, listener) => {
+    listeners.add(listener); return { remove: () => { listeners.delete(listener); } };
+  });
+  const rows = Array.from({ length: 101 }, (_, i) => message(String(i + 1), i + 1, coachId, 'Row ' + i));
+  const cursors: number[] = [];
+  jest.mocked(chatRepository.messages).mockImplementation(async (_id, query) => {
+    if (query?.before_seq !== undefined) {
+      const before = query.before_seq;
+      cursors.push(before);
+      const older = rows.filter(row => row.seq < before).reverse();
+      return { messages: older.slice(0, 100), meta: { has_more: older.length > 100 } };
+    }
+    return { messages: query?.since_seq ? [] : rows, meta: { has_more: false } };
+  });
+  await renderScreen();
+  await act(async () => { listeners.forEach(fn => fn('background')); });
+  await act(async () => { listeners.forEach(fn => fn('active')); });
+  expect(cursors).toEqual([102, 2]);
+});
+
+test('starting a report rechecks loaded messages and feedback before they can be selected', async () => {
+  const original = message('old', 1, coachId, 'Old coach text');
+  let finish!: () => void;
+  const waiting = new Promise<void>(resolve => { finish = resolve; });
+  jest.mocked(chatRepository.messages).mockImplementation(async (_id, query) => {
+    if (query?.before_seq) {
+      await waiting;
+      return { messages: [{ ...original, removed: true }], meta: { has_more: false } };
+    }
+    return { messages: query?.since_seq ? [] : [original], meta: { has_more: false } };
+  });
+  const feedback = { id: 'f', coach_id: coachId, text: 'Old feedback', posted_at: '2026-09-05T09:04:00Z', read_at: null };
+  feedbackItems = [feedback];
+  await renderScreen();
+  feedbackItems = [{ ...feedback, removed: true }];
+  await press('More');
+  await act(async () => { void renderer.root.find(node => node.props.accessibilityRole === 'menuitem' && node.props.onPress).props.onPress(); });
+  const selectable = () => renderer.root.findAllByType(FeedbackPressable).filter(node => node.props.accessibilityRole === 'checkbox' && !node.props.disabled);
+  expect(selectable()).toHaveLength(0);
+  await act(async () => finish());
+  await waitForScreen(() => copy().filter(value => value === t('chat.removed')).length === 2);
+  expect(selectable()).toHaveLength(0);
+  expect(copy()).toContain(t('chat.report.select'));
+});
+
+test('a slow evidence recheck still allows a zero-item report', async () => {
+  const row = message('old', 1, coachId, 'Old');
+  let finish!: () => void;
+  const waiting = new Promise<void>(resolve => { finish = resolve; });
+  jest.mocked(chatRepository.messages).mockImplementation(async (_id, query) => {
+    if (query?.before_seq) await waiting;
+    return { messages: [row], meta: { has_more: false } };
+  });
+  await renderScreen();
+  await press('More');
+  await act(async () => { void renderer.root.find(node => node.props.accessibilityRole === 'menuitem' && node.props.onPress).props.onPress(); });
+  try {
+    await press('Next'); await press('Other'); await press('Submit');
+    expect(chatRepository.report).toHaveBeenCalledWith(conversationId, { reason: 'other', items: [] });
+  } finally { await act(async () => finish()); }
+});
+
+test('reopening a background conversation replaces a previously loaded removed message in place', async () => {
+  const listeners = new Set<(state: AppStateStatus) => void>();
+  jest.spyOn(AppState, 'addEventListener').mockImplementation((_, listener) => {
+    listeners.add(listener); return { remove: () => { listeners.delete(listener); } };
+  });
+  const original = message('old', 1, coachId, 'Original message');
+  let removed = false;
+  jest.mocked(chatRepository.messages).mockImplementation(async (_id, query) => ({
+    messages: query?.since_seq ? [] : [{ ...original, removed, body: removed ? 'wire placeholder' : original.body }],
+    meta: { has_more: false },
+  }));
+  await renderScreen();
+  expect(copy()).toContain('Original message');
+  await act(async () => { listeners.forEach(fn => fn('background')); });
+  removed = true;
+  await act(async () => { listeners.forEach(fn => fn('active')); });
+  expect(copy()).toContain('This content has been removed');
+  expect(copy()).not.toContain('Original message');
 });

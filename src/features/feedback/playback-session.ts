@@ -31,7 +31,7 @@ export class FeedbackPlaybackSession {
     this.markersGeneration += 1;
     this.update({ playbackItem: null, resolvingFeedbackId: null });
   };
-  async open(feedbackId: string, videoId: string) {
+  async open(feedbackId: string, videoId: string, { hideMarkers = false } = {}) {
     if (this.state.resolvingFeedbackId) return;
     const generation = ++this.generation;
     this.update({ resolvingFeedbackId: feedbackId, errorFeedbackId: null });
@@ -47,8 +47,8 @@ export class FeedbackPlaybackSession {
       return;
     }
     if (generation !== this.generation) return;
-    this.update({ playbackItem: { id: videoId, url, markers: null, markersFailed: false }, resolvingFeedbackId: null });
-    await this.refreshMarkers(videoId);
+    this.update({ playbackItem: { feedbackId, id: videoId, url, markers: null, markersFailed: false }, resolvingFeedbackId: null });
+    if (!hideMarkers) await this.refreshMarkers(videoId);
   }
   refreshMarkers = async (videoId: string) => {
     const generation = this.generation;

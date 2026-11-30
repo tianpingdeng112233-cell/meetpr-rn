@@ -3,7 +3,7 @@ import { t } from '@/i18n';
 import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
 import type { PropsWithChildren } from 'react';
-import { useCallback, useEffect, useState, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useEffectEvent, useState, useMemo, useRef } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -21,6 +21,7 @@ import {
   bindRepository,
   onboardingRepository,
   type BindRequest,
+  type MineBindRequestResponse,
   type OnboardingProfile,
 } from '@/api/domains';
 import { useSessionStore } from '@/api/session';
@@ -51,7 +52,7 @@ import {
 } from '@/features/onboarding';
 
 import { useReportBindGateLaunchState } from '@/features/launch/launch-ready';
-import { loadTrainingBinding } from '@/features/onboarding/offline-binding';
+import { loadTrainingBinding, useBindingUpdates } from '@/features/onboarding/offline-binding';
 import { firstRunStorage } from '@/features/onboarding/first-run-storage';
 import { WelcomeScreen } from '@/features/onboarding/WelcomeScreen';
 
@@ -82,7 +83,10 @@ export function BindGate({ children, studentId: explicitStudentId }: BindGatePro
   const [prefillDisplayName, setPrefillDisplayName] = useState('');
   const [snapshot, setSnapshot] = useState<Snapshot>({ profile: null, request: null, stash: null });
   const [wizardVisible, setWizardVisible] = useState(false);
-  const [revision, setRevision] = useState(0);
+  const [reload, setReload] = useState<{ studentId?: string; binding?: MineBindRequestResponse }>({});
+  useEffect(() => useBindingUpdates.subscribe((next, previous) => {
+    if (next[studentId] !== previous[studentId]) setReload({ studentId, binding: next[studentId] });
+  }), [studentId]);
 
   const runHandoff = useCallback(
     async (stash: InviteStash) => {
@@ -105,7 +109,7 @@ export function BindGate({ children, studentId: explicitStudentId }: BindGatePro
         return;
       }
       if (result.kind === 'needsReload') {
-        setRevision((current) => current + 1);
+        setReload({});
         return;
       }
       setState('handoffFailed');
@@ -113,18 +117,21 @@ export function BindGate({ children, studentId: explicitStudentId }: BindGatePro
     [studentId],
   );
 
+  const boundSnapshot = useEffectEvent(() => state === 'bound' || state === 'welcome' ? snapshot : null);
   useEffect(() => {
     if (!studentId) return;
     let active = true;
-    const binding = loadTrainingBinding(studentId, () => active);
+    const refreshed = reload.studentId === studentId ? reload.binding : undefined;
+    const cached = refreshed ? boundSnapshot() : null;
+    const binding = refreshed ? Promise.resolve(refreshed) : loadTrainingBinding(studentId, () => active);
     void Promise.all([
       binding,
-      onboardingRepository.get(studentId).catch(async error => {
+      cached ? cached.profile : onboardingRepository.get(studentId).catch(async error => {
         if (error instanceof ApiError && error.kind === 'network' && error.status === undefined &&
           (await binding).bind_request?.status === 'accepted') return null;
         throw error;
       }),
-      inviteStashStorage.read(studentId),
+      cached ? cached.stash : inviteStashStorage.read(studentId),
     ])
       .then(async ([mine, profile, stash]) => {
         if (!active) return;
@@ -163,7 +170,7 @@ export function BindGate({ children, studentId: explicitStudentId }: BindGatePro
     return () => {
       active = false;
     };
-  }, [revision, runHandoff, studentId]);
+  }, [reload, runHandoff, studentId]);
 
   useEffect(() => {
     if (state !== 'pendingAcceptance') return;
@@ -171,13 +178,13 @@ export function BindGate({ children, studentId: explicitStudentId }: BindGatePro
     const stop = () => { clearInterval(timer); timer = undefined; };
     const start = () => {
       stop();
-      timer = setInterval(() => setRevision(current => current + 1), 30_000);
+      timer = setInterval(() => setReload({}), 30_000);
     };
     if (AppState.currentState === 'active') start();
     const subscription = AppState.addEventListener('change', next => {
       stop();
       if (next === 'active') {
-        setRevision(current => current + 1);
+        setReload({});
         start();
       }
     });
@@ -193,7 +200,7 @@ export function BindGate({ children, studentId: explicitStudentId }: BindGatePro
 
   const retry = () => {
     setState('loading');
-    setRevision((current) => current + 1);
+    setReload({});
   };
 
   if (state === 'bound' && evaluationSealed) return children;

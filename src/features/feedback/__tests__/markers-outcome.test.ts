@@ -15,7 +15,7 @@ test('panel visibility follows the full null/empty/failed/nonempty truth table',
   expect([markerPanelVisible(null, false), markerPanelVisible([], false), markerPanelVisible(null, true), markerPanelVisible([], true), markerPanelVisible([marker], false)]).toEqual([false, false, true, true, true]);
 });
 test('marker responses cannot fill a different or closed player', () => {
-  const item = { id: 'b', url: 'https://video', markers: null, markersFailed: false };
+  const item = { feedbackId: 'f', id: 'b', url: 'https://video', markers: null, markersFailed: false };
   const outcome = { kind: 'loaded' as const, markers: [{ id: 'm', timeMs: 1000, note: '' }] };
   expect(applyMarkersOutcome(item, 'a', outcome)).toBe(item);
   expect(applyMarkersOutcome(null, 'a', outcome)).toBeNull();

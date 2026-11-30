@@ -19,6 +19,7 @@ export const FeedbackVideoSchema = z.object({
 export type FeedbackVideo = z.infer<typeof FeedbackVideoSchema>;
 
 export const FeedbackItemSchema = z.object({
+  removed: z.boolean().optional(),
   id: UuidSchema,
   coach_id: UuidSchema,
   student_id: UuidSchema,

@@ -13,15 +13,15 @@ export function FeedbackPlaybackModal({ item, session }: { item: FeedbackVideoPl
   const videos = useStudentVideos(studentId);
   const feedback = useFeedback(studentId);
   if (!item) return null;
-  const entry = feedback.data?.items.find(feedbackItem => feedbackItem.video_id === item.id);
+  const entry = feedback.data?.items.find(feedbackItem => feedbackItem.id === item.feedbackId);
   const association = feedbackVideoAssociation(item.id, videos.data?.videos ?? [], entry?.video);
   return <Modal visible animationType="slide" statusBarTranslucent navigationBarTranslucent onRequestClose={session.close}>
     <FeedbackVideoPlayer getExportBadge={association.kind === 'available' ? async () => {
       let video = videos.data?.videos.find(row => row.id === item.id);
       if (!video?.set_log_id) video = (await videos.refetch()).data?.videos.find(row => row.id === item.id);
       return currentFeedbackExportBadge(studentId, video, entry?.day_date, association.video);
-    } : undefined} allowGalleryExport videoId={item.id} url={item.url} markers={item.markers} markersFailed={item.markersFailed}
+    } : undefined} allowGalleryExport videoId={item.id} url={item.url} markers={entry?.removed ? null : item.markers} markersFailed={!entry?.removed && item.markersFailed}
       badge={feedbackVideoBadge(association.kind === 'available' ? association.video : null)}
-      onMarkersRefresh={() => session.refreshMarkers(item.id)} refreshURL={freshPlaybackURL} onClose={session.close} />
+      onMarkersRefresh={entry?.removed ? undefined : () => session.refreshMarkers(item.id)} refreshURL={freshPlaybackURL} onClose={session.close} />
   </Modal>;
 }

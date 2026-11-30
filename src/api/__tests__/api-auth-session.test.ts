@@ -4,9 +4,10 @@ import { z } from 'zod';
 
 import { loginRequest, normalizeWirePhone, refreshRequest, registerRequest, UserSchema } from '../auth';
 import { setLocaleOverride, type Locale } from '@/i18n';
-import { ApiError, apiRequest } from '../client';
+import { ApiError, apiRequest, isAccountSuspended } from '../client';
 import {
   authenticatedRequest,
+  captureSessionRequest,
   getAccessToken,
   refreshAccessToken,
   resetSessionForTests,
@@ -487,6 +488,7 @@ test.each([400, 401])(
     expect(useSessionStore.getState()).toMatchObject({
       status: 'anonymous',
       user: null,
+      authenticationError: null,
     });
     expect(secureValues.size).toBe(0);
   },
@@ -637,4 +639,33 @@ test.each<[Locale, string]>([['zh', 'zh-Hans'], ['zh-Hant', 'zh-Hant'], ['en', '
     expect(requestHeaders(options)['X-MeetPR-Locale']).toBe(expected);
     expect(Object.keys(requestHeaders(options)).map(key => key.toLowerCase())).not.toContain('accept-language');
   }
+});
+
+test.each(['access', 'refresh', 'login'])('suspension at %s returns to login with the suspension reason', async path => {
+  secureValues.set('accessToken', 'active-token');
+  secureValues.set('refreshToken', 'refresh-token');
+  useSessionStore.setState({ status: 'authenticated', user: studentUser });
+  if (path === 'refresh') jest.mocked(fetch).mockResolvedValueOnce(mockResponse(401, { error: 'AUTH_INVALID_TOKEN' }));
+  const body = path === 'refresh'
+    ? { error: 'AUTH_INVALID_REFRESH', reason: 'ACCOUNT_SUSPENDED' }
+    : { error: 'ACCOUNT_SUSPENDED' };
+  jest.mocked(fetch).mockResolvedValueOnce(mockResponse(path === 'login' ? 403 : 401, body));
+  const request = path === 'login' ? useSessionStore.getState().loginWithEmail({ email: 'student@example.test', password: 'test' }) : authenticatedRequest('/me');
+  await expect(request).rejects.toMatchObject({ code: body.error });
+  expect(useSessionStore.getState()).toMatchObject({ status: 'anonymous', user: null });
+  expect(isAccountSuspended(useSessionStore.getState().authenticationError)).toBe(true);
+  expect(secureValues.size).toBe(0);
+  expect(fetch).toHaveBeenCalledTimes(path === 'refresh' ? 2 : 1);
+});
+
+test('a suspension during a token-bound video transfer ends only the captured session', async () => {
+  secureValues.set('accessToken', 'video-token');
+  useSessionStore.setState({ status: 'authenticated', user: studentUser });
+  const request = await captureSessionRequest();
+  jest.mocked(fetch).mockResolvedValue(mockResponse(401, { error: 'ACCOUNT_SUSPENDED' }));
+  await expect(request('/uploads/initiate')).rejects.toMatchObject({ code: 'ACCOUNT_SUSPENDED' });
+  expect(useSessionStore.getState()).toMatchObject({ status: 'anonymous', authenticationError: { code: 'ACCOUNT_SUSPENDED' } });
+  useSessionStore.setState({ status: 'authenticated', user: coachUser, authenticationError: null });
+  await expect(request('/uploads/old/abort')).rejects.toMatchObject({ code: 'ACCOUNT_SUSPENDED' });
+  expect(useSessionStore.getState().user).toEqual(coachUser);
 });

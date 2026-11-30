@@ -7,6 +7,9 @@ import {
   isPrivacyNoticeConfirmed,
   track,
 } from '@/analytics';
+import { Alert, AppState, Platform } from 'react-native';
+import * as updates from '@/features/updates/android-update';
+import * as minimum from '@/features/updates/minimum-version';
 import RootLayout from '@/app/_layout';
 import { useSessionStore } from '@/api/session';
 
@@ -25,9 +28,6 @@ jest.mock('@/analytics', () => {
     track: jest.fn(),
   };
 });
-jest.mock('@/api/query', () => ({
-  QueryProvider: ({ children }: { children: React.ReactNode }) => children,
-}));
 jest.mock('@/api/session', () => {
   const bootstrap = jest.fn();
   const state = {
@@ -204,5 +204,36 @@ test('demo mode skips the consent sheet without saving acceptance', async () => 
     act(() => renderer?.unmount());
     if (original === undefined) delete process.env.EXPO_PUBLIC_DEMO_MODE;
     else process.env.EXPO_PUBLIC_DEMO_MODE = original;
+  }
+});
+
+test('signing in after dismissing an Android update keeps the release skipped', async () => {
+  const session = useSessionStore.getState();
+  const initialState = AppState.currentState;
+  let renderer: ReactTestRenderer | undefined;
+  try {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    AppState.currentState = 'active';
+    mockedIsPrivacyNoticeConfirmed.mockResolvedValue(true);
+    jest.spyOn(minimum, 'checkMinimumAndroidVersion').mockResolvedValue(null);
+    const check = jest.spyOn(updates, 'checkForAndroidUpdate').mockResolvedValue({
+      schemaVersion: 1, versionName: '1.0', versionCode: 20, packageName: 'com.meetpr.app',
+      releaseNotes: 'Update', downloadUrl: 'https://dl.meetpr.cn/android/releases/20/meetpr-cn.apk',
+    });
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    await act(async () => { renderer = create(<RootLayout />); });
+    expect(alert).toHaveBeenCalledTimes(1);
+    await act(async () => { alert.mock.calls[0][2]!.find(button => button.style === 'cancel')!.onPress!(); });
+    session.user = { id: 'coach', role: 'coach', created_at: '', phone: null };
+    session.status = 'authenticated';
+    await act(async () => { renderer!.update(<RootLayout />); });
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(check).toHaveBeenCalledTimes(1);
+  } finally {
+    act(() => renderer?.unmount());
+    session.user = null;
+    session.status = 'anonymous';
+    AppState.currentState = initialState;
+    jest.restoreAllMocks();
   }
 });
