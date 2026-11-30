@@ -1,5 +1,6 @@
 import * as toast from '@/design/Toast';
-import { radius, spacing } from '@/design';
+import { radius, resolveColors, spacing, type Scheme } from '@/design';
+import { ColorSchemeProvider } from '@/design/theme';
 import { FeedbackPressable } from '@/design/FeedbackPressable';
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import { ApiError } from '@/api/client';
@@ -75,8 +76,12 @@ function expectFeedbackBodyIsStatic(text: string) {
     node = node.parent!;
   }
 }
-async function renderScreen() {
-  await act(async () => { renderer = create(<QueryClientProvider client={client}><StudentConversationScreen coachId={coachId} conversationId={conversationId} coachName="Alex" /></QueryClientProvider>); });
+async function renderScreen(scheme: Scheme = 'light') {
+  await act(async () => {
+    renderer = create(<ColorSchemeProvider scheme={scheme}><QueryClientProvider client={client}>
+      <StudentConversationScreen coachId={coachId} conversationId={conversationId} coachName="Alex" />
+    </QueryClientProvider></ColorSchemeProvider>);
+  });
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
 }
 const initialAppState = AppState.currentState;
@@ -848,6 +853,24 @@ test('video picker remains available when the auxiliary conversation list fails'
 async function press(label: string) {
   await act(async () => { await renderer.root.find(node => node.props.accessibilityLabel === label && typeof node.props.onPress === 'function').props.onPress(); });
 }
+
+test.each(['light', 'dark'] as const)('More stays icon-only when the report menu opens in %s mode', async scheme => {
+  setLocaleOverride('zh');
+  await renderScreen(scheme);
+  function expectMoreIcon() {
+    const button = renderer.root.findByProps({ accessibilityRole: 'button', accessibilityLabel: '更多' });
+    const style = StyleSheet.flatten(button.props.style);
+    expect(style.backgroundColor ?? 'transparent').toBe('transparent');
+    expect(style.borderWidth ?? 0).toBe(0);
+    expect(style.width).toBeGreaterThanOrEqual(spacing.minimumHitTarget);
+    expect(style.height).toBeGreaterThanOrEqual(spacing.minimumHitTarget);
+    expect(button.findByProps({ name: 'dots-horizontal' }).props.color).toBe(resolveColors(scheme).textPrimary);
+  }
+  expectMoreIcon();
+  await press('更多');
+  expect(copy()).toContain('举报');
+  expectMoreIcon();
+});
 
 test('report controls follow the shared hit target, inset and modal radius', async () => {
   const layout: { minimumHitTarget: number; base: number } = spacing;
