@@ -33,6 +33,7 @@ import { ActivityIndicator, Alert, AppState, RefreshControl, ScrollView, StyleSh
 import { isAccessoryExercise } from './accessory-quick-log';
 import { effortFields, type EffortKind } from './actual-effort';
 import { allDayLogRequest, buildAllDaySheet, completionWrites } from './all-day-sheet';
+import type { AddedSetSwipeOffer } from './AddedSetSwipeRow';
 import { AllDayBody, useAllDayEditor } from './AllDayBody';
 import { completionError } from './completion-errors';
 import { StudentTodayRefreshThrottle } from './refresh-throttle';
@@ -273,6 +274,8 @@ export function TodayWorkoutView() {
     : null;
   const editable = Boolean(!preview && selectedPlan?.id === activeSummary?.id && plan && selectedDayID && canWriteTrainingDay(plan, selectedDayID));
   const reviewKey = `${studentId}:${selectedDayID}`;
+  const [swipeOffer, setSwipeOffer] = useState<AddedSetSwipeOffer | null>(null);
+
   const [expandedExercises, setExpandedExercises] = useState<Record<string, string | null>>({});
   const exerciseCheckVersions = useRef<Record<string, number>>({});
   const exerciseCheckOperations = useRef<Record<string, number>>({});
@@ -456,6 +459,7 @@ export function TodayWorkoutView() {
       return () => {
         active = false;
         setTrainingVisible(false);
+        setSwipeOffer(null);
         setExplicitEntry(false);
         setOutlookOwner(null);
         setRequestedDayID(null);
@@ -465,6 +469,7 @@ export function TodayWorkoutView() {
   useEffect(() => {
     const listener = AppState.addEventListener('change', (state) => {
       setForeground(state === 'active');
+      if (state !== 'active') setSwipeOffer(null);
       if (state === 'active') {
         const currentDay = gymDayText(new Date());
         if (currentDay !== lastEntryDay.current) reenterAfterGymDay.current();
@@ -473,7 +478,8 @@ export function TodayWorkoutView() {
         void refreshRef.current(throttle.current.refreshWhenReturning());
       }
     });
-    return () => listener.remove();
+    const blur = AppState.addEventListener('blur', () => setSwipeOffer(null));
+    return () => { listener.remove(); blur.remove(); };
   }, []);
   useEffect(() => {
     if (jumpToken === previousJump.current) return;
@@ -578,6 +584,10 @@ export function TodayWorkoutView() {
   const resumeKey = state.kind === 'loaded' && editable && trainingVisible && foreground && plan?.actual_completion_date_enabled && planDay && !planDay.completed_at && !browsing && !completionGate.pendingDays().includes(planDay.id)
     ? visitKey(studentId, plan.id, planDay.id) : null;
   const resume = useSessionResume(resumeKey, entryDay, !explicitEntry && !notificationDay && selectedDayID === cursor?.id);
+  if (swipeOffer && (swipeOffer.dayKey !== reviewKey || !trainingVisible || !foreground || !editable
+    || trainingModalVisible || outlookOpen || pickerVisible || noteRow || completionPhase || resume.previous || resumeMessage)) {
+    setSwipeOffer(null);
+  }
   const receiptScreen = useRef<string | null>(null);
   useEffect(() => {
     receiptScreen.current = trainingVisible ? reviewKey : null;
@@ -862,7 +872,10 @@ export function TodayWorkoutView() {
     }
     accessoryDraftsRef.current = [...rows, next];
     setDraftOverrides(current => ({ ...current, [next.stableSetId]: next! }));
-    void setSyncQueue.saveDraft(next);
+    const saved = setSyncQueue.saveDraft(next).then(() => true, () => false);
+    const offer: AddedSetSwipeOffer = { rowId: next.stableSetId, dayKey: reviewKey, studentId, saved,
+      dismiss: () => setSwipeOffer(current => current === offer ? null : current) };
+    setSwipeOffer(current => current ?? offer);
     return next;
   };
   const editor = useAllDayEditor(row => { void saveRow(row).catch(() => undefined); }, id => exerciseTitle(resolveExerciseMetadata(id)), onAccessoryPadLayout, `${reviewKey}:${trainingVisible}:${editable}:${workoutProfile?.unit_preference}`, workoutProfile?.unit_preference === 'lb' ? 'lb' : 'kg', rememberEffort, liveDrafts, addSet);
@@ -894,6 +907,7 @@ export function TodayWorkoutView() {
   };
   const requestRemoval = (rows: readonly WorkoutSetDraft[], wholeExercise: boolean) => {
     if (!editable || rows.some(row => !row.kind)) return;
+    setSwipeOffer(null);
     const remove = async () => {
       try {
         await saveQueue.current.enqueue(async () => {
@@ -905,7 +919,10 @@ export function TodayWorkoutView() {
             const attachment = useVideoUploadStore.getState().records[`${studentId}:${draft.stableSetId}`];
             if (attachment && attachment.status !== 'none') { showToast(t('student.added.hasVideo')); return; }
             if (draft.sourceLog) {
-              await setSyncQueue.remove({ stableSetId: draft.stableSetId, dayId: draft.exercise.plan_day_id, log: draft.sourceLog });
+              const result = await setSyncQueue.remove({ stableSetId: draft.stableSetId, dayId: draft.exercise.plan_day_id, log: draft.sourceLog },
+                !wholeExercise && draft.kind === 'added' ? 'afterConfirmation' : 'queued');
+              if (useSessionStore.getState().user?.id !== studentId) return;
+              if (result === 'syncing') { showToast(t('training.swipeHint.waitForSync')); return; }
               await removeRecordedE1RM(draft, draft.sourceLog.id);
               await removeRecordedE1RM(draft, `local:${draft.stableSetId}`);
               setRemovedLogs(current => new Set([...current, draft.sourceLog!.id]));
@@ -963,14 +980,14 @@ export function TodayWorkoutView() {
   };
   const backToCurrent = () => { editor.close(); setBrowsing(null); setEditingPlan(null); setRequestedDayID(null); };
   return (
-    <Screen style={styles.screen}>
+    <Screen style={styles.screen} onTouchStart={swipeOffer?.dismiss}>
       <View style={[styles.nav, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }]}>
         <View style={{ flex: 1, gap: spacing.xs }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}><Text style={{ ...font.display(30), color: preview ? colors.textSecondary : colors.textPrimary }}>{showEmpty ? emptyState?.kind === 'next' ? `W${emptyState.week}` : t('student.studentRootView.copy002') : `W${viewedWeek?.number ?? '—'}`}</Text>{hasOutlook ? <Pressable testID="cycle-outlook-entry" accessibilityRole="button" accessibilityLabel={t('cycleOutlook.title')} onPress={() => { editor.close(); setOutlookOwner(outlookKey); }} hitSlop={8} style={{ flexShrink: 1, borderRadius: radius.pill, backgroundColor: colors.goldSoft, paddingHorizontal: spacing.sm, paddingVertical: spacing.point2 }}><Text numberOfLines={1} adjustsFontSizeToFit style={{ ...font.body(12, 'semibold'), color: colors.goldText }}>{t('cycleOutlook.title')} ›</Text></Pressable> : null}{preview ? <Text style={styles.weekBadge}>{t('training.handoff.newCycle')}</Text> : null}</View>
         {plan ? <Text style={{ ...font.body(13), color: colors.textSecondary }}>{t('training.handoff.subtitle', [plan.name, plan.plan_weeks])}{preview ? ` · ${t('training.handoff.startsAfter')}` : ''}</Text> : null}</View>
 
       </View>
       <View style={{ flex: 1 }} onTouchEnd={() => editor.pad.current?.dismiss()}><ScrollView key={`${studentId}:${plan?.id}:${preview}:${selectedDayID}`} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refreshToday()} tintColor={colors.gold500} />} ref={workoutScroll} innerViewRef={workoutContent}
-        onScrollBeginDrag={() => { userScrolling.current = true; completedRowToReveal.current = null; }}
+        onScrollBeginDrag={() => { setSwipeOffer(null); userScrolling.current = true; completedRowToReveal.current = null; }}
         onScrollEndDrag={() => { userScrolling.current = false; }}
         onMomentumScrollBegin={() => { userScrolling.current = true; completedRowToReveal.current = null; }}
         onMomentumScrollEnd={() => { userScrolling.current = false; }}
@@ -1016,15 +1033,15 @@ export function TodayWorkoutView() {
         {state.kind === 'loaded' && !showEmpty && preview && planDay ? <PlanPreviewBody day={planDay} title={dayCode(planDay, orderedDays)} exerciseName={id => exerciseTitle(resolveExerciseMetadata(id))} unit={workoutProfile?.unit_preference === 'lb' ? 'lb' : 'kg'} /> : null}
         {state.kind === 'loaded' && !showEmpty && !preview ? (
           <>
-            <AllDayBody onVideoActivity={onVideoActivity} key={startKey} sheet={sheet} editable={editable} studentId={studentId} unit={workoutProfile?.unit_preference === 'lb' ? 'lb' : 'kg'}
+            <AllDayBody swipeOffer={swipeOffer} onVideoActivity={onVideoActivity} key={startKey} sheet={sheet} editable={editable} studentId={studentId} unit={workoutProfile?.unit_preference === 'lb' ? 'lb' : 'kg'}
               title={planDay && recommendedDate(plan!, planDay) !== today ? dayCode(planDay, orderedDays) : t('training.allDay.today')}
               exerciseName={id => exerciseTitle(resolveExerciseMetadata(id))}
               allowsRIR={id => isAccessoryExercise(resolveExerciseMetadata(id)?.exerciseType)}
               editor={editor}
               onEffortChoice={rememberEffort}
               onSave={row => { void saveRow(row).catch(() => undefined); }}
-              onExpand={id => { setExpandedExercises(current => ({ ...current, [reviewKey]: sheet.exercises.find(block => block.exercise.id === id)?.collapsed ? id : null })); }}
-              onToggle={id => void toggleExercise(id)}
+              onExpand={id => { setSwipeOffer(null); setExpandedExercises(current => ({ ...current, [reviewKey]: sheet.exercises.find(block => block.exercise.id === id)?.collapsed ? id : null })); }}
+              onToggle={id => { setSwipeOffer(null); void toggleExercise(id); }}
               onNote={binding.data?.bind_request?.status === 'accepted' ? row => setNoteRow(row) : undefined}
               onAddSet={exercise => { editor.close(); const next = addSet(exercise); if (next) editor.edit(next); }}
               onAddWarmup={exercise => { editor.close(); const next = addSet(exercise, true); if (next) editor.edit(next); }}

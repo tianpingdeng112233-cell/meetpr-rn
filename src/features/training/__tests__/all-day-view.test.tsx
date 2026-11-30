@@ -24,7 +24,7 @@ import { CoachDayDetailView } from '@/features/coach/student-detail/CoachDayDeta
 import { setLocaleOverride, t, type Locale } from '@/i18n';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFocusEffect } from 'expo-router';
-import { Alert, Text, TextInput, Modal, ScrollView, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, Alert, AppState, Text, TextInput, Modal, ScrollView, StyleSheet, View } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { TrainingWeekStrip } from '../TrainingWeekStrip';
 import * as trainingConstants from '../constants';
@@ -1040,6 +1040,125 @@ test('112 switching cells settles invalid input to the last valid value without 
 });
 
 const sheetRows = () => renderer.root.findByType(AllDayBody).props.sheet.exercises[0].rows as import('../model').WorkoutSetDraft[];
+test('first added row teaches deletion once across warm-ups and extra sets without dismissing the keypad', async () => {
+  jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
+  jest.spyOn(AccessibilityInfo, 'isScreenReaderEnabled').mockResolvedValue(false);
+  const hint = () => renderer.root.findAllByType(Text).filter(text => text.props.children === 'After editing, swipe left on this set to delete it.');
+  const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 340)); });
+  await mount(); await expandFirst();
+  await press('Add warm-up set'); await settle();
+  expect(hint()).toHaveLength(1);
+  expect(renderer.root.findByType(NumberPad).props.contextText).toContain('Warm-up set 1');
+  await press('Hide keyboard');
+  await act(async () => renderer.unmount());
+  await mount(); await expandFirst();
+  await press('＋ Add set'); await settle();
+  expect(sheetRows().some(row => row.kind === 'extra')).toBe(true);
+  expect(hint()).toHaveLength(0);
+  await act(async () => renderer.unmount());
+  client.clear();
+  const other = '10000000-0000-4000-8000-000000000002';
+  servedPlan = { ...plan, trainee_id: other };
+  useSessionStore.setState({ user: { id: other, phone: '', role: 'coached_student', created_at: plan.created_at } });
+  await mount(); await expandFirst();
+  await press('＋ Add set'); await settle();
+  expect(hint()).toHaveLength(1);
+});
+
+test('TalkBack teaches the explicitly appended student exercise row and exposes its real removal action after editing', async () => {
+  jest.spyOn(AccessibilityInfo, 'isScreenReaderEnabled').mockResolvedValue(true);
+  const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {}).mockClear();
+  const body = () => renderer.root.findByType(AllDayBody);
+  await mount();
+  await act(async () => body().props.onAddExercise());
+  await act(async () => renderer.root.findByType(StudentExercisePicker).props.onSelect('60000000-0000-4000-8000-000000000009'));
+  const exercise = body().props.sheet.exercises.at(-1).exercise;
+  await act(async () => body().props.onExpand(exercise.id));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 340)); });
+  expect(announce).not.toHaveBeenCalled();
+  await press('＋ Add set');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 340)); });
+  expect(announce).toHaveBeenCalledWith('After editing, choose Remove set from Actions.');
+  await press('Hide keyboard');
+  const rowId = body().props.sheet.exercises.at(-1).rows.at(-1).stableSetId;
+  expect(renderer.root.findAllByProps({ testID: `all-day-swipe-${rowId}` }).length).toBeGreaterThan(0);
+  const editRow = renderer.root.findAll(node => node.props.accessibilityLabel === 'Edit set 2' && node.props.onPress)[0];
+  await act(async () => editRow.props.onAccessibilityAction({ nativeEvent: { actionName: 'remove' } }));
+  expect(body().props.sheet.exercises.at(-1).rows).toHaveLength(1);
+});
+
+test('scrolling before the preview appears preserves eligibility for the next addition', async () => {
+  jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
+  const hint = () => copy().includes('After editing, swipe left on this set to delete it.');
+  await mount(); await expandFirst();
+  await press('Add warm-up set');
+  const scroll = renderer.root.findAllByType(ScrollView).find(node => node.props.onScrollBeginDrag)!;
+  await act(async () => scroll.props.onScrollBeginDrag({}));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 340)); });
+  expect(hint()).toBe(false);
+  await act(async () => scroll.props.onScrollEndDrag({}));
+  await press('＋ Add set');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 340)); });
+  expect(hint()).toBe(true);
+});
+
+test.each(['note', 'notification shade'])('an interrupted draft write cannot consume or announce the hint behind %s', async interruption => {
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => path === '/bind-requests/mine'
+    ? { bind_request: { status: 'accepted', coach_id: 'coach' } } as never : original(path, options));
+  const listeners = jest.spyOn(AppState, 'addEventListener');
+  jest.spyOn(AccessibilityInfo, 'isScreenReaderEnabled').mockResolvedValue(true);
+  const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {}).mockClear();
+  await mount(); await expandFirst();
+  let release!: () => void;
+  jest.spyOn(SetSyncQueue.prototype, 'saveDraft').mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
+  await press('Add warm-up set');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 250)); });
+  if (interruption === 'note') {
+    await act(async () => renderer.root.findByType(AllDayBody).props.onNote(sheetRows()[0]));
+    expect(renderer.root.findAllByType(ExerciseNoteSheet)).toHaveLength(1);
+  } else {
+    await act(async () => { listeners.mock.calls.filter(([event]) => event === 'blur').forEach(([, listener]) => listener('active')); });
+  }
+  await act(async () => release());
+  expect(announce).not.toHaveBeenCalled();
+  expect(await AsyncStorage.getItem(`training.added-set-swipe-hint.${studentId}`)).toBeNull();
+});
+
+test('a protected saved set appended to a student exercise stays visible and can retry after rejection', async () => {
+  const exercise = '60000000-0000-4000-8000-000000000009';
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  const log = { id: '91000000-0000-4000-8000-000000000010', student_id: studentId, plan_exercise_id: null, plan_day_id: plan.days[0].id,
+    exercise_id: exercise, set_index: 0, weight_kg: '20', reps: 5, rpe: '7', completed: true, failed: false,
+    assumed: false, adhoc: true, logged_date: '2026-09-01', logged_at: '2026-09-01T12:00:00Z' };
+  const extra = { ...log, id: '91000000-0000-4000-8000-000000000011', set_index: 1 };
+  let logs = [log, extra];
+  let protectedSet = true;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (options?.method === 'DELETE' && path === `/sets/${extra.id}`) {
+      if (protectedSet) throw new ApiError('backend', 'Coach rated the set', { status: 409, code: 'SET_HAS_COACH_FEEDBACK' });
+      logs = [log]; return undefined as never;
+    }
+    return path.includes('/sets?') ? { logs } as never : original(path, options);
+  });
+  await mount();
+  const body = () => renderer.root.findByType(AllDayBody);
+  const block = () => body().props.sheet.exercises.at(-1);
+  await act(async () => body().props.onExpand(block().exercise.id));
+  const request = async () => {
+    await press(t('student.added.removeSet'));
+    const confirmation = jest.mocked(Alert.alert).mock.lastCall;
+    expect(confirmation?.[0]).toBe(t('student.added.confirmSet'));
+    await act(async () => { confirmation![2]?.at(-1)?.onPress?.(); await new Promise(resolve => setTimeout(resolve, 80)); });
+  };
+  await request();
+  expect(block().rows.map((row: { sourceLog: { id: string } }) => row.sourceLog.id)).toEqual([log.id, extra.id]);
+  expect(jest.mocked(Alert.alert).mock.lastCall?.[1]).toBe(t('student.added.rated'));
+  protectedSet = false;
+  await request();
+  expect(block().rows.map((row: { sourceLog: { id: string } }) => row.sourceLog.id)).toEqual([log.id]);
+});
+
 test('112 one header add-warmup press adds exactly one row while the keyboard is open', async () => {
   await mount(); await expandFirst();
   await press('Add warm-up set');
