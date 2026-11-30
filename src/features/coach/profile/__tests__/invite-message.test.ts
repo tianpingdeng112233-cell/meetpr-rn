@@ -18,7 +18,7 @@ afterEach(() => {
 });
 
 test('invite link points at the landing page on the API origin', () => {
-  expect(inviteLink('XK7MPQ2RVT', 'http://121.40.160.241:3000/')).toBe('http://121.40.160.241:3000/i/XK7MPQ2RVT');
+  expect(inviteLink('XK7MPQ2RVT', 'https://app.meetpr.cn/')).toBe('https://app.meetpr.cn/i/XK7MPQ2RVT');
 });
 
 test('Global track keeps copying the bare code', () => {
