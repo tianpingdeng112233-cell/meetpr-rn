@@ -82,7 +82,10 @@ export function StudentConversationScreen({ conversationId, coachId, coachName }
   const frames = useRef(new Map<string, VerticalFrame>());
   const viewport = useRef<VerticalFrame>({ y: 0, height: 0 });
   const contentHeight = useRef(0);
-  const initialPosition = useRef(false);
+  const [positioned, setPositioned] = useState(false);
+  const userScrolled = useRef(false);
+  const entryOffset = useRef<number | null>(null);
+  const layoutFrame = useRef<number | undefined>(undefined);
   const historyAnchor = useRef<{ id: string; offset: number } | null>(null);
   const [otherReadSeq, setOtherReadSeq] = useState(0);
   const otherReadRef = useRef(0);
@@ -154,6 +157,7 @@ export function StudentConversationScreen({ conversationId, coachId, coachName }
         chatVideoOutbox.acknowledge(incoming);
         setPending(previous => previous.filter(item => !messagesRef.current.some(message => message.client_id === item.clientId)));
         setMessages(messagesRef.current);
+        setLoading(false);
         return messagesRef.current;
       },
       markRead: async id => {
@@ -259,7 +263,7 @@ export function StudentConversationScreen({ conversationId, coachId, coachName }
   const unreadPlanId = plan.unread ? plan.planNotice?.signature.planId : undefined;
   const publishedAt = plan.planNotice?.signature.publishedAt;
   useFocusEffect(useCallback(() => {
-    if (!studentId || !unreadPlanId || !publishedAt) return;
+    if (!positioned || !studentId || !unreadPlanId || !publishedAt) return;
     const signature = { planId: unreadPlanId, publishedAt };
     const queryKey = studentChatKeys.planSeen(studentId, dashboardPlanSignatureKey(signature));
     const acknowledge = async () => {
@@ -276,9 +280,9 @@ export function StudentConversationScreen({ conversationId, coachId, coachName }
       if (state === 'active') void acknowledge();
     });
     return () => subscription.remove();
-  }, [client, studentId, unreadPlanId, publishedAt]));
+  }, [client, studentId, unreadPlanId, publishedAt, positioned]));
   function markVisibleFeedback() {
-    if (!initialPosition.current || !mounted.current || viewport.current.height <= 0) return;
+    if (!(positioned || userScrolled.current) || !mounted.current || viewport.current.height <= 0) return;
     for (const item of items) {
       const frame = frames.current.get(item.id);
       if (item.kind === 'feedback' && item.feedback.read_at == null && frame && visibleFraction(frame, viewport.current) >= 0.55) {
@@ -290,29 +294,45 @@ export function StudentConversationScreen({ conversationId, coachId, coachName }
     if (!ready || viewport.current.height <= 0 || contentHeight.current <= 0 || !mounted.current) return;
     const maxY = Math.max(0, contentHeight.current - viewport.current.height);
     const move = (y: number) => {
-      viewport.current.y = Math.max(0, Math.min(maxY, y));
-      scroll.current?.scrollTo({ y: viewport.current.y, animated: false });
-      followLatest.current = maxY - viewport.current.y < 80;
+      const offset = Math.max(0, Math.min(maxY, y));
+      if (Math.abs(offset - viewport.current.y) > 0.5) {
+        scroll.current?.scrollTo({ y: offset, animated: false });
+        viewport.current.y = offset;
+      }
+      followLatest.current = maxY - offset < 80;
     };
     if (historyAnchor.current) {
       const anchor = frames.current.get(historyAnchor.current.id);
       if (!anchor || olderLoading.current) return;
       move(anchor.y + historyAnchor.current.offset);
       historyAnchor.current = null;
-    } else if (!initialPosition.current) {
-      const target = items.find(item => item.kind === 'feedback' && item.feedback.read_at == null) ?? items.at(-1);
+    } else if (!positioned) {
+      const unread = items.find(item => item.kind === 'feedback' && item.feedback.read_at == null);
+      const target = unread ?? items.at(-1);
       const frame = target && frames.current.get(target.id);
-      if (target && !frame) return;
-      initialPosition.current = true;
-      move(frame ? frame.y + frame.height + 18 - viewport.current.height : maxY);
+      if (target && (!frame || frame.y + frame.height > contentHeight.current + 1)) return;
+      const y = unread && frame ? Math.max(0, Math.min(maxY, frame.y + frame.height + 18 - viewport.current.height)) : maxY;
+      followLatest.current = maxY - y < 80;
+      if (Math.abs(viewport.current.y - y) <= 1) {
+        entryOffset.current = null;
+        setPositioned(true);
+      } else {
+        entryOffset.current = y;
+        scroll.current?.scrollTo({ y, animated: false });
+      }
+      return;
     } else if (followLatest.current && !olderLoading.current) move(maxY);
     markVisibleFeedback();
-    if (hasOlder && viewport.current.y < 50 && !historyError) void loadOlder();
+  }
+  function schedulePosition() {
+    cancelAnimationFrame(layoutFrame.current);
+    layoutFrame.current = requestAnimationFrame(positionTimeline);
   }
   useEffect(() => {
-    const frame = requestAnimationFrame(positionTimeline);
-    return () => cancelAnimationFrame(frame);
+    schedulePosition();
+    return () => cancelAnimationFrame(layoutFrame.current);
   });
+
   const stagedBody = staged ? staged.autoSend ? staged.body : canonicalBody(staged.setRef, draft) : '';
   const canSend = staged && !staged.autoSend ? setRefBodyAllowed(stagedBody) && !pending.some(item => item.clientId === staged.clientId && !item.failed) : Boolean(draft.trim());
   function discardStaged() {
@@ -333,22 +353,40 @@ export function StudentConversationScreen({ conversationId, coachId, coachName }
       <View style={{ gap: 3, flex: 1 }}><Text style={{ ...font.body(22, 'bold'), color: colors.textPrimary }}>{resolvedName}</Text><Text style={{ ...font.body(12), color: colors.textSecondary }}>{t('student.coachTab.subtitle')}</Text></View>
     </View>
     <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} scrollEventThrottle={16}
-      onScrollBeginDrag={() => { initialPosition.current = true; }}
-      onLayout={({ nativeEvent: { layout } }) => { viewport.current.height = layout.height; }}
-      onContentSizeChange={(_, height) => { contentHeight.current = height; requestAnimationFrame(positionTimeline); }}
+      style={!positioned ? { opacity: 0 } : undefined}
+      importantForAccessibility={!positioned ? 'no-hide-descendants' : 'auto'}
+      pointerEvents={!positioned ? 'none' : 'auto'}
+      maintainVisibleContentPosition={positioned ? { minIndexForVisible: 0 } : undefined}
+      onScrollBeginDrag={() => {
+        userScrolled.current = true;
+        if (viewport.current.y < 50 && hasOlder && !historyError) void loadOlder();
+      }}
+      onLayout={({ nativeEvent: { layout } }) => { viewport.current.height = layout.height; schedulePosition(); }}
+      onContentSizeChange={(_, height) => { contentHeight.current = height; schedulePosition(); }}
       onScroll={({ nativeEvent: event }) => {
-        viewport.current = { y: event.contentOffset.y, height: event.layoutMeasurement.height };
+        const previousY = viewport.current.y;
+        const y = event.contentOffset.y;
+        viewport.current = { y, height: event.layoutMeasurement.height };
+        if (!positioned && !userScrolled.current) {
+          if (entryOffset.current !== null && Math.abs(y - entryOffset.current) <= 1) {
+            entryOffset.current = null;
+            setPositioned(true);
+          }
+          return;
+        }
         markVisibleFeedback();
-        followLatest.current = event.contentSize.height - event.layoutMeasurement.height - event.contentOffset.y < 80;
-        if (initialPosition.current && event.contentOffset.y < 50 && hasOlder && !historyError) void loadOlder();
+        if (y !== previousY || userScrolled.current) {
+          followLatest.current = event.contentSize.height - event.layoutMeasurement.height - y < 80;
+          if (y < 50 && y <= previousY && hasOlder && !historyError) void loadOlder();
+        }
       }} contentContainerStyle={{ flexGrow: 1, padding: 18, gap: 10 }}>
       {loadError && !items.length && !pending.length ? <StudentConversationLoadErrorState retry={() => refresh.current()} /> : empty ? <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 13 }}>
         <View style={{ width: 54, height: 54, borderRadius: 27, borderStyle: 'dashed', borderWidth: 1.5, borderColor: colors.borderStrong, alignItems: 'center', justifyContent: 'center' }}><MaterialCommunityIcons name="message-outline" size={23} color={colors.textMuted} /></View>
         <Text style={{ ...font.body(16, 'bold'), color: colors.textPrimary, textAlign: 'center' }}>{t('student.studentBlackGoldChatView.copy014', [resolvedName])}</Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}><Text style={{ ...font.body(13), color: colors.textMuted }}>{t('student.studentBlackGoldChatView.copy015')}</Text><MaterialCommunityIcons name="arrow-down" size={14} color={colors.gold500} /></View>
-      </View> : !ready && !items.length && !pending.length ? <ActivityIndicator color={colors.gold500} style={{ flex: 1 }} /> : null}
+      </View> : null}
       {hasOlder ? historyError ? <Pressable accessibilityRole="button" accessibilityLabel={t('student.studentBlackGoldChatView.copy013')} onPress={() => void loadOlder()}><Text style={{ ...font.body(13), color: colors.textMuted, textAlign: 'center' }}>{t('student.studentBlackGoldChatView.copy013')}</Text></Pressable> : <ActivityIndicator accessibilityLabel={t('student.studentBlackGoldChatView.copy024')} size="small" color={colors.gold500} style={{ paddingVertical: 8 }} /> : null}
-      {items.map((item, index) => <Fragment key={item.id}><ChatTimeSeparator label={separators.get(index)} /><View testID={`student-chat-item-${item.id}`} onLayout={({ nativeEvent: { layout } }) => { frames.current.set(item.id, { y: layout.y, height: layout.height }); }}>
+      {items.map((item, index) => <Fragment key={item.id}><ChatTimeSeparator label={separators.get(index)} /><View testID={`student-chat-item-${item.id}`} onLayout={({ nativeEvent: { layout } }) => { frames.current.set(item.id, { y: layout.y, height: layout.height }); if (!positioned) schedulePosition(); }}>
         {item.kind === 'message' ? <StudentChatMessageRow message={item.message} outgoing={item.message.sender_id === studentId} read={otherReadSeq >= item.message.seq} openImage={() => setSelectedImage(item.message.image_url ?? null)} openVideo={() => void openShareVideo(item.message)} />
           : item.kind === 'feedback' ? <StudentFeedbackChatCard feedback={item.feedback} videos={videos.data?.videos ?? []} onPlay={() => { if (item.feedback.video_id) void playback.session.open(item.feedback.id, item.feedback.video_id); }} />
           : <StudentPlanChatCard notice={item.notice} onPress={() => router.navigate('/(student)/training')} />}
@@ -373,6 +411,7 @@ export function StudentConversationScreen({ conversationId, coachId, coachName }
         : <ChatPendingVideo key={item.draft.clientId} item={item} retry={() => void chatVideoOutbox.retry(item.draft.clientId)} />)}
       {photos.photos.filter(photo => !messages.some(message => message.client_id === photo.clientId)).map(photo => <View key={photo.clientId} style={{ alignSelf: 'flex-end', gap: 4 }}><PhotoBubble uri={photo.uri} width={photo.width} height={photo.height} onPress={() => setSelectedImage(photo.uri)} /><Pressable accessibilityRole="button" disabled={photos.sending !== null} onPress={() => void photos.send(photo)}><Text style={{ ...font.body(12), color: colors.textSecondary }}>{t(photos.sending === photo.clientId ? 'student.studentBlackGoldChatView.copy025' : 'student.studentBlackGoldChatView.copy026')}</Text></Pressable></View>)}
     </ScrollView>
+    {!positioned ? <ActivityIndicator pointerEvents="none" color={colors.gold500} style={{ position: 'absolute', top: '50%', alignSelf: 'center' }} /> : null}
     {showActions ? <Pressable feedback="none" accessibilityLabel={t('chat.close')} onPress={() => setShowActions(false)} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 80, justifyContent: 'flex-end', padding: 16 }}>
       <View style={{ borderRadius: 16, backgroundColor: colors.surfaceCard, borderColor: colors.borderStrong, borderWidth: 1, padding: 8 }}>
         {(['camera', 'uploadVideo', 'video'] as const).map(kind => <Pressable key={kind} accessibilityRole="button" accessibilityLabel={t(kind === 'camera' ? 'student.coachTab.takePhoto' : kind === 'uploadVideo' ? 'chat.chooseVideo' : 'student.coachTab.shareVideo')} onPress={() => { setShowActions(false); if (kind === 'camera') void photos.takePhoto(); else if (kind === 'uploadVideo') void chatVideos.pick(); else setShowSetPicker(true); }} style={{ minHeight: 48, flexDirection: 'row', gap: 12, alignItems: 'center', paddingHorizontal: 12 }}><MaterialCommunityIcons name={kind === 'camera' ? 'camera-outline' : kind === 'uploadVideo' ? 'filmstrip' : 'video-outline'} size={20} color={colors.textPrimary} /><Text style={{ ...font.body(15), color: colors.textPrimary }}>{t(kind === 'camera' ? 'student.coachTab.takePhoto' : kind === 'uploadVideo' ? 'chat.chooseVideo' : 'student.coachTab.shareVideo')}</Text></Pressable>)}

@@ -133,9 +133,21 @@ test('unread feedback body stays in chat without a detail navigation action', as
   expectFeedbackBodyIsStatic('Keep your chest up');
   expect(mockNavigate).not.toHaveBeenCalled();
 });
+async function layoutShortPlan(id: string, publishedAt: string) {
+  const row = () => renderer.root.findAllByProps({ testID: `student-chat-item-plan-${id}.${publishedAt}` })[0];
+  await waitForScreen(() => Boolean(row()));
+  await act(async () => {
+    const list = renderer.root.findByType(ScrollView);
+    list.props.onLayout({ nativeEvent: { layout: { height: 400 } } });
+    row().props.onLayout({ nativeEvent: { layout: { y: 18, height: 40 } } });
+    list.props.onContentSizeChange(400, 400);
+  });
+  await waitForScreen(() => StyleSheet.flatten(renderer.root.findByType(ScrollView).props.style)?.opacity !== 0);
+}
 test('opening the new plan persists its seen signature and goes to Training', async () => {
   plans = [{ id: 'plan', status: 'published', published_at: '2026-09-05T08:00:00Z', created_at: '2026-09-01T08:00:00Z' }];
   await renderScreen();
+  await layoutShortPlan('plan', '2026-09-05T08:00:00Z');
   const card = renderer.root.find(node => typeof node.props.onPress === 'function' && node.props.accessibilityLabel === t('student.studentBlackGoldChatView.copy020'));
   await act(async () => { await card.props.onPress(); });
   expect(await AsyncStorage.getItem(dashboardPlanSeenKey(studentId))).toBe(JSON.stringify({ planId: 'plan', publishedAt: '2026-09-05T08:00:00Z' }));
@@ -195,6 +207,8 @@ test.each(['loaded', 'failed'] as const)('reading the published plan keeps it ta
   await act(async () => { renderer = create(tree(false)); });
   await waitForScreen(() => copy().includes('1'));
   await act(async () => { renderer.update(tree(true)); });
+  expect(await AsyncStorage.getItem(dashboardPlanSeenKey(studentId))).toBeNull();
+  await layoutShortPlan('plan-tab', publishedAt);
   await waitForScreen(() => copy().includes('0'));
   expect(renderer.root.findAllByProps({ accessibilityLabel: t('student.studentBlackGoldChatView.copy020') }).length).toBeGreaterThan(0);
   await act(async () => { renderer.update(tree(false)); });
@@ -214,6 +228,7 @@ test('a later publication received in the background remains unread until Coach 
   plans = [{ id: 'late-plan', status: 'published', published_at: publishedAt, created_at: publishedAt }];
   await act(async () => { await client.invalidateQueries({ queryKey: planKeys.list(studentId) }); });
   await waitForScreen(() => renderer.root.findAllByProps({ accessibilityLabel: t('student.studentBlackGoldChatView.copy020') }).length > 0);
+  await layoutShortPlan('late-plan', publishedAt);
   expect(await AsyncStorage.getItem(dashboardPlanSeenKey(studentId))).not.toBe(signature);
   AppState.currentState = 'active';
   await act(async () => { for (const listener of [...listeners]) listener('active'); });
@@ -257,6 +272,7 @@ test('feedback becomes read only when at least 55 percent of its height is visib
     await new Promise(resolve => setTimeout(resolve, 30));
   });
   expect(jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path === `/feedback/${coachId}/read`)).toHaveLength(0);
+  await act(async () => { scrollView.props.onScroll({ nativeEvent: { contentOffset: { y: 218 }, layoutMeasurement: { height: 200 }, contentSize: { height: 418 } } }); });
   await act(async () => { scrollView.props.onScroll({ nativeEvent: { contentOffset: { y: 0 }, layoutMeasurement: { height: 220 }, contentSize: { height: 400 } } }); });
   await act(async () => { scrollView.props.onScroll({ nativeEvent: { contentOffset: { y: 0 }, layoutMeasurement: { height: 240 }, contentSize: { height: 400 } } }); });
   expect(jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path === `/feedback/${coachId}/read`)).toHaveLength(1);
@@ -287,6 +303,29 @@ test('revisiting visible video feedback retries a failed receipt before clearing
   await act(async () => { scroll(0); scroll(300); });
   await waitForScreen(() => renderer.root.findAllByProps({ testID: `feedback-unread-${coachId}` }).length === 0);
 });
+test('opening a long coach conversation only reveals history at its initial reading position', async () => {
+  const history = Array.from({ length: 32 }, (_, i) => message(String(i + 1).padStart(2, '0'), i + 1, coachId, `Message ${i + 1}`));
+  jest.mocked(chatRepository.messages).mockResolvedValue({ messages: history, meta: { has_more: false } });
+  const scrollTo = jest.spyOn(ScrollView.prototype, 'scrollTo').mockImplementation(() => {});
+  await renderScreen();
+  const list = () => renderer.root.findByType(ScrollView);
+  const visible = () => StyleSheet.flatten(list().props.style)?.opacity !== 0;
+  expect(visible()).toBe(false);
+  await act(async () => {
+    list().props.onLayout({ nativeEvent: { layout: { height: 400 } } });
+    renderer.root.findAllByProps({ testID: 'student-chat-item-message-32' })[0].props.onLayout({
+      nativeEvent: { layout: { y: 1810, height: 172 } },
+    });
+    list().props.onContentSizeChange(400, 2000);
+  });
+  await waitForScreen(() => scrollTo.mock.calls.some(([options]) => typeof options === 'object' && options?.y === 1600));
+  expect(visible()).toBe(false);
+  await act(async () => {
+    list().props.onScroll({ nativeEvent: { contentOffset: { y: 1600 }, layoutMeasurement: { height: 400 }, contentSize: { height: 2000 } } });
+  });
+  expect(visible()).toBe(true);
+});
+
 test('initial scroll aligns the first unread feedback bottom, and prepending history preserves the visible message', async () => {
   // This renderer test supplies layout explicitly, then advances the frame.
   // Keep host timers from running RAF between the render and its layout events.
@@ -315,6 +354,8 @@ test('initial scroll aligns the first unread feedback bottom, and prepending his
   });
   await flushFrame();
   expect(scrollTo).toHaveBeenCalledWith({ y: 518, animated: false });
+  await act(async () => { view().props.onScroll({ nativeEvent: { contentOffset: { y: 518 }, layoutMeasurement: { height: 400 }, contentSize: { height: 1100 } } }); });
+  // Keyboard and accessibility scrolling can reach the history sentinel without a touch drag.
   await act(async () => { view().props.onScroll({ nativeEvent: { contentOffset: { y: 30 }, layoutMeasurement: { height: 400 }, contentSize: { height: 1100 } } }); });
   await act(async () => {
     layout('message-old', 80, 150); layout('message-new', 240, 100); layout(`feedback-${coachId}`, 860, 200);
