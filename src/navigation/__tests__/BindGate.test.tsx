@@ -131,7 +131,7 @@ const hasText = (value: string) => renderer.root.findAllByType(Text).some((node)
 
 test('pasting a whole invite message into the code field keeps the code (spec 093)', async () => {
   await renderGate();
-  act(() => codeField().props.onChangeText('点这个链接安装 App：http://121.40.160.241:3000/i/XK7MPQ2RVT\n或输入：XK7M PQ2 RVT'));
+  act(() => codeField().props.onChangeText('点这个链接安装 App：https://app.meetpr.cn/i/XK7MPQ2RVT\n或输入：XK7M PQ2 RVT'));
   expect(codeField().props.value).toBe('XK7M PQ2 RVT');
 });
 
@@ -142,7 +142,7 @@ test('Global track has no paste button', async () => {
 
 test('China track paste button fills the code from a copied invite message', async () => {
   jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'china');
-  jest.spyOn(Clipboard, 'getStringAsync').mockResolvedValue('安装：http://121.40.160.241:3000/i/XK7MPQ2RVT —— 王教练');
+  jest.spyOn(Clipboard, 'getStringAsync').mockResolvedValue('安装：https://app.meetpr.cn/i/XK7MPQ2RVT —— 王教练');
   await renderGate();
   await act(async () => press(t('student.inviteCode.paste')));
   expect(codeField().props.value).toBe('XK7M PQ2 RVT');
