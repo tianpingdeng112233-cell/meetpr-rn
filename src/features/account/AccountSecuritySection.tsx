@@ -1,3 +1,4 @@
+import { UnbindCoachRow } from './UnbindCoachRow';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, ToastAndroid } from 'react-native';
 import { File, Paths } from 'expo-file-system';
@@ -15,9 +16,10 @@ import { ProfilePageRow } from '@/features/profile/ProfilePage';
 import { csvFileName, trainingLogCSV } from './csv';
 type Action = 'password' | 'export' | 'delete';
 export function AccountSecuritySection({ studentId }: { studentId: string }) {
+  const coached = useSessionStore(state => state.user?.role === 'coached_student');
   const [action, setAction] = useState<Action | null>(null);
   return <>
-    <MyProfileGroupCard><ProfilePageRow singleLine title={t('student.accountSecuritySheets.copy001')} onPress={() => setAction('password')} /><MyProfileDivider inset /><ProfilePageRow singleLine title={t('student.accountSecuritySheets.copy002')} onPress={() => setAction('export')} /><MyProfileDivider inset /><ProfilePageRow singleLine danger title={t('student.accountSecuritySheets.copy003')} onPress={() => setAction('delete')} /></MyProfileGroupCard>
+    <MyProfileGroupCard><ProfilePageRow singleLine title={t('student.accountSecuritySheets.copy001')} onPress={() => setAction('password')} /><MyProfileDivider inset /><ProfilePageRow singleLine title={t('student.accountSecuritySheets.copy002')} onPress={() => setAction('export')} /><MyProfileDivider inset />{coached ? <UnbindCoachRow studentId={studentId} /> : null}<ProfilePageRow singleLine danger title={t('student.accountSecuritySheets.copy003')} onPress={() => setAction('delete')} /></MyProfileGroupCard>
     {action === 'password' ? <ChangePasswordSheet onClose={() => setAction(null)} /> : null}
     {action === 'export' ? <ExportDataSheet studentId={studentId} onClose={() => setAction(null)} /> : null}
     {action === 'delete' ? <DeleteAccountScreen onClose={() => setAction(null)} /> : null}

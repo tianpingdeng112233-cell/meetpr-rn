@@ -1,3 +1,4 @@
+import { RemovedContent } from '@/features/chat/RemovedContent';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useEffect } from 'react';
 import { useLocalSearchParams } from 'expo-router';
@@ -38,10 +39,10 @@ export function FeedbackDetailScreen() {
         </View>
         {item.day_date ? <Text style={{ ...font.body(15), color: colors.textSecondary }}>{t('student.feedbackDetailView.copy002')}{dateText(`${item.day_date}T12:00:00`)}</Text> : null}
         {association.kind === 'available' ? <FeedbackVideoCard detail video={association.video} resolving={playback.resolvingFeedbackId === item.id}
-          disabled={playback.resolvingFeedbackId !== null} play={() => void playback.session.open(item.id, association.video.id)} />
+          disabled={playback.resolvingFeedbackId !== null} play={() => void playback.session.open(item.id, association.video.id, { hideMarkers: item.removed })} />
           : association.kind === 'unavailable' ? videos.isPending ? <FeedbackLoading /> : videos.isError ? <FeedbackLoadError retry={() => void videos.refetch()} /> : <FeedbackVideoUnavailable /> : null}
         {playback.errorFeedbackId === item.id ? <PlaybackLinkError detail /> : null}
-        <Text style={{ ...font.body(17), color: colors.textPrimary, padding: spacing.point14, backgroundColor: colors.surfaceCard, borderWidth: 1, borderColor: colors.borderDefault, borderRadius: radius.lg }}>{item.text}</Text>
+        {item.removed ? <RemovedContent /> : <Text style={{ ...font.body(17), color: colors.textPrimary, padding: spacing.point14, backgroundColor: colors.surfaceCard, borderWidth: 1, borderColor: colors.borderDefault, borderRadius: radius.lg }}>{item.text}</Text>}
       </ScrollView>}
     <FeedbackPlaybackModal item={playback.playbackItem} session={playback.session} />
   </Screen>;

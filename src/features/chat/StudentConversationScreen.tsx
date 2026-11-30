@@ -1,3 +1,7 @@
+import { RemovedContent } from '@/features/chat/RemovedContent';
+import { isContentBlocked } from '@/api/client';
+import { showToast } from '@/design/Toast';
+import { ReportHeader, ReportPickRow, ReportReasons, reportItem, useConversationReport } from './ConversationReport';
 import { ChatStandaloneVideo, ChatPendingVideo, ChatVideoPreview, isStandaloneChatVideo } from './ChatStandaloneVideo';
 import { chatVideoOutbox, useChatVideos } from './chat-videos';
 import { createUUID } from '@/analytics/uuid';
@@ -6,7 +10,7 @@ import { feedbackKeys, feedbackRepository, type FeedbackItem, type FeedbackRespo
 import { sortedMarkers, videoMarkersRepository } from '@/api/domains/video-markers';
 import { useStudentVideos, type StudentVideo } from '@/api/domains/videos';
 import { useSessionStore } from '@/api/session';
-import { font, GradientFill, Screen, useColors } from '@/design';
+import { AppButton, font, GradientFill, radius, Screen, spacing, useColors } from '@/design';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import { useFeedbackInboxViewModel } from '@/features/feedback/feedback-inbox';
 import { dashboardPlanSignatureKey, markDashboardPlanSeen } from '@/features/chat/plan-seen';
@@ -34,7 +38,7 @@ import { flushExerciseNotes, useExerciseNoteOutbox } from './exercise-note-outbo
 import { studentChatKeys, useStudentPlanNotice } from './open-coach-chat';
 import { startConversationRealtime, useChatRealtime } from './realtime';
 import { canonicalBody, ChatSetCardPresentation, displayFirstLine, setRefBodyAllowed } from './set-ref';
-import { useSetRefStagingStore, waitForSetRefVideo, type SetRefSendIntent } from './set-ref-staging';
+import { sendStagedSetRef, useSetRefStagingStore, type SetRefSendIntent } from './set-ref-staging';
 import {
   chatTimeSeparators,
   feedbackCoverSize,
@@ -45,10 +49,13 @@ import {
   type VerticalFrame,
 } from './student-timeline';
 
-export function StudentConversationScreen({ conversationId, coachId, coachName }: { conversationId: string; coachId: string; coachName: string }) {
+export function StudentConversationScreen({ conversationId, coachId, coachName, onReportingChange }: { conversationId: string; coachId: string; coachName: string; onReportingChange?: (value: boolean) => void }) {
   const { subscribe } = useChatRealtime();
   const colors = useColors();
   const router = useRouter();
+  const report = useConversationReport(conversationId);
+  const reporting = report.step === 'pick' || report.step === 'reason';
+  useEffect(() => { onReportingChange?.(reporting); return () => onReportingChange?.(false); }, [reporting, onReportingChange]);
   const studentId = useSessionStore(state => state.user?.id ?? '');
   const client = useQueryClient();
   const exerciseNotes = useExerciseNoteOutbox(state => state.notes);
@@ -104,8 +111,14 @@ export function StudentConversationScreen({ conversationId, coachId, coachName }
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const staged = useSetRefStagingStore(state => state.intents[conversationId]);
+  const blockedNotice = useSetRefStagingStore(state => state.blockedNotices.find(notice => notice.conversationId === conversationId));
+  useFocusEffect(useCallback(() => {
+    if (blockedNotice && useSetRefStagingStore.getState().consumeBlocked(blockedNotice.clientId)) {
+      showToast(t('chat.contentBlocked'), 'notice');
+    }
+  }, [blockedNotice]));
   const [sendError, setSendError] = useState('');
-  const setOperations = useRef(new Map<string, { intent: SetRefSendIntent; note: string; controller: AbortController }>());
+  const setOperations = useRef(new Map<string, { intent: SetRefSendIntent; note?: string; controller: AbortController }>());
   useEffect(() => () => { for (const operation of setOperations.current.values()) operation.controller.abort(); }, []);
   const [draft, setDraft] = useState('');
   const draftRef = useRef('');
@@ -129,15 +142,46 @@ export function StudentConversationScreen({ conversationId, coachId, coachName }
     }
     setOperations.current.delete(clientId);
   }, [conversationId]);
+  // Removal updates the existing sequence. Re-read the loaded coach messages on
+  // return and before picking evidence, independently of the new-message cursor.
+  const refreshLoadedHistory = useCallback(async () => {
+    const generation = focusGeneration.current;
+    const reportable = messagesRef.current.filter(message => message.sender_id === coachId && !message.removed);
+    const first = reportable[0]?.seq;
+    let before = (reportable.at(-1)?.seq ?? 0) + 1;
+    const history: ChatMessage[] = [];
+    while (first !== undefined && before > first && generation === focusGeneration.current) {
+      const page = await chatRepository.messages(conversationId, { before_seq: before, limit: 100 });
+      history.push(...page.messages.filter(message => message.seq >= first && message.removed));
+      const earliest = Math.min(...page.messages.map(message => message.seq));
+      if (!page.meta.has_more || earliest >= before) break;
+      before = earliest;
+    }
+    if (generation !== focusGeneration.current || !mounted.current) return false;
+    messagesRef.current = mergeMessages(messagesRef.current, history);
+    setMessages(messagesRef.current);
+    return true;
+  }, [coachId, conversationId]);
   useFocusEffect(useCallback(() => {
     let live = true;
     mounted.current = true;
     focusGeneration.current += 1;
+    let revisit = focusGeneration.current > 1;
+    const watchBackground = AppState.addEventListener('change', state => {
+      if (state === 'background') revisit = true;
+    });
     const sync = createConversationSync({
       now: Date.now,
       pollInterval: CONVERSATION_POLL_MS,
       realtime: { conversationId, userId: studentId, messages: () => messagesRef.current, otherReadSeq: () => otherReadRef.current, updateOtherRead },
       fetchPage: async () => {
+        if (revisit) {
+          revisit = false;
+          void client.invalidateQueries({ queryKey: feedbackKeys.list(studentId) });
+          try { await refreshLoadedHistory(); }
+          catch (error) { revisit = true; throw error; }
+          if (!live) return [];
+        }
         const latest = fetchedCursor.current;
         let cursor = latest;
         let incoming: ChatMessage[] = [];
@@ -177,8 +221,8 @@ export function StudentConversationScreen({ conversationId, coachId, coachName }
       const result = await sync.receive(event);
       if (live && result) { setLoadError(false); setLoading(false); }
     } });
-    return () => { live = false; mounted.current = false; focusGeneration.current += 1; historyAnchor.current = null; olderLoading.current = false; sync.stop(); stopRealtime(); };
-  }, [acknowledgeSetRef, client, conversationId, studentId, subscribe, updateOtherRead]));
+    return () => { live = false; mounted.current = false; focusGeneration.current += 1; historyAnchor.current = null; olderLoading.current = false; sync.stop(); watchBackground.remove(); stopRealtime(); };
+  }, [acknowledgeSetRef, client, conversationId, refreshLoadedHistory, studentId, subscribe, updateOtherRead]));
   async function loadOlder() {
     const generation = focusGeneration.current;
     const first = messagesRef.current[0];
@@ -202,20 +246,21 @@ export function StudentConversationScreen({ conversationId, coachId, coachName }
   }
   async function send(intent: { clientId: string; text: string; createdAt?: string; setIntent?: SetRefSendIntent }) {
     if (sending.current.has(intent.clientId)) return;
+    const stagedShare = () => useSetRefStagingStore.getState().intents[conversationId];
+    const resendingQuestion = intent.setIntent?.pickerQuestion !== undefined;
+    const current = stagedShare();
+    if (resendingQuestion && current?.clientId === intent.clientId) {
+      if (current.resendStatus === 'sending') return;
+      useSetRefStagingStore.getState().stage({ ...current, resendStatus: 'sending' });
+    }
     sending.current.add(intent.clientId);
     const createdAt = localSentAt.current.get(intent.clientId) ?? intent.createdAt ?? new Date().toISOString();
     localSentAt.current.set(intent.clientId, createdAt);
     setPending(previous => [...previous.filter(item => item.clientId !== intent.clientId), { ...intent, createdAt, failed: false }]);
     try {
       const operation = setOperations.current.get(intent.clientId);
-      let videoId: string | undefined;
-      if (intent.setIntent) {
-        videoId = await waitForSetRefVideo(intent.setIntent.video, operation?.controller.signal);
-        // Freeze the resolved upload across HTTP retries, even if it is later removed locally.
-        intent.setIntent.video = videoId ? { state: 'ready', videoId } : null;
-      }
       const { message } = intent.setIntent
-        ? await chatRepository.sendSetRef(conversationId, { body: intent.text, clientID: intent.clientId, setRef: intent.setIntent.setRef, ...(videoId ? { videoId } : {}) })
+        ? await sendStagedSetRef(intent.setIntent, operation?.controller.signal)
         : await chatRepository.send(conversationId, intent.text, intent.clientId);
       if (intent.setIntent) acknowledgeSetRef(intent.clientId);
       if (!alive.current) return;
@@ -224,39 +269,74 @@ export function StudentConversationScreen({ conversationId, coachId, coachName }
       setPending(previous => previous.filter(item => item.clientId !== intent.clientId));
       if (mounted.current) refresh.current();
     } catch (error) {
-      if (intent.setIntent && alive.current && useSetRefStagingStore.getState().intents[conversationId]?.clientId === intent.clientId) {
-        const key = error instanceof Error && (error.message === 'chat.videoFailed' || error.message === 'chat.videoUnavailable') ? error.message : 'chat.trainingShareFailed';
-        setSendError(t(key));
+      if (isContentBlocked(error)) {
+        const share = intent.setIntent;
+        const store = useSetRefStagingStore.getState();
+        const matches = share && store.intents[conversationId]?.clientId === intent.clientId;
+        if (matches) {
+          const pickerQuestion = share.autoSend
+            ? ChatSetCardPresentation({ kind: 'set_ref', set_ref: share.setRef, body: intent.text })?.note ?? ''
+            : share.pickerQuestion ?? draftRef.current;
+          store.stage({ ...share, clientId: createUUID(), autoSend: false, resendStatus: undefined, pickerQuestion });
+        }
+        if (share && (matches || !share.autoSend)) store.notifyBlocked(conversationId, intent.clientId);
+        setOperations.current.delete(intent.clientId);
+        if (!alive.current) return 'blocked' as const;
+        if (!share) showToast(t('chat.contentBlocked'), 'notice');
+        setPending(previous => previous.filter(item => item.clientId !== intent.clientId));
+        if (matches && !share.autoSend && share.pickerQuestion === undefined) {
+          draftRef.current = ''; setDraft('');
+        } else if (!share && !draftRef.current) {
+          draftRef.current = intent.text; setDraft(intent.text);
+        }
+        return 'blocked' as const;
+      }
+      const current = stagedShare();
+      if (current?.clientId === intent.clientId && intent.setIntent) {
+        if (resendingQuestion) useSetRefStagingStore.getState().stage({ ...current, resendStatus: 'failed' });
+        if (alive.current) {
+          const key = error instanceof Error && (error.message === 'chat.videoFailed' || error.message === 'chat.videoUnavailable') ? error.message : 'chat.trainingShareFailed';
+          setSendError(t(key));
+        }
       }
       if (alive.current) setPending(previous => previous.map(item => item.clientId === intent.clientId ? { ...item, failed: true } : item));
-    } finally { sending.current.delete(intent.clientId); }
-  }
-  function sendDraft() {
-    if (staged && !staged.autoSend) {
-      const existing = setOperations.current.get(staged.clientId);
-      const body = canonicalBody(staged.setRef, draftRef.current);
-      if (!setRefBodyAllowed(body)) return;
-      const operation = existing ?? { intent: { ...staged, body }, note: draftRef.current, controller: new AbortController() };
-      setOperations.current.set(staged.clientId, operation);
-      setSendError('');
-      return send({ text: operation.intent.body, clientId: staged.clientId, setIntent: operation.intent });
+    } finally {
+      sending.current.delete(intent.clientId);
     }
-    const text = draftRef.current.trim();
-    if (!text) return;
-    draftRef.current = '';
-    setDraft('');
-    return send({ text, clientId: createUUID() });
+  }
+  const plainSending = useRef(new Set<string>());
+  async function sendDraft() {
+    if (staged && !staged.autoSend) {
+      const store = useSetRefStagingStore.getState();
+      const current = store.intents[conversationId];
+      if (current?.clientId !== staged.clientId || current.resendStatus === 'sending' || sending.current.has(current.clientId)) return;
+      const body = canonicalBody(current.setRef, current.pickerQuestion ?? draftRef.current);
+      if (!setRefBodyAllowed(body)) return;
+      const share = current.resendStatus === 'failed' || setOperations.current.has(current.clientId)
+        ? { ...current, clientId: createUUID(), resendStatus: undefined }
+        : current;
+      if (share !== current) store.stage(share);
+      const operation = { intent: { ...share, body }, note: share.pickerQuestion === undefined ? draftRef.current : undefined, controller: new AbortController() };
+      setOperations.current.set(share.clientId, operation);
+      setSendError('');
+      return send({ text: operation.intent.body, clientId: share.clientId, setIntent: operation.intent });
+    }
+    const original = draftRef.current;
+    const text = original.trim();
+    if (!text || plainSending.current.has(text)) return;
+    plainSending.current.add(text);
+    try {
+      const blocked = await send({ text, clientId: createUUID() });
+      if (!blocked && alive.current && draftRef.current === original) { draftRef.current = ''; setDraft(''); }
+    } finally { plainSending.current.delete(text); }
   }
   const sendPickerIntent = useEffectEvent((intent: SetRefSendIntent) => {
     const operation = { intent: { ...intent }, note: '', controller: new AbortController() };
     setOperations.current.set(intent.clientId, operation);
     void send({ text: intent.body, clientId: intent.clientId, setIntent: operation.intent });
   });
-  const attemptedPickerIntents = useRef(new Set<string>());
   useEffect(() => {
-    if (!staged?.autoSend || attemptedPickerIntents.current.has(staged.clientId)) return;
-    attemptedPickerIntents.current.add(staged.clientId);
-    sendPickerIntent(staged);
+    if (staged?.autoSend) sendPickerIntent(staged);
   }, [staged]);
   const items = useMemo(() => mergeStudentTimeline(messages, plan.planNotice, inbox.items, localSentAt.current), [messages, plan.planNotice, inbox.items]);
   const ready = !loading && !inbox.isLoading && !plan.isLoading;
@@ -333,8 +413,20 @@ export function StudentConversationScreen({ conversationId, coachId, coachName }
     return () => cancelAnimationFrame(layoutFrame.current);
   });
 
-  const stagedBody = staged ? staged.autoSend ? staged.body : canonicalBody(staged.setRef, draft) : '';
-  const canSend = staged && !staged.autoSend ? setRefBodyAllowed(stagedBody) && !pending.some(item => item.clientId === staged.clientId && !item.failed) : Boolean(draft.trim());
+  const composerText = staged?.pickerQuestion ?? draft;
+  const stagedSending = staged && pending.some(item => item.clientId === staged.clientId && !item.failed);
+  function changeComposerText(value: string) {
+    const text = value.slice(0, 4000);
+    if (staged?.pickerQuestion !== undefined) {
+      const store = useSetRefStagingStore.getState();
+      const current = store.intents[conversationId];
+      if (current?.clientId !== staged.clientId || current.resendStatus === 'sending' || current.pickerQuestion === text) return;
+      // A receipt for the failed bubble must never acknowledge this edited draft.
+      store.stage({ ...current, pickerQuestion: text, clientId: current.resendStatus === 'failed' ? createUUID() : current.clientId, resendStatus: undefined });
+    } else { draftRef.current = text; setDraft(text); }
+  }
+  const stagedBody = staged ? staged.autoSend ? staged.body : canonicalBody(staged.setRef, composerText) : '';
+  const canSend = staged && !staged.autoSend ? setRefBodyAllowed(stagedBody) && !stagedSending && staged.resendStatus !== 'sending' : Boolean(draft.trim()) && !pending.some(item => !item.failed && !item.setIntent && item.text === draft.trim());
   function discardStaged() {
     if (!staged) return;
     setOperations.current.get(staged.clientId)?.controller.abort();
@@ -342,16 +434,37 @@ export function StudentConversationScreen({ conversationId, coachId, coachName }
     setPending(previous => previous.filter(item => item.clientId !== staged.clientId));
     useSetRefStagingStore.getState().discard(conversationId); setSendError('');
   }
+  function startReport() {
+    return report.start(async () => {
+      const [current] = await Promise.all([
+        refreshLoadedHistory(),
+        client.invalidateQueries({ queryKey: feedbackKeys.list(studentId) }, { throwOnError: true }),
+      ]);
+      return current;
+    });
+  }
   const separators = new Map(chatTimeSeparators(
     [...items.map(item => item.kind === 'message' ? item.message.created_at : item.occurredAt), ...pending.map(item => item.createdAt)],
     new Date(), chatTimeLocale(), [...items.map(item => item.occurredAt), ...pending.map(item => item.createdAt)],
   ).map(item => [item.index, item.label]));
   const empty = !loading && !inbox.isLoading && !plan.isLoading && !loadError && !items.length && !pending.length;
-  return <Screen edges={['top', 'left', 'right']}><KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
-    <View style={{ paddingHorizontal: 18, paddingTop: 4, paddingBottom: 14, borderBottomWidth: 1, borderColor: colors.borderHairline, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+  const eligibleIds = new Set(reporting ? items.filter(item => reportItem(item, coachId)).map(item => item.id) : []);
+  const selectedItems = items.flatMap(item => {
+    if (!report.selected.includes(item.id)) return [];
+    const target = reportItem(item, coachId);
+    return target ? [target] : [];
+  });
+  return <Screen edges={reporting ? ['top', 'bottom', 'left', 'right'] : ['top', 'left', 'right']}><KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+    {report.step === 'reason' ? <ReportReasons flow={report} submit={() => report.submit(selectedItems)} /> : null}
+    <View style={{ flex: 1, display: report.step === 'reason' ? 'none' : 'flex' }}>
+    {reporting ? report.step === 'pick' && <ReportHeader flow={report} /> : <View style={{ paddingHorizontal: 18, paddingTop: 4, paddingBottom: 14, borderBottomWidth: 1, borderColor: colors.borderHairline, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
       <View style={{ width: 40, height: 40, borderRadius: 20, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}><GradientFill direction="diagonal" stops={[{ color: colors.gold400, offset: 0 }, { color: colors.gold500, offset: 1 }]} /><Text style={{ ...font.body(20, 'bold'), color: colors.inkOnGold }}>{resolvedName.slice(0, 1)}</Text></View>
       <Text style={{ flex: 1, ...font.body(22, 'bold'), color: colors.textPrimary }}>{resolvedName}</Text>
-    </View>
+      <Pressable accessibilityRole="button" accessibilityLabel={t('chat.more')} onPress={() => { setShowActions(false); report.setStep('menu'); }}
+        style={{ width: spacing.minimumHitTarget, height: spacing.minimumHitTarget, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: report.step === 'menu' ? colors.ctaBackground : colors.surfaceCard }}>
+        <MaterialCommunityIcons name="dots-horizontal" size={22} color={report.step === 'menu' ? colors.ctaText : colors.textPrimary} />
+      </Pressable>
+    </View>}
     <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} scrollEventThrottle={16}
       style={!positioned ? { opacity: 0 } : undefined}
       importantForAccessibility={!positioned ? 'no-hide-descendants' : 'auto'}
@@ -380,19 +493,26 @@ export function StudentConversationScreen({ conversationId, coachId, coachName }
           if (y < 50 && y <= previousY && hasOlder && !historyError) void loadOlder();
         }
       }} contentContainerStyle={{ flexGrow: 1, padding: 18, gap: 10 }}>
+      {report.step === 'pick' && report.historyStatus === 'checking' ? <ActivityIndicator color={colors.gold500} /> : null}
+      {report.step === 'pick' && report.historyStatus === 'failed' ? <StudentConversationLoadErrorState retry={startReport} /> : null}
       {loadError && !items.length && !pending.length ? <StudentConversationLoadErrorState retry={() => refresh.current()} /> : empty ? <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 13 }}>
         <View style={{ width: 54, height: 54, borderRadius: 27, borderStyle: 'dashed', borderWidth: 1.5, borderColor: colors.borderStrong, alignItems: 'center', justifyContent: 'center' }}><MaterialCommunityIcons name="message-outline" size={23} color={colors.textMuted} /></View>
         <Text style={{ ...font.body(16, 'bold'), color: colors.textPrimary, textAlign: 'center' }}>{t('student.studentBlackGoldChatView.copy014', [resolvedName])}</Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}><Text style={{ ...font.body(13), color: colors.textMuted }}>{t('student.studentBlackGoldChatView.copy015')}</Text><MaterialCommunityIcons name="arrow-down" size={14} color={colors.gold500} /></View>
       </View> : null}
       {hasOlder ? historyError ? <Pressable accessibilityRole="button" accessibilityLabel={t('student.studentBlackGoldChatView.copy013')} onPress={() => void loadOlder()}><Text style={{ ...font.body(13), color: colors.textMuted, textAlign: 'center' }}>{t('student.studentBlackGoldChatView.copy013')}</Text></Pressable> : <ActivityIndicator accessibilityLabel={t('student.studentBlackGoldChatView.copy024')} size="small" color={colors.gold500} style={{ paddingVertical: 8 }} /> : null}
-      {items.map((item, index) => <Fragment key={item.id}><ChatTimeSeparator label={separators.get(index)} /><View testID={`student-chat-item-${item.id}`} onLayout={({ nativeEvent: { layout } }) => { frames.current.set(item.id, { y: layout.y, height: layout.height }); if (!positioned) schedulePosition(); }}>
-        {item.kind === 'message' ? <StudentChatMessageRow message={item.message} outgoing={item.message.sender_id === studentId} read={otherReadSeq >= item.message.seq} openImage={() => setSelectedImage(item.message.image_url ?? null)} openVideo={() => void openShareVideo(item.message)} />
-          : item.kind === 'feedback' ? <StudentFeedbackChatCard feedback={item.feedback} videos={videos.data?.videos ?? []} onPlay={() => { if (item.feedback.video_id) void playback.session.open(item.feedback.id, item.feedback.video_id); }} />
-          : <StudentPlanChatCard notice={item.notice} onPress={() => router.navigate('/(student)/training')} />}
-        {item.kind === 'feedback' && playback.errorFeedbackId === item.feedback.id ? <PlaybackLinkError /> : null}
-      </View></Fragment>)}
+      {items.map((item, index) => {
+        const removed = (item.kind === 'message' && item.message.removed) || (item.kind === 'feedback' && item.feedback.removed);
+        const content = removed ? <RemovedContent /> : item.kind === 'message' ? <StudentChatMessageRow message={item.message} outgoing={item.message.sender_id === studentId} read={otherReadSeq >= item.message.seq} openImage={() => setSelectedImage(item.message.image_url ?? null)} openVideo={() => void openShareVideo(item.message)} />
+          : item.kind === 'feedback' ? <StudentFeedbackChatCard feedback={item.feedback} picking={reporting} videos={videos.data?.videos ?? []} onPlay={() => { if (item.feedback.video_id) void playback.session.open(item.feedback.id, item.feedback.video_id); }} />
+          : <StudentPlanChatCard notice={item.notice} onPress={() => router.navigate('/(student)/training')} />;
+        return <Fragment key={item.id}><ChatTimeSeparator label={separators.get(index)} /><View testID={`student-chat-item-${item.id}`} onLayout={({ nativeEvent: { layout } }) => { frames.current.set(item.id, { y: layout.y, height: layout.height }); if (!positioned) schedulePosition(); }}>
+        {reporting ? <ReportPickRow item={item} coachId={coachId} disabled={report.historyStatus !== 'ready'} checked={report.selected.includes(item.id)} toggle={() => report.toggle(item.id, eligibleIds)}>{content}</ReportPickRow> : content}
+        {!removed && item.kind === 'feedback' && playback.errorFeedbackId === item.feedback.id ? <PlaybackLinkError /> : null}
+      </View></Fragment>; })}
       {shareVideoError ? <PlaybackLinkError /> : null}
+      <View pointerEvents={reporting ? 'none' : 'auto'} importantForAccessibility={reporting ? 'no-hide-descendants' : 'auto'}
+        style={{ gap: 10, opacity: reporting ? 0.38 : 1, display: exerciseNotes.length || pending.length || chatVideos.items.length || photos.photos.length ? 'flex' : 'none' }}>
       {exerciseNotes.filter(note => note.studentId === studentId && note.coachId === coachId && !messages.some(message => message.client_id === note.clientID)).map(note => <View key={note.clientID} style={{ gap: 4 }}>
         <ChatExerciseNoteCard student outgoing message={{ body: note.body, exercise_ref: note.exerciseRef, sender_id: studentId }} />
         <Pressable onPress={() => void flushExerciseNotes(studentId)}><Text style={{ color: colors.textMuted, textAlign: 'right', ...font.body(12) }}>{t(note.failed ? 'chat.sendFailed' : 'student.setSync.syncing')}</Text></Pressable>
@@ -410,6 +530,7 @@ export function StudentConversationScreen({ conversationId, coachId, coachName }
         ? <ChatStandaloneVideo key={item.draft.clientId} message={item.message} outgoing read={item.message.seq <= otherReadSeq} onPress={() => void openShareVideo(item.message!)} />
         : <ChatPendingVideo key={item.draft.clientId} item={item} retry={() => void chatVideoOutbox.retry(item.draft.clientId)} />)}
       {photos.photos.filter(photo => !messages.some(message => message.client_id === photo.clientId)).map(photo => <View key={photo.clientId} style={{ alignSelf: 'flex-end', gap: 4 }}><PhotoBubble uri={photo.uri} width={photo.width} height={photo.height} onPress={() => setSelectedImage(photo.uri)} /><Pressable accessibilityRole="button" disabled={photos.sending !== null} onPress={() => void photos.send(photo)}><Text style={{ ...font.body(12), color: colors.textSecondary }}>{t(photos.sending === photo.clientId ? 'student.studentBlackGoldChatView.copy025' : 'student.studentBlackGoldChatView.copy026')}</Text></Pressable></View>)}
+      </View>
     </ScrollView>
     {!positioned ? <ActivityIndicator pointerEvents="none" color={colors.gold500} style={{ position: 'absolute', top: '50%', alignSelf: 'center' }} /> : null}
     {showActions ? <Pressable feedback="none" accessibilityLabel={t('chat.close')} onPress={() => setShowActions(false)} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 80, justifyContent: 'flex-end', padding: 16 }}>
@@ -417,7 +538,10 @@ export function StudentConversationScreen({ conversationId, coachId, coachName }
         {(['camera', 'uploadVideo', 'video'] as const).map(kind => <Pressable key={kind} accessibilityRole="button" accessibilityLabel={t(kind === 'camera' ? 'student.coachTab.takePhoto' : kind === 'uploadVideo' ? 'chat.chooseVideo' : 'student.coachTab.shareVideo')} onPress={() => { setShowActions(false); if (kind === 'camera') void photos.takePhoto(); else if (kind === 'uploadVideo') void chatVideos.pick(); else setShowSetPicker(true); }} style={{ minHeight: 48, flexDirection: 'row', gap: 12, alignItems: 'center', paddingHorizontal: 12 }}><MaterialCommunityIcons name={kind === 'camera' ? 'camera-outline' : kind === 'uploadVideo' ? 'filmstrip' : 'video-outline'} size={20} color={colors.textPrimary} /><Text style={{ ...font.body(15), color: colors.textPrimary }}>{t(kind === 'camera' ? 'student.coachTab.takePhoto' : kind === 'uploadVideo' ? 'chat.chooseVideo' : 'student.coachTab.shareVideo')}</Text></Pressable>)}
       </View>
     </Pressable> : null}
-    <View style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 14, borderTopWidth: 1, borderColor: colors.borderHairline }}>
+    {reporting ? <View style={{ flexDirection: 'row', alignItems: 'center', padding: spacing.base, gap: spacing.point14, borderTopWidth: 1, borderColor: colors.borderHairline, backgroundColor: colors.surfaceCard }}>
+      {selectedItems.length ? <Text style={{ ...font.body(14), color: colors.textSecondary }}>{t('chat.report.count', [selectedItems.length])}</Text> : null}
+      <AppButton label={t('chat.report.next')} onPress={() => report.setStep('reason')} style={{ flex: 1 }} />
+    </View> : <View style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 14, borderTopWidth: 1, borderColor: colors.borderHairline }}>
       {staged ? <View style={{ gap: 6, paddingBottom: 10 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <MaterialCommunityIcons name="dumbbell" size={16} color={colors.gold500} />
@@ -429,10 +553,18 @@ export function StudentConversationScreen({ conversationId, coachId, coachName }
       <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
       <Pressable accessibilityRole="button" accessibilityLabel={t('student.coachTab.add')} onPress={() => setShowActions(value => !value)} style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: colors.surfaceCard, alignItems: 'center', justifyContent: 'center' }}><MaterialCommunityIcons name="plus" size={24} color={colors.textPrimary} /></Pressable>
       <View style={{ flex: 1, flexDirection: 'row', alignItems: 'flex-end', borderRadius: 20, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.surfaceCard, paddingLeft: 16, paddingRight: 6 }}>
-        <TextInput accessibilityLabel={t('student.studentBlackGoldChatView.copy008')} placeholder={staged && !staged.autoSend ? t('student.studentBlackGoldChatView.copy009') : t('student.coachTab.placeholder', [resolvedName])} placeholderTextColor={colors.textGhost} multiline maxLength={4000} value={draft} onChangeText={text => { draftRef.current = text.slice(0, 4000); setDraft(draftRef.current); }} style={{ ...font.body(14), color: colors.textPrimary, flex: 1, lineHeight: 20, maxHeight: 122, paddingVertical: 11 }} />
+        <TextInput editable={staged?.resendStatus !== 'sending'} accessibilityLabel={t('student.studentBlackGoldChatView.copy008')} placeholder={staged && !staged.autoSend ? t('student.studentBlackGoldChatView.copy009') : t('student.coachTab.placeholder', [resolvedName])} placeholderTextColor={colors.textGhost} multiline maxLength={4000} value={composerText} onChangeText={changeComposerText} style={{ ...font.body(14), color: colors.textPrimary, flex: 1, lineHeight: 20, maxHeight: 122, paddingVertical: 11 }} />
         <Pressable accessibilityRole="button" accessibilityLabel={t('student.studentBlackGoldChatView.copy007')} disabled={!canSend} onPress={sendDraft} style={{ width: 34, height: 34, marginVertical: 6, borderRadius: 17, overflow: 'hidden', backgroundColor: colors.gold500, alignItems: 'center', justifyContent: 'center', opacity: canSend ? 1 : 0.55 }}><GradientFill direction="vertical" stops={[{ color: colors.gold400, offset: 0 }, { color: colors.gold500, offset: 1 }]} /><MaterialCommunityIcons name="arrow-up" size={18} color={colors.ctaTopHighlight} /></Pressable>
       </View>
     </View>
+    </View>}
+    {report.step === 'menu' ? <View style={{ position: 'absolute', inset: 0 }}>
+      <Pressable accessible={false} onPress={report.back} style={{ position: 'absolute', inset: 0 }} />
+      <Pressable accessibilityRole="menuitem" accessibilityLabel={t('chat.report')} onPress={startReport}
+        style={{ position: 'absolute', top: spacing.point52, right: spacing.base, width: 168, height: 60, borderRadius: radius.card, elevation: 5, backgroundColor: colors.surfaceCard, paddingHorizontal: spacing.point18, flexDirection: 'row', alignItems: 'center', gap: spacing.point10 }}>
+        <MaterialCommunityIcons name="flag-outline" size={20} color={colors.textPrimary} /><Text style={{ ...font.body(16, 'semibold'), color: colors.textPrimary }}>{t('chat.report')}</Text>
+      </Pressable>
+    </View> : null}
     </View>
     {chatVideos.preparing ? <ActivityIndicator accessibilityLabel={t('chat.videoPreparing')} color={colors.gold500} /> : null}
     {chatVideos.error ? <Text accessibilityRole="alert" style={{ paddingHorizontal: 16, ...font.body(12), color: colors.danger }}>{chatVideos.error}</Text> : null}
@@ -464,7 +596,7 @@ function StudentChatMessageRow({ message, outgoing, read, openVideo, openImage }
 // In-memory only: keep a video's ratio across card/screen remounts and signed URL renewal.
 const feedbackPosterSizes = new Map<string, PosterSize>();
 
-function StudentFeedbackChatCard({ feedback, videos, onPlay }: { feedback: FeedbackItem; videos: readonly StudentVideo[]; onPlay: () => void }) {
+function StudentFeedbackChatCard({ feedback, videos, onPlay, picking }: { picking: boolean; feedback: FeedbackItem; videos: readonly StudentVideo[]; onPlay: () => void }) {
   const colors = useColors();
   const association = feedbackVideoAssociation(feedback.video_id, videos, feedback.video);
   const video = association.kind === 'available' ? association.video : null;
@@ -488,7 +620,7 @@ function StudentFeedbackChatCard({ feedback, videos, onPlay }: { feedback: Feedb
     setPosterResult({ videoId, url: posterURL, size });
   }
   return <View onLayout={({ nativeEvent: { layout } }) => setAvailableWidth(Math.max(0, layout.width - 26))}
-    style={{ width: '88%', alignSelf: 'flex-start', backgroundColor: colors.surfaceCard, borderRadius: 16, overflow: 'hidden', paddingHorizontal: 13, paddingVertical: 12, gap: 9 }}>
+    style={{ width: picking ? '100%' : '88%', alignSelf: 'flex-start', backgroundColor: colors.surfaceCard, borderRadius: 16, overflow: 'hidden', paddingHorizontal: 13, paddingVertical: 12, gap: 9 }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
       {feedback.read_at == null ? <View testID={`feedback-unread-${feedback.id}`} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.dangerFill }} /> : null}
       <Text style={{ ...font.body(12), color: colors.textSecondary, flex: 1 }}>{[t('student.studentBlackGoldChatView.copy022'), date, video ? videoLabel(video) : null].filter(Boolean).join(' · ')}</Text>

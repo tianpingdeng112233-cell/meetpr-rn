@@ -1,3 +1,4 @@
+import { ApiError } from '@/api/client';
 import { expect, jest, test } from '@jest/globals';
 import type { ChatMessage } from '@/api/domains/chat';
 import { createChatVideoOutbox, type ChatVideoDraft } from '../chat-video-outbox';
@@ -61,5 +62,17 @@ test('history confirms a lost POST response and releases its retained source', a
   outbox.setContext('student', 'coach'); await outbox.enqueue(draft);
   outbox.acknowledge([{ ...message, conversation_id: 'conversation' }]);
   expect(outbox.getSnapshot()).toEqual([]);
+  expect(removeFile).toHaveBeenCalledWith(draft.uri);
+});
+
+test('a moderation rejection leaves no retryable video', async () => {
+  const send = jest.fn<() => Promise<ChatMessage>>().mockRejectedValue(new ApiError('backend', 'CONTENT_BLOCKED', { code: 'CONTENT_BLOCKED', status: 422 }));
+  const blocked = jest.fn();
+  const removeFile = jest.fn();
+  const outbox = createChatVideoOutbox({ send, removeFile, onContentBlocked: blocked });
+  outbox.setContext('student', 'coach'); await outbox.enqueue(draft); await outbox.retry(draft.clientId);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(outbox.getSnapshot()).toHaveLength(0);
+  expect(blocked).toHaveBeenCalledTimes(1);
   expect(removeFile).toHaveBeenCalledWith(draft.uri);
 });
