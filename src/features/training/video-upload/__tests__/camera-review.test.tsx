@@ -153,6 +153,40 @@ const changeAppState = async (...states: AppStateStatus[]) => {
   for (const state of states) await act(async () => { changeState(state); });
 };
 
+test('switch lenses before recording and again after Retake', async () => {
+  await mountCamera();
+  const lens = () => renderer.root.findByType(CameraView);
+  expect(lens().props.facing).toBe('back');
+  await act(async () => lens().props.onCameraReady());
+  await press('Switch to front camera');
+  expect(lens().props.facing).toBe('front');
+  const start = renderer.root.findAll(node => node.props.accessibilityLabel === 'Start recording' && node.props.onPress)[0];
+  expect(start.props.disabled).toBe(true);
+  await startRecording();
+  const backButton = () => renderer.root.findAllByProps({ accessibilityLabel: 'Switch to rear camera' });
+  expect(backButton()).toHaveLength(0);
+  await press(t('student.cameraRecorderComponents.copy003'));
+  expect(backButton()).toHaveLength(0);
+  await press(t('student.cameraRecorderView.copy009'));
+  expect(lens().props.facing).toBe('front');
+  await act(async () => lens().props.onCameraReady());
+  await press('Switch to rear camera');
+  expect(lens().props.facing).toBe('back');
+});
+
+test('a failed lens switch restores the working camera for recording', async () => {
+  const toast = jest.spyOn(ToastAndroid, 'show').mockImplementation(() => {});
+  const { onClose } = await mountCamera();
+  await act(async () => renderer.root.findByType(CameraView).props.onCameraReady());
+  await press('Switch to front camera');
+  await act(async () => renderer.root.findByType(CameraView).props.onMountError());
+  expect(onClose).not.toHaveBeenCalled();
+  expect(toast).toHaveBeenCalledWith(t('student.camera.switchFailed'), ToastAndroid.SHORT);
+  expect(renderer.root.findByType(CameraView).props.facing).toBe('back');
+  expect(renderer.root.findAllByProps({ accessibilityLabel: 'Switch to front camera' })).toHaveLength(0);
+  await completeRecording();
+});
+
 const squat = { exerciseName: 'Squat', weightKg: 130, reps: 5 };
 test('Use hands off the original while burn-in is pending and saves only the finished badge', async () => {
   let finish!: (value: { uri: string }) => void;
