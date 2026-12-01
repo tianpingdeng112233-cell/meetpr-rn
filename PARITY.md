@@ -1,5 +1,7 @@
 # PARITY — 1:1 复刻台账
 
+> **2026-12-01 · 下一班 Android 包候选** 相册剪辑与录制回看共用首尾手柄预览。拖动时可看对应位置的画面，松手精确定位。[实屏与测试记录](docs/journal/2026-12-01-trim-handle-live-preview.md)
+
 > **2026-12-01 · 下一班 Android 包候选** 学员可在开录前或重拍时切换前后镜头。相册与翻转分居快门两侧，录制中隐藏。[本卡记录](docs/journal/2026-12-01-student-camera-flip-android.md)
 
 > **2026-11-30 · 下一班 Android 包候选** 首次「加一组」或「加热身组」时，在新增行演示左滑删除，两个入口按本机学员共用一次。中文 CN Demo 模拟器已验两种动画、静态提示和真实左滑移除热身草稿。对应 iOS [#517](https://github.com/tianpingdeng112233-cell/meetpr/pull/517)。[实装与验收](docs/journal/2026-11-30-112-first-added-swipe-android.md)
