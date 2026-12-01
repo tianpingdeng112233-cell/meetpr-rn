@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { CameraView, Camera } from 'expo-camera';
+import { CameraView, Camera, type CameraType } from 'expo-camera';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { useBadgeCapture } from '@/features/video-player/BadgeCaptureHost';
 import { VideoBadgeCard } from '@/features/video-player/VideoBadgeCard';
@@ -60,6 +60,9 @@ export function CameraRecorder({
   const [permission, setPermission] = useState<
     'loading' | 'granted' | 'denied'
   >('loading');
+  const [facing, setFacing] = useState<CameraType>('back');
+  const [canFlip, setCanFlip] = useState(true);
+  const switchingFrom = useRef<CameraType | null>(null);
   const [ready, setReady] = useState(false);
   const [recording, setRecording] = useState(false);
   const [elapsed, setElapsed] = useState(0);
@@ -186,13 +189,19 @@ export function CameraRecorder({
     }, 200);
     return () => clearInterval(timer);
   }, [recording, maxDurationSeconds]);
+  const flipCamera = () => {
+    if (!ready || switchingFrom.current || recordingActive.current || closed.current) return;
+    switchingFrom.current = facing;
+    setReady(false);
+    setFacing(facing === 'back' ? 'front' : 'back');
+  };
   const record = async () => {
     if (recordingActive.current) {
       releaseKeepAwake.current();
       camera.current?.stopRecording();
       return;
     }
-    if (!ready || closed.current) return;
+    if (!ready || switchingFrom.current || closed.current) return;
     recordingActive.current = true;
     const current = ++generation.current;
     setError(false);
@@ -345,12 +354,24 @@ export function CameraRecorder({
             <CameraView
               ref={camera}
               style={StyleSheet.absoluteFill}
-              facing="back"
+              facing={facing}
               mode="video"
               videoQuality="720p"
               videoBitrate={2_750_000}
-              onCameraReady={() => setReady(true)}
+              onCameraReady={() => {
+                switchingFrom.current = null;
+                setReady(true);
+              }}
               onMountError={() => {
+                const previous = switchingFrom.current;
+                if (previous) {
+                  switchingFrom.current = null;
+                  ToastAndroid.show(t('student.camera.switchFailed'), ToastAndroid.SHORT);
+                  setCanFlip(false);
+                  setReady(false);
+                  setFacing(previous);
+                  return;
+                }
                 releaseKeepAwake.current();
                 setDismissed(true);
                 camera.current?.stopRecording();
@@ -363,7 +384,7 @@ export function CameraRecorder({
             <VideoBadgeCard info={previewBadge} form="export" scale={geometry.scale} />
           </View> : null}
           {!review ? toolbar : null}
-          {!review && !recording && onLibrary ? <Pressable accessibilityRole="button" accessibilityLabel={t('student.videoAttachmentV3Controls.copy002')} onPress={onLibrary} style={{ position: 'absolute', left: 20, bottom: 40, zIndex: 2, padding: 12 }}><MaterialCommunityIcons name="image-outline" size={26} color={colors.inkOnCTAFill} /><Text style={{ color: colors.inkOnCTAFill }}>{t('student.videoAttachmentV3Controls.copy002')}</Text></Pressable> : null}
+          {!review && permission !== 'granted' && onLibrary ? <Pressable accessibilityRole="button" accessibilityLabel={t('student.videoAttachmentV3Controls.copy002')} onPress={onLibrary} style={{ position: 'absolute', left: 20, bottom: 40, zIndex: 2, padding: 12 }}><MaterialCommunityIcons name="image-outline" size={26} color={colors.inkOnCTAFill} /><Text style={{ color: colors.inkOnCTAFill }}>{t('student.videoAttachmentV3Controls.copy002')}</Text></Pressable> : null}
           {review ? <View pointerEvents="box-none" style={{ position: 'absolute', bottom: spacing.base, left: spacing.base, right: spacing.base, alignItems: 'center', gap: spacing.space2 }}>
             <TrimPlayButton playing={playing} disabled={using} onPress={() => { if (!usingRef.current) toggle(); }} />
             {trimHintVisible && !hintClosed && !dragging && status === 'ready' ? <View style={{ alignSelf: 'stretch', borderRadius: radius.sm, backgroundColor: colors.surfaceRaised, padding: spacing.space2 }}>
@@ -389,15 +410,34 @@ export function CameraRecorder({
           ) : !review ? (
             <View pointerEvents="box-none" style={{ flex: 1, justifyContent: 'flex-end', alignItems: 'center', paddingBottom: spacing.xxl, gap: spacing.md }}>
               {error ? <Text style={{ color: colors.danger }}>{t('student.cameraRecorderView.copy008')}</Text> : null}
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={t(recording ? 'student.cameraRecorderComponents.copy003' : 'student.cameraRecorderComponents.copy004')}
-                disabled={!ready}
-                onPress={() => void record()}
-                style={{ width: 82, height: 82, borderRadius: radius.pill, borderWidth: spacing.xs, borderColor: colors.gold500, alignItems: 'center', justifyContent: 'center' }}
-              >
-                <View style={{ width: recording ? 32 : 66, height: recording ? 32 : 66, borderRadius: recording ? spacing.point6 : radius.pill, backgroundColor: colors.gold500 }} />
-              </Pressable>
+              <View style={{ alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.base }}>
+                <View style={captureStyles.side}>
+                  {!recording && onLibrary ? (
+                    <Pressable accessibilityRole="button" accessibilityLabel={t('student.videoAttachmentV3Controls.copy002')} onPress={onLibrary} style={captureStyles.sideButton}>
+                      <MaterialCommunityIcons name="image-outline" size={26} color={colors.inkOnCTAFill} />
+                      <Text style={{ color: colors.inkOnCTAFill }}>{t('student.videoAttachmentV3Controls.copy002')}</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t(recording ? 'student.cameraRecorderComponents.copy003' : 'student.cameraRecorderComponents.copy004')}
+                  disabled={!ready}
+                  onPress={() => void record()}
+                  style={{ width: 82, height: 82, borderRadius: radius.pill, borderWidth: spacing.xs, borderColor: colors.gold500, alignItems: 'center', justifyContent: 'center' }}
+                >
+                  <View style={{ width: recording ? 32 : 66, height: recording ? 32 : 66, borderRadius: recording ? spacing.point6 : radius.pill, backgroundColor: colors.gold500 }} />
+                </Pressable>
+                <View style={captureStyles.side}>
+                  {!recording && canFlip ? (
+                    <Pressable accessibilityRole="button" accessibilityLabel={t(facing === 'back' ? 'student.camera.switchToFront' : 'student.camera.switchToBack')}
+                      disabled={!ready} onPress={flipCamera} style={captureStyles.sideButton}>
+                      <MaterialCommunityIcons name="camera-flip-outline" size={26} color={colors.inkOnCTAFill} />
+                      <Text style={{ color: colors.inkOnCTAFill }}>{t('student.camera.flip')}</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
             </View>
           ) : null}
         </View>
@@ -437,3 +477,8 @@ export function CameraRecorder({
     </Modal>
   );
 }
+
+const captureStyles = StyleSheet.create({
+  side: { flex: 1, alignItems: 'center' },
+  sideButton: { alignItems: 'center', justifyContent: 'center', minHeight: 48, minWidth: 48, padding: spacing.sm },
+});
