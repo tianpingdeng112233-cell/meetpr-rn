@@ -207,6 +207,22 @@
 "en": "{0} second remaining",
 "zh": "剩余 {0} 秒"
 },
+"student.camera.flip": {
+"en": "Flip",
+"zh": "翻转"
+},
+"student.camera.switchFailed": {
+"en": "Couldn’t switch cameras. Returned to the previous camera.",
+"zh": "切换失败，已恢复原镜头"
+},
+"student.camera.switchToFront": {
+"en": "Switch to front camera",
+"zh": "切换到前置镜头"
+},
+"student.camera.switchToBack": {
+"en": "Switch to rear camera",
+"zh": "切换到后置镜头"
+},
 "student.cameraRecorderComponents.copy003": {
 "en": "Stop recording",
 "zh": "停止录制"
