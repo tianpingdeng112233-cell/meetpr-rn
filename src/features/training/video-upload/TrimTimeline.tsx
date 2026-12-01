@@ -11,7 +11,7 @@ const timeText = (seconds: number) => {
 };
 
 export function TrimTimeline({ selection, thumbnails, enabled, onMove, position, onScrub, onDraggingChange }: {
-  selection: TrimSelection; thumbnails: string[]; enabled: boolean; onMove: (edge: 'start' | 'end', seconds: number) => void;
+  selection: TrimSelection; thumbnails: string[]; enabled: boolean; onMove: (edge: 'start' | 'end', seconds: number, exact: boolean) => void;
   position: number; onScrub: (seconds: number, exact?: boolean) => void; onDraggingChange?: (dragging: boolean) => void;
 }) {
   const colors = useColors();
@@ -60,7 +60,7 @@ export function TrimTimeline({ selection, thumbnails, enabled, onMove, position,
         onResponderTerminate={() => { if (drag.current && enabled) onScrub(position, true); drag.current = null; changeActive(null); }} />
       {(['start', 'end'] as const).map(edge => <TrimHandle key={edge} edge={edge} x={edge === 'start' ? startX : endX}
         seconds={edge === 'start' ? selection.startSeconds : selection.endSeconds} secondsPerPoint={selection.sourceDurationSeconds / trackWidth}
-        enabled={enabled} onActive={value => changeActive(value ? edge : null)} onMove={seconds => onMove(edge, seconds)} />)}
+        enabled={enabled} onActive={value => changeActive(value ? edge : null)} onMove={(seconds, exact) => onMove(edge, seconds, exact)} />)}
     </View>
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
       <Text style={{ color: colors.textTertiary, ...font.mono(11) }}>{timeText(selection.startSeconds)}</Text>
@@ -71,27 +71,27 @@ export function TrimTimeline({ selection, thumbnails, enabled, onMove, position,
 }
 
 function TrimHandle({ edge, x, seconds, secondsPerPoint, enabled, onMove, onActive }: {
-  edge: 'start' | 'end'; x: number; seconds: number; secondsPerPoint: number; enabled: boolean; onMove: (seconds: number) => void; onActive: (active: boolean) => void;
+  edge: 'start' | 'end'; x: number; seconds: number; secondsPerPoint: number; enabled: boolean; onMove: (seconds: number, exact: boolean) => void; onActive: (active: boolean) => void;
 }) {
   const colors = useColors();
   const drag = useRef<TrimDrag | null>(null);
   return <View accessible accessibilityRole="adjustable" accessibilityLabel={t(edge === 'start' ? 'student.videoTrimTimeline.copy003' : 'student.videoTrimTimeline.copy004')}
     accessibilityValue={{ text: timeText(seconds) }} accessibilityState={{ disabled: !enabled }}
     accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-    onAccessibilityAction={event => { if (enabled) onMove(seconds + (event.nativeEvent.actionName === 'increment' ? 1 : -1)); }}
+    onAccessibilityAction={event => { if (enabled) onMove(seconds + (event.nativeEvent.actionName === 'increment' ? 1 : -1), true); }}
     onStartShouldSetResponder={event => {
       if (!enabled) return false;
       drag.current = { touchStartPageX: event.nativeEvent.pageX, handleStartSeconds: seconds, secondsPerPoint };
       return true;
     }} onResponderTerminationRequest={() => false}
-    onResponderGrant={event => { if (drag.current && enabled) { onActive(true); onMove(trimSecondsAtTouch(event.nativeEvent.pageX, drag.current)); } }}
-    onResponderMove={event => { if (drag.current && enabled) onMove(trimSecondsAtTouch(event.nativeEvent.pageX, drag.current)); }}
+    onResponderGrant={event => { if (drag.current && enabled) { onActive(true); onMove(trimSecondsAtTouch(event.nativeEvent.pageX, drag.current), false); } }}
+    onResponderMove={event => { if (drag.current && enabled) onMove(trimSecondsAtTouch(event.nativeEvent.pageX, drag.current), false); }}
     onResponderRelease={event => {
-      if (drag.current && enabled) onMove(trimSecondsAtTouch(event.nativeEvent.pageX, drag.current));
+      if (drag.current && enabled) onMove(trimSecondsAtTouch(event.nativeEvent.pageX, drag.current), true);
       drag.current = null;
       onActive(false);
     }}
-    onResponderTerminate={() => { if (drag.current && enabled) onMove(seconds); drag.current = null; onActive(false); }}
+    onResponderTerminate={() => { if (drag.current && enabled) onMove(seconds, true); drag.current = null; onActive(false); }}
     style={{ position: 'absolute', left: x - spacing.minimumHitTarget / 2, width: spacing.minimumHitTarget, height: 64, alignItems: 'center' }}>
     <View style={{ width: 22, height: 64, borderRadius: radius.sm, backgroundColor: colors.gold500, alignItems: 'center', justifyContent: 'center' }}>
       <View style={{ width: 2, height: 26, backgroundColor: colors.inkOnGold }} />

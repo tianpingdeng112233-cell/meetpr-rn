@@ -405,8 +405,8 @@ export function CameraRecorder({
           <View style={{ padding: spacing.base, gap: spacing.md }}>
             {status !== 'failed' ? <TrimTimeline selection={selection} thumbnails={thumbnails} enabled={status === 'ready' && trimReady && !using} position={playback.position} onDraggingChange={setDragging}
               onScrub={(seconds, exact) => { if (status === 'ready' && trimReady && !usingRef.current) playback.scrub(seconds, exact); }}
-              onMove={(edge, seconds) => {
-              if (status === 'ready' && trimReady && !usingRef.current) { trimTouched.current = true; move(edge, seconds); }
+              onMove={(edge, seconds, exact) => {
+              if (status === 'ready' && trimReady && !usingRef.current) { trimTouched.current = true; move(edge, seconds, exact); }
             }} /> : null}
             {error ? <Text style={{ color: colors.danger }}>{t('student.cameraRecorderView.copy008')}</Text> : null}
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md }}>

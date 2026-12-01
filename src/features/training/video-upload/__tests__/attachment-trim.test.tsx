@@ -401,7 +401,8 @@ test.each([[220, 35], [110, 5], [200, 77], [200, 113]])('handle follows the full
     handle().props.onResponderGrant({ nativeEvent: { pageX: 100 + grantDelay } });
   });
   await act(async () => { handle().props.onResponderMove({ nativeEvent: { pageX: 100 + distance } }); });
-  expect(mockSeek.mock.calls.at(-1)![0]).toBeCloseTo(distance / 110, 6);
+  expect(renderer.root.findByProps({ testID: 'trim-scrubber' }).props.accessibilityValue.now)
+    .toBeCloseTo(distance / 110, 6);
   // Release also carries an absolute position, including any coalesced final move.
   await act(async () => { handle().props.onResponderRelease({ nativeEvent: { pageX: 100 + distance + 5 } }); });
   expect(mockSeek.mock.calls.at(-1)![0]).toBeCloseTo((distance + 5) / 110, 6);

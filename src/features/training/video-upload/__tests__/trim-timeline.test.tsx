@@ -38,11 +38,11 @@ test('filmstrip taps and drags scrub the whole source while handle targets take 
     handle.props.onResponderGrant(event(222));
     handle.props.onResponderMove(event(247));
   });
-  expect(onMove).toHaveBeenLastCalledWith('start', 2.5);
+  expect(onMove).toHaveBeenLastCalledWith('start', 2.5, false);
   expect(onScrub).toHaveBeenCalledTimes(count);
   expect(renderer.root.findAllByType(Text).map(n => n.props.children)).toContain('00:02.00');
   act(() => handle.props.onResponderRelease(event(247)));
-  expect(onMove).toHaveBeenLastCalledWith('start', 2.5);
+  expect(onMove).toHaveBeenLastCalledWith('start', 2.5, true);
 });
 
 test('playhead accessibility adjusts by one second and disabled tools ignore touch and accessibility', () => {

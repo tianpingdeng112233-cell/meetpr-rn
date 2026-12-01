@@ -26,8 +26,8 @@ export function VideoTrimView({ uri, onOutcome }: { uri: string; onOutcome: (out
   const canPreview = !previewFailed;
   const [exporting, setExporting] = useState(false);
   const exportingRef = useRef(false);
-  const move = (edge: 'start' | 'end', seconds: number) => {
-    if (ready && !exportingRef.current) playback.move(edge, seconds);
+  const move = (edge: 'start' | 'end', seconds: number, exact: boolean) => {
+    if (ready && !exportingRef.current) playback.move(edge, seconds, exact);
   };
   const close = () => {
     if (!exportingRef.current) session.current?.cancelled();
