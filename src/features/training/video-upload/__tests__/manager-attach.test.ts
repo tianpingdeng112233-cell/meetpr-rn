@@ -1,3 +1,4 @@
+import { ApiError } from '@/api/client';
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import { startRecordingSave, videoTranscodes } from '../recording-gallery';
 import { configure, flushNow, resetAnalyticsForTests } from '@/analytics/client';
@@ -517,4 +518,67 @@ test.each(['success', 'failure'])('gallery starts after the actual compressor se
   } else fail(new Error('encoder failed'));
   await Promise.all([attached, saved]);
   expect(burn).toHaveBeenCalledTimes(1);
+});
+
+test('a truncated prepared file can be reselected and delivered to its original set', async () => {
+  mockUploadAsync.mockRejectedValueOnce(new TypeError('offline'));
+  await videoUploadManager.attach(id, source, async () => 'original-log');
+  const failed = useVideoUploadStore.getState().records['student:set'];
+  mockFiles.set(failed.localUri!, 1024);
+  mockUploadAsync.mockClear();
+  resetVideoUploadStoreForTests();
+  await useVideoUploadStore.getState().hydrate();
+  expect(videoUploadManager.needsReselection(id)).toBe(true);
+  await videoUploadManager.retryAll('student', ['set']);
+  expect(mockUploadAsync).not.toHaveBeenCalled();
+  expect(useVideoUploadStore.getState().records['student:set'].status).toBe('failed');
+  mockFiles.set(source.uri, 350000);
+  await videoUploadManager.replaceMissing(id, source);
+  expect(useVideoUploadStore.getState().records['student:set']).toMatchObject({
+    status: 'uploaded', setLogId: 'original-log', sizeBytes: 350000,
+  });
+});
+
+test.each(['UPLOAD_SIZE_MISMATCH', 'UPLOAD_INVALID_STATE'] as const)(
+  'retries a confirmed failed multipart session from disk with fresh parts (%s)', async code => {
+    mockUploadAsync.mockRejectedValueOnce(new TypeError('offline'));
+    await videoUploadManager.attach(id, source, async () => 'original-log');
+    resetVideoUploadStoreForTests();
+    await useVideoUploadStore.getState().hydrate();
+    jest.mocked(uploadsRepository.complete).mockRejectedValueOnce(new ApiError('backend', code, {
+      status: 409, code, envelope: { error: code, status: 'failed' },
+    }));
+    jest.mocked(uploadsRepository.initiate).mockClear().mockResolvedValueOnce({
+      attachment_id: 'replacement', upload_id: 'upload-2',
+      part_urls: [{ part_number: 1, url: 'https://upload.test/new-part' }],
+    });
+    jest.mocked(uploadsRepository.complete).mockResolvedValueOnce({ id: 'replacement' } as Awaited<ReturnType<typeof uploadsRepository.complete>>);
+    mockUploadAsync.mockClear();
+    await videoUploadManager.retry(id);
+    expect(useVideoUploadStore.getState().records['student:set']).toMatchObject({
+      status: 'uploaded', attachmentId: 'replacement', setLogId: 'original-log',
+    });
+    expect(uploadsRepository.initiate).toHaveBeenCalledTimes(1);
+    expect(mockUploadAsync).toHaveBeenCalledTimes(2);
+  },
+);
+
+test('finishes acknowledged remote parts before asking to replace a truncated local file', async () => {
+  const uri = 'file:///documents/training-videos/old.mp4';
+  mockFiles.set(uri, 1);
+  await AsyncStorage.setItem('training.videoUploads.v1', JSON.stringify({ version: 1, records: {
+    'student:set': { ...EMPTY_VIDEO_UPLOAD, status: 'failed', setLogId: 'original-log',
+      prepared: true, localUri: uri, sizeBytes: 350000, attachmentId: 'attachment',
+      session: { attachment_id: 'attachment', upload_id: 'upload', part_urls: [{part_number: 1, url: 'https://upload.test/1'}] },
+      parts: [{part_number: 1, etag: 'etag'}] },
+  } }));
+  await useVideoUploadStore.getState().hydrate();
+  expect(videoUploadManager.needsReselection(id)).toBe(false);
+  mockUploadAsync.mockClear();
+  await videoUploadManager.retry(id);
+  expect(useVideoUploadStore.getState().records['student:set']).toMatchObject({
+    status: 'uploaded', setLogId: 'original-log',
+  });
+  expect(mockUploadAsync).not.toHaveBeenCalled();
+  expect(mockFiles.has(uri)).toBe(false);
 });

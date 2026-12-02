@@ -21,13 +21,21 @@ export function useVideoDeliveryRetry(studentId: string, callbacks?: {
   const selected = missing[0];
   const record = useVideoUploadStore(state => selected ? state.records[`${studentId}:${selected.stableSetId}`] : undefined);
   const retry = async (videos: readonly RetryVideo[]) => {
-    const { videoUploadManager } = await import('./manager');
+    // Load native upload dependencies only when a retry is requested.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { videoUploadManager } = require('./manager') as typeof import('./manager');
     const absent = videos.filter(video => videoUploadManager.needsReselection({ studentId, stableSetId: video.stableSetId }));
     setError(null);
     setMissing(absent);
-    await Promise.all(videos.filter(video => !absent.includes(video)).map(video =>
-      videoUploadManager.retry({ studentId, stableSetId: video.stableSetId }, callbacks?.ensureSetLog, callbacks?.buildLogRequest),
-    )).catch(() => setError(t('student.videoAttachmentViewModel.copy001')));
+    await Promise.all(videos.filter(video => !absent.includes(video)).map(async video => {
+      const identity = { studentId, stableSetId: video.stableSetId };
+      await videoUploadManager.retry(identity, callbacks?.ensureSetLog, callbacks?.buildLogRequest);
+      // Completing saved parts can reveal a dead session that now needs a local file.
+      if (videoUploadManager.needsReselection(identity)) {
+        setMissing(current => current.some(row => row.stableSetId === video.stableSetId)
+          ? current : [...current, video]);
+      }
+    })).catch(() => setError(t('student.videoAttachmentViewModel.copy001')));
   };
   const close = () => { if (!busy) { setMissing([]); setError(null); } };
   const badge = selected?.badge;
