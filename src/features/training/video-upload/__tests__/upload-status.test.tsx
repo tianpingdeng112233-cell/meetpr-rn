@@ -1,3 +1,5 @@
+import { ApiError } from '@/api/client';
+import { uploadsRepository } from '@/api/domains/uploads';
 import { Path } from 'react-native-svg';
 import { afterEach, expect, jest, test } from '@jest/globals';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -115,6 +117,31 @@ test.each([false, true])('retry keeps failure visible until delivery (saved sess
   expect(renderer.root.findAllByType(Text).map(node => node.props.children)).toContain('Delivered to coach');
 });
 
+
+test('one retry opens reselection when saved parts belong to a failed session and the local file is truncated', async () => {
+  useVideoUploadStore.setState({ records: { 'student:set': {
+    ...EMPTY_VIDEO_UPLOAD, status: 'failed', setLogId: 'set-log', localUri: 'file:///source',
+    sizeBytes: 200, prepared: true, session: mockSession, parts: [{ part_number: 1, etag: 'etag' }],
+  } } });
+  const complete = jest.spyOn(uploadsRepository, 'complete').mockRejectedValueOnce(new ApiError('backend', 'failed', {
+    status: 409, code: 'UPLOAD_INVALID_STATE', envelope: { error: 'UPLOAD_INVALID_STATE', status: 'failed' },
+  }));
+  try {
+    await act(async () => {
+      renderer = create(<VideoAttachmentControls studentId="student" stableSetId="set" editable inputReady={false}
+        ensureSetLog={async () => 'set-log'} buildLogRequest={() => { throw new Error('unused'); }} />);
+    });
+    await act(async () => {
+      renderer.root.findAllByType(FeedbackPressable)
+        .find(node => node.props.accessibilityLabel === t('student.videoAttachmentV3Controls.copy009'))!.props.onPress();
+    });
+    expect(complete).toHaveBeenCalledTimes(1);
+    const dialog = renderer.root.findByType(Modal);
+    expect(dialog.findAllByType(Text).map(node => node.props.children)).toContain(t('student.videoDelivery.pickAgain'));
+  } finally {
+    complete.mockRestore();
+  }
+});
 
 test('all-day capture button uses a video camera before, during and after delivery', async () => {
   await act(async () => {

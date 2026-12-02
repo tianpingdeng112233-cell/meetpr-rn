@@ -37,6 +37,25 @@ export type PreparedUploadDependencies = {
     options: MultipartOptions,
   ) => Promise<UploadCompleteRequest['parts']>;
 };
+
+export function hasAllVideoParts(
+  session: PreparedUploadInput['session'],
+  parts: PreparedUploadInput['parts'],
+): boolean {
+  if (!session || !parts?.length || parts.length !== session.part_urls.length) return false;
+  const confirmed = new Set(parts.filter(part => part.etag).map(part => part.part_number));
+  return session.part_urls.every(target => confirmed.has(target.part_number));
+}
+
+function sessionCannotComplete(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false;
+  if (error.status === 404) return error.code === 'ATTACHMENT_NOT_FOUND';
+  if (error.status !== 409) return false;
+  if (error.code === 'UPLOAD_SIZE_MISMATCH') return true;
+  return (error.code === 'UPLOAD_INVALID_STATE' || error.code === 'ATTACHMENT_NOT_READY')
+    && (error.envelope?.status === 'failed' || error.envelope?.status === 'aborted');
+}
+
 export async function runPreparedVideoUpload(
   input: PreparedUploadInput,
   dependencies: PreparedUploadDependencies = {},
@@ -69,7 +88,7 @@ export async function runPreparedVideoUpload(
         input.onInitiated(session.attachment_id);
       }
       if (input.signal.aborted) throw new UploadCancelledError();
-      const completed = await uploadParts(input.localUri, session.part_urls, {
+      const completed = hasAllVideoParts(session, parts) ? parts : await uploadParts(input.localUri, session.part_urls, {
         signal: input.signal,
         onProgress: input.onProgress,
         completedParts: parts,
@@ -82,8 +101,30 @@ export async function runPreparedVideoUpload(
       });
       return attachment.id;
     } catch (error) {
-      if (session && error instanceof PartUploadError && error.status === 403) {
-        await (repository.remove ?? repository.abort)(session.attachment_id);
+      const completeConflict =
+        completing && error instanceof ApiError && error.status === 409;
+      let terminal = completing && sessionCannotComplete(error);
+      if (completeConflict && !terminal && session && repository.url) {
+        // Complete may have committed before the client received its response.
+        try {
+          await repository.url(session.attachment_id);
+          return session.attachment_id;
+        } catch (lookupError) {
+          if (!sessionCannotComplete(lookupError)) throw lookupError;
+          terminal = true;
+        }
+      }
+
+      const expired = error instanceof PartUploadError && error.status === 403;
+      if (session && (terminal || expired)) {
+        if (expired) {
+          try {
+            await (repository.remove ?? repository.abort)(session.attachment_id);
+          } catch (cleanupError) {
+            if (!(cleanupError instanceof ApiError && cleanupError.status === 404
+              && cleanupError.code === 'ATTACHMENT_NOT_FOUND')) throw cleanupError;
+          }
+        }
         session = null;
         parts = [];
         await input.onSession?.(null);
@@ -91,13 +132,6 @@ export async function runPreparedVideoUpload(
           refreshed = true;
           continue;
         }
-      }
-      const completeConflict =
-        completing && error instanceof ApiError && error.status === 409;
-      if (completeConflict && session && repository.url) {
-        // The server may have committed complete just before the process died.
-        await repository.url(session.attachment_id);
-        return session.attachment_id;
       }
       if (
         session &&

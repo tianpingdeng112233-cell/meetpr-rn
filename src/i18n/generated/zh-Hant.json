@@ -2470,7 +2470,7 @@
   "student.videoDelivery.retryNow": "立即重試",
   "student.videoDelivery.notUploaded": "沒傳上",
   "student.videoDelivery.missingTitle": "這條影片沒傳上",
-  "student.videoDelivery.missingBody": "手機裡找不到這條影片的檔案了。從相簿選出來，就能掛回這一組。",
+  "student.videoDelivery.missingBody": "手機裡的影片檔案缺失或不完整。從相簿重新選擇，就能掛回這一組。",
   "student.videoDelivery.savedToPhotos": "錄影時它也存了一份到相簿。",
   "student.videoDelivery.pickAgain": "從相簿重新選這條影片",
   "student.videoDelivery.later": "先不管",

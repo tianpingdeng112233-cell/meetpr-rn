@@ -30,7 +30,7 @@ import {
   UploadCancelledError,
   cleanInterruptedParts,
 } from './multipart';
-import { runPreparedVideoUpload } from './upload-runner';
+import { hasAllVideoParts, runPreparedVideoUpload } from './upload-runner';
 import { useVideoUploadStore, flushVideoUploads, preserveVideoAttachment } from './store';
 import {
   UploadRetryScheduler,
@@ -158,6 +158,22 @@ function waitForSetLog(promise: Promise<string>, signal: AbortSignal): Promise<s
     if (signal.aborted) abort();
   });
 }
+
+function hasUsableLocalVideo(record: VideoUploadRecord): boolean {
+  const uri = record.prepared ? record.localUri : record.source?.uri;
+  const bytes = uri ? localVideoSize(uri) : 0;
+  return bytes > 0 && (!record.prepared || bytes === record.sizeBytes);
+}
+
+function requiresNewVideoFile(record: VideoUploadRecord): boolean {
+  return !hasUsableLocalVideo(record) && !hasAllVideoParts(record.session, record.parts);
+}
+
+function missingVideoError(): VideoNativeError {
+  reportVideoProcessingFailure('source_file', { code: 'SOURCE_UNAVAILABLE' });
+  return new VideoNativeError(t('student.videoDelivery.missingBody'), { deterministic: true });
+}
+
 async function run(
   id: UploadIdentity,
   ensureSetLog: EnsureSetLog,
@@ -170,11 +186,7 @@ async function run(
   try {
     let record = recordFor(id);
     if (!record) return;
-    const uri = record.prepared ? record.localUri : record.source?.uri;
-    if (!uri || !localVideoSize(uri)) {
-      reportVideoProcessingFailure('source_file', { code: 'SOURCE_UNAVAILABLE' });
-      throw new VideoNativeError(t('student.videoDelivery.missingBody'), { deterministic: true });
-    }
+    if (requiresNewVideoFile(record)) throw missingVideoError();
     let setLogId = record.setLogId;
     if (!setLogId) {
       try {
@@ -246,6 +258,7 @@ async function run(
     check();
     if (record.session)
       dispatch(id, { type: 'uploadStarted', attachmentId: record.session.attachment_id });
+    const localFileUsable = hasUsableLocalVideo(record);
     const attachmentId = await runPreparedVideoUpload({
       localUri: record.localUri!,
       setLogId,
@@ -261,6 +274,7 @@ async function run(
             : { type: 'sessionExpired' },
         );
         await flushVideoUploads();
+        if (!session && !localFileUsable) throw missingVideoError();
       },
       onPart: async (part) => {
         check();
@@ -276,8 +290,10 @@ async function run(
     const original = recordFor(id)?.source?.uri;
     aliasRecordingSource(record.localUri!, attachmentId);
     dispatch(id, { type: 'succeeded', attachmentId });
+    if (!localFileUsable) dispatch(id, { type: 'localCleared' });
     notify(id.studentId);
     await flushVideoUploads();
+    if (!localFileUsable) deleteLocalVideo(record.localUri);
     if (original && original !== record.localUri) deleteLocalVideo(original);
     void track(AnalyticsEvent.MediaUpload, {
       stage: 'succeeded',
@@ -424,8 +440,7 @@ export const videoUploadManager = {
   needsReselection(id: UploadIdentity): boolean {
     const record = recordFor(id);
     if (!record || record.status === 'none' || record.status === 'uploaded') return false;
-    const uri = record.prepared ? record.localUri : record.source?.uri;
-    return !uri || localVideoSize(uri) === 0;
+    return requiresNewVideoFile(record);
   },
   async replaceMissing(id: UploadIdentity, source: SelectedVideo, ensure?: EnsureSetLog): Promise<void> {
     const record = recordFor(id);

@@ -54,8 +54,10 @@ test('complete retains local prepared file for same-day playback', () => {
     sizeBytes: 100,
   });
 });
-test('expired PUT signature deletes old attachment and initiates a new session', async () => {
-  const remove = jest.fn(async () => undefined);
+test.each([false, true])('expired PUT signature restarts after cleanup (already removed: %s)', async alreadyRemoved => {
+  const remove = jest.fn(async () => {
+    if (alreadyRemoved) throw new ApiError('backend', 'ATTACHMENT_NOT_FOUND', {status: 404, code: 'ATTACHMENT_NOT_FOUND'});
+  });
   const complete = jest.fn(async (id: string) => ({ id }));
   const initiate = jest.fn(async () => ({ ...session, attachment_id: 'new' }));
   const put = jest
