@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { AppState, Text, type AppStateStatus } from 'react-native';
 import { authenticatedRequest, getAccessToken, useSessionStore } from '@/api/session';
+import * as coachApp from '@/config/coach-app';
 import { type RealtimeSocket } from '@/api/realtime';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { chatRepository } from '@/api/domains/chat';
@@ -58,6 +59,8 @@ async function foreground(state: AppStateStatus) {
   await act(async () => { AppState.currentState = state; listeners.forEach(listener => listener(state)); });
 }
 beforeEach(() => {
+  // Exercise the retained coach inbox and socket behavior with the coach app enabled.
+  jest.replaceProperty(coachApp, 'COACH_APP_ENABLED', true);
   setLocaleOverride('en');
   jest.clearAllMocks();
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
@@ -256,4 +259,14 @@ test.each(['coach', 'student'])('%s screen clears an initial load failure after 
   });
   expect(chatRepository.messages).toHaveBeenCalledTimes(2);
   expect(hasFailure()).toBe(false);
+});
+
+test('the closed coach app starts no socket, inbox requests or polling', async () => {
+  jest.replaceProperty(coachApp, 'COACH_APP_ENABLED', false);
+  jest.useFakeTimers();
+  await act(async () => { renderer = create(<QueryClientProvider client={client}><Probe /><CoachInbox /></QueryClientProvider>); });
+  await act(async () => { await jest.advanceTimersByTimeAsync(60000); });
+  expect(sockets).toHaveLength(0);
+  expect(chatRepository.list).not.toHaveBeenCalled();
+  expect(authenticatedRequest).not.toHaveBeenCalled();
 });

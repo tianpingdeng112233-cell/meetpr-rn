@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { canUseCoachApp } from '@/api/auth';
 import { useSessionStore } from '@/api/session';
 import { chatRepository, inboxConversation } from '@/api/domains/chat';
 import { feedbackKeys, feedbackRepository } from '@/api/domains/feedback';
@@ -17,8 +18,8 @@ export function useCoachReceiving() {
   const user = useSessionStore(state => state.user);
   const userID = user?.id ?? '';
   const client = useQueryClient();
-  const now = useReceivingNow();
-  const enabled = Boolean(userID) && user?.role === 'coach';
+  const enabled = Boolean(userID) && canUseCoachApp(user?.role);
+  const now = useReceivingNow(enabled);
   const videos = useQuery({ queryKey: receivingKeys.videos(userID), queryFn: fetchPendingVideos, enabled, staleTime: Infinity, retry: false });
   const chat = useQuery({ queryKey: receivingKeys.chats(userID), queryFn: chatRepository.list, enabled, staleTime: CHAT_POLL_MS, refetchInterval: connected ? false : CHAT_POLL_MS, retry: false });
   useRealtimeInboxRefresh(userID, enabled, receivingKeys.chats(userID));

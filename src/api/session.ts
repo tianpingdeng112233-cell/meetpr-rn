@@ -4,6 +4,8 @@ import { isDemoMode } from '@/demo/mode';
 import { clearTrainingReminders } from '@/features/settings/training-reminder';
 import { BUILD_TRACK } from '@/config/build-track';
 import {
+  canUseCoachApp,
+  isStudentRole,
   emailLogin,
   emailRegister,
   googleSignIn,
@@ -45,6 +47,14 @@ type SessionStore = {
   reportTimezone: () => Promise<void>;
   logout: () => Promise<void>;
 };
+
+export class CoachAppBlockedError extends Error {
+  readonly name = 'CoachAppBlockedError';
+}
+
+function isBlockedRole(role: string): boolean {
+  return !isStudentRole(role) && !canUseCoachApp(role);
+}
 
 class MissingCredentialsError extends Error {
   constructor() {
@@ -214,6 +224,18 @@ function isInvalidCredentialError(error: unknown): boolean {
   );
 }
 
+async function discardBlockedSession(capturedGeneration: number) {
+  const error = new CoachAppBlockedError();
+  if (capturedGeneration !== generation) return error;
+  const blockedGeneration = ++generation;
+  cancelRefresh();
+  await queueCredentialMutation(tokenStore.clearSession).catch(() => undefined);
+  if (blockedGeneration === generation) {
+    useSessionStore.setState({ status: 'anonymous', user: null, authenticationError: error });
+  }
+  return error;
+}
+
 async function persistAuthenticatedResponse(
   response: AuthResponse,
   capturedGeneration: number,
@@ -254,6 +276,9 @@ async function authenticate(
       }
     });
     const response = await operation();
+    if (isBlockedRole(response.user.role)) {
+      throw await discardBlockedSession(capturedGeneration);
+    }
     const user = await persistAuthenticatedResponse(response, capturedGeneration);
     if (capturedGeneration === generation) {
       useSessionStore.setState({
@@ -339,6 +364,11 @@ async function runBootstrap(
     }
 
     if (capturedGeneration !== generation) {
+      return;
+    }
+
+    if (cachedUser && isBlockedRole(cachedUser.role)) {
+      await discardBlockedSession(capturedGeneration);
       return;
     }
 
@@ -462,7 +492,9 @@ async function authenticateWithTimezone(operation: (timezone: string) => Promise
     const response = await operation(timezone);
     // The successful request already reported this value. Persistence failure
     // must not turn successful authentication into a sign-in error.
-    await timezoneStore.setLastReported(response.user.id, timezone).catch(() => undefined);
+    if (!isBlockedRole(response.user.role)) {
+      await timezoneStore.setLastReported(response.user.id, timezone).catch(() => undefined);
+    }
     return response;
   });
 }

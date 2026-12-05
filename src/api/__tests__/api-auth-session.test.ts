@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 import * as SecureStore from 'expo-secure-store';
+import * as coachApp from '@/config/coach-app';
 import { z } from 'zod';
 
 import { loginRequest, normalizeWirePhone, refreshRequest, registerRequest, UserSchema } from '../auth';
@@ -496,7 +497,7 @@ describe('session bootstrap failure policy', () => {
   beforeEach(() => {
     secureValues.set('accessToken', 'access-cached');
     secureValues.set('refreshToken', 'refresh-cached');
-    secureValues.set('cachedUser', JSON.stringify(coachUser));
+    secureValues.set('cachedUser', JSON.stringify(studentUser));
   });
 
   test('retains the cached authenticated session after a transport failure', async () => {
@@ -506,7 +507,7 @@ describe('session bootstrap failure policy', () => {
 
     expect(useSessionStore.getState()).toMatchObject({
       status: 'authenticated',
-      user: coachUser,
+      user: studentUser,
     });
     expect(secureValues.get('refreshToken')).toBe('refresh-cached');
   });
@@ -525,11 +526,11 @@ describe('session bootstrap failure policy', () => {
 
     expect(useSessionStore.getState()).toMatchObject({
       status: 'authenticated',
-      user: coachUser,
+      user: studentUser,
     });
     expect(secureValues.get('accessToken')).toBe('access-cached');
     expect(secureValues.get('refreshToken')).toBe('refresh-cached');
-    expect(secureValues.get('cachedUser')).toBe(JSON.stringify(coachUser));
+    expect(secureValues.get('cachedUser')).toBe(JSON.stringify(studentUser));
   });
 
   test.each([400, 401])(
@@ -637,4 +638,100 @@ test.each<[Locale, string]>([['zh', 'zh-Hans'], ['zh-Hant', 'zh-Hant'], ['en', '
     expect(requestHeaders(options)['X-MeetPR-Locale']).toBe(expected);
     expect(Object.keys(requestHeaders(options)).map(key => key.toLowerCase())).not.toContain('accept-language');
   }
+});
+
+describe('student-only app', () => {
+  test.each([
+    ['email', 'coach'], ['Google', 'coach'], ['email', 'future_role'],
+  ])('%s sign-in blocks %s before saving tokens', async (method, role) => {
+    jest.mocked(fetch).mockResolvedValueOnce(mockResponse(200, {
+      user: { ...coachUser, role }, access_token: 'issued-access', refresh_token: 'issued-refresh',
+    }));
+    const session = useSessionStore.getState();
+    const attempt = method === 'Google'
+      ? session.loginWithGoogle({ idToken: 'google-test' })
+      : session.loginWithEmail({ email: 'coach@example.test', password: 'test-only' });
+    await expect(attempt).rejects.toMatchObject({ name: 'CoachAppBlockedError' });
+
+    expect(useSessionStore.getState()).toMatchObject({
+      status: 'anonymous', user: null, authenticationError: { name: 'CoachAppBlockedError' },
+    });
+    expect(mockedSetItem).not.toHaveBeenCalled();
+    expect(secureValues.size).toBe(0);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ['email login', 'coached_student'], ['Google login', 'self_train_student'], ['email registration', 'coached_student'],
+  ])('%s admits a %s and restores the session on restart', async (method, role) => {
+    const user = { ...studentUser, role };
+    jest.mocked(fetch).mockResolvedValueOnce(mockResponse(200, {
+      user, access_token: 'student-access', refresh_token: 'student-refresh',
+    })).mockResolvedValue(mockResponse(200, { access_token: 'renewed-access', refresh_token: 'renewed-refresh' }));
+    const credentials = { email: 'student@example.test', password: 'test-only' };
+    const session = useSessionStore.getState();
+    if (method === 'Google login') await session.loginWithGoogle({ idToken: 'google-test' });
+    else if (method === 'email registration') await session.registerWithEmail(credentials);
+    else await session.loginWithEmail(credentials);
+    expect(useSessionStore.getState()).toMatchObject({ status: 'authenticated', user, authenticationError: null });
+    expect(secureValues.get('refreshToken')).toBe('student-refresh');
+    resetSessionForTests();
+    await useSessionStore.getState().bootstrap();
+    expect(useSessionStore.getState()).toMatchObject({ status: 'authenticated', user, authenticationError: null });
+    expect(secureValues.get('refreshToken')).toBe('renewed-refresh');
+  });
+
+  test('reopening the coach app admits and persists a coach login', async () => {
+    const flag = jest.replaceProperty(coachApp, 'COACH_APP_ENABLED', true);
+    try {
+      jest.mocked(fetch).mockResolvedValueOnce(mockResponse(200, {
+        user: coachUser, access_token: 'coach-access', refresh_token: 'coach-refresh',
+      }));
+      await useSessionStore.getState().loginWithEmail({ email: 'coach@example.test', password: 'test-only' });
+      expect(useSessionStore.getState()).toMatchObject({ status: 'authenticated', user: coachUser });
+      expect(secureValues.get('refreshToken')).toBe('coach-refresh');
+    } finally { flag.restore(); }
+  });
+
+  test('a late blocked login preserves the newer student session', async () => {
+    const started = deferred<void>();
+    const coachResponse = deferred<Response>();
+    jest.mocked(fetch)
+      .mockImplementationOnce(() => { started.resolve(); return coachResponse.promise; })
+      .mockResolvedValueOnce(mockResponse(200, {
+        user: studentUser, access_token: 'student-access', refresh_token: 'student-refresh',
+      }));
+    const coachAttempt = useSessionStore.getState().loginWithEmail({
+      email: 'coach@example.test', password: 'test-only',
+    });
+    await started.promise;
+    await useSessionStore.getState().login({ phone: '13900139000', password: 'test-only' });
+    coachResponse.resolve(mockResponse(200, {
+      user: coachUser, access_token: 'late-access', refresh_token: 'late-refresh',
+    }));
+    await expect(coachAttempt).rejects.toMatchObject({ name: 'CoachAppBlockedError' });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(secureValues.get('accessToken')).toBe('student-access');
+    expect(secureValues.get('refreshToken')).toBe('student-refresh');
+    expect(useSessionStore.getState()).toMatchObject({ status: 'authenticated', user: studentUser, authenticationError: null });
+  });
+
+  test.each(['coach', 'future_role'])('cold start clears cached %s before refresh and forgets the reason on restart', async role => {
+    secureValues.set('accessToken', 'cached-access');
+    secureValues.set('refreshToken', 'cached-refresh');
+    secureValues.set('cachedUser', JSON.stringify({ ...coachUser, role }));
+    const states: string[] = [];
+    const stop = useSessionStore.subscribe(state => states.push(state.status));
+    try { await useSessionStore.getState().bootstrap(); } finally { stop(); }
+    expect(states).not.toContain('authenticated');
+    expect(useSessionStore.getState()).toMatchObject({
+      status: 'anonymous', user: null, bootstrapped: true, authenticationError: { name: 'CoachAppBlockedError' },
+    });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(mockedSetItem).not.toHaveBeenCalled();
+    expect(secureValues.size).toBe(0);
+    resetSessionForTests();
+    await useSessionStore.getState().bootstrap();
+    expect(useSessionStore.getState()).toMatchObject({ status: 'anonymous', authenticationError: null });
+  });
 });
