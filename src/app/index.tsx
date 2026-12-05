@@ -1,5 +1,6 @@
 import { Redirect } from 'expo-router';
 
+import { canUseCoachApp, isStudentRole } from '@/api/auth';
 import { useSessionStore } from '@/api/session';
 
 export default function SessionRouter() {
@@ -17,8 +18,8 @@ export default function SessionRouter() {
     return <Redirect href="/login" />;
   }
 
-  if (user.role === 'coach') {
-    return <Redirect href="/(coach)/(tabs)/today" />;
+  if (!isStudentRole(user.role)) {
+    return <Redirect href={canUseCoachApp(user.role) ? '/(coach)/(tabs)/today' : '/login'} />;
   }
 
   return <Redirect href="/(student)/training" />;

@@ -1,3 +1,4 @@
+import { COACH_APP_ENABLED } from '@/config/coach-app';
 import { z } from 'zod';
 
 import { apiRequest } from './client';
@@ -8,6 +9,14 @@ const Iso8601DateTimeSchema = z.string().regex(
   /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?$/,
   'Expected an ISO8601 date-time or date',
 );
+
+export function isStudentRole(role: string | undefined): boolean {
+  return role === 'coached_student' || role === 'self_train_student';
+}
+
+export function canUseCoachApp(role: string | undefined): boolean {
+  return COACH_APP_ENABLED && role === 'coach';
+}
 
 export const UserRoleSchema = z.enum([
   'coach',
@@ -39,7 +48,8 @@ export const UserSchema = z.preprocess(
     phone: z.string().nullable(),
     email: z.string().nullable().optional(),
     name: z.string().nullish(),
-    role: UserRoleSchema,
+    // Preserve future server roles so session admission can reject and revoke them.
+    role: z.string().min(1),
     created_at: Iso8601DateTimeSchema,
   }),
 );

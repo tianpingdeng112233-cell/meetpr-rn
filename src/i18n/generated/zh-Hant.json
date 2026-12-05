@@ -2187,6 +2187,8 @@
   "auth.loginPasswordPlaceholder": "輸入密碼",
   "auth.passwordHelper": "8–72 位",
   "auth.invalidPassword": "請輸入 8–72 位密碼",
+  "auth.coachAppBlocked": "教練帳號不能登入 App",
+  "auth.registerStudent": "註冊學員帳號",
   "auth.signIn": "登入",
   "auth.goSignIn": "去登入",
   "auth.createAccount": "註冊帳號",

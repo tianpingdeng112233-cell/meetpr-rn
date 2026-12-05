@@ -7,6 +7,9 @@ import {
   isPrivacyNoticeConfirmed,
   track,
 } from '@/analytics';
+import * as coachApp from '@/config/coach-app';
+import { Redirect, Stack } from 'expo-router';
+import Index from '@/app/index';
 import RootLayout from '@/app/_layout';
 import { useSessionStore } from '@/api/session';
 
@@ -65,6 +68,7 @@ jest.mock('expo-router', () => {
     DarkTheme: { colors: {} },
     DefaultTheme: { colors: {} },
     Stack,
+    Redirect: () => null,
     ThemeProvider,
   };
 });
@@ -204,5 +208,28 @@ test('demo mode skips the consent sheet without saving acceptance', async () => 
     act(() => renderer?.unmount());
     if (original === undefined) delete process.env.EXPO_PUBLIC_DEMO_MODE;
     else process.env.EXPO_PUBLIC_DEMO_MODE = original;
+  }
+});
+
+test('a blocked coach deep link has no coach route and index redirects to login', async () => {
+  const session = useSessionStore.getState();
+  const previous = { status: session.status, user: session.user };
+  Object.assign(session, { status: 'authenticated', user: { id: 'coach', role: 'coach' } });
+  let renderer!: ReactTestRenderer;
+  try {
+    await act(async () => { renderer = create(<><RootLayout /><Index /></>); });
+    const coachGuard = () => renderer.root.findAllByType(Stack.Protected)
+      .find(node => node.props.children.props?.name === '(coach)')?.props.guard;
+    expect(coachGuard()).toBe(false);
+    expect(renderer.root.findByType(Redirect).props.href).toBe('/login');
+
+    jest.replaceProperty(coachApp, 'COACH_APP_ENABLED', true);
+    await act(async () => { renderer.update(<><RootLayout /><Index /></>); });
+    expect(coachGuard()).toBe(true);
+    expect(renderer.root.findByType(Redirect).props.href).toBe('/(coach)/(tabs)/today');
+  } finally {
+    jest.restoreAllMocks();
+    Object.assign(session, previous);
+    act(() => renderer?.unmount());
   }
 });

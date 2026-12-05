@@ -7,7 +7,7 @@ import Svg, { Circle, Ellipse, Path } from 'react-native-svg';
 import { getLocale, t } from '@/i18n';
 import { PRIVACY_POLICY_URL, TERMS_URL } from '@/analytics/legal';
 import { BUILD_TRACK } from '@/config/build-track';
-import { useSessionStore } from '@/api/session';
+import { CoachAppBlockedError, useSessionStore } from '@/api/session';
 import { font, useColors } from '@/design';
 
 import { authTypography } from './auth-typography';
@@ -20,6 +20,10 @@ import { isValidEmail, isValidPassword } from './validation';
 
 export default function GlobalLoginScreen() {
   const colors = useColors();
+  const coachBlocked = useSessionStore(state => state.authenticationError instanceof CoachAppBlockedError);
+  const clearCoachNotice = () => {
+    if (coachBlocked) useSessionStore.setState({ authenticationError: null });
+  };
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -33,15 +37,23 @@ export default function GlobalLoginScreen() {
   }, [passwordReset]);
   const run = async (operation: () => Promise<unknown>) => {
     if (submitting.current) return;
+    clearCoachNotice();
     submitting.current = true; setBusy(true); setMessage(null); setPasswordResetNotice(false);
-    try { await operation(); } catch (error) { setMessage(globalAuthErrorMessage(error)); }
+    try { await operation(); } catch (error) {
+      if (!(error instanceof CoachAppBlockedError)) setMessage(globalAuthErrorMessage(error));
+    }
     finally { submitting.current = false; setBusy(false); }
   };
   return <AuthForm brand title={t(BUILD_TRACK === 'china' ? 'auth.chinaSlogan' : 'auth.globalSlogan')}>
-    <EmailField value={email} onChangeText={setEmail} editable={!busy} />
+    <EmailField value={email} onChangeText={value => { clearCoachNotice(); setEmail(value); }} editable={!busy} />
     <GlobalAuthField label={t('auth.password')} placeholder={getLocale() !== 'en' ? t('auth.loginPasswordPlaceholder') : undefined} error={password.length > 0 && !isValidPassword(password) ? t('auth.invalidPassword') : undefined}
-      secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="current-password" value={password} onChangeText={setPassword} editable={!busy} />
-    <AuthNotice success={passwordResetNotice} message={passwordResetNotice ? t('auth.passwordUpdated') : message} />
+      secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="current-password" value={password} onChangeText={value => { clearCoachNotice(); setPassword(value); }} editable={!busy} />
+    {coachBlocked ? <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 6 }}>
+      <AuthNotice message={t('auth.coachAppBlocked')} />
+      <Pressable accessibilityRole="link" accessibilityLabel={t('auth.registerStudent')} onPress={() => router.push('/register')} hitSlop={8}>
+        <Text style={{ ...font.body(13, 'semibold'), ...authTypography(), color: colors.goldText }}>{t('auth.registerStudent')}</Text>
+      </Pressable>
+    </View> : <AuthNotice success={passwordResetNotice} message={passwordResetNotice ? t('auth.passwordUpdated') : message} />}
     <GlobalAuthButton label={t('auth.signIn')} loading={busy} disabled={!isValidEmail(email) || !isValidPassword(password)} onPress={() => void run(() => useSessionStore.getState().loginWithEmail({ email, password }))} />
     <View style={{ flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap' }}>
       <Pressable accessibilityRole="link" accessibilityLabel={t('auth.createAccount')} disabled={busy} onPress={() => router.push('/register')} style={{ minHeight: 44, justifyContent: 'center' }}>

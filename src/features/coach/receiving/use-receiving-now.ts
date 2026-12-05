@@ -15,4 +15,7 @@ function subscribe(listener: () => void) {
   }
   return () => { listeners.delete(listener); if (!listeners.size) { stop?.(); stop = null; } };
 }
-export function useReceivingNow() { return useSyncExternalStore(subscribe, () => now); }
+const skipSubscription = () => () => {};
+export function useReceivingNow(enabled: boolean) {
+  return useSyncExternalStore(enabled ? subscribe : skipSubscription, () => now);
+}
