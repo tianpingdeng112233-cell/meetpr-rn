@@ -350,7 +350,7 @@ export function StudentConversationScreen({ conversationId, coachId, coachName }
   return <Screen edges={['top', 'left', 'right']}><KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
     <View style={{ paddingHorizontal: 18, paddingTop: 4, paddingBottom: 14, borderBottomWidth: 1, borderColor: colors.borderHairline, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
       <View style={{ width: 40, height: 40, borderRadius: 20, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}><GradientFill direction="diagonal" stops={[{ color: colors.gold400, offset: 0 }, { color: colors.gold500, offset: 1 }]} /><Text style={{ ...font.body(20, 'bold'), color: colors.inkOnGold }}>{resolvedName.slice(0, 1)}</Text></View>
-      <View style={{ gap: 3, flex: 1 }}><Text style={{ ...font.body(22, 'bold'), color: colors.textPrimary }}>{resolvedName}</Text><Text style={{ ...font.body(12), color: colors.textSecondary }}>{t('student.coachTab.subtitle')}</Text></View>
+      <Text style={{ flex: 1, ...font.body(22, 'bold'), color: colors.textPrimary }}>{resolvedName}</Text>
     </View>
     <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} scrollEventThrottle={16}
       style={!positioned ? { opacity: 0 } : undefined}

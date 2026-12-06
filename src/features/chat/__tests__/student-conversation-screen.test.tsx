@@ -106,10 +106,11 @@ afterEach(() => {
   act(() => renderer?.unmount()); jest.restoreAllMocks(); client.clear(); useSessionStore.setState({ user: null }); setLocaleOverride(null);
 });
 
-test('empty conversation invites a message to the coach and shows the Coach tab subtitle', async () => {
+test('empty conversation invites a message to the coach and displays the coach name without the old subtitle', async () => {
   await renderScreen();
   expect(copy()).toContain(t('student.studentBlackGoldChatView.copy014', ['Alex']));
-  expect(copy()).toContain(t('student.coachTab.subtitle'));
+  expect(copy()).toContain('Alex');
+  expect(copy()).not.toContain('Feedback, messages and plan updates');
   expect(chatRepository.read).not.toHaveBeenCalled();
 });
 
