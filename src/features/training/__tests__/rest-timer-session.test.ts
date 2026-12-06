@@ -130,12 +130,12 @@ jest.mock("@react-native-async-storage/async-storage", () =>
 test("first settings and hint are separate durable per-student milestones, ignoring old explanation", async () => {
   const first = await RestRingIntroduction.load("first");
   expect(first.snapshot()).toEqual({ settings: true, hint: false });
-  await first.dismissSettings();
+  await first.markSettingsShown();
   expect((await RestRingIntroduction.load("first")).snapshot()).toEqual({
     settings: false,
     hint: true,
   });
-  await first.interact();
+  await first.markHintShown();
   expect((await RestRingIntroduction.load("first")).snapshot()).toEqual({
     settings: false,
     hint: false,

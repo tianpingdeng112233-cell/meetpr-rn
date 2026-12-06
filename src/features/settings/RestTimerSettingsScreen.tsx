@@ -124,9 +124,11 @@ function DurationWheel({
 export function RestTimerSettingsScreen({
   initial,
   onSave,
+  onShow,
 }: {
   initial: RestTimerPreference;
   onSave: (preference: RestTimerPreference) => Promise<void>;
+  onShow?: () => void;
 }) {
   const colors = useColors();
   const { width } = useWindowDimensions();
@@ -160,6 +162,7 @@ export function RestTimerSettingsScreen({
       animationType="fade"
       statusBarTranslucent
       navigationBarTranslucent
+      onShow={onShow}
       onRequestClose={() => void save()}
     >
       <View style={styles.center}>

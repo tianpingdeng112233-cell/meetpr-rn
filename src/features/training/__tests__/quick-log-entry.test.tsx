@@ -54,8 +54,8 @@ let storedLogs: SetLog[] = [];
 beforeEach(async () => {
   // This spec 107 regression observes returning users; spec 111 owns first-run settings.
   const restIntroduction = await RestRingIntroduction.load(studentId);
-  await restIntroduction.dismissSettings();
-  await restIntroduction.interact();
+  await restIntroduction.markSettingsShown();
+  await restIntroduction.markHintShown();
   setLocaleOverride('en');
   mockNavigate.mockClear();
   mockPush.mockClear();

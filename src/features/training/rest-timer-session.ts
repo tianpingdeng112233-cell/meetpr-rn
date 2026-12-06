@@ -174,6 +174,8 @@ export class RestTimerSession {
 
 /** Independent of the retired explanation marker: upgrades receive the new introduction. */
 export class RestRingIntroduction {
+  private lastWrite: Promise<void> = Promise.resolve();
+
   private constructor(
     private readonly studentId: string,
     private settingsSeen: boolean,
@@ -183,7 +185,11 @@ export class RestRingIntroduction {
     const raw = await AsyncStorage.getItem(
       `meetpr.rest-ring.intro.v1.${studentId}`,
     );
-    let saved: { settingsSeen?: boolean; hintSeen?: boolean } = {};
+    let saved: {
+      settingsSeen?: boolean;
+      hintSeen?: boolean;
+      version?: number;
+    } = {};
     try {
       saved = raw ? (JSON.parse(raw) ?? {}) : {};
     } catch {
@@ -192,7 +198,9 @@ export class RestRingIntroduction {
     return new RestRingIntroduction(
       studentId,
       saved.settingsSeen === true,
-      saved.hintSeen === true,
+      // The original record saved settings when closing the disk onto its hint.
+      saved.hintSeen === true ||
+        (saved.version !== 2 && saved.settingsSeen === true),
     );
   }
   snapshot() {
@@ -201,18 +209,26 @@ export class RestRingIntroduction {
       hint: this.settingsSeen && !this.hintSeen,
     };
   }
-  async dismissSettings() {
-    await this.save(true, this.hintSeen);
+  markSettingsShown() {
     this.settingsSeen = true;
+    return this.save();
   }
-  async interact() {
-    await this.save(this.settingsSeen, true);
+  markHintShown() {
     this.hintSeen = true;
+    return this.save();
   }
-  private save(settingsSeen: boolean, hintSeen: boolean) {
-    return AsyncStorage.setItem(
+  retryPendingWrite() {
+    return this.lastWrite.catch(() => this.save());
+  }
+  private save() {
+    this.lastWrite = AsyncStorage.setItem(
       `meetpr.rest-ring.intro.v1.${this.studentId}`,
-      JSON.stringify({ settingsSeen, hintSeen }),
+      JSON.stringify({
+        version: 2,
+        settingsSeen: this.settingsSeen,
+        hintSeen: this.hintSeen,
+      }),
     );
+    return this.lastWrite;
   }
 }

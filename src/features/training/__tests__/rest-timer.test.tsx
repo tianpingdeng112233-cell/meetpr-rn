@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, jest } from "@jest/globals";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { AppState, Text, Vibration } from "react-native";
+import { AppState, Modal, Text, Vibration } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { setLocaleOverride, t } from "@/i18n";
 import { RestTimerSettingsScreen } from "@/features/settings/RestTimerSettingsScreen";
@@ -47,7 +47,7 @@ beforeEach(async () => {
     return { remove: jest.fn() };
   });
   setLocaleOverride("en");
-  await (await RestRingIntroduction.load("student")).dismissSettings();
+  await (await RestRingIntroduction.load("student")).markSettingsShown();
 });
 afterEach(async () => {
   act(() => renderer?.unmount());
@@ -70,6 +70,22 @@ const ring = () =>
   )[0];
 const copy = () =>
   renderer.root.findAllByType(Text).map((node) => node.props.children);
+
+const showSettings = () => act(async () => {
+  renderer.root.findByType(Modal).props.onShow?.();
+});
+const showHint = () => act(async () => {
+  renderer.root.findByProps({ testID: "rest-ring-hint" }).props.onLayout();
+});
+
+test("interrupting the settings disk before its native window opens keeps it eligible", async () => {
+  const screen = (visible: boolean) => <RestTimer {...props} studentId="interrupted" visible={visible} />;
+  await act(async () => { renderer = create(screen(true)); });
+  expect(copy()).toContain(t("training.restRing.settings"));
+  await act(async () => { renderer.update(screen(false)); });
+  await act(async () => { renderer.update(screen(true)); });
+  expect(copy()).toContain(t("training.restRing.settings"));
+});
 
 test("settings show a footer only when tapping the backdrop fails to save", async () => {
   const save = jest.fn<() => Promise<void>>()
@@ -122,12 +138,78 @@ test("app-shell notice blocks first settings until all shell and training overla
   expect((await RestRingIntroduction.load("new-student")).snapshot().settings).toBe(true);
   await act(async () => { renderer.update(screen(false, false)); });
   expect(copy()).toContain(t("training.restRing.settings"));
+  await showSettings();
   const backdrop = renderer.root.findAll(node => node.props.testID === "rest-settings-dismiss" && node.props.onPress)[0];
   await act(async () => backdrop.props.onPress());
+  expect(copy()).toContain(t("training.restRing.hint"));
+  await showHint();
   await act(async () => { renderer.update(screen(true, false)); });
   await act(async () => { renderer.update(screen(false, false)); });
   expect(copy()).not.toContain(t("training.restRing.settings"));
+  expect(copy()).not.toContain(t("training.restRing.hint"));
+});
+
+test("leaving first settings untouched and later leaving the hint untouched consumes each presentation", async () => {
+  const visit = (studentId: string) => act(async () => {
+    renderer = create(<RestTimer {...props} studentId={studentId} />);
+  });
+  const leave = () => act(() => renderer.unmount());
+  await visit("first");
+  expect(copy()).toContain(t("training.restRing.settings"));
+  await showSettings();
+  leave();
+  await visit("first");
+  expect(copy()).not.toContain(t("training.restRing.settings"));
   expect(copy()).toContain(t("training.restRing.hint"));
+  await showHint();
+  leave();
+  await visit("first");
+  expect(copy()).not.toContain(t("training.restRing.hint"));
+  expect(copy()).toContain("3:00");
+  leave();
+  await visit("second");
+  expect(copy()).toContain(t("training.restRing.settings"));
+});
+
+test("foregrounding skips the untouched intro and preserves a manually opened settings disk", async () => {
+  await act(async () => {
+    renderer = create(<RestTimer {...props} studentId="foreground" />);
+  });
+  expect(copy()).toContain(t("training.restRing.settings"));
+  await showSettings();
+  act(() => appStateChanged("background"));
+  act(() => appStateChanged("active"));
+  expect(copy()).not.toContain(t("training.restRing.settings"));
+  expect(copy()).toContain(t("training.restRing.hint"));
+  await showHint();
+  act(() => appStateChanged("background"));
+  act(() => appStateChanged("active"));
+  expect(copy()).not.toContain(t("training.restRing.hint"));
+  await act(async () => ring().props.onLongPress());
+  act(() => appStateChanged("background"));
+  act(() => appStateChanged("active"));
+  expect(copy()).toContain(t("training.restRing.settings"));
+});
+
+test("leaving retries a transient failure to record the visible hint", async () => {
+  await act(async () => { renderer = create(<RestTimer {...props} />); });
+  jest.spyOn(AsyncStorage, "setItem").mockRejectedValueOnce(new Error("storage busy"));
+  await showHint();
+  await act(async () => { renderer.unmount(); });
+  await act(async () => { renderer = create(<RestTimer {...props} />); });
+  expect(copy()).not.toContain(t("training.restRing.hint"));
+});
+
+test.each([false, true])("upgrading a student who closed the old settings skips both prompts (old hintSeen=%s)", async (hintSeen) => {
+  await AsyncStorage.setItem("meetpr.rest-ring.intro.v1.returning", JSON.stringify({
+    settingsSeen: true, hintSeen,
+  }));
+  await act(async () => {
+    renderer = create(<RestTimer {...props} studentId="returning" />);
+  });
+  expect(copy()).toContain("3:00");
+  expect(copy()).not.toContain(t("training.restRing.settings"));
+  expect(copy()).not.toContain(t("training.restRing.hint"));
 });
 
 test("offline cached training without handoff data still allows first rest settings", async () => {
@@ -145,6 +227,7 @@ test("tap idle ring starts the displayed duration and dismisses the hint permane
   });
   expect(copy()).toContain("3:00");
   expect(copy()).toContain(t("training.restRing.hint"));
+  await showHint();
   await act(async () => ring().props.onPress());
   act(() => jest.advanceTimersByTime(1_000));
   expect(copy()).toContain("2:59");

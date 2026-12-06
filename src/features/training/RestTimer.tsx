@@ -106,6 +106,11 @@ export function RestTimer({
   completionSignal = 0,
 }: Props) {
   const shellBlocked = useContext(StartupOverlayContext);
+  const available = visible && !startupBlocked && !shellBlocked;
+  const [appActive, setAppActive] = useState(
+    AppState.currentState !== "background",
+  );
+  const canPresent = available && appActive;
   const colors = useColors();
   const { scheme } = useTheme();
   const window = useWindowDimensions();
@@ -120,7 +125,16 @@ export function RestTimer({
     null,
   );
   const [hint, setHint] = useState(false);
-  const [settings, setSettings] = useState(false);
+  const [settings, setSettings] = useState<"first" | "manual" | null>(null);
+  const [visitVisible, setVisitVisible] = useState(canPresent);
+  if (visitVisible !== canPresent) {
+    setVisitVisible(canPresent);
+    if (canPresent) {
+      const pending = introduction?.snapshot();
+      if (settings !== "manual") setSettings(pending?.settings ? "first" : null);
+      setHint(pending?.hint ?? false);
+    }
+  }
   const [expanded, setExpanded] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -220,7 +234,7 @@ export function RestTimer({
         setPreference(saved);
         session.setAlerts(saved);
         setIntroduction(intro);
-        setSettings(intro.snapshot().settings);
+        setSettings(intro.snapshot().settings ? "first" : null);
         setHint(intro.snapshot().hint);
         try {
           const savedPosition = rawPosition ? JSON.parse(rawPosition) : null;
@@ -253,6 +267,7 @@ export function RestTimer({
       if (alerts.sound) playRestCompletionSound();
     };
     const change = (state: string) => {
+      setAppActive(state === "active");
       session.setActive(state === "active", restNotificationPermission());
       update();
     };
@@ -270,14 +285,10 @@ export function RestTimer({
     session.completeToday();
   }, [completionSignal, session]);
 
-  const interact = () => {
-    setHint(false);
-    void introduction?.interact().catch(() => {});
-  };
   const openSettings = () => {
-    interact();
+    setHint(false);
     setExpanded(false);
-    setSettings(true);
+    setSettings("manual");
   };
   const press = () => {
     if (
@@ -291,7 +302,7 @@ export function RestTimer({
       setLoadAttempt((attempt) => attempt + 1);
       return;
     }
-    interact();
+    setHint(false);
     session.tick();
     const state = session.snapshot();
     if (state.phase === "running") setExpanded(true);
@@ -314,11 +325,11 @@ export function RestTimer({
   };
   const save = async (next: RestTimerPreference) => {
     await writeRestPreference(studentId, next);
-    await introduction?.dismissSettings();
+    await introduction?.retryPendingWrite();
     setPreference(next);
     session.setAlerts(next);
     setHint(introduction?.snapshot().hint ?? false);
-    setSettings(false);
+    setSettings(null);
   };
   const duration = resolveRestSeconds({
     prescribed,
@@ -336,7 +347,16 @@ export function RestTimer({
   const ringLeft = drag?.x ?? x;
   const hintOnRight = ringLeft + RING / 2 < area.width / 2;
   const hintText = scheme === "light" ? colors.holdTrack : colors.textPrimary;
-  if (!visible || startupBlocked || shellBlocked) return null;
+  const settingsVisible = canPresent && !!preference && settings === "first";
+  const hintVisible =
+    canPresent && !!preference && hint && !settings && !running && !done;
+  useEffect(() => {
+    if (!canPresent || !introduction) return;
+    return () => {
+      void introduction.retryPendingWrite().catch(() => {});
+    };
+  }, [canPresent, introduction]);
+  if (!available) return null;
   return (
     <View
       pointerEvents="box-none"
@@ -354,9 +374,15 @@ export function RestTimer({
             height: RING,
           }}
         >
-          {hint && !settings && !running && !done ? (
+          {hintVisible ? (
             // Anchored to the ring's inner edge with an 8pt gap; follows drags and flips sides at the midline.
             <View
+              testID="rest-ring-hint"
+              onLayout={() => {
+                if (introduction?.snapshot().hint) {
+                  void introduction.markHintShown().catch(() => {});
+                }
+              }}
               pointerEvents="none"
               style={{
                 position: "absolute",
@@ -616,8 +642,16 @@ export function RestTimer({
           </View>
         </Modal>
       ) : null}
-      {settings && preference ? (
-        <RestTimerSettingsScreen initial={preference} onSave={save} />
+      {(settingsVisible || settings === "manual") && preference ? (
+        <RestTimerSettingsScreen
+          initial={preference}
+          onSave={save}
+          onShow={() => {
+            if (settingsVisible && introduction?.snapshot().settings) {
+              void introduction.markSettingsShown().catch(() => {});
+            }
+          }}
+        />
       ) : null}
     </View>
   );
