@@ -32,7 +32,7 @@
 - `removed:true`：灰色占位「该内容已被移除」，文案走本地三语，不用接口里的中文。schema 对 `removed` 缺省/false/true 都能解，旧响应不受影响；不得因新增字段把旧响应判为 DTO 不匹配。
 - `CONTENT_BLOCKED`（422）是终态失败：提示「内容含违规信息，无法发送」，草稿留在输入框，不进重试队列，不显示重试按钮。
 - 解绑：设置页账号区、「注销账号」上方，右侧显示教练名，仅有教练时出现；确认框文案按 SPEC。有未同步组记录时沿用退出登录现有拦截，先同步再解绑。
-- 停用：登录 403 `ACCOUNT_SUSPENDED` 弹「账号已停用」「如有疑问，请联系 support@meetpr.cn」；使用中 401 `ACCOUNT_SUSPENDED`，或 `/auth/refresh` 收到 401 `{error:"AUTH_INVALID_REFRESH", reason:"ACCOUNT_SUSPENDED"}`（2026-11-30 契约修订，以 SPEC 最新文字为准），回到登录页并弹同一提示；换发收到不带该 reason 的 `AUTH_INVALID_REFRESH` 仍按现有令牌过期处理、不弹停用提示。**不清除本机未同步训练记录**，恢复后登录能继续同步。**停下回报点**：若现有回登录路径必然清掉未同步记录、且无法在本卡范围内保住，停下，把证据（文件:行号）写进 JOURNAL「停下回报」节并结束本轮，不自行改契约。
+- 停用：登录 403 `ACCOUNT_SUSPENDED` 弹「账号已停用」「如有疑问，请到 meetpr.cn/support/ 留言」。主按钮「去留言」关闭弹窗并打开 `https://meetpr.cn/support/`，次按钮「知道了」只关闭弹窗；使用中 401 `ACCOUNT_SUSPENDED`，或 `/auth/refresh` 收到 401 `{error:"AUTH_INVALID_REFRESH", reason:"ACCOUNT_SUSPENDED"}`（2026-11-30 契约修订，以 SPEC 最新文字为准），回到登录页并弹同一提示；换发收到不带该 reason 的 `AUTH_INVALID_REFRESH` 仍按现有令牌过期处理、不弹停用提示。**不清除本机未同步训练记录**，恢复后登录能继续同步。**停下回报点**：若现有回登录路径必然清掉未同步记录、且无法在本卡范围内保住，停下，把证据（文件:行号）写进 JOURNAL「停下回报」节并结束本轮，不自行改契约。
 - 守仓内 `npm run lint`（expo lint）与现有风格，不自设规则；不新增依赖；不新增测试框架。
 
 ## 验收标准（本卡，Claude 收货时逐项看）

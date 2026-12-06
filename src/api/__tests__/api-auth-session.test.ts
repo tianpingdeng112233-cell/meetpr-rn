@@ -1,8 +1,13 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 import * as SecureStore from 'expo-secure-store';
 import * as coachApp from '@/config/coach-app';
+import { openBrowserAsync } from 'expo-web-browser';
+import { createElement } from 'react';
+import { Modal, Text } from 'react-native';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { z } from 'zod';
 
+import LoginRoute from '@/app/login';
 import { loginRequest, normalizeWirePhone, refreshRequest, registerRequest, UserSchema } from '../auth';
 import { setLocaleOverride, type Locale } from '@/i18n';
 import { ApiError, apiRequest, isAccountSuspended } from '../client';
@@ -17,6 +22,11 @@ import {
 } from '../session';
 
 jest.mock('expo-secure-store');
+jest.mock('@react-native-async-storage/async-storage', () =>
+  jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'),
+);
+jest.mock('expo-web-browser', () => ({ openBrowserAsync: jest.fn(async () => ({ type: 'opened' })) }));
+jest.mock('@/features/auth/GlobalLoginScreen', () => () => null);
 
 const secureValues = new Map<string, string>();
 const mockedGetItem = jest.mocked(SecureStore.getItemAsync);
@@ -738,7 +748,12 @@ describe('student-only app', () => {
   });
 });
 
-test.each(['access', 'refresh', 'login'])('suspension at %s returns to login with the suspension reason', async path => {
+test.each<['login' | 'access' | 'refresh', Locale, string, string, string]>([
+  ['login', 'en', 'If you have questions, leave us a message at meetpr.cn/support/', 'Leave a message', 'Got it'],
+  ['access', 'zh', '如有疑问，请到 meetpr.cn/support/ 留言', '去留言', '知道了'],
+  ['refresh', 'zh-Hant', '如有疑問，請到 meetpr.cn/support/ 留言', '去留言', '知道了'],
+])('suspension at %s returns to login with the support dialog', async (path, locale, message, leave, ok) => {
+  setLocaleOverride(locale);
   secureValues.set('accessToken', 'active-token');
   secureValues.set('refreshToken', 'refresh-token');
   useSessionStore.setState({ status: 'authenticated', user: studentUser });
@@ -753,6 +768,23 @@ test.each(['access', 'refresh', 'login'])('suspension at %s returns to login wit
   expect(isAccountSuspended(useSessionStore.getState().authenticationError)).toBe(true);
   expect(secureValues.size).toBe(0);
   expect(fetch).toHaveBeenCalledTimes(path === 'refresh' ? 2 : 1);
+  let screen!: ReactTestRenderer;
+  act(() => { screen = create(createElement(LoginRoute)); });
+  try {
+    const dialog = screen.root.findByType(Modal);
+    const copy = dialog.findAllByType(Text).map(node => node.props.children);
+    expect(copy).toContain(message);
+    expect(copy.join(' ')).not.toContain('@');
+    const button = (label: string) => dialog.findAllByProps({ accessibilityRole: 'button', accessibilityLabel: label })[0];
+    expect(button(leave)).toBeDefined();
+    expect(button(ok)).toBeDefined();
+    act(() => button(path === 'refresh' ? ok : leave).props.onPress());
+    if (path === 'refresh') expect(openBrowserAsync).not.toHaveBeenCalled();
+    else expect(openBrowserAsync).toHaveBeenCalledWith('https://meetpr.cn/support/');
+    expect(screen.root.findAllByType(Modal)).toHaveLength(0);
+  } finally {
+    act(() => screen.unmount());
+  }
 });
 
 test('a suspension during a token-bound video transfer ends only the captured session', async () => {

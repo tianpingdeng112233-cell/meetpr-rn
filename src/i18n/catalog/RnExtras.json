@@ -28,7 +28,8 @@
 "account.unbind.sync": {"en": "Sync before unbinding", "zh": "先同步再解绑"},
 "account.unbind.pending": {"en": "You have {0} unsynced sets. Sync them before unbinding.", "zh": "你有 {0} 条组记录待同步，请先同步再解绑。"},
 "account.suspended": {"en": "Account suspended", "zh": "账号已停用"},
-"account.suspended.body": {"en": "If you have questions, please contact support@meetpr.cn", "zh": "如有疑问，请联系 support@meetpr.cn"},
+"account.suspended.body": {"en": "If you have questions, leave us a message at meetpr.cn/support/", "zh": "如有疑问，请到 meetpr.cn/support/ 留言"},
+"account.suspended.leaveMessage": {"en": "Leave a message", "zh": "去留言"},
 "account.suspended.ok": {"en": "Got it", "zh": "知道了"},
 
 "cycleOutlook.title": {"en": "Entire cycle", "zh": "整个周期"},
