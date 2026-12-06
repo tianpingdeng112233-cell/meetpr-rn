@@ -1,0 +1,151 @@
+import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Application from 'expo-application';
+import type { PropsWithChildren } from 'react';
+import { AccessibilityInfo, Alert, AppState, Platform, Text } from 'react-native';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+
+import { isPrivacyNoticeConfirmed, persistPrivacyNoticeConfirmation, resetAnalyticsForTests } from '@/analytics';
+import { CoachAppBlockedError, resetSessionForTests, useSessionStore } from '@/api/session';
+import { setSession } from '@/api/token-store';
+import RootLayout from '@/app/_layout';
+import MockLoginRoute from '@/app/login';
+import * as buildTrack from '@/config/build-track';
+import { ANDROID_RELEASE_URL } from '@/features/updates/android-update';
+import { setLocaleOverride } from '@/i18n';
+
+jest.mock('@react-native-async-storage/async-storage', () =>
+  jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
+jest.mock('expo-secure-store', () => {
+  const values = new Map<string, string>();
+  return {
+    getItemAsync: async (key: string) => values.get(key) ?? null,
+    setItemAsync: async (key: string, value: string) => { values.set(key, value); },
+    deleteItemAsync: async (key: string) => { values.delete(key); },
+  };
+});
+jest.mock('@react-native-community/netinfo', () =>
+  jest.requireActual('@react-native-community/netinfo/jest/netinfo-mock'));
+jest.mock('@/config/build-track', () => ({ BUILD_TRACK: 'china', DEFAULT_API_BASE_URL: 'https://api.example.test' }));
+jest.mock('expo-application', () => ({ applicationId: 'com.meetpr.app', nativeBuildVersion: '21' }));
+jest.mock('expo-font', () => ({ useFonts: () => [true, null] }));
+jest.mock('expo-router', () => {
+  const childrenOnly = ({ children }: PropsWithChildren) => children;
+  // Mount the actual login route only when RootNavigator enables its screen.
+  const Stack = Object.assign(childrenOnly, {
+    Protected: ({ guard, children }: PropsWithChildren<{ guard: boolean }>) => guard ? children : null,
+    Screen: ({ name }: { name: string }) => name === 'login' ? <MockLoginRoute /> : null,
+  });
+  return {
+    Stack,
+    DarkTheme: { colors: {} },
+    DefaultTheme: { colors: {} },
+    ThemeProvider: childrenOnly,
+    useLocalSearchParams: () => ({}),
+    useRouter: () => ({}),
+  };
+});
+
+const release = {
+  schemaVersion: 1,
+  packageName: 'com.meetpr.app',
+  versionCode: 21,
+  versionName: '0.1.1',
+  releaseNotes: '更新',
+  downloadUrl: 'https://dl.meetpr.cn/android/releases/21/meetpr-cn.apk',
+};
+const originalAppState = AppState.currentState;
+let tree: ReactTestRenderer;
+
+beforeEach(async () => {
+  jest.useFakeTimers();
+  jest.replaceProperty(Platform, 'OS', 'android');
+  AppState.currentState = 'active';
+  jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(false);
+  jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  jest.spyOn(globalThis, 'fetch').mockImplementation(async url => {
+    const json = async () => {
+      if (url === ANDROID_RELEASE_URL) return release;
+      if (String(url).endsWith('/events/config')) return { enabled: true, sample_rate: 1 };
+      return { min_build: 1 };
+    };
+    return { status: 200, ok: true, json } as Response;
+  });
+  setLocaleOverride('zh');
+  resetSessionForTests();
+  await AsyncStorage.clear();
+  await setSession('cached-access', 'cached-refresh', {
+    id: '00000000-0000-4000-8000-000000000001', role: 'coach', phone: null, created_at: '2026-07-19T12:00:00Z',
+  });
+});
+
+afterEach(() => {
+  act(() => tree?.unmount());
+  resetAnalyticsForTests();
+  setLocaleOverride(null);
+  AppState.currentState = originalAppState;
+  jest.restoreAllMocks();
+  jest.useRealTimers();
+});
+
+function expectBlockedLogin() {
+  const session = useSessionStore.getState();
+  expect(session).toMatchObject({ status: 'anonymous', bootstrapped: true, user: null });
+  expect(session.authenticationError).toBeInstanceOf(CoachAppBlockedError);
+  const login = tree.root.findByType(MockLoginRoute);
+  expect(login.findByProps({ accessibilityRole: 'alert' }).props.children).toBe('教练账号不能登录 App');
+  const link = login.findByProps({ accessibilityRole: 'link', accessibilityLabel: '注册学员账号' });
+  expect(link.findByType(Text).props.children).toBe('注册学员账号');
+}
+
+const splash = () => tree.root.findAllByProps({ testID: 'launch-splash' });
+const agree = () => tree.root.findAllByProps({ accessibilityRole: 'button', accessibilityLabel: '同意并继续' });
+
+async function finishSplash() {
+  await act(async () => { tree = create(<RootLayout />); });
+  expect(splash().length).toBeGreaterThan(0);
+  expectBlockedLogin();
+  await act(async () => { await jest.advanceTimersByTimeAsync(1300); });
+  await act(async () => { await jest.advanceTimersByTimeAsync(400); });
+  expect(splash()).toHaveLength(0);
+}
+
+test('confirming the first privacy notice keeps the cached coach block on the login page', async () => {
+  await finishSplash();
+  expect(await isPrivacyNoticeConfirmed()).toBe(false);
+  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(agree().length).toBeGreaterThan(0);
+  await act(async () => { agree()[0].props.onPress(); });
+  expect(await isPrivacyNoticeConfirmed()).toBe(true);
+  expect(agree()).toHaveLength(0);
+  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(globalThis.fetch).toHaveBeenCalledWith(expect.stringMatching(/\/events$/), expect.objectContaining({ method: 'POST' }));
+  expectBlockedLogin();
+});
+
+test('finishing the Global launch animation keeps the blocked login when privacy was already accepted', async () => {
+  jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'global');
+  await persistPrivacyNoticeConfirmation();
+  await finishSplash();
+  expect(agree()).toHaveLength(0);
+  expectBlockedLogin();
+});
+
+test('dismissing an Android update and remounting the root in the same process keep the blocked login', async () => {
+  jest.replaceProperty(Application, 'nativeBuildVersion', '20');
+  await persistPrivacyNoticeConfirmation();
+  await finishSplash();
+  const alert = jest.mocked(Alert.alert);
+  expect(alert).toHaveBeenCalledTimes(1);
+  const [title, , buttons] = alert.mock.calls[0];
+  expect(title).toBe('发现新版本 0.1.1');
+  const later = buttons?.find(button => button.text === '稍后再说');
+  expect(later?.onPress).toEqual(expect.any(Function));
+  await act(async () => { later!.onPress!(); });
+  expectBlockedLogin();
+
+  // A root remount calls bootstrap again after the cached credentials were cleared.
+  act(() => tree.unmount());
+  await finishSplash();
+  expectBlockedLogin();
+});

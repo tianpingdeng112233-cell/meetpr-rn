@@ -14,6 +14,7 @@ import { router } from 'expo-router';
 import BaselineGlobalLoginScreen from '../GlobalLoginScreen';
 import BaselineGlobalRegisterScreen from '../GlobalRegisterScreen';
 import BaselineGlobalForgotPasswordScreen from '../GlobalForgotPasswordScreen';
+import { CoachAppBlockedError, useSessionStore } from '@/api/session';
 import { ApiError } from '@/api/client';
 import { showToast } from '@/design/Toast';
 import { globalAuthErrorMessage } from '../error-copy';
@@ -30,9 +31,15 @@ const mockGoogle = jest.fn<() => Promise<string | null>>();
 const mockRequestReset = jest.fn<() => Promise<void>>();
 const mockResetPassword = jest.fn<(value: unknown) => Promise<void>>();
 jest.mock('@/api/auth', () => ({ requestSignupCode: (input: { email: string }) => mockSignupCode(input), requestPasswordReset: () => mockRequestReset(), resetPassword: (value: unknown) => mockResetPassword(value) }));
-jest.mock('@/api/session', () => ({
-  useSessionStore: { getState: () => ({ loginWithEmail: mockLogin, registerWithEmail: mockRegister, loginWithGoogle: jest.fn() }) },
-}));
+jest.mock('@/api/session', () => {
+  const session = jest.requireActual<typeof import('@/api/session')>('@/api/session');
+  return { ...session, useSessionStore: Object.assign(
+    (selector: (state: ReturnType<typeof session.useSessionStore.getState>) => unknown) => session.useSessionStore(selector),
+    { setState: session.useSessionStore.setState, getState: () => ({
+      ...session.useSessionStore.getState(), loginWithEmail: mockLogin, registerWithEmail: mockRegister, loginWithGoogle: jest.fn(),
+    }) },
+  ) };
+});
 jest.mock('../google-oauth', () => ({ useGoogleOAuth: () => mockGoogle }));
 let mockParams: Record<string, string | undefined> = {};
 jest.mock('expo-router', () => ({
@@ -528,4 +535,28 @@ test.each(['global', 'china'] as const)('%s login links to the shared Terms of S
   await act(async () => { terms!.props.onPress(); });
   expect(openURL).toHaveBeenCalledWith('https://meetpr.app/terms');
   expect(copy()).toContain('By continuing, you agree to our Terms of Service and Privacy Policy');
+});
+
+test.each([
+  ['en', "Coach accounts can't sign in to the app.", 'Create a student account'],
+  ['zh', '教练账号不能登录 App', '注册学员账号'],
+  ['zh-Hant', '教練帳號不能登入 App', '註冊學員帳號'],
+] satisfies [i18n.Locale, string, string][])('blocked %s login offers student registration and clears the notice on edit or retry', async (locale, notice, register) => {
+  setLocaleOverride(locale);
+  const block = () => useSessionStore.setState({ authenticationError: new CoachAppBlockedError() });
+  try {
+    block();
+    act(() => { renderer = create(<GlobalLoginScreen />); });
+    expect(copy()).toContain(notice);
+    const link = renderer.root.findAll(node => node.props.accessibilityRole === 'link' && node.props.accessibilityLabel === register)[0];
+    act(() => link.props.onPress());
+    expect(router.push).toHaveBeenCalledWith('/register');
+    act(() => input(t('auth.email')).props.onChangeText('student@example.test'));
+    expect(copy()).not.toContain(notice);
+    act(() => input(t('auth.password')).props.onChangeText('password8'));
+    act(block);
+    expect(copy()).toContain(notice);
+    await act(async () => { button(t('auth.signIn')).props.onPress(); });
+    expect(copy()).not.toContain(notice);
+  } finally { act(() => useSessionStore.setState({ authenticationError: null })); }
 });

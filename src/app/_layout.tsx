@@ -35,6 +35,7 @@ import { AndroidUpdateSession } from '@/features/updates/AndroidUpdateSession';
 import { LaunchSplash } from '@/features/launch/LaunchSplash';
 import { useLaunchReady } from '@/features/launch/launch-ready';
 import { QueryProvider } from '@/api/query';
+import { canUseCoachApp, isStudentRole } from '@/api/auth';
 import { useSessionStore } from '@/api/session';
 import { useChatRealtimeLifecycle } from '@/features/chat/realtime';
 import { fontNames, ThemeProvider, useColors, useTheme } from '@/design';
@@ -60,10 +61,8 @@ function RootNavigator() {
   const user = useSessionStore((state) => state.user);
   const bootstrapped = useSessionStore((state) => state.bootstrapped);
 
-  const isCoach = status === 'authenticated' && user?.role === 'coach';
-  const isStudent =
-    status === 'authenticated' &&
-    (user?.role === 'coached_student' || user?.role === 'self_train_student');
+  const isCoach = status === 'authenticated' && canUseCoachApp(user?.role);
+  const isStudent = status === 'authenticated' && isStudentRole(user?.role);
 
   return (
     <Stack
@@ -75,7 +74,7 @@ function RootNavigator() {
       <Stack.Protected guard={!bootstrapped}>
         <Stack.Screen name="validating" />
       </Stack.Protected>
-      <Stack.Protected guard={bootstrapped && (status === 'anonymous' || status === 'authenticating')}>
+      <Stack.Protected guard={bootstrapped && !isStudent && !isCoach}>
         <Stack.Screen name="login" />
         <Stack.Screen name="register" options={{ headerShown: true, title: t('auth.createAccount'), headerTitleStyle: authTypography() }} />
         <Stack.Screen name="forgot-password" options={{ headerShown: true, title: t('auth.forgotHeader'), headerTitleStyle: authTypography() }} />

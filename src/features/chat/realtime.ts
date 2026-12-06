@@ -2,6 +2,7 @@ import { isDemoMode } from '@/demo/mode';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 import { API_BASE_URL } from '@/api/client';
+import { canUseCoachApp, isStudentRole } from '@/api/auth';
 import { getAccessToken, useSessionStore } from '@/api/session';
 import { createRealtimeClient, type RealtimeEvent, type RealtimeState } from '@/api/realtime';
 import { hashKey, useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query';
@@ -34,7 +35,9 @@ export const chatRealtime = {
     let foreground = AppState.currentState === 'active';
     function update() {
       const session = useSessionStore.getState();
-      const userId = session.status === 'authenticated' ? session.user?.id : undefined;
+      const role = session.user?.role;
+      const userId = session.status === 'authenticated' && (isStudentRole(role) || canUseCoachApp(role))
+        ? session.user?.id : undefined;
       if (channel?.userId !== userId) teardown();
       if (!userId) return;
       if (!channel) {
