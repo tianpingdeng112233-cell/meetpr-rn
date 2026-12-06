@@ -1,3 +1,8 @@
+import type { QueryClient } from '@tanstack/react-query';
+import { bindKeys, type MineBindRequestResponse } from '@/api/domains/bind';
+import { onboardingKeys } from '@/api/domains/onboarding';
+import { ProgressPageHeader } from '@/features/history/ProgressPageHeader';
+import { elapsedLabel, UnboundShellContext, useWaitingTime } from './unbound-shell';
 import { t } from '@/i18n';
 
 import * as Clipboard from 'expo-clipboard';
@@ -8,6 +13,7 @@ import {
   ActivityIndicator,
   Alert,
   AppState,
+  Modal,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -66,23 +72,28 @@ type Snapshot = {
 
 type BindGateProps = PropsWithChildren<{
   studentId?: string;
+  client?: QueryClient;
 }>;
 
-export function BindGate({ children, studentId: explicitStudentId }: BindGateProps) {
+export function BindGate({ children, client, studentId: explicitStudentId }: BindGateProps) {
   const colors = useColors();
-  const styles = useMemo(() => createStyles(colors), [colors]);
   const user = useSessionStore((current) => current.user);
   const logout = useSessionStore((current) => current.logout);
   const studentId = explicitStudentId ?? user?.id ?? '';
   const router = useRouter();
-  const enteringToday = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const returnToTraining = useRef(false);
   const [state, setState] = useState<BindGateViewState>('loading');
   useReportBindGateLaunchState(state === 'loading');
   const [notice, setNotice] = useState<string | null>(null);
   const [prefillDisplayName, setPrefillDisplayName] = useState('');
   const [snapshot, setSnapshot] = useState<Snapshot>({ profile: null, request: null, stash: null });
-  const [wizardVisible, setWizardVisible] = useState(false);
-  const [revision, setRevision] = useState(0);
+  const [detail, setDetail] = useState<'inviteShell' | 'waitingShell' | 'wizard' | null>(null);
+  const [reload, setReload] = useState<{ binding?: MineBindRequestResponse; previous?: Snapshot }>({});
 
   const runHandoff = useCallback(
     async (stash: InviteStash) => {
@@ -92,39 +103,42 @@ export function BindGate({ children, studentId: explicitStudentId }: BindGatePro
         bindRepository.create,
         () => inviteStashStorage.clear(studentId),
       );
+      if (!mounted.current) return;
       if (result.kind === 'requestSent') {
         setSnapshot((current) => ({ ...current, request: result.request, stash: null }));
-        setState('pendingAcceptance');
+        client?.setQueryData(bindKeys.mine, { bind_request: result.request });
+        setDetail(null);
+        setState('waitingShell');
         return;
       }
       if (result.kind === 'invalidCode') {
         setPrefillDisplayName(stash.displayName);
         setSnapshot((current) => ({ ...current, stash: null }));
         setNotice(BIND_NOTICES.invalidCode);
-        setState('needsCode');
+        setState('inviteShell');
         return;
       }
       if (result.kind === 'needsReload') {
-        setRevision((current) => current + 1);
+        setReload({});
         return;
       }
       setState('handoffFailed');
     },
-    [studentId],
+    [client, studentId],
   );
 
   useEffect(() => {
     if (!studentId) return;
     let active = true;
-    const binding = loadTrainingBinding(studentId, () => active);
+    const binding = loadTrainingBinding(studentId, () => active, reload.binding);
     void Promise.all([
       binding,
-      onboardingRepository.get(studentId).catch(async error => {
+      reload.previous ? reload.previous.profile : onboardingRepository.get(studentId).catch(async error => {
         if (error instanceof ApiError && error.kind === 'network' && error.status === undefined &&
           (await binding).bind_request?.status === 'accepted') return null;
         throw error;
       }),
-      inviteStashStorage.read(studentId),
+      reload.previous ? reload.previous.stash : inviteStashStorage.read(studentId),
     ])
       .then(async ([mine, profile, stash]) => {
         if (!active) return;
@@ -151,33 +165,55 @@ export function BindGate({ children, studentId: explicitStudentId }: BindGatePro
           firstRun,
         );
         if (!active) return;
+        client?.setQueryData(bindKeys.mine, mine);
+        if (profile) client?.setQueryData(onboardingKeys.profile(studentId), profile);
         setSnapshot({ profile, request, stash });
         setNotice(resolution.notice);
         setState(resolution.state);
-        setWizardVisible(resolution.state === 'needsOnboarding');
+        setDetail(current => current === resolution.state ? current : null);
         if (resolution.state === 'handoffSubmitting' && stash) void runHandoff(stash);
       })
       .catch(() => {
-        if (active) setState(current => current === 'pendingAcceptance' ? current : 'failed');
+        if (active) setState(current => current === 'waitingShell' ? current : 'failed');
       });
     return () => {
       active = false;
     };
-  }, [revision, runHandoff, studentId]);
+  }, [client, reload, runHandoff, studentId]);
+
+  // Reuse the bound screens' live binding reads, including revocations after returning to the app.
+  useEffect(() => {
+    if (!client || state !== 'bound') return;
+    const cache = client.getQueryCache();
+    const stop = cache.subscribe(event => {
+      if (event.type !== 'updated' || event.action.type !== 'success' || event.query !== cache.find({ queryKey: bindKeys.mine, exact: true })) return;
+      const response = event.query.state.data as MineBindRequestResponse | undefined;
+      if (!response) return;
+      const latest = response.bind_request;
+      if (latest?.status === 'accepted' && latest.id === snapshot.request?.id) return;
+      returnToTraining.current = true;
+      setState('loading');
+      setReload({ binding: response, previous: snapshot });
+    });
+    const foreground = AppState.addEventListener('change', next => {
+      if (next === 'active') void client.invalidateQueries({ queryKey: bindKeys.mine });
+    });
+    return () => { stop(); foreground.remove(); };
+  }, [client, state, snapshot]);
 
   useEffect(() => {
-    if (state !== 'pendingAcceptance') return;
+    if (state !== 'waitingShell') return;
     let timer: ReturnType<typeof setInterval> | undefined;
     const stop = () => { clearInterval(timer); timer = undefined; };
     const start = () => {
       stop();
-      timer = setInterval(() => setRevision(current => current + 1), 30_000);
+      timer = setInterval(() => setReload({}), 30_000);
     };
     if (AppState.currentState === 'active') start();
     const subscription = AppState.addEventListener('change', next => {
       stop();
       if (next === 'active') {
-        setRevision(current => current + 1);
+        setReload({});
         start();
       }
     });
@@ -185,15 +221,15 @@ export function BindGate({ children, studentId: explicitStudentId }: BindGatePro
   }, [state]);
 
   useEffect(() => {
-    if (enteringToday.current && state === 'bound') {
+    if (returnToTraining.current && (state === 'bound' || state === 'inviteShell' || state === 'waitingShell')) {
       router.replace('/(student)/training');
-      enteringToday.current = false;
+      returnToTraining.current = false;
     }
   }, [router, state]);
 
   const retry = () => {
     setState('loading');
-    setRevision((current) => current + 1);
+    setReload({});
   };
 
   if (state === 'bound' && evaluationSealed) return children;
@@ -201,7 +237,7 @@ export function BindGate({ children, studentId: explicitStudentId }: BindGatePro
     key={`${studentId}.${snapshot.request.id}`}
     studentId={studentId} bindingId={snapshot.request.id}
     coachName={snapshot.request.coach_display_name}
-    onContinue={() => { enteringToday.current = true; setState('bound'); }}
+    onContinue={() => { returnToTraining.current = true; setState('bound'); }}
   />;
   if (state === 'loading') {
     return (
@@ -210,59 +246,37 @@ export function BindGate({ children, studentId: explicitStudentId }: BindGatePro
       </GateFrame>
     );
   }
-  if (state === 'needsCode') {
-    return (
-      <EnterCodeView
-        notice={notice}
-        prefillDisplayName={prefillDisplayName}
-        onNeedsOnboarding={(stash) => {
-          setSnapshot((current) => ({ ...current, stash }));
-          setWizardVisible(true);
-          setState('needsOnboarding');
-        }}
-        onPending={(request) => {
-          setSnapshot((current) => ({ ...current, request, stash: null }));
-          setState('pendingAcceptance');
-        }}
-        onReload={retry}
-        onboardingComplete={snapshot.profile?.completed_at != null}
-        onLogout={() => void logout()}
-        studentId={studentId}
-      />
-    );
-  }
-  if (state === 'needsOnboarding') {
-    return (
-      <>
-        <GateFrame onLogout={() => void logout()} title={t('student.onboardingWizardView.copy001')}>
-          <Text style={styles.detail}>{t('student.onboardingWizardView.copy002')}</Text>
-          <AppButton label={t('student.onboardingWizardView.copy003')} onPress={() => setWizardVisible(true)} />
-        </GateFrame>
-        <OnboardingWizard
-          onCompleted={(profile) => {
-            setWizardVisible(false);
-            setSnapshot((current) => ({ ...current, profile }));
-            if (snapshot.stash) void runHandoff(snapshot.stash);
-            else retry();
-          }}
-          onExit={() => setWizardVisible(false)}
-          profile={snapshot.profile}
-          studentId={studentId}
-          visible={wizardVisible}
-        />
-      </>
-    );
-  }
-  if (state === 'pendingAcceptance') {
-    return (
-      <PendingBindView
-        onLogout={() => void logout()}
-        onReload={retry}
-        profile={snapshot.profile}
-        request={snapshot.request}
-        studentId={studentId}
-      />
-    );
+  if (state === 'inviteShell' || state === 'waitingShell') {
+    const close = () => setDetail(null);
+    const pending = state === 'waitingShell' ? snapshot.request : null;
+    return <UnboundShellContext.Provider value={{ pending, openDetails: () => setDetail(state) }}>
+      {children}
+      {detail === state && <Modal visible animationType="none" onRequestClose={close}>
+        {pending ? <PendingBindView onBack={close} onReload={() => setReload({})}
+          onCancelled={() => { close(); retry(); }} profile={snapshot.profile} request={pending} studentId={studentId} />
+          : <EnterCodeView
+            notice={notice} prefillCode={snapshot.stash?.code ?? ''} prefillDisplayName={snapshot.stash?.displayName ?? prefillDisplayName}
+            onNeedsOnboarding={stash => { setSnapshot(current => ({ ...current, stash })); setDetail('wizard'); }}
+            onPending={request => {
+              if (!mounted.current) return;
+              client?.setQueryData(bindKeys.mine, { bind_request: request });
+              setSnapshot(current => ({ ...current, request, stash: null }));
+              close();
+              setState('waitingShell');
+            }}
+            onReload={() => { close(); retry(); }} onboardingComplete={snapshot.profile?.completed_at != null}
+            onBack={close} studentId={studentId} />}
+      </Modal>}
+      {detail === 'wizard' && <OnboardingWizard visible onExit={close} profile={snapshot.profile} studentId={studentId}
+        onCompleted={profile => {
+          if (!mounted.current) return;
+          setSnapshot(current => ({ ...current, profile }));
+          client?.setQueryData(onboardingKeys.profile(studentId), profile);
+          close();
+          if (snapshot.stash) void runHandoff(snapshot.stash);
+          else retry();
+        }} />}
+    </UnboundShellContext.Provider>;
   }
   if (state === 'handoffSubmitting' || state === 'handoffFailed') {
     return (
@@ -285,7 +299,8 @@ export function BindGate({ children, studentId: explicitStudentId }: BindGatePro
 function EnterCodeView({
   notice,
   prefillDisplayName,
-  onLogout,
+  prefillCode,
+  onBack,
   onNeedsOnboarding,
   onboardingComplete,
   onPending,
@@ -294,7 +309,8 @@ function EnterCodeView({
 }: {
   notice: string | null;
   prefillDisplayName: string;
-  onLogout: () => void;
+  prefillCode: string;
+  onBack: () => void;
   onNeedsOnboarding: (stash: InviteStash) => void;
   onboardingComplete: boolean;
   onPending: (request: BindRequest) => void;
@@ -303,7 +319,7 @@ function EnterCodeView({
 }) {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const [code, setCode] = useState('');
+  const [code, setCode] = useState(prefillCode);
   const [displayName, setDisplayName] = useState(prefillDisplayName);
   const [submitting, setSubmitting] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
@@ -379,7 +395,7 @@ function EnterCodeView({
   };
 
   return (
-    <GateFrame onLogout={onLogout} title={t('student.bindEnterCodeSubviews.copy001')}>
+    <GateFrame onBack={onBack} title={t('student.bindEnterCodeSubviews.copy001')}>
       <Text style={styles.detail}>{t('student.bindEnterCodeSubviews.copy002')}</Text>
       {notice ? <Notice>{notice}</Notice> : null}
       <TextField
@@ -420,24 +436,16 @@ function EnterCodeView({
   );
 }
 
-function elapsedLabel(submittedAt: string, now: number): string {
-  const minutes = Math.max(0, Math.floor((now - Date.parse(submittedAt)) / 60_000));
-  const days = Math.floor(minutes / (24 * 60));
-  const hours = Math.floor((minutes % (24 * 60)) / 60);
-  const remainingMinutes = minutes % 60;
-  if (days > 0) return t('student.pendingBindViewModel.copy002', [days, hours]);
-  if (hours > 0) return t('student.pendingBindViewModel.copy003', [hours, remainingMinutes]);
-  return t(remainingMinutes === 1 ? 'student.pendingBindViewModel.copy004.one' : 'student.pendingBindViewModel.copy004', [remainingMinutes]);
-}
-
 function PendingBindView({
-  onLogout,
+  onBack,
+  onCancelled,
   onReload,
   profile,
   request,
   studentId,
 }: {
-  onLogout: () => void;
+  onBack: () => void;
+  onCancelled: () => void;
   onReload: () => void;
   profile: OnboardingProfile | null;
   request: BindRequest | null;
@@ -445,19 +453,13 @@ function PendingBindView({
 }) {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const [now, setNow] = useState(0);
+  const now = useWaitingTime(true);
   const [refreshing, setRefreshing] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     void screen(AnalyticsScreen.PendingBind);
-    const initial = setTimeout(() => setNow(Date.now()), 0);
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => {
-      clearTimeout(initial);
-      clearInterval(timer);
-    };
   }, []);
 
   const refresh = () => {
@@ -472,10 +474,10 @@ function PendingBindView({
     try {
       await bindRepository.cancel(request.id);
       await inviteStashStorage.clear(studentId);
-      onReload();
+      onCancelled();
     } catch (caught) {
       if (caught instanceof ApiError && (caught.status === 409 || caught.status === 404)) {
-        onReload();
+        onCancelled();
       } else setError(t('student.pendingBindViewModel.copy001'));
     } finally {
       setCancelling(false);
@@ -490,8 +492,7 @@ function PendingBindView({
   return (
     <Screen>
       <View testID="pending-bind-header" style={[styles.topBar, styles.pendingHeader]}>
-        <View style={styles.topSpacer} />
-        <AppButton accessibilityLabel={t('student.bindGateView.copy007')} label={t('student.bindGateView.copy006')} onPress={onLogout} style={styles.pendingLogout} variant="link" />
+        <ProgressPageHeader title="" onBack={onBack} />
       </View>
       <ScrollView
         contentContainerStyle={styles.pendingContent}
@@ -561,13 +562,15 @@ function Notice({ children }: { children: string }) {
 
 function GateFrame({
   children,
+  onBack,
   onLogout,
   title,
-}: PropsWithChildren<{ onLogout?: () => void; title: string }>) {
+}: PropsWithChildren<{ onBack?: () => void; onLogout?: () => void; title: string }>) {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   return (
     <Screen>
+      {onBack && <ProgressPageHeader title="" onBack={onBack} />}
       {onLogout ? (
         <View style={styles.topBar}>
           <View style={styles.topSpacer} />
@@ -588,7 +591,6 @@ const createStyles = (colors: Colors) => StyleSheet.create({
   topBar: { alignItems: 'center', flexDirection: 'row', minHeight: 52, paddingHorizontal: spacing.base },
   topSpacer: { flex: 1 },
   pendingHeader: { flexShrink: 0 },
-  pendingLogout: { minHeight: 48 },
   content: { flex: 1, justifyContent: 'center', padding: spacing.base },
   pendingContent: { gap: spacing.base, padding: spacing.base, paddingBottom: spacing.xl },
   card: { gap: spacing.base, padding: spacing.lg },

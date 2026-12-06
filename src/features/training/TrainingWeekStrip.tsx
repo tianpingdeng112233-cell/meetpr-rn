@@ -9,7 +9,8 @@ import type { trainingWeekStrip } from '@/domain/plan/week-strip';
 import { useTheme } from '@/design/theme';
 import { getLocale, t } from '@/i18n';
 
-export function TrainingWeekStrip({ plan, strip, onSelect, onPreviousPlan, onNextPlan }: {
+export function TrainingWeekStrip({ plan, strip, onSelect, readOnly = false, onPreviousPlan, onNextPlan }: {
+  readOnly?: boolean;
   onPreviousPlan?: () => void;
   onNextPlan?: () => void;
   plan: PlanDetail;
@@ -70,25 +71,25 @@ export function TrainingWeekStrip({ plan, strip, onSelect, onPreviousPlan, onNex
       </View>
     </Pressable>;
   });
-  return <View style={styles.strip} {...(!overflow ? pan.panHandlers : {})}>
-    <Pressable accessibilityRole="button" accessibilityLabel={t('student.trainingWeekStrip.previous')}
+  return <View style={styles.strip} {...(!readOnly && !overflow ? pan.panHandlers : {})}>
+    {!readOnly && <Pressable accessibilityRole="button" accessibilityLabel={t('student.trainingWeekStrip.previous')}
       accessibilityState={{ disabled: !(previousDayID || onPreviousPlan) }} disabled={!(previousDayID || onPreviousPlan)}
       onPress={() => { if (previousDayID) onSelect(previousDayID); else onPreviousPlan?.(); }} style={[styles.arrow, { paddingLeft: spacing.base }]}
       {...(overflow ? pan.panHandlers : {})}>
       <MaterialCommunityIcons name="chevron-left" size={spacing.lg} color={previousDayID || onPreviousPlan ? colors.textPrimary : colors.textDisabled} />
-    </Pressable>
+    </Pressable>}
     <View style={styles.calendar} onLayout={event => setRowWidth(event.nativeEvent.layout.width)}>
       {overflow ? <ScrollView key={week.number} horizontal contentContainerStyle={styles.days}
         showsHorizontalScrollIndicator>
         {calendar}
       </ScrollView> : <View style={styles.days}>{calendar}</View>}
     </View>
-    <Pressable accessibilityRole="button" accessibilityLabel={t('student.trainingWeekStrip.next')}
+    {!readOnly && <Pressable accessibilityRole="button" accessibilityLabel={t('student.trainingWeekStrip.next')}
       accessibilityState={{ disabled: !(nextDayID || onNextPlan) }} disabled={!(nextDayID || onNextPlan)}
       onPress={() => { if (nextDayID) onSelect(nextDayID); else onNextPlan?.(); }} style={[styles.arrow, { paddingRight: spacing.base }]}
       {...(overflow ? pan.panHandlers : {})}>
       <MaterialCommunityIcons name="chevron-right" size={spacing.lg} color={nextDayID || onNextPlan ? colors.textPrimary : colors.textDisabled} />
-    </Pressable>
+    </Pressable>}
   </View>;
 }
 

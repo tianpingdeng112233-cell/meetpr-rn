@@ -477,3 +477,8 @@ export function progressRowValues({ stats, feedback, volumeIntensity }: {
     intensity: stats.unlocksTrends && rpe != null ? t('student.progressMenu.rpe', [rpe.toFixed(1)]) : '—',
   };
 }
+
+/** Only a confirmed empty personal training history opens the example pages. */
+export function growthRowsLocked(recordCount: number) {
+  return recordCount === 0;
+}

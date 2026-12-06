@@ -1,3 +1,6 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useUnboundShell } from '@/navigation/unbound-shell';
+import { readPendingSets } from './queue';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, Text, View } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
@@ -9,10 +12,31 @@ import { pendingSetCount, useSetSync } from './runtime';
 
 export function PendingSetsSignOut() {
   const studentId = useSessionStore(state => state.user?.id ?? '');
+  return useUnboundShell() ? <PausedSignOut studentId={studentId} /> : <LiveSignOut studentId={studentId} />;
+}
+
+function PausedSignOut({ studentId }: { studentId: string }) {
+  const [count, setCount] = useState(0);
+  const checkPending = async () => {
+    const stored = pendingSetCount(await readPendingSets(AsyncStorage, studentId));
+    setCount(stored);
+    return stored > 0;
+  };
+  return <SignOut studentId={studentId} count={count} checkPending={checkPending} />;
+}
+
+function LiveSignOut({ studentId }: { studentId: string }) {
+  const { queue, snapshot } = useSetSync(studentId);
+  return <SignOut studentId={studentId} count={pendingSetCount(snapshot.pending)}
+    checkPending={async () => { await queue.ready; return queue.pending().length > 0; }}
+    upload={() => queue.sendNow(undefined, true)} />;
+}
+
+function SignOut({ studentId, count, checkPending, upload }: {
+  studentId: string; count: number; checkPending: () => Promise<boolean>; upload?: () => void;
+}) {
   const client = useQueryClient();
   const colors = useColors();
-  const { queue, snapshot } = useSetSync(studentId);
-  const count = pendingSetCount(snapshot.pending);
   const [visible, setVisible] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -32,7 +56,7 @@ export function PendingSetsSignOut() {
   const cancel = () => { setUploading(false); setVisible(false); };
   return <>
     <AppButton variant="secondary" icon="logout" label={t('student.myProfileView.copy013')} disabled={busy} onPress={() => {
-      void queue.ready.then(() => { if (queue.pending().length) setVisible(true); else return logout(); });
+      void checkPending().then(pending => { if (pending) setVisible(true); else return logout(); }).catch(() => setVisible(true));
     }} />
     {visible ? <Modal visible transparent animationType="none" onRequestClose={cancel}>
       <View style={{ flex: 1, justifyContent: 'center', padding: spacing.xl, backgroundColor: colors.numberPadScrim }}>
@@ -44,7 +68,7 @@ export function PendingSetsSignOut() {
               <ActivityIndicator color={colors.goldText} /><Text style={{ color: colors.goldText }}>{t('student.setSync.logoutProgress', [count])}</Text>
             </View> : null}
           </View>
-          <SignOutAction label={t('student.setSync.uploadLogout')} primary onPress={() => { setUploading(true); queue.sendNow(undefined, true); }} />
+          {upload && <SignOutAction label={t('student.setSync.uploadLogout')} primary onPress={() => { setUploading(true); upload(); }} />}
           <SignOutAction label={t('student.setSync.logoutNow')} onPress={() => { void logout(); }} />
           <SignOutAction label={t('student.added.cancel')} onPress={cancel} />
         </View>

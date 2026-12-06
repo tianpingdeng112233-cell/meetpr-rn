@@ -6,13 +6,13 @@ import { readWorkoutSnapshot } from '@/features/training/set-sync/workout-snapsh
 
 /** Live authority wins. Only a prior accepted account with a workout can resume offline. */
 export async function loadTrainingBinding(
-  studentId: string, isCurrent: () => boolean,
+  studentId: string, isCurrent: () => boolean, refreshed?: MineBindRequestResponse,
 ): Promise<MineBindRequestResponse> {
   const key = `meetpr.bind.offline.v1.${studentId}`;
   const writes = storageQueue(AsyncStorage, key);
   let response: MineBindRequestResponse;
   try {
-    response = await bindRepository.mine();
+    response = refreshed ?? await bindRepository.mine();
   } catch (error) {
     if (!isCurrent()) throw error;
     if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {

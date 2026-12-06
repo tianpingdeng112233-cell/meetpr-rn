@@ -96,7 +96,7 @@ export function accountSetSync(studentId: string): AccountSync {
   const stopSession = useSessionStore.subscribe(state => { if (state.user?.id !== studentId) { accounts.get(studentId)?.stop(); accounts.delete(studentId); } });
   const account = { queue, gate, dayVideos, setCompletionHandler: (handler: (dayId: string, body?: CompletionBody) => Promise<DayCompletion | null>) => {
     completionHandler = handler; return () => { if (completionHandler === handler) completionHandler = defaultCompletionHandler; };
-  }, stop: () => { disposed = true; queue.dispose(); gate.dispose(); stopVideos(); stopReceipts(); stopNetwork(); appState.remove(); stopSession(); } };
+  }, stop: () => { if (disposed) return; disposed = true; accounts.delete(studentId); queue.dispose(); gate.dispose(); stopVideos(); stopReceipts(); stopNetwork(); appState.remove(); stopSession(); } };
   accounts.set(studentId, account);
   void resumeGate().catch(() => {});
   return account;
