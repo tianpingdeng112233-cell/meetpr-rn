@@ -1,5 +1,7 @@
 # PARITY — 1:1 复刻台账
 
+> **2026-12-06 · P1** 学员「教练」页顶栏保留头像和教练名，删除常驻副标题。[验收记录](docs/journal/2026-12-06-108-coach-header-subtitle.md)
+
 > **2026-12-02 · 下一班 Android 国内内测包（P1）** 学员重试训练视频时，已失效的上传会话会自动重建；本地文件残缺时可从相册重选，视频仍挂回原组。[复现与验收](docs/journal/2026-12-02-101-android-training-video-retry.md)
 
 > **2026-12-01 · 下一班 Android 包候选** 学员可在开录前或重拍时切换前后镜头。相册与翻转分居快门两侧，录制中隐藏。[本卡记录](docs/journal/2026-12-01-student-camera-flip-android.md)

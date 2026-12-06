@@ -2550,7 +2550,6 @@
   "student.coachTab.add": "新增附件",
   "student.coachTab.takePhoto": "拍照",
   "student.coachTab.shareVideo": "發今天某一組的影片",
-  "student.coachTab.subtitle": "反饋、留言和課表通知都在這裡",
   "student.coachTab.placeholder": "發訊息給{0}",
   "student.coachTab.cameraTitle": "相機許可權",
   "student.coachTab.cameraPermission": "請在系統設定中允許使用相機後拍照。",

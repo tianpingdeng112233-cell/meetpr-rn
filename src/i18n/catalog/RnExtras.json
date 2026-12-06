@@ -629,7 +629,6 @@
 "student.coachTab.add": {"en": "Add attachment", "zh": "添加附件"},
 "student.coachTab.takePhoto": {"en": "Take a photo", "zh": "拍照"},
 "student.coachTab.shareVideo": {"en": "Send a video of a set from today", "zh": "发今天某一组的视频"},
-"student.coachTab.subtitle": {"en": "Feedback, messages and plan updates", "zh": "反馈、留言和计划通知都在这里"},
 "student.coachTab.placeholder": {"en": "Message {0}", "zh": "发消息给{0}"},
 "student.coachTab.cameraTitle": {"en": "Camera access", "zh": "相机权限"},
 "student.coachTab.cameraPermission": {"en": "Allow camera access in Settings to take a photo.", "zh": "请在系统设置中允许使用相机后拍照。"},
