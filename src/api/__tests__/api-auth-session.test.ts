@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globa
 import * as SecureStore from 'expo-secure-store';
 import * as coachApp from '@/config/coach-app';
 import { openBrowserAsync } from 'expo-web-browser';
-import { createElement } from 'react';
-import { Modal, Text } from 'react-native';
-import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { createElement, useEffect, useState } from 'react';
+import { Modal, StyleSheet, Text, TextInput } from 'react-native';
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { z } from 'zod';
 
 import LoginRoute from '@/app/login';
@@ -26,7 +26,14 @@ jest.mock('@react-native-async-storage/async-storage', () =>
   jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'),
 );
 jest.mock('expo-web-browser', () => ({ openBrowserAsync: jest.fn(async () => ({ type: 'opened' })) }));
-jest.mock('@/features/auth/GlobalLoginScreen', () => () => null);
+jest.mock('@/features/auth/GlobalLoginScreen', () => MockLoginScreen);
+
+const mockLoginMount = jest.fn<() => void>();
+function MockLoginScreen() {
+  const [email, setEmail] = useState('');
+  useEffect(() => { mockLoginMount(); }, []);
+  return createElement(TextInput, { value: email, onChangeText: setEmail });
+}
 
 const secureValues = new Map<string, string>();
 const mockedGetItem = jest.mocked(SecureStore.getItemAsync);
@@ -748,6 +755,31 @@ describe('student-only app', () => {
   });
 });
 
+function renderedText(node: ReactTestInstance | string): string {
+  return typeof node === 'string' ? node : node.children.map(renderedText).join('');
+}
+
+test('the login screen stays mounted with its entered email when the suspension dialog opens and closes', () => {
+  let screen!: ReactTestRenderer;
+  act(() => { screen = create(createElement(LoginRoute)); });
+  try {
+    const email = () => screen.root.findByType(TextInput);
+    act(() => email().props.onChangeText('student@example.test'));
+    expect(screen.root.findAllByType(Modal)).toHaveLength(0);
+    const error = new ApiError('backend', 'suspended', { status: 403, code: 'ACCOUNT_SUSPENDED' });
+    act(() => useSessionStore.setState({ authenticationError: error }));
+    const dialog = screen.root.findByType(Modal);
+    expect(mockLoginMount).toHaveBeenCalledTimes(1);
+    expect(email().props.value).toBe('student@example.test');
+    act(() => dialog.props.onRequestClose());
+    expect(screen.root.findAllByType(Modal)).toHaveLength(0);
+    expect(mockLoginMount).toHaveBeenCalledTimes(1);
+    expect(email().props.value).toBe('student@example.test');
+  } finally {
+    act(() => screen.unmount());
+  }
+});
+
 test.each<['login' | 'access' | 'refresh', Locale, string, string, string]>([
   ['login', 'en', 'If you have questions, leave us a message at meetpr.cn/support/', 'Leave a message', 'Got it'],
   ['access', 'zh', '如有疑问，请到 meetpr.cn/support/ 留言', '去留言', '知道了'],
@@ -772,13 +804,18 @@ test.each<['login' | 'access' | 'refresh', Locale, string, string, string]>([
   act(() => { screen = create(createElement(LoginRoute)); });
   try {
     const dialog = screen.root.findByType(Modal);
-    const copy = dialog.findAllByType(Text).map(node => node.props.children);
-    expect(copy).toContain(message);
-    expect(copy.join(' ')).not.toContain('@');
+    const bodyText = dialog.findAllByType(Text).find(node => renderedText(node) === message);
+    expect(bodyText).toBeDefined();
+    expect(renderedText(dialog)).not.toContain('@');
+    const link = bodyText!.findByProps({ accessibilityRole: 'link' });
+    expect(renderedText(link)).toBe('meetpr.cn/support/');
+    expect(StyleSheet.flatten(link.props.style)).toMatchObject({ textDecorationLine: 'underline' });
+    expect(link.props.onPress).toEqual(expect.any(Function));
     const button = (label: string) => dialog.findAllByProps({ accessibilityRole: 'button', accessibilityLabel: label })[0];
     expect(button(leave)).toBeDefined();
     expect(button(ok)).toBeDefined();
-    act(() => button(path === 'refresh' ? ok : leave).props.onPress());
+    const action = { login: button(leave), access: link, refresh: button(ok) }[path];
+    act(() => action.props.onPress());
     if (path === 'refresh') expect(openBrowserAsync).not.toHaveBeenCalled();
     else expect(openBrowserAsync).toHaveBeenCalledWith('https://meetpr.cn/support/');
     expect(screen.root.findAllByType(Modal)).toHaveLength(0);

@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Modal, Text, View } from 'react-native';
 import { font, useColors } from '@/design';
 
-export function AccountDialog({ title, message, close, children }: { title: string; message: string; close: () => void; children: ReactNode }) {
+export function AccountDialog({ title, message, close, children }: { title: string; message: ReactNode; close: () => void; children: ReactNode }) {
   const colors = useColors();
   return <Modal visible transparent animationType="fade" onRequestClose={close}>
     <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 32, backgroundColor: colors.numberPadScrim }}>
