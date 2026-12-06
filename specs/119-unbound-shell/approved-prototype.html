@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>未绑定学员可交互稿</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+:root{
+  --page:#EEF0F3; --ink:#131A2A; --sub:#5B6272; --line:#D9DDE4; --panel:#FFFFFF; --accent:#B45309;
+  --a-bg:#F4F5F7; --a-card:#FFFFFF; --a-ink:#131A2A; --a-sub:#5B6272; --a-mute:#8A91A0; --a-line:#E3E6EB;
+  --a-gold:#D97706; --a-goldtext:#9A4A0B; --a-chip:#FDEFC3; --a-hero:#F3EAE2; --a-green:#15803D; --a-stack:#ECEEF2; --a-red:#B91C1C;
+  --display:"Space Grotesk","PingFang SC","Noto Sans SC",system-ui,sans-serif;
+  --body:"PingFang SC","Noto Sans SC",-apple-system,system-ui,sans-serif;
+  --mono:"JetBrains Mono","SF Mono",ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--page);color:var(--ink);font-family:var(--body);min-height:100dvh;display:flex;justify-content:center;align-items:flex-start;gap:36px;padding:28px 16px 48px;flex-wrap:wrap}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+input{font:inherit;color:inherit}
+
+/* 原型操作面板（不属于产品界面） */
+.panel{width:300px;display:flex;flex-direction:column;gap:14px;position:sticky;top:28px}
+.panel h1{font-family:var(--display);font-size:22px;margin:0}
+.panel .cur{font-family:var(--mono);font-size:13px;color:var(--sub);background:var(--panel);border-radius:10px;padding:8px 12px}
+.panel .grp{display:flex;flex-direction:column;gap:8px}
+.panel .grp b{font-size:12px;color:var(--sub);font-weight:600}
+.pbtn{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;text-align:left;font-size:14px;font-weight:600}
+.pbtn:disabled{opacity:.35;cursor:default}
+.pbtn.hot{border-color:var(--accent);color:var(--accent)}
+.panel a{color:var(--accent);font-size:13px}
+
+/* 手机 */
+.ph{width:375px;height:780px;border-radius:44px;border:8px solid #15181F;background:var(--a-bg);position:relative;overflow:hidden;color:var(--a-ink);font-size:14px;line-height:1.4;flex:none}
+@media (max-width:720px){
+  body{padding:0;gap:0}
+  .ph{width:100vw;height:100dvh;border:0;border-radius:0}
+  .panel{position:static;width:100%;padding:20px 16px 40px}
+}
+.sb{height:44px;display:flex;align-items:flex-end;justify-content:space-between;padding:0 26px 6px;font-weight:600;font-size:13px}
+.sb i{width:24px;height:11px;border-radius:3px;background:var(--a-ink)}
+.bd{position:absolute;top:44px;left:0;right:0;bottom:64px;padding:8px 16px 140px;display:flex;flex-direction:column;gap:10px;overflow-y:auto;overflow-x:hidden}
+.bd.full{bottom:0;padding-bottom:28px}
+.bd.notab{bottom:0}
+.tb{position:absolute;left:0;right:0;bottom:0;height:64px;background:var(--a-card);border-top:1px solid var(--a-line);display:grid;grid-template-columns:repeat(4,1fr);padding-top:8px;z-index:3}
+.tb button{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:10.5px;color:var(--a-sub)}
+.tb svg{width:22px;height:22px}
+.tb .on{color:var(--a-goldtext);font-weight:700}
+svg.i{stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;width:18px;height:18px}
+.dim{opacity:.5;pointer-events:none;user-select:none;display:flex;flex-direction:column;gap:10px}
+.big{font-family:var(--display);font-weight:700;font-size:32px;line-height:1.1;display:flex;align-items:center;gap:8px}
+.mark{font-family:var(--display);font-weight:700;font-size:13px;font-style:italic;background:var(--a-ink);color:var(--a-card);padding:1px 7px;border-radius:3px;align-self:flex-start;letter-spacing:.02em}
+.tag{font-family:var(--body);font-size:11px;font-weight:600;color:var(--a-sub);border:1px solid var(--a-mute);border-radius:999px;padding:1px 9px;line-height:1.5}
+.card{background:var(--a-card);border-radius:16px;padding:13px 14px}
+.mono{font-family:var(--mono)}
+.mute{color:var(--a-sub)}
+.wk{display:grid;grid-template-columns:repeat(7,1fr);text-align:center;font-size:10.5px;color:var(--a-sub);row-gap:5px;padding:0 4px}
+.wk span{font-family:var(--mono);font-size:13px;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;margin:0 auto;position:relative}
+.wk .p{background:var(--a-chip);color:var(--a-goldtext);font-weight:600}
+.wk .t{box-shadow:0 0 0 2px var(--a-gold)}
+.wk .d::after{content:"";position:absolute;right:-2px;bottom:-2px;width:10px;height:10px;border-radius:50%;background:var(--a-green);border:1.5px solid var(--a-bg)}
+.ex{background:var(--a-card);border-radius:12px;padding:9px 12px;display:grid;grid-template-columns:1fr auto;row-gap:2px}
+.ex b{font-size:14.5px}
+.ex .v{grid-column:1/-1;display:flex;gap:22px;font-size:12.5px;color:var(--a-sub)}
+.ex .r{color:var(--a-goldtext)}
+.ex.cur{background:var(--a-hero);box-shadow:inset 0 0 0 1.2px var(--a-gold)}
+.fade{position:absolute;left:0;right:0;bottom:64px;height:260px;background:linear-gradient(to bottom,rgba(244,245,247,0),var(--a-bg) 60%);pointer-events:none;z-index:1}
+.inv{position:absolute;left:14px;right:14px;bottom:78px;background:var(--a-card);border-radius:22px;padding:16px;display:flex;flex-direction:column;gap:12px;box-shadow:0 6px 22px rgba(19,26,42,.10);z-index:2}
+.inv p{margin:0;font-size:15px;font-weight:700;text-align:center}
+.btn{height:48px;border-radius:999px;background:var(--a-ink);color:var(--a-card);display:grid;place-items:center;font-weight:700;font-size:15px;width:100%}
+.btn:disabled{opacity:.3;cursor:default}
+.btn.ghost{background:none;color:var(--a-ink);border:1.5px solid var(--a-ink)}
+.btn.red{background:none;color:var(--a-red);border:1.5px solid var(--a-red)}
+.wait{flex-direction:row;align-items:center;gap:12px;text-align:left}
+.ck{width:40px;height:40px;border-radius:50%;background:var(--a-chip);display:grid;place-items:center;color:var(--a-goldtext);flex:none}
+.wait .tx{flex:1;display:flex;flex-direction:column}
+.wait small{font-size:12px;color:var(--a-sub)}
+.chev{color:var(--a-sub);font-size:18px}
+.mrow{background:var(--a-card);border-radius:16px;padding:12px 13px;display:flex;align-items:center;gap:12px;width:100%;text-align:left}
+.mrow .ic{width:34px;height:34px;border-radius:10px;background:var(--a-stack);display:grid;place-items:center;color:var(--a-gold);flex:none}
+.mrow b{flex:1;font-size:15px}
+.mrow .val{font-family:var(--mono);font-size:12px;color:var(--a-sub)}
+.lk{color:var(--a-mute);display:grid;place-items:center}
+.hd{display:flex;align-items:center;justify-content:center;position:relative;min-height:44px;font-weight:700;font-size:16px;flex:none}
+.hd .bk{position:absolute;left:0;width:38px;height:38px;border-radius:50%;background:var(--a-card);display:grid;place-items:center}
+.hd .rt{position:absolute;right:0}
+.bub{background:var(--a-card);border-radius:14px;padding:9px 12px;align-self:flex-start;max-width:85%}
+.bub.me{align-self:flex-end;background:var(--a-hero)}
+.sys{align-self:center;background:var(--a-stack);border-radius:999px;padding:5px 12px;font-size:11.5px;color:var(--a-sub)}
+.fb{background:var(--a-card);border-radius:14px;padding:11px 12px;display:flex;flex-direction:column;gap:6px}
+.fb small{color:var(--a-sub);font-size:11px}
+.vid{height:96px;border-radius:10px;background:var(--a-stack);display:grid;place-items:center;color:var(--a-mute);font-size:22px}
+.av{width:42px;height:42px;border-radius:50%;background:var(--a-gold);color:var(--a-ink);display:grid;place-items:center;font-weight:700;flex:none}
+.av.g{background:var(--a-stack);color:var(--a-sub)}
+.fld{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--a-sub)}
+.fld input,.fld .box{height:46px;border-radius:12px;background:var(--a-card);border:1px solid var(--a-line);padding:0 13px;color:var(--a-ink);font-size:15px;width:100%;display:flex;align-items:center}
+.fld input:focus{outline:2px solid var(--a-gold);outline-offset:-1px}
+.lnk{color:var(--a-goldtext);font-weight:600;font-size:13px;align-self:flex-start}
+.num{font-family:var(--mono);font-weight:600;font-size:32px;line-height:1.1}
+.num small{font-size:13px;font-weight:400;color:var(--a-sub);font-family:var(--body)}
+.seg{display:grid;grid-template-columns:repeat(4,1fr);background:var(--a-stack);border-radius:10px;padding:2px;font-size:12.5px;text-align:center;color:var(--a-mute)}
+.seg span{padding:7px 0;border-radius:8px}
+.seg .on{background:var(--a-card);color:var(--a-ink);font-weight:700}
+.tw{overflow-x:auto;border-radius:12px;background:var(--a-card);flex:none}
+table.rpe{border-collapse:collapse;font-family:var(--mono);font-size:12px;text-align:center;color:var(--a-sub);min-width:560px;width:100%}
+table.rpe th{font-weight:600;color:var(--a-mute);padding:7px 0;position:sticky;top:0;background:var(--a-card)}
+table.rpe td{padding:7px 0}
+table.rpe tr:nth-child(even) td{background:var(--a-stack)}
+table.rpe td:first-child,table.rpe th:first-child{position:sticky;left:0;background:var(--a-card);text-align:left;font-weight:600;color:var(--a-mute);padding-left:10px;width:46px;z-index:1}
+table.rpe tr:nth-child(even) td:first-child{background:var(--a-stack)}
+table.rpe .band{background:var(--a-chip)!important;color:var(--a-goldtext)}
+table.rpe .hit{background:var(--a-gold)!important;color:var(--a-card);font-weight:600}
+.scale{display:grid;grid-template-columns:repeat(9,1fr);gap:3px;font-family:var(--mono);font-size:11.5px;text-align:center}
+.scale button{padding:9px 0;border-radius:8px;background:var(--a-card);color:var(--a-sub)}
+.scale .on{background:var(--a-ink);color:var(--a-card);font-weight:600}
+.stp{display:flex;align-items:center;justify-content:space-between;height:46px;border-radius:12px;background:var(--a-card);border:1px solid var(--a-line);padding:0 4px;font-family:var(--mono);font-size:16px;color:var(--a-ink)}
+.stp button{width:36px;height:36px;border-radius:50%;font-size:20px;color:var(--a-sub)}
+.stp input{width:70px;text-align:center;border:0;background:none;font-family:var(--mono);font-size:16px;padding:0}
+.stp input:focus{outline:none}
+.eq{display:flex;align-items:center;gap:8px;font-size:14px;padding-top:9px;border-top:1px solid var(--a-line)}
+.eq .hitc{background:var(--a-gold);color:var(--a-card);font-weight:600;border-radius:6px;padding:2px 8px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.ctr{flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:14px;text-align:center}
+.note{background:#FBE9E7;color:var(--a-red);border-radius:12px;padding:10px 12px;font-size:13px;font-weight:600}
+.sheet-bg{position:absolute;inset:0;background:rgba(19,26,42,.35);z-index:10;display:flex;align-items:flex-end}
+.sheet{background:var(--a-bg);width:100%;border-radius:24px 24px 0 0;padding:18px 16px 30px;display:flex;flex-direction:column;gap:14px}
+.sheet h3{margin:0;font-size:17px;text-align:center}
+.prog{height:4px;border-radius:2px;background:var(--a-stack)}
+.prog div{height:100%;border-radius:2px;background:var(--a-gold)}
+.hist{display:flex;justify-content:space-between;align-items:center}
+.input-bar{position:absolute;left:0;right:0;bottom:64px;background:var(--a-card);border-top:1px solid var(--a-line);padding:8px 12px;display:flex;gap:8px;align-items:center;z-index:2}
+.input-bar span{flex:1;height:38px;border-radius:19px;background:var(--a-stack);display:flex;align-items:center;padding:0 14px;color:var(--a-mute);font-size:13px}
+.input-bar i{width:38px;height:38px;border-radius:50%;background:var(--a-stack);display:grid;place-items:center;font-style:normal;font-size:20px;color:var(--a-sub)}
+.toast{position:absolute;left:50%;top:60px;transform:translateX(-50%);background:var(--a-ink);color:var(--a-card);padding:8px 16px;border-radius:999px;font-size:13px;z-index:20;white-space:nowrap}
+body.shotmode{display:block;padding:0;min-height:0}
+.shotmode .panel{display:none}
+.shotmode .ph{width:375px!important;height:780px!important;border:8px solid #15181F!important;border-radius:44px!important}
+</style>
+</head>
+<body>
+<div class="ph" id="ph"></div>
+<aside class="panel">
+  <h1>未绑定学员 · 可交互稿</h1>
+  <div class="cur" id="cur"></div>
+  <div class="grp"><b>从哪开始</b>
+    <button class="pbtn" data-p="new">新注册学员（没输过邀请码）</button>
+    <button class="pbtn" data-p="old">被教练解绑的老学员</button>
+  </div>
+  <div class="grp"><b>模拟教练那边的操作</b>
+    <button class="pbtn hot" data-p="accept" id="p-accept">张教练接收了申请</button>
+    <button class="pbtn hot" data-p="reject" id="p-reject">张教练拒绝了申请</button>
+    <button class="pbtn hot" data-p="unbind" id="p-unbind">张教练解除绑定（举报 117 的落点）</button>
+  </div>
+</aside>
+
+<script>
+(()=>{
+/* ───────── 图标 ───────── */
+const S=p=>`<svg class="i" viewBox="0 0 24 24">${p}</svg>`;
+const I={
+  tr:S('<path d="M4 9v6M7 7v10M17 7v10M20 9v6M7 12h10"/>'),
+  ch:S('<path d="M5 5h14v11H10l-5 4z"/>'),
+  gr:S('<path d="M4 4v16h16M8 14l3-3 3 2 4-5"/>'),
+  me:S('<circle cx="12" cy="8" r="3.5"/><path d="M5 20c1-4 4-5.5 7-5.5s6 1.5 7 5.5"/>'),
+  lock:S('<rect x="6" y="11" width="12" height="9" rx="2"/><path d="M9 11V8a3 3 0 0 1 6 0v3"/>'),
+  clock:S('<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>'),
+  back:S('<path d="M14 6l-6 6 6 6"/>'),
+  scale:S('<circle cx="12" cy="6" r="2"/><path d="M8 9h8l2 10H6z"/>'),
+  table:S('<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 10h16M4 14.5h16M10 5v14"/>'),
+  calc:S('<rect x="6" y="3.5" width="12" height="17" rx="2"/><path d="M9 7.5h6M9 12h.01M12 12h.01M15 12h.01M9 16h.01M12 16h.01M15 16h.01"/>'),
+  hist:S('<circle cx="12" cy="12" r="8"/><path d="M12 8v4h-3"/>'),
+  bars:S('<rect x="4" y="11" width="4" height="8" rx="1"/><rect x="10" y="8" width="4" height="11" rx="1"/><rect x="16" y="6" width="4" height="13" rx="1"/>'),
+  set:S('<path d="M4 7h16M4 12h16M4 17h16"/><circle cx="14" cy="7" r="1.8"/><circle cx="9" cy="12" r="1.8"/><circle cx="15" cy="17" r="1.8"/>'),
+  curve:S('<path d="M4 18l5-6 4 3 7-9"/>'),
+};
+
+/* ───────── e1RM 表（与两端 RTS_INTENSITY_TABLE 一致：行=次数 1–12，列=RPE 6→10） ───────── */
+const T=[[.863,.878,.892,.907,.922,.939,.955,.978,1],[.837,.85,.863,.878,.892,.907,.922,.939,.955],[.811,.824,.837,.85,.863,.878,.892,.907,.922],[.786,.799,.811,.824,.837,.85,.863,.878,.892],[.762,.774,.786,.799,.811,.824,.837,.85,.863],[.739,.751,.762,.774,.786,.799,.811,.824,.837],[.707,.723,.739,.751,.762,.774,.786,.799,.811],[.68,.694,.707,.723,.739,.751,.762,.774,.786],[.653,.667,.68,.694,.707,.723,.739,.751,.762],[.626,.64,.653,.667,.68,.694,.707,.723,.739],[.599,.6125,.626,.64,.653,.667,.68,.694,.707],[.572,.5855,.599,.6125,.626,.64,.653,.667,.68]];
+const RPES=[10,9.5,9,8.5,8,7.5,7,6.5,6];               // 表头从左到右
+const pctOf=(r,rpe)=>T[r-1][Math.round((rpe-6)/.5)];
+const fmtPct=p=>(+(p*100).toFixed(2)).toString();
+
+/* ───────── 状态 ───────── */
+let st;
+function fresh(kind){
+  const old=kind==='old';
+  st={kind, bind:'none', tab:0, stack:['login'], code:'', name:old?'陈一鸣':'', notice:old?'unbound':'', sheet:false,
+      weights: old?[['11/12',84.2],['11/19',83.6],['11/26',83.1],['12/03',82.8]]:[],
+      e:{w:100,r:5,rpe:8}, wiz:0, toast:''};
+}
+const curScreen=()=>st.stack[st.stack.length-1];
+const go=s=>{st.stack.push(s);render()};
+const back=()=>{st.stack.pop();render()};
+const home=()=>{st.stack=['tabs'];render()};
+const hasRecords=()=>st.kind==='old';
+
+/* ───────── 公共片段 ───────── */
+const sb='<div class="sb"><span>9:41</span><i></i></div>';
+const tabbar=()=>'<div class="tb">'+[['tr','训练'],['ch','教练'],['gr','成长'],['me','我的']].map(([k,n],i)=>`<button data-a="tab" data-v="${i}" class="${i===st.tab?'on':''}">${I[k]}${n}</button>`).join('')+'</div>';
+const hd=(t,right='')=>`<div class="hd"><button class="bk" data-a="back" aria-label="返回">${I.back}</button>${t}${right}</div>`;
+const tagS='<span class="tag">示例</span>';
+const bottomCard=(text)=>{
+  if(st.bind==='pending') return `<div class="fade"></div><button class="inv wait" data-a="go" data-v="pending"><span class="ck">${I.clock}</span><span class="tx"><b>等待张教练确认</b><small>${st.waited?'已等待 '+st.waited:'刚刚发送'}</small></span><span class="chev">›</span></button>`;
+  return `<div class="fade"></div><div class="inv"><p>${text}</p><button class="btn" data-a="go" data-v="code">输入邀请码</button></div>`;
+};
+const mrow=(ic,t,v,act,locked)=>`<button class="mrow" data-a="go" data-v="${act}"><span class="ic">${I[ic]}</span><b>${t}</b><span class="val">${v||''}</span>${locked?`<span class="lk">${I.lock}</span>`:'<span class="chev">›</span>'}</button>`;
+const latestW=()=>st.weights.length?st.weights[st.weights.length-1][1].toFixed(1):'';
+
+/* ───────── 演示内容（只读） ───────── */
+const demoTrain=`<div class="dim">
+  <div class="wk"><div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div>六</div><div>日</div>
+    <span class="p d">30</span><span>1</span><span class="p d">2</span><span>3</span><span class="p d">4</span><span>5</span><span class="p t">6</span></div>
+  <div style="font-weight:700;font-size:14.5px;margin-top:4px">12月6日 · 5 个动作</div>
+  <div class="ex cur"><b>深蹲</b><div class="v"><span>3×5</span><span>150</span></div></div>
+  <div class="ex"><b>卧推</b><div class="v"><span>4×6</span><span>95</span></div></div>
+  <div class="ex"><b>罗马尼亚硬拉</b><div class="v"><span>3×8</span><span class="r">RPE 7</span></div></div>
+  <div class="ex"><b>坐姿划船</b><div class="v"><span>3×10</span><span class="r">RPE 8</span></div></div>
+  <div class="ex"><b>引体向上</b><div class="v"><span>3×8</span><span class="r">RIR 2</span></div></div>
+</div>`;
+const demoChat=`<div class="dim">
+  <div class="sys">W4 计划已发布 · 去训练看看 ›</div>
+  <div class="bub">这周深蹲加到 150，最后一组看速度决定要不要加。</div>
+  <div class="bub me">收到。</div>
+  <div class="fb"><small>教练反馈 · 周三 2/12 · 深蹲 · 第 1 组</small><div>第一组速度很好，下次保持同样节奏，最后一组不要急着起杠。</div><div class="vid">▶</div></div>
+  <div class="fb"><small>教练反馈 · 周一 30/11</small><div>卧推动作稳定，肘部路径比上周干净。</div></div>
+</div>`;
+const curveSvg=(pts,dim)=>{const w=300,h=110,min=Math.min(...pts)-5,max=Math.max(...pts)+5;
+  const xy=pts.map((v,i)=>[10+i*(w-20)/(pts.length-1),h-10-(v-min)/(max-min)*(h-20)]);
+  return `<svg viewBox="0 0 ${w} ${h}" style="width:100%"><path d="M0 25h${w}M0 60h${w}M0 95h${w}" stroke="#E3E6EB" fill="none"/><polyline points="${xy.map(p=>p.join(',')).join(' ')}" stroke="#D97706" stroke-width="2.5" fill="none"/><circle cx="${xy.at(-1)[0]}" cy="${xy.at(-1)[1]}" r="4" fill="#D97706"/></svg>`};
+
+/* ───────── 屏 ───────── */
+const SCREENS={
+ login:{id:'登录（现有，未改）',full:true,html:()=>`<div style="height:40px"></div><span class="mark">MEETPR</span><div class="big" style="font-size:28px">登录</div>
+   <label class="fld">邮箱<input value="${st.kind==='old'?'chen@example.com':'new@example.com'}"></label>
+   <label class="fld">密码<input type="password" value="12345678"></label>
+   <button class="btn" data-a="login" style="margin-top:10px">登录</button>
+   <div class="mute" style="text-align:center;font-size:13px">没有账号？<span class="lnk">注册</span></div>`},
+
+ tabs:{id:()=>['A1 训练','A2 教练','A3 成长','A4 我的'][st.tab]+(st.bind==='pending'?'（等待中）':st.bind==='bound'?'（已绑定）':''),html:()=>{
+   if(st.bind==='bound') return boundTab();
+   if(st.tab===0) return {body:`<div class="big">W4 ${tagS}</div>${demoTrain}`,extra:bottomCard('教练排的计划会出现在这里')};
+   if(st.tab===1) return {body:`<div style="display:flex;gap:11px;align-items:center;padding-bottom:10px;border-bottom:1px solid var(--a-line)"><span class="av" style="opacity:.5">演</span><div style="font-family:var(--display);font-weight:700;font-size:21px;flex:1;opacity:.5">演示教练</div>${tagS}</div>${demoChat}`,extra:bottomCard('教练的反馈和留言会出现在这里')};
+   if(st.tab===2){const lock=!hasRecords();return {body:`<span class="mark">MEETPR</span><div class="big">成长</div>
+     ${mrow('scale','体重',latestW()?latestW()+' kg':'—','bw')}${mrow('table','RPE 对照表','','rpe')}${mrow('calc','e1RM 换算','','e1rm')}
+     ${mrow('curve','E1RM 曲线','','curve',lock)}${mrow('hist','历史记录','','hist',lock)}${mrow('bars','强度指标','','intensity',lock)}`}}
+   return {body:meTab()};
+ }},
+
+ bw:{id:'B1 体重（真功能）',html:()=>{const has=st.weights.length;
+   return {body:hd('体重')+`<div class="card" style="display:flex;flex-direction:column;gap:8px"><small class="mute">最新</small><div class="num">${has?latestW():'—'}<small> kg</small></div>
+     ${has>1?curveSvg(st.weights.map(w=>w[1])):`<div style="height:110px;border-bottom:1px solid var(--a-line);border-top:1px solid var(--a-line);display:grid;place-items:center">${has?'<span style="width:9px;height:9px;border-radius:50%;background:var(--a-gold)"></span>':''}</div>`}</div>
+     <button class="btn" data-a="sheet">记录今天的体重</button>
+     ${st.weights.slice().reverse().map(w=>`<div class="card hist"><span class="mono">${w[0]}</span><b class="mono">${w[1].toFixed(1)} kg</b></div>`).join('')}`,
+     extra:st.sheet?`<div class="sheet-bg" data-a="sheetclose"><div class="sheet" data-stop="1"><h3>今天的体重</h3>
+       <div class="stp"><button data-a="bwstep" data-v="-0.1">−</button><span><input id="bwin" inputmode="decimal" value="${latestW()||'75.0'}"> <span class="mute" style="font-size:13px">kg</span></span><button data-a="bwstep" data-v="0.1">+</button></div>
+       <button class="btn" data-a="bwsave">保存</button></div></div>`:''}}},
+
+ rpe:{id:'B2 RPE 对照表（真功能）',html:()=>({body:hd('RPE 对照表')+`<div class="num">100%<small> 1RM</small></div>${rpeTable()}`})},
+
+ e1rm:{id:'B3 e1RM 换算（真功能，新增）',html:()=>{const {w,r,rpe}=st.e,p=pctOf(r,rpe),res=w>0?(w/p):0;
+   return {body:hd('e1RM 换算')+`<div class="two">
+     <label class="fld">重量<div class="stp"><button data-a="ew" data-v="-2.5">−</button><span><input id="ewin" inputmode="decimal" value="${w}"></span><button data-a="ew" data-v="2.5">+</button></div></label>
+     <label class="fld">次数<div class="stp"><button data-a="er" data-v="-1">−</button><span>${r}</span><button data-a="er" data-v="1">+</button></div></label></div>
+     <div class="fld">RPE</div><div class="scale" style="margin-top:-4px">${[6,6.5,7,7.5,8,8.5,9,9.5,10].map(v=>`<button data-a="erpe" data-v="${v}" class="${v===rpe?'on':''}">${v}</button>`).join('')}</div>
+     <div class="card" style="display:flex;flex-direction:column;gap:6px"><small class="mute">e1RM</small><div class="num" id="eres">${res?res.toFixed(1):'—'}<small> kg</small></div>
+       <div class="eq mono"><span>${w} kg</span><span class="mute">÷</span><span class="hitc">${fmtPct(p)}%</span></div></div>
+     ${rpeTable(r,rpe)}`}}},
+
+ curve:{id:()=>hasRecords()?'E1RM 曲线（本人真实记录）':'B4 带锁的行点进去（示例）',html:()=>lockedPage('E1RM 曲线',
+   `<div class="seg"><span class="on">合计</span><span>深蹲</span><span>卧推</span><span>硬拉</span></div>
+    <div class="card" style="display:flex;flex-direction:column;gap:6px"><small class="mute">三项 E1RM 合计</small><div class="num">${hasRecords()?'512.5':'548.5'}<small> kg</small></div>
+    ${curveSvg(hasRecords()?[480,487.5,492.5,500,497.5,505,512.5]:[500,507.5,505,520,527.5,537.5,548.5])}</div>`,'练过的每一组会画成这条线')},
+ hist:{id:()=>hasRecords()?'历史记录（本人真实记录）':'带锁的行点进去（示例）',html:()=>lockedPage('历史记录',
+   (hasRecords()?[['11/28','深蹲 · 卧推 · 硬拉','2,840 kg'],['11/25','卧推 · 划船','1,960 kg'],['11/21','深蹲 · 腿举','3,120 kg']]:[['12/04','深蹲 · 卧推 · 划船','3,480 kg'],['12/02','硬拉 · 推举','2,950 kg'],['11/30','深蹲 · 卧推','3,210 kg']])
+   .map(x=>`<div class="card hist"><div><b>${x[0]}</b><div class="mute" style="font-size:12.5px">${x[1]}</div></div><span class="mono">${x[2]}</span></div>`).join(''),'每次练完的记录会排在这里')},
+ intensity:{id:()=>hasRecords()?'强度指标（本人真实记录）':'带锁的行点进去（示例）',html:()=>lockedPage('强度指标',
+   `<div class="card"><small class="mute">近 4 周平均强度</small><div class="num">${hasRecords()?'76.4':'78.2'}<small> %</small></div>
+    <div style="display:flex;gap:10px;align-items:flex-end;height:90px;margin-top:10px">${(hasRecords()?[70,74,77,76]:[72,76,80,78]).map(v=>`<div style="flex:1;background:var(--a-chip);border-radius:6px 6px 0 0;height:${(v-60)*4}px"></div>`).join('')}</div></div>`,'每周练得有多重会显示在这里')},
+
+ code:{id:'C1 输入邀请码',full:true,html:()=>{const ok=st.code.trim().length>=6&&st.name.trim();
+   return {body:hd('')+(st.notice==='unbound'?'<div class="note">张教练已和你解除绑定</div>':st.notice==='rejected'?'<div class="note">张教练没有接收你的申请</div>':'')+
+   `<div class="big" style="font-size:26px">输入教练邀请码</div>
+    <label class="fld" style="margin-top:6px">邀请码<input id="cin" class="mono" placeholder="XXXXXXXXXX" value="${st.code}" autocapitalize="characters"></label>
+    <button class="lnk" data-a="paste">粘贴邀请码</button>
+    <label class="fld">你的姓名<input id="nin" placeholder="填你自己的名字" value="${st.name}"></label>
+    <button class="btn" data-a="submit" ${ok?'':'disabled'} style="margin-top:8px">提交绑定申请</button>`}}},
+
+ wizard:{id:()=>`C2 入学问卷（现有，未改）${st.wiz+1}/3`,full:true,html:()=>{const steps=[
+     ['基础资料',`<label class="fld">身高<div class="box mono">178 <span class="mute">&nbsp;cm</span></div></label><label class="fld">体重<div class="box mono">${latestW()||'83.0'} <span class="mute">&nbsp;kg</span></div></label>`],
+     ['三项 1RM',`<label class="fld">深蹲<div class="box mono">160 <span class="mute">&nbsp;kg</span></div></label><label class="fld">卧推<div class="box mono">100 <span class="mute">&nbsp;kg</span></div></label><label class="fld">硬拉<div class="box mono">190 <span class="mute">&nbsp;kg</span></div></label>`],
+     ['伤病与目标',`<label class="fld">伤病<div class="box">无</div></label><label class="fld">目标比赛<div class="box">暂无</div></label>`]];
+   const [t,b]=steps[st.wiz];
+   return {body:`<div class="hist" style="height:44px"><button class="mute" data-a="wizquit">保存并退出</button><span class="mono mute">${st.wiz+1} / 3</span></div>
+     <div class="prog"><div style="width:${(st.wiz+1)/3*100}%"></div></div><div class="big" style="font-size:24px;margin-top:8px">${t}</div>${b}
+     <div style="flex:1"></div><button class="btn" data-a="wiznext">${st.wiz<2?'下一步':'提交'}</button>`}}},
+
+ pending:{id:'C5 等待详情（改为可返回的一页）',full:true,html:()=>({body:hd('')+`<div class="big" style="font-size:26px">已发送绑定请求</div><div class="mute">等待张教练接收</div>
+   <div class="card" style="display:flex;align-items:center;gap:10px;margin-top:6px"><span class="lk" style="color:var(--a-goldtext)">${I.clock}</span><b>${st.waited?'已等待 '+st.waited:'刚刚发送'}</b></div>
+   <div class="card"><small class="mute">你已提交给教练的资料</small><div style="margin-top:4px">基础资料 · 三项 1RM · 伤病与目标</div></div>
+   <div style="flex:1"></div><button class="btn ghost" data-a="cancel">取消请求</button>`})},
+
+ welcome:{id:'D1 欢迎页（现有，未改）',full:true,html:()=>({body:`<div class="ctr"><span class="av" style="width:80px;height:80px;font-size:30px;background:var(--a-chip);color:var(--a-goldtext)">张</span>
+   <div class="big" style="font-size:28px;flex-direction:column;gap:2px;text-align:center"><span>你现在是</span><span>张教练的学员了</span></div></div>
+   <button class="btn" data-a="enter" style="height:54px;font-size:17px">进入</button>`})},
+
+ settings:{id:'设置（现有）',html:()=>({body:hd('设置')+`<div class="card hist"><span>语言</span><span class="mute">简体中文 ›</span></div><div class="card hist"><span>单位</span><span class="mute">kg ›</span></div><div style="flex:1"></div><button class="btn red" data-a="logout">退出登录</button>`})},
+};
+
+function lockedPage(title,content,cardText){
+  if(hasRecords()||st.bind==='bound') return {body:hd(title)+`<div style="display:flex;flex-direction:column;gap:10px">${content}</div>`};
+  return {body:hd(title,`<span class="rt">${tagS}</span>`)+`<div class="dim">${content}</div>`,extra:bottomCard(cardText)};
+}
+function meTab(){
+  const coachRow=st.bind==='pending'
+    ?`<button class="hist" data-a="go" data-v="pending" style="width:100%"><span class="mute">教练</span><span style="color:var(--a-goldtext);font-weight:600;font-size:13px">张教练 · 等待确认 ›</span></button>`
+    :st.bind==='bound'?`<div class="hist"><span class="mute">教练</span><b>张教练</b></div>`
+    :`<button class="hist" data-a="go" data-v="code" style="width:100%"><span class="mute">教练</span><span class="lnk">输入邀请码 ›</span></button>`;
+  const mine=hasRecords()||st.bind!=='none'||st.filled;
+  return `<span class="mark">MEETPR</span><div class="big">我的资料</div>
+    <div class="card" style="display:flex;flex-direction:column;gap:12px"><div style="display:flex;gap:12px;align-items:center"><span class="av g">${I.me}</span><b style="font-size:16px">${st.name||'新学员'}</b></div>
+    <div style="border-top:1px solid var(--a-line);padding-top:12px">${coachRow}</div></div>
+    ${hasRecords()?`<div class="card"><small class="mute">三项 1RM</small><div class="mono" style="display:flex;gap:18px;margin-top:4px;font-size:15px"><span>深蹲 160</span><span>卧推 100</span><span>硬拉 190</span></div></div>`:''}
+    ${mine?mrow('me','关于我','178 cm · '+(latestW()||'83.0')+' kg','noop'):''}
+    ${mrow('set','设置','','settings')}`;
+}
+function boundTab(){
+  if(st.tab===0) return {body:`<div class="big" style="visibility:hidden">W</div><div class="ctr" style="justify-content:flex-start;padding-top:80px"><span class="av" style="width:60px;height:60px;font-size:24px;background:var(--a-chip);color:var(--a-goldtext)">张</span>
+    <b style="font-size:18px">张教练正在为你排第一份计划</b><button class="btn" data-a="tab" data-v="1" style="margin-top:8px">给教练留言</button></div>`};
+  if(st.tab===1) return {body:`<div style="display:flex;gap:11px;align-items:center;padding-bottom:10px;border-bottom:1px solid var(--a-line)"><span class="av">张</span><div style="font-family:var(--display);font-weight:700;font-size:21px">张教练</div></div><div class="sys">你已成为张教练的学员</div>`,
+    extra:`<div class="input-bar"><i>+</i><span>给教练留言</span></div>`};
+  if(st.tab===2) return {body:`<span class="mark">MEETPR</span><div class="big">成长</div>
+     ${mrow('scale','体重',latestW()?latestW()+' kg':'—','bw')}${mrow('table','RPE 对照表','','rpe')}${mrow('calc','e1RM 换算','','e1rm')}
+     ${mrow('curve','E1RM 曲线','','curve')}${mrow('hist','历史记录','','hist')}${mrow('bars','强度指标','','intensity')}`};
+  return {body:meTab()};
+}
+function rpeTable(sr,srpe){
+  const sc=srpe!=null?RPES.indexOf(srpe):-1;
+  return `<div class="tw" id="tw"><table class="rpe"><tr><th>次数</th>${RPES.map((h,j)=>`<th class="${j===sc?'band':''}">@${h}</th>`).join('')}</tr>`+
+    T.map((row,i)=>`<tr><td class="${i+1===sr?'band':''}">${i+1}</td>${RPES.map((h,j)=>{const cls=(i+1===sr&&j===sc)?'hit':((i+1===sr||j===sc)?'band':'');return `<td class="${cls}">${fmtPct(pctOf(i+1,h))}</td>`}).join('')}</tr>`).join('')+'</table></div>';
+}
+
+/* ───────── 渲染 ───────── */
+function render(){
+  const s=SCREENS[curScreen()], out=s.html(), o=typeof out==='string'?{body:out}:out;
+  const showTabs=!s.full;
+  document.getElementById('ph').innerHTML=sb+`<div class="bd ${s.full?'full':''}">${o.body}</div>`+(o.extra||'')+(showTabs?tabbar():'')+(st.toast?`<div class="toast">${st.toast}</div>`:'');
+  const id=typeof s.id==='function'?s.id():s.id;
+  document.getElementById('cur').textContent='当前屏：'+id;
+  document.getElementById('p-accept').disabled=st.bind!=='pending';
+  document.getElementById('p-reject').disabled=st.bind!=='pending';
+  document.getElementById('p-unbind').disabled=st.bind!=='bound';
+  const tw=document.getElementById('tw'), hit=tw&&tw.querySelector('th.band');
+  if(hit) tw.scrollLeft=Math.max(0,hit.offsetLeft-tw.clientWidth/2+hit.offsetWidth/2);
+  if(st.toast){const t=st.toast;setTimeout(()=>{if(st.toast===t){st.toast='';render()}},1600)}
+}
+function toast(t){st.toast=t}
+
+/* ───────── 交互 ───────── */
+document.getElementById('ph').addEventListener('click',ev=>{
+  const el=ev.target.closest('[data-a]');
+  if(!el) return;
+  const a=el.dataset.a, v=el.dataset.v;
+  if(a==='sheetclose'&&ev.target!==el) return;
+  ({
+    login(){st.stack=['tabs'];st.tab=0;render()},
+    tab(){st.tab=+v;st.stack=['tabs'];render()},
+    go(){if(v==='noop')return; go(v)},
+    back(){back()},
+    sheet(){st.sheet=true;render()},
+    sheetclose(){st.sheet=false;render()},
+    bwstep(){const i=document.getElementById('bwin');i.value=(Math.round(((parseFloat(i.value)||0)+ +v)*10)/10).toFixed(1)},
+    bwsave(){const kg=parseFloat(document.getElementById('bwin').value);if(!(kg>0))return;
+      const d='12/06';const k=st.weights.findIndex(w=>w[0]===d);if(k>=0)st.weights[k][1]=kg;else st.weights.push([d,kg]);st.sheet=false;toast('已保存');render()},
+    ew(){st.e.w=Math.max(0,Math.round((st.e.w+ +v)*10)/10);render()},
+    er(){st.e.r=Math.min(12,Math.max(1,st.e.r+ +v));render()},
+    erpe(){st.e.rpe=+v;render()},
+    paste(){st.code='MPZ7K2Q9XD';render()},
+    submit(){st.wiz=0;go('wizard')},
+    wizquit(){home()},
+    wiznext(){if(st.wiz<2){st.wiz++;render()}else{st.bind='pending';st.waited='';st.notice='';st.filled=true;st.stack=['tabs'];toast('申请已发送');render()}},
+    cancel(){if(!confirm('取消发给张教练的绑定请求？'))return;st.bind='none';st.stack=['tabs'];render()},
+    enter(){st.stack=['tabs'];st.tab=0;render()},
+    logout(){st.stack=['login'];st.tab=0;render()},
+  })[a]?.();
+});
+document.getElementById('ph').addEventListener('input',ev=>{
+  if(ev.target.id==='cin'){st.code=ev.target.value.toUpperCase();ev.target.value=st.code;syncSubmit()}
+  if(ev.target.id==='nin'){st.name=ev.target.value;syncSubmit()}
+  if(ev.target.id==='ewin'){const n=parseFloat(ev.target.value);st.e.w=n>0?n:0;
+    const {w,r,rpe}=st.e,p=pctOf(r,rpe);document.getElementById('eres').innerHTML=(w>0?(w/p).toFixed(1):'—')+'<small> kg</small>';
+    document.querySelector('.eq span').textContent=w+' kg'}
+});
+function syncSubmit(){const b=document.querySelector('[data-a="submit"]');if(b)b.disabled=!(st.code.trim().length>=6&&st.name.trim())}
+
+document.querySelector('.panel').addEventListener('click',ev=>{
+  const b=ev.target.closest('[data-p]'); if(!b||b.disabled) return;
+  const p=b.dataset.p;
+  if(p==='new'||p==='old'){fresh(p);render();return}
+  if(p==='accept'){st.bind='bound';st.notice='';st.stack=['welcome'];render()}
+  if(p==='reject'){st.bind='none';st.notice='rejected';st.stack=['tabs'];st.tab=0;render()}
+  if(p==='unbind'){st.bind='none';st.kind='old';st.notice='unbound';if(!st.weights.length)st.weights=[['12/06',82.8]];st.stack=['tabs'];st.tab=0;render()}
+});
+
+fresh('new');render();
+/* 截图用：#a1 #a2 #a3 #a4 #b1 #b2 #b3 #b4 #c1 #c3 #c4 #c5 #d1 #d2 #o3 #o1 直接跳到对应屏 */
+function shot(h){const m={
+  a1:()=>{st.stack=['tabs'];st.tab=0}, a2:()=>{st.stack=['tabs'];st.tab=1}, a3:()=>{st.stack=['tabs'];st.tab=2}, a4:()=>{st.stack=['tabs'];st.tab=3},
+  b1:()=>{st.tab=2;st.stack=['tabs','bw']}, b2:()=>{st.tab=2;st.stack=['tabs','rpe']}, b3:()=>{st.tab=2;st.stack=['tabs','e1rm']}, b4:()=>{st.tab=2;st.stack=['tabs','curve']},
+  c1:()=>{st.stack=['tabs','code']}, c3:()=>{st.bind='pending';st.name='小王';st.waited='2 小时';st.stack=['tabs'];st.tab=0}, c4:()=>{st.bind='pending';st.name='小王';st.waited='2 小时';st.filled=true;st.stack=['tabs'];st.tab=3},
+  c5:()=>{st.bind='pending';st.waited='2 小时';st.stack=['tabs','pending']}, d1:()=>{st.bind='bound';st.stack=['welcome']}, d2:()=>{st.bind='bound';st.stack=['tabs'];st.tab=0},
+  o3:()=>{fresh('old');st.stack=['tabs'];st.tab=2}, o1:()=>{fresh('old');st.stack=['tabs','code']}, o4:()=>{fresh('old');st.stack=['tabs'];st.tab=3}};
+  if(m[h]){m[h]();render()}}
+if(location.hash.length>1)document.body.classList.add('shotmode');shot(location.hash.slice(1));
+})();
+</script>
+</body>
+</html>
