@@ -1,5 +1,3 @@
-import { SessionResumeSheet, ResumeCompletionNotice, resumeDateLabel } from './SessionResumeSheet';
-import { pinResumeDate, releaseResumeDate, storedResumeDate, useSessionResume, visitKey } from './session-resume';
 import { CycleOutlookSheet } from './CycleOutlookSheet';
 import { useEffortChoices, historicalEffortChoices } from './effort-preferences';
 import { decodePrescription } from '@/domain/plan/prescription';
@@ -32,7 +30,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { ActivityIndicator, Alert, AppState, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { isAccessoryExercise } from './accessory-quick-log';
 import { effortFields, type EffortKind } from './actual-effort';
-import { allDayLogRequest, buildAllDaySheet, completionWrites } from './all-day-sheet';
+import { allDayLogRequest, buildAllDaySheet, completionWrites, holdCompletionBody } from './all-day-sheet';
 import type { AddedSetSwipeOffer } from './AddedSetSwipeRow';
 import { AllDayBody, useAllDayEditor } from './AllDayBody';
 import { completionError } from './completion-errors';
@@ -44,15 +42,14 @@ import { onSyncedDayCompletion, useSetSync } from './set-sync/runtime';
 import { SetSyncCompletionControl } from './set-sync/SetSyncCompletionControl';
 import { saveWorkoutSnapshot, useWorkoutSnapshot } from './set-sync/workout-snapshot';
 import { StudentExercisePicker } from './StudentExercisePicker';
-import { useHandoffNotice } from './handoff-notice';
-import { PlanPreviewBody } from './PlanPreviewBody';
+import { needsSetResult } from './exercise-progress';
 import { TrainingWeekStrip } from './TrainingWeekStrip';
 import { completionVideoSummary } from './video-upload/completion-delivery';
 import { hydrateRemoteVideoAttachments, hydrateVideoUploads, useVideoUploadStore, type VideoAttachmentSet } from './video-upload/store';
 import { VideoCompletionControl } from './video-upload/VideoCompletionControl';
 
 import { AnalyticsEvent, AnalyticsScreen, track } from '@/analytics';
-import { plansRepository, planKeys, useDayCompletion, usePlan, usePlanHandoff, currentPlanSummary, type PlanHandoff, type PlanSummary, type PlanDetail, type PlanExercise } from '@/api/domains/plans';
+import { plansRepository, planKeys, useDayCompletion, usePlan, usePlanHandoff, currentPlanSummary, type CompletionBody, type PlanHandoff, type PlanSummary, type PlanDetail, type PlanExercise } from '@/api/domains/plans';
 import { setKeys, useSetLogs, useUpsertSetLog, useWeightSuggestions } from '@/api/domains/sets';
 import { useSessionStore } from '@/api/session';
 import { Card, Screen, font, radius, spacing, typography, useColors, type Colors } from '@/design';
@@ -128,18 +125,12 @@ export function TodayWorkoutView() {
   const [requestedDayID, setRequestedDayID] = useState<string | null>(() =>
     handoff?.plan.trainee_id === studentId ? handoff.dayID : null,
   );
-  const [explicitEntry, setExplicitEntry] = useState(handoff?.plan.trainee_id === studentId);
   const [entryDay, setEntryDay] = useState(() => gymDayText(new Date()));
   const [foreground, setForeground] = useState(AppState.currentState !== 'background');
-  const [resumeMessage, setResumeMessage] = useState<{ owner: string; text: string } | null>(null);
-  const clearResumeMessage = useCallback(() => setResumeMessage(null), []);
-  const resumeSubmitting = useRef(false);
-  const [resumeBusy, setResumeBusy] = useState(false);
   const notificationDay = useStudentTabsStore(store => store.videoNotificationDay);
   useEffect(() => {
     if (notificationDay?.studentId !== studentId) return;
     void Promise.resolve().then(() => {
-      setExplicitEntry(true);
       setRequestedDayID(notificationDay.dayId);
       useStudentTabsStore.setState({ videoNotificationDay: null });
     });
@@ -155,16 +146,16 @@ export function TodayWorkoutView() {
     binding.data?.bind_request?.coach_display_name ??
     t('student.dashboardView.copy003');
   const [noteRow, setNoteRow] = useState<WorkoutSetDraft | null>(null);
-  const [checkedExercises, setCheckedExercises] = useState<Record<string, ReadonlySet<string>>>({});
+  const [checkedExercises, setCheckedExercises] = useState<Record<string, Readonly<Record<string, boolean>>>>({});
   const [draftOverrides, setDraftOverrides] = useState<
     Record<string, WorkoutSetDraft>
   >({});
   const pinnedDates = useRef(new Map<string, string>());
+  const [heldDay, setHeldDay] = useState<{ owner: string; dayId: string; at: string; body: CompletionBody } | null>(null);
   const [removedLogs, setRemovedLogs] = useState<ReadonlySet<string>>(new Set());
   const [pickerVisible, setPickerVisible] = useState(false);
   const [draftOwner, setDraftOwner] = useState(studentId);
   if (draftOwner !== studentId) {
-    setExplicitEntry(false); setResumeMessage(null);
     setDraftOwner(studentId); setRequestedDayID(null); setDraftOverrides({}); setRemovedLogs(new Set()); setPickerVisible(false);
   }
   useEffect(() => { pinnedDates.current.clear(); }, [studentId]);
@@ -209,7 +200,7 @@ export function TodayWorkoutView() {
   const recorder = useMemo(() => new E1RMRecorder(trainingE1RMRepository, {
     resolveFamily: resolveE1RMFamily,
   }), [resolveE1RMFamily]);
-  const { queue: setSyncQueue, gate: completionGate, snapshot: syncSnapshot, setCompletionHandler, dayVideos, retryWaitingVideos } = useSetSync(studentId);
+  const { queue: setSyncQueue, gate: completionGate, completionIntents, snapshot: syncSnapshot, setCompletionHandler, dayVideos, retryWaitingVideos } = useSetSync(studentId);
   const [syncReadyOwner, setSyncReadyOwner] = useState<string | null>(null);
   useEffect(() => { let active = true; void Promise.all([setSyncQueue.ready, completionGate.ready]).then(() => { if (active) setSyncReadyOwner(studentId); }); return () => { active = false; }; }, [studentId, setSyncQueue, completionGate]);
   const plansQuery = usePlanHandoff(studentId);
@@ -228,19 +219,32 @@ export function TodayWorkoutView() {
   const reenterAfterGymDay = useRef<() => void>(() => {});
   const lastEntryDay = useRef(entryDay);
   useEffect(() => { lastEntryDay.current = entryDay; }, [entryDay]);
-  const [browsing, setBrowsing] = useState<{ summary: PlanSummary; edge: 'first' | 'last' } | null>(null);
+  const [browsing, setBrowsing] = useState<{ summary: PlanSummary; edge: 'first' | 'last' | 'default' } | null>(null);
   const selectedPlan = (browsing?.summary.trainee_id === studentId ? browsing.summary : null) ?? (editingPlan?.trainee_id === studentId ? editingPlan : activeSummary ?? (plansQuery.data ? null : savedWorkout.snapshot?.plan));
   const activeIndex = plansQuery.data?.plans.findIndex(item => item.id === activeSummary?.id) ?? -1;
-  const activeProgress = plansQuery.data?.plans[activeIndex];
   const selectedIndex = plansQuery.data?.plans.findIndex(item => item.id === selectedPlan?.id) ?? -1;
-  const preview = Boolean(selectedPlan && selectedPlan.id !== activeSummary?.id && (selectedIndex > activeIndex || plansQuery.data?.plans[selectedIndex]?.handoff_status === 'upcoming'));
-  const notice = useHandoffNotice(studentId, activeSummary?.id ?? null, plansQuery.data, savedWorkout.snapshot?.plan.id);
+  const upcoming = Boolean(selectedPlan && selectedPlan.id !== activeSummary?.id && (selectedIndex > activeIndex || plansQuery.data?.plans[selectedIndex]?.handoff_status === 'upcoming'));
+  const otherPlan = Boolean(selectedPlan && selectedPlan.id !== activeSummary?.id);
+  // The first acknowledged set can silently finish earlier days and move the server's current plan.
+  const refreshedDays = useRef(new Set<string>());
+  useEffect(() => {
+    const days = Object.values(syncSnapshot.confirmed).filter(entry => !entry.remove)
+      .map(entry => `${studentId}:${entry.dayId}`).filter(key => !refreshedDays.current.has(key));
+    if (!days.length) return;
+    days.forEach(key => refreshedDays.current.add(key));
+    void queryClient.invalidateQueries({ queryKey: planKeys.all });
+    void queryClient.invalidateQueries({ queryKey: setKeys.all });
+  }, [studentId, syncSnapshot.confirmed, queryClient]);
+  if (upcoming && currentSummary && browsing?.summary.id === currentSummary.id) {
+    setRetained({ owner: studentId, summary: currentSummary });
+    setBrowsing(null);
+  }
   const planQuery = usePlan(selectedPlan?.id ?? '');
   const savedPlan = savedWorkout.snapshot?.plan.id === selectedPlan?.id ? savedWorkout.snapshot : null;
   const plan = editingPlan && editingPlan.id === selectedPlan?.id ? editingPlan : planQuery.data ?? savedPlan?.plan;
   const outlookKey = `${studentId}:${plan?.id}`;
   const outlookOpen = outlookOwner === outlookKey;
-  const hasOutlook = plan?.status === 'published' && plan.days.some(day => day.week_number >= 1 && day.week_number <= plan.plan_weeks && day.exercises.some(exercise => resolveExerciseMetadata(exercise.exercise_id)?.competitionFamily && exercise.sets.some(set => set.set_type !== 'warmup')));
+  const hasOutlook = !upcoming && plan?.status === 'published' && plan.days.some(day => day.week_number >= 1 && day.week_number <= plan.plan_weeks && day.exercises.some(exercise => resolveExerciseMetadata(exercise.exercise_id)?.competitionFamily && exercise.sets.some(set => set.set_type !== 'warmup')));
   const navigablePlans = plansQuery.data?.plans.filter(item => item.total_training_days > 0 || item.id === activeSummary?.id) ?? [];
   const planIndex = navigablePlans.findIndex(item => item.id === selectedPlan?.id);
   const nextPlan = planIndex >= 0 ? navigablePlans[planIndex + 1] : undefined;
@@ -251,9 +255,9 @@ export function TodayWorkoutView() {
   const logsQuery = useSetLogs(studentId, range, Boolean(plan));
   const serverLogs = logsQuery.data?.logs ?? savedPlan?.logs;
   useEffect(() => {
-    if (!preview && planQuery.data && planQuery.data.id === currentSummary?.id && logsQuery.data && catalogQuery.data && profileQuery.isSuccess) void saveWorkoutSnapshot(studentId, planQuery.data, logsQuery.data.logs, catalogQuery.data.exercises, profileQuery.data).catch(() => {});
+    if (planQuery.data && planQuery.data.id === currentSummary?.id && logsQuery.data && catalogQuery.data && profileQuery.isSuccess) void saveWorkoutSnapshot(studentId, planQuery.data, logsQuery.data.logs, catalogQuery.data.exercises, profileQuery.data).catch(() => {});
     else if (plansQuery.data && !plansQuery.data.current_plan_id) void saveWorkoutSnapshot(studentId, null).catch(() => {});
-  }, [studentId, planQuery.data, logsQuery.data, plansQuery.data, catalogQuery.data, profileQuery.data, profileQuery.isSuccess, preview, currentSummary?.id]);
+  }, [studentId, planQuery.data, logsQuery.data, plansQuery.data, catalogQuery.data, profileQuery.data, profileQuery.isSuccess, currentSummary?.id]);
   useEffect(() => {
     if (logsQuery.data) void setSyncQueue.reconcileServerLogs(logsQuery.data.logs).catch(() => {});
   }, [setSyncQueue, logsQuery.data]);
@@ -261,18 +265,27 @@ export function TodayWorkoutView() {
     () => overlaySetLogs(serverLogs ?? [], syncSnapshot),
     [serverLogs, syncSnapshot],
   );
-  const orderedDays = sequenceDays(plan?.days ?? []);
-  const cursor = cursorDay(orderedDays);
-  const initialDayID = browsing ? (browsing.edge === 'last' ? orderedDays.at(-1)?.id : orderedDays[0]?.id) : cursor?.id ?? completedToday(orderedDays, clockNow)?.id;
-  if (trainingVisible && requestedDayID === null && serverLogs && initialDayID) setRequestedDayID(initialDayID);
-  const weekStrip = trainingWeekStrip(plan, requestedDayID ?? initialDayID, today);
+  const uploadsIn = (statuses: readonly string[]) => Object.entries(useVideoUploadStore.getState().records).some(([key, record]) => key.startsWith(`${studentId}:`) && statuses.includes(record.status));
+  const orderedDays = useMemo(() => sequenceDays(plan?.days ?? []).map(day => {
+    const queued = completionIntents[day.id];
+    return !day.completed_at && queued?.released && queued.startedAt ? { ...day, completed_at: queued.startedAt } : day;
+  }), [plan?.days, completionIntents]);
+  const cursor = cursorDay(orderedDays, logs, today);
+  const defaultEntry = !browsing || browsing.edge === 'default';
+  const initialDayID = defaultEntry ? cursor?.id ?? orderedDays.at(-1)?.id
+    : browsing.edge === 'last' ? orderedDays.at(-1)?.id : orderedDays[0]?.id;
+  if (trainingVisible && requestedDayID === null && serverLogs && plan && syncReadyOwner === studentId) {
+    if (defaultEntry && !cursor && nextPlan && !pendingSync && !uploadsIn(['preparing', 'uploading'])) setBrowsing({ summary: nextPlan, edge: 'default' });
+    else if (initialDayID && (!defaultEntry || orderedDays.some(day => !day.completed_at) || completedToday(orderedDays, clockNow))) setRequestedDayID(initialDayID);
+  }
+  const weekStrip = trainingWeekStrip(plan ? { ...plan, days: orderedDays } : undefined, requestedDayID ?? initialDayID, today, cursor);
   const viewedWeek = weekStrip.week;
   const planDay = weekStrip.selectedDay;
   const selectedDayID = planDay?.id ?? null;
   const dayState = planDay
     ? workoutDayState(orderedDays, planDay, clockNow)
     : null;
-  const editable = Boolean(!preview && selectedPlan?.id === activeSummary?.id && plan && selectedDayID && canWriteTrainingDay(plan, selectedDayID));
+  const editable = Boolean(plan && planDay && canWriteTrainingDay({ ...plan, days: orderedDays }, planDay.id, clockNow));
   const reviewKey = `${studentId}:${selectedDayID}`;
   const [swipeOffer, setSwipeOffer] = useState<AddedSetSwipeOffer | null>(null);
 
@@ -294,17 +307,18 @@ export function TodayWorkoutView() {
   const completion = useDayCompletion(plan?.id ?? '');
   const submitCompletion = completion.mutateAsync;
   useEffect(() => {
-    if (preview || !selectedPlan || selectedPlan.id !== activeSummary?.id) return;
-    return setCompletionHandler((id, actualDate) => submitCompletion(actualDate ? { dayId: id, actualDate } : id));
-  }, [preview, selectedPlan, activeSummary?.id, setCompletionHandler, submitCompletion]);
+    return setCompletionHandler((id, body) => plan?.days.some(day => day.id === id)
+      ? submitCompletion(body ? { dayId: id, body } : id)
+      : plansRepository.completeDay(id, undefined, body));
+  }, [plan, setCompletionHandler, submitCompletion]);
   const undoCompletion = useDayCompletion(plan?.id ?? '', true);
   const e1rmKey = `${studentId}:${planDay?.id ?? ''}`;
   const e1rmByExercise =
     e1rmState.key === e1rmKey ? e1rmState.values : EMPTY_E1RM_BY_EXERCISE;
   const availableLogs = logs.filter(log => !removedLogs.has(log.id));
-  const synthesizedDrafts = planDay && !preview ? [...synthesizeDrafts(planDay, availableLogs), ...studentAddedDrafts(planDay.id, availableLogs)] : [];
+  const synthesizedDrafts = planDay ? [...synthesizeDrafts(planDay, availableLogs), ...studentAddedDrafts(planDay.id, availableLogs)] : [];
   const synthesizedIDs = new Set(synthesizedDrafts.map(draft => draft.stableSetId));
-  synthesizedDrafts.push(...Object.values({ ...syncSnapshot.drafts, ...draftOverrides }).filter(draft => !preview && draft.kind && draft.exercise.plan_day_id === selectedDayID && !synthesizedIDs.has(draft.stableSetId) && (syncSnapshot.drafts?.[draft.stableSetId] || (!syncSnapshot.pending.some(entry => entry.stableSetId === draft.stableSetId && entry.remove) && !syncSnapshot.confirmed[draft.stableSetId]?.remove)) &&
+  synthesizedDrafts.push(...Object.values({ ...syncSnapshot.drafts, ...draftOverrides }).filter(draft => draft.kind && draft.exercise.plan_day_id === selectedDayID && !synthesizedIDs.has(draft.stableSetId) && (syncSnapshot.drafts?.[draft.stableSetId] || (!syncSnapshot.pending.some(entry => entry.stableSetId === draft.stableSetId && entry.remove) && !syncSnapshot.confirmed[draft.stableSetId]?.remove)) &&
     (draft.kind === 'added' || planDay?.exercises.some(exercise => exercise.id === draft.exercise.id))));
   const effortChoices = useEffortChoices(studentId, synthesizedDrafts.map(row => row.exercise.exercise_id));
   const rememberEffort = (row: WorkoutSetDraft) => effortChoices.remember(row.exercise.exercise_id, row.effortKind ?? 'rpe');
@@ -329,11 +343,26 @@ export function TodayWorkoutView() {
       registeredOneRMKg: registered == null ? null : Number(registered), family });
     return outcome.suggestion ? { ...draft, weightText: String(outcome.suggestion.weightKg) } : draft;
   });
-  const sheet = planDay && !preview ? buildAllDaySheet(planDay, availableLogs, HISTORY_WEIGHT_PREFILL_ENABLED ? suggestionsQuery.data?.suggestions ?? [] : [], {
+  const gateIntent = selectedDayID ? completionIntents[selectedDayID] : undefined;
+  const localHold = planDay?.completed_at && heldDay?.owner === studentId && heldDay.dayId === selectedDayID ? heldDay : undefined;
+  const heldAt = gateIntent?.startedAt ?? localHold?.at;
+  const heldBody = gateIntent?.body ?? localHold?.body;
+  const visibleDrafts = prefilledDrafts.map(row => {
+    if (!heldAt || !heldBody?.fill_remaining || row.kind || row.sourceLog?.completed || row.sourceLog?.failed ||
+      (row.sourceLog && Date.parse(row.sourceLog.logged_at) > Date.parse(heldAt))) return row;
+    const fill = heldBody.fill?.find(item => item.plan_exercise_id === row.exercise.id && item.set_index === row.setIndex);
+    const sourceLog: SetLog = { ...allDayLogRequest(row), ...fill, id: `local:${row.stableSetId}`, student_id: studentId,
+      exercise_id: row.exercise.exercise_id, plan_exercise_id: row.exercise.id, plan_day_id: row.exercise.plan_day_id,
+      rpe: fill?.rpe ?? (row.effortKind !== 'rir' && row.rpeText ? row.rpeText : null),
+      completed: true, failed: false, assumed: true, filled_by: 'hold', adhoc: false,
+      logged_at: heldAt, logged_date: gymDayText(new Date(heldAt)) };
+    return { ...row, weightText: sourceLog.weight_kg ?? '', repsText: String(sourceLog.reps), status: 'complete' as const, sourceLog };
+  });
+  const sheet = planDay ? buildAllDaySheet(planDay, availableLogs, HISTORY_WEIGHT_PREFILL_ENABLED ? suggestionsQuery.data?.suggestions ?? [] : [], {
     effortPreferences: { ...historicalEffortChoices(historyQuery.data?.logs ?? [], studentId, today), ...effortChoices.choices },
     accessoryHistory: editable ? { logs: historyQuery.data?.logs ?? [], studentId, throughDate: today,
       isAccessory: id => resolveExerciseMetadata(id)?.exerciseType === 'accessory' } : undefined,
-    drafts: prefilledDrafts, completedExercises: checkedExercises[reviewKey], expandedExerciseId: expandedExercises[reviewKey],
+    drafts: visibleDrafts, exerciseChecks: checkedExercises[reviewKey], expandedExerciseId: expandedExercises[reviewKey],
   }) : { exercises: [] };
   const liveDrafts = sheet.exercises.flatMap(block => block.rows);
   const restExercise = currentRestExercise(sheet.exercises);
@@ -399,7 +428,7 @@ export function TodayWorkoutView() {
 
   useEffect(() => {
     const generation = loadGeneration.current.begin('e1rm');
-    if (!studentId || !planDay || preview) return;
+    if (!studentId || !planDay) return;
     const key = `${studentId}:${planDay.id}`;
     const exerciseIds = planDay.exercises.map(
       (exercise) => exercise.exercise_id,
@@ -417,7 +446,7 @@ export function TodayWorkoutView() {
         });
         setE1rmState({ key, values: next });
       });
-  }, [planDay, resolveExerciseMetadata, studentId, preview]);
+  }, [planDay, resolveExerciseMetadata, studentId]);
 
   const refresh = useCallback(
     async (mode: 'full' | 'volatileOnly' = 'full') => {
@@ -460,7 +489,6 @@ export function TodayWorkoutView() {
         active = false;
         setTrainingVisible(false);
         setSwipeOffer(null);
-        setExplicitEntry(false);
         setOutlookOwner(null);
         setRequestedDayID(null);
       };
@@ -494,9 +522,8 @@ export function TodayWorkoutView() {
           setKeys.range(studentId, planLogRange(handoff.plan)),
           { logs: handoff.existingLogs },
         );
-        setExplicitEntry(true);
         setRequestedDayID(handoff.dayID);
-      } else { setExplicitEntry(false); setRequestedDayID(null); }
+      } else { setRequestedDayID(null); }
       setEditingPlan(handoff?.plan.trainee_id === studentId ? handoff.plan : null);
       void refreshRef.current(throttle.current.refreshWhenReturning());
     });
@@ -531,7 +558,6 @@ export function TodayWorkoutView() {
     setE1rmState(current => current.key === key ? { key, values: { ...current.values, [exerciseId]: value } } : current);
   };
   const selectDay = (id: string | null) => {
-    setExplicitEntry(id !== null);
     // Re-selecting the current day must not clear data whose load key is unchanged.
     if ((id ?? weekStrip.todayDay?.id) === selectedDayID) {
       setRequestedDayID(id ?? cursor?.id ?? null);
@@ -561,8 +587,8 @@ export function TodayWorkoutView() {
     exerciseIds: planDay?.exercises.map(exercise => exercise.id) ?? [] };
   const videoContextKey = JSON.stringify(videoContext);
   useEffect(() => {
-    if (!preview && selectedDayID) void completionGate.updateVideoContext(selectedDayID, JSON.parse(videoContextKey)).catch(() => {});
-  }, [completionGate, selectedDayID, videoContextKey, preview]);
+    if (selectedDayID) void completionGate.updateVideoContext(selectedDayID, JSON.parse(videoContextKey)).catch(() => {});
+  }, [completionGate, selectedDayID, videoContextKey]);
   useVideoUploadStore(store => store.records);
   useVideoUploadStore(store => store.attachmentEditRevision);
   const completionVideos = selectedDayID ? dayVideos(selectedDayID, videoContext).map(row => {
@@ -570,92 +596,58 @@ export function TodayWorkoutView() {
     return { ...row, badge: draft ? { exerciseName: exerciseTitle(resolveExerciseMetadata(draft.exercise.exercise_id)),
       setOrdinal: draft.setIndex + 1, weightKg: Number(draft.weightText) || null, reps: Number(draft.repsText) || null, rpe: Number(draft.rpeText) || null } : undefined };
   }) : [];
-  const waitingForNetwork = Boolean(selectedDayID && completionGate.awaitingNetwork(selectedDayID)) && dayState?.kind !== 'completed';
-  const waitingForVideos = (Boolean(selectedDayID && completionGate.videoIntent(selectedDayID)) && dayState?.kind !== 'completed') || waitingForNetwork;
+  const waitingForNetwork = Boolean(selectedDayID && completionGate.awaitingNetwork(selectedDayID));
+  const waitingForVideos = Boolean(selectedDayID && completionGate.videoIntent(selectedDayID)) || waitingForNetwork;
+  const retryQueuedSets = gateIntent?.released && syncSnapshot.pending.some(entry => entry.dayId === selectedDayID && entry.status === 'failed');
   const completionCoordinator = useMemo(() => new SetCompletionCoordinator(setSyncQueue, completionGate, {
-    reward: actualDate => { if (!actualDate) setCompletionPhase('celebration'); },
+    reward: () => setCompletionPhase('celebration'),
     prepareVideos: hydrateVideoUploads,
     videosDelivered: (dayId, context) => completionVideoSummary(dayVideos(dayId, context).map(row => row.upload)).delivered,
-    error: error => { setCompletionPhase(null); Alert.alert(t('student.todayWorkoutScreen.copy001'), completionError(error, false)); },
+    error: error => { setHeldDay(null); setCompletionPhase(null); Alert.alert(t('student.todayWorkoutScreen.copy001'), completionError(error, false)); },
   }), [setSyncQueue, completionGate, setCompletionPhase, dayVideos]);
   const syncCompletionState = useSyncExternalStore(completionCoordinator.subscribe, completionCoordinator.snapshot);
   useEffect(() => () => completionCoordinator.reset(), [completionCoordinator, selectedDayID]);
   useFocusEffect(useCallback(() => () => completionCoordinator.reset(), [completionCoordinator]));
-  const resumeKey = state.kind === 'loaded' && editable && trainingVisible && foreground && plan?.actual_completion_date_enabled && planDay && !planDay.completed_at && !browsing && !completionGate.pendingDays().includes(planDay.id)
-    ? visitKey(studentId, plan.id, planDay.id) : null;
-  const resume = useSessionResume(resumeKey, entryDay, !explicitEntry && !notificationDay && selectedDayID === cursor?.id);
   if (swipeOffer && (swipeOffer.dayKey !== reviewKey || !trainingVisible || !foreground || !editable
-    || trainingModalVisible || outlookOpen || pickerVisible || noteRow || completionPhase || resume.previous || resumeMessage)) {
+    || trainingModalVisible || outlookOpen || pickerVisible || noteRow || completionPhase)) {
     setSwipeOffer(null);
   }
-  const receiptScreen = useRef<string | null>(null);
-  useEffect(() => {
-    receiptScreen.current = trainingVisible ? reviewKey : null;
-    return () => { receiptScreen.current = null; };
-  }, [trainingVisible, reviewKey]);
-  useEffect(() => onSyncedDayCompletion(async (owner, dayId, actualDate) => {
+  useEffect(() => onSyncedDayCompletion(async owner => {
     if (owner !== studentId) return;
-    if (actualDate !== undefined && plan && selectedDayID === dayId && trainingVisible) {
-      const refreshed = await queryClient.fetchQuery({ queryKey: planKeys.detail(plan.id),
-        queryFn: () => plansRepository.detail(plan.id), staleTime: 0 });
-      if (useSessionStore.getState().user?.id !== owner || receiptScreen.current !== `${owner}:${dayId}`) return;
-      const done = refreshed.days.find(day => day.id === dayId);
-      const next = cursorDay(refreshed.days.filter(day => day.id !== dayId));
-      if (done) {
-        const args = [dayCode(done, refreshed.days)];
-        if (actualDate) args.push(resumeDateLabel(actualDate, gymDayText(new Date())));
-        if (next) args.push(dayCode(next, refreshed.days));
-        setResumeMessage({ owner, text: t(actualDate === null ? 'training.resume.already' : next ? 'training.resume.advanced' : 'training.resume.finished', args) });
-      }
-      setExplicitEntry(false); setEditingPlan(null); setRequestedDayID(next?.id ?? null); setBrowsing(null); setRetained(null);
-    }
     bumpCompletion();
     void queryClient.invalidateQueries({ queryKey: planKeys.all });
     void queryClient.invalidateQueries({ queryKey: setKeys.all });
-  }), [studentId, queryClient, bumpCompletion, plan, selectedDayID, trainingVisible]);
-  const completeDay = async (undo = false, actualDate?: string) => {
-    if (preview || !planDay || completion.isPending || undoCompletion.isPending || resumeSubmitting.current) return;
-    if (actualDate && (!plan?.actual_completion_date_enabled || !resume.previous || actualDate < resume.previous || actualDate > gymDayText(new Date()))) return;
-    if (!undo && !actualDate) {
-      actualDate = completionGate.datedIntent(planDay.id) ?? resume.selected;
-      if (!actualDate && resumeKey && !resume.ready) actualDate = await storedResumeDate(resumeKey);
-    }
+  }), [studentId, queryClient, bumpCompletion]);
+  const completeDay = async (undo = false) => {
+    if (!planDay || completion.isPending || undoCompletion.isPending) return;
     setRequestedDayID(planDay.id);
     if (!undo) {
-      if (actualDate) { resumeSubmitting.current = true; setResumeBusy(true); }
+      editor.close();
       setRestCompletionSignal(value => value + 1);
       try {
-        const writes = completionWrites(sheet).filter(({ row }) => !actualDate || !row.sourceLog);
-        editor.close();
-        for (const row of liveDrafts.filter(item => item.kind === 'warmup' && !item.weightText.trim() && (!actualDate || !item.sourceLog))) {
-          if (row.sourceLog) await setSyncQueue.remove({ stableSetId: row.stableSetId, dayId: planDay.id, log: row.sourceLog });
-          await setSyncQueue.discardDraft(row.stableSetId);
-          accessoryDraftsRef.current = accessoryDraftsRef.current.filter(item => item.stableSetId !== row.stableSetId);
-          setDraftOverrides(current => { const next = { ...current }; delete next[row.stableSetId]; return next; });
-        }
-        if (actualDate && resumeKey && resume.previous) await pinResumeDate(resumeKey, resume.previous, actualDate, writes.length > 0);
-        let filled = 0;
-        for (const { row, request } of writes) {
-          try { await saveRow(row, request, actualDate); }
-          catch (error) {
-            const snapshot = setSyncQueue.snapshot();
-            const accepted = snapshot.confirmed[row.stableSetId] || snapshot.pending.some(item => item.stableSetId === row.stableSetId);
-            if (actualDate && resumeKey && !resume.fillsSets && !filled && !accepted) await releaseResumeDate(resumeKey);
-            throw error;
+        for (const { row, request } of completionWrites(sheet)) await saveRow(row, request);
+        const body = await saveQueue.current.enqueue(async () => {
+          const rows = accessoryDraftsRef.current;
+          for (const row of rows.filter(item => item.kind === 'warmup' && !item.weightText.trim())) {
+            if (row.sourceLog) await setSyncQueue.remove({ stableSetId: row.stableSetId, dayId: planDay.id, log: row.sourceLog });
+            await setSyncQueue.discardDraft(row.stableSetId);
+            setDraftOverrides(current => { const next = { ...current }; delete next[row.stableSetId]; return next; });
           }
-          filled++;
-        }
-        await completionCoordinator.begin(planDay.id, syncCompletionState === 'failed', videoContext, actualDate, resumeKey ?? undefined);
+          return completionGate.intent(planDay.id)?.body ?? holdCompletionBody(rows);
+        });
+        setHeldDay({ owner: studentId, dayId: planDay.id, at: new Date().toISOString(), body });
+        await completionCoordinator.begin(planDay.id, syncCompletionState === 'failed', videoContext, body);
       } catch (error) { Alert.alert(t('student.setEntrySheet.copy010'), saveErrorCopy(error)); }
-      finally { if (actualDate) { resumeSubmitting.current = false; setResumeBusy(false); } }
       return;
     }
     try {
       await undoCompletion.mutateAsync(planDay.id);
       await completionGate.forget(planDay.id);
+      setHeldDay(null);
       completionCoordinator.reset();
       bumpCompletion();
-      setRetained(null); setBrowsing(null); setEditingPlan(null); setRequestedDayID(null);
+      setCheckedExercises(current => ({ ...current, [reviewKey]: {} }));
+      await queryClient.invalidateQueries({ queryKey: setKeys.all });
     } catch (error) { Alert.alert(t('student.todayWorkoutScreen.copy001'), completionError(error, true)); }
   };
   const commit = (input: {
@@ -669,7 +661,6 @@ export function TodayWorkoutView() {
     attachmentOnly?: boolean;
     accessory?: { request: SetLogUpsertRequest; mode: 'single' | 'all' };
     quickLogDate?: string;
-    completionDate?: string;
     originalWeightText?: string;
   }): Promise<string | undefined> => {
     const operation = async () => {
@@ -694,7 +685,7 @@ export function TodayWorkoutView() {
         );
         throw new Error('Selected day is no longer writable');
       }
-      const logDate = input.completionDate ?? (!input.quickLogDate && draft.sourceLog && !isLocalSetId(draft.sourceLog.id)
+      const logDate = (!input.quickLogDate && draft.sourceLog && !isLocalSetId(draft.sourceLog.id)
         ? draft.sourceLog.logged_date
         : draft.kind === 'added'
           ? draft.loggedDate ?? pinnedDates.current.get(draft.exercise.id) ?? gymDayText(new Date())
@@ -742,7 +733,6 @@ export function TodayWorkoutView() {
           stableSetId: draft.stableSetId, dayId: draft.exercise.plan_day_id, exerciseId: draft.exercise.exercise_id, loggedDate: logDate,
           request: { ...request, logged_date: logDate },
         });
-        if (completed && !input.failed && !input.quickLogDate) void notice.dismiss().catch(() => {});
         const nextStatus = input.failed
           ? 'failed'
           : completed
@@ -790,13 +780,22 @@ export function TodayWorkoutView() {
             ...Object.fromEntries(nextDrafts.filter(candidate => candidate.stableSetId === updatedDraft.stableSetId || (draft.kind === 'added' && candidate.exercise.id === draft.exercise.id)).map(candidate => [candidate.stableSetId, candidate])),
           }));
         }
-        if (weight === null || (draft.kind && (!completed || input.failed))) {
+        if (weight === null || !completed || input.failed) {
           if (draft.sourceLog) await removeRecordedE1RM(draft, draft.sourceLog.id);
           await removeRecordedE1RM(draft, response.id);
           await removeRecordedE1RM(draft, `local:${draft.stableSetId}`);
         }
+        if (!input.quickLogDate && !planDay?.completed_at && planDay && (completed || input.failed) && !completionGate.intent(planDay.id)) {
+          const rows = synthesizeDrafts(planDay, overlaySetLogs(serverLogs ?? [], setSyncQueue.snapshot())).filter(row => !row.kind);
+          if (rows.length && rows.every(row => !needsSetResult(row))) {
+            setRequestedDayID(planDay.id);
+            setRestCompletionSignal(value => value + 1);
+            void completionCoordinator.begin(planDay.id, false, videoContext, undefined, true)
+              .catch(error => Alert.alert(t('student.todayWorkoutScreen.copy001'), completionError(error, false)));
+          }
+        }
         if (input.attachmentOnly) return response.id;
-          setEditingPlan(null);
+        setEditingPlan(null);
         void track(AnalyticsEvent.SetLogged, {
           failed: input.failed,
           set_index: draft.setIndex,
@@ -805,7 +804,7 @@ export function TodayWorkoutView() {
 
         if (draft.kind !== 'warmup' && !input.failed && completed && weight !== null) {
           const e1rm = await recordTrainingSetE1RM({
-            recorder: input.quickLogDate || input.completionDate ? new E1RMRecorder(trainingE1RMRepository, { now: () => localNoon((input.quickLogDate ?? input.completionDate)!), resolveFamily: resolveE1RMFamily }) : recorder,
+            recorder: input.quickLogDate ? new E1RMRecorder(trainingE1RMRepository, { now: () => localNoon(input.quickLogDate!), resolveFamily: resolveE1RMFamily }) : recorder,
             repository: trainingE1RMRepository,
             resolveExerciseMetadata,
             input: {
@@ -848,7 +847,7 @@ export function TodayWorkoutView() {
     return input.attachmentOnly ? saved.then(id => id ? setSyncQueue.waitForSet(input.stableSetId) : undefined) : saved;
   };
 
-  const saveRow = async (row: WorkoutSetDraft, request = allDayLogRequest(row), completionDate?: string) => {
+  const saveRow = async (row: WorkoutSetDraft, request = allDayLogRequest(row)) => {
     if (row.kind === 'warmup' && !row.weightText.trim()) {
       accessoryDraftsRef.current = accessoryDraftsRef.current.map(item => item.stableSetId === row.stableSetId ? row : item);
       setDraftOverrides(current => ({ ...current, [row.stableSetId]: row }));
@@ -856,8 +855,8 @@ export function TodayWorkoutView() {
       return `local:${row.stableSetId}`;
     }
     const id = await commit({ stableSetId: row.stableSetId, weightText: row.weightText, repsText: row.repsText,
-      rpeText: row.rpeText, effortKind: row.effortKind, failed: false, completed: true,
-      originalWeightText: row.originalWeightText, completionDate, accessory: { request, mode: 'all' } });
+      rpeText: row.rpeText, effortKind: row.effortKind, failed: Boolean(request.failed), completed: request.completed,
+      originalWeightText: row.originalWeightText, accessory: { request, mode: 'all' } });
     if (!id) throw new Error('Set unavailable');
     return id;
   };
@@ -878,31 +877,36 @@ export function TodayWorkoutView() {
     setSwipeOffer(current => current ?? offer);
     return next;
   };
-  const editor = useAllDayEditor(row => { void saveRow(row).catch(() => undefined); }, id => exerciseTitle(resolveExerciseMetadata(id)), onAccessoryPadLayout, `${reviewKey}:${trainingVisible}:${editable}:${workoutProfile?.unit_preference}`, workoutProfile?.unit_preference === 'lb' ? 'lb' : 'kg', rememberEffort, liveDrafts, addSet);
+  const saveEditedRow = (row: WorkoutSetDraft) => {
+    const completed = Boolean(row.kind || row.status === 'complete');
+    void saveRow(row, { ...allDayLogRequest(row), completed, failed: row.status === 'failed' }).catch(() => undefined);
+  };
+  const editor = useAllDayEditor(saveEditedRow, id => exerciseTitle(resolveExerciseMetadata(id)), onAccessoryPadLayout, `${reviewKey}:${trainingVisible}:${editable}:${workoutProfile?.unit_preference}`, workoutProfile?.unit_preference === 'lb' ? 'lb' : 'kg', rememberEffort, liveDrafts, addSet);
   const toggleExercise = async (id: string) => {
     const version = (exerciseCheckVersions.current[reviewKey] ?? 0) + 1;
     exerciseCheckVersions.current[reviewKey] = version;
     const checkKey = `${reviewKey}:${id}`;
     exerciseCheckOperations.current[checkKey] = version;
-    const old = checkedExercises[reviewKey] ?? new Set<string>();
-    const next = new Set(old);
-    if (next.has(id)) { next.delete(id); setCheckedExercises(current => ({ ...current, [reviewKey]: next })); setExpandedExercises(current => ({ ...current, [reviewKey]: id })); return; }
-    next.add(id); setCheckedExercises(current => ({ ...current, [reviewKey]: next }));
+    const check = (value: boolean) => setCheckedExercises(current => ({
+      ...current, [reviewKey]: { ...current[reviewKey], [id]: value },
+    }));
+    if (sheet.exercises.find(block => block.exercise.id === id)?.node === 'complete') {
+      check(false);
+      setExpandedExercises(current => ({ ...current, [reviewKey]: id }));
+      return;
+    }
+    check(true);
     try {
-      for (const { row, request } of completionWrites(sheet, id)) await saveRow(row, request);
+      for (const { row, request } of completionWrites(sheet, id)) {
+        if (row.kind || needsSetResult(row)) await saveRow(row, request);
+      }
       if (exerciseCheckVersions.current[reviewKey] !== version) return;
       const index = sheet.exercises.findIndex(block => block.exercise.id === id);
       const following = index < 0 ? null : sheet.exercises[index + 1]?.exercise.id ?? null;
       setExpandedExercises(current => ({ ...current, [reviewKey]: following }));
     }
     catch {
-      if (exerciseCheckOperations.current[checkKey] === version) {
-        setCheckedExercises(current => {
-          const remaining = new Set(current[reviewKey]);
-          remaining.delete(id);
-          return { ...current, [reviewKey]: remaining };
-        });
-      }
+      if (exerciseCheckOperations.current[checkKey] === version) check(false);
     }
   };
   const requestRemoval = (rows: readonly WorkoutSetDraft[], wholeExercise: boolean) => {
@@ -946,15 +950,12 @@ export function TodayWorkoutView() {
 
   const emptyState = studentEmptyState(plan);
   // Keep an explicitly selected completed day and its undo visible after finishing.
-  const showEmpty = !preview && !browsing && (state.kind === 'noPlan' || (state.kind === 'loaded' && emptyState !== null && !completedToday(orderedDays, clockNow) && requestedDayID === null));
-  const realDrafts = liveDrafts.filter(
-    (draft) => draft.kind !== 'warmup' && draft.sourceLog && !draft.sourceLog.assumed,
-  );
-  const stickyCompletion = !preview && (editable || waitingForVideos || (!showEmpty && dayState?.kind === 'completed')) && (state.kind === 'loaded');
-  const contentBottomPadding = stickyCompletion || preview
+  const showEmpty = !browsing && (state.kind === 'noPlan' || (state.kind === 'loaded' && emptyState !== null && !completedToday(orderedDays, clockNow) && requestedDayID === null));
+  const completedDrafts = liveDrafts.filter(draft => draft.kind !== 'warmup' && (!needsSetResult(draft) && draft.status !== 'pending'));
+  const stickyCompletion = (editable || waitingForVideos || (!showEmpty && dayState?.kind === 'completed')) && state.kind === 'loaded';
+  const contentBottomPadding = stickyCompletion
     ? completionDockHeight + spacing.md
     : styles.content.paddingBottom;
-  const uploadsIn = (statuses: readonly string[]) => Object.entries(useVideoUploadStore.getState().records).some(([key, record]) => key.startsWith(`${studentId}:`) && statuses.includes(record.status));
   // On-screen work and uploads actually in flight always hold the page; both end on their own.
   const interactionLocked = (ignoreOutlook = false) => Boolean((outlookOpen && !ignoreOutlook) || weightEditing.current || videoInteractions.current.size > 0 || savingSets.current > 0 || completionPhase || editor.editing || pickerVisible || noteRow || uploadsIn(['preparing', 'uploading']));
   // Queued sync and waiting uploads can outlive the session, so they only hold a cycle that is not settled yet.
@@ -970,23 +971,27 @@ export function TodayWorkoutView() {
   }; });
   useEffect(() => {
     reenterAfterGymDay.current = () => {
-      if (transitionLocked() || resumeBusy) return;
-      setExplicitEntry(false); setBrowsing(null); setEditingPlan(null); setRequestedDayID(null);
+      if (transitionLocked()) return;
+      setBrowsing(null); setEditingPlan(null); setRequestedDayID(null);
     };
   });
   const browsePlan = (summary: PlanSummary, edge: 'first' | 'last', dayId: string | null = null) => {
     if (transitionLocked(Boolean(outlookOpen && dayId))) return;
     editor.close(); setEditingPlan(null); setRequestedDayID(dayId); setBrowsing({ summary, edge });
   };
-  const backToCurrent = () => { editor.close(); setBrowsing(null); setEditingPlan(null); setRequestedDayID(null); };
+  const backToCurrent = () => { editor.close(); if (currentSummary) setRetained({ owner: studentId, summary: currentSummary }); setBrowsing(null); setEditingPlan(null); setRequestedDayID(null); };
   return (
     <Screen style={styles.screen} onTouchStart={swipeOffer?.dismiss}>
       <View style={[styles.nav, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }]}>
-        <View style={{ flex: 1, gap: spacing.xs }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}><Text style={{ ...font.display(30), color: preview ? colors.textSecondary : colors.textPrimary }}>{showEmpty ? emptyState?.kind === 'next' ? `W${emptyState.week}` : t('student.studentRootView.copy002') : `W${viewedWeek?.number ?? '—'}`}</Text>{hasOutlook ? <Pressable testID="cycle-outlook-entry" accessibilityRole="button" accessibilityLabel={t('cycleOutlook.title')} onPress={() => { editor.close(); setOutlookOwner(outlookKey); }} hitSlop={8} style={{ flexShrink: 1, borderRadius: radius.pill, backgroundColor: colors.goldSoft, paddingHorizontal: spacing.sm, paddingVertical: spacing.point2 }}><Text numberOfLines={1} adjustsFontSizeToFit style={{ ...font.body(12, 'semibold'), color: colors.goldText }}>{t('cycleOutlook.title')} ›</Text></Pressable> : null}{preview ? <Text style={styles.weekBadge}>{t('training.handoff.newCycle')}</Text> : null}</View>
-        {plan ? <Text style={{ ...font.body(13), color: colors.textSecondary }}>{t('training.handoff.subtitle', [plan.name, plan.plan_weeks])}{preview ? ` · ${t('training.handoff.startsAfter')}` : ''}</Text> : null}</View>
+        <View style={{ flex: 1, gap: spacing.xs }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}><Text style={{ ...font.display(30), color: colors.textPrimary }}>{showEmpty ? emptyState?.kind === 'next' ? `W${emptyState.week}` : t('student.studentRootView.copy002') : `W${viewedWeek?.number ?? '—'}`}</Text>{hasOutlook ? <Pressable testID="cycle-outlook-entry" accessibilityRole="button" accessibilityLabel={t('cycleOutlook.title')} onPress={() => { editor.close(); setOutlookOwner(outlookKey); }} hitSlop={8} style={{ flexShrink: 1, borderRadius: radius.pill, backgroundColor: colors.goldSoft, paddingHorizontal: spacing.sm, paddingVertical: spacing.point2 }}><Text numberOfLines={1} adjustsFontSizeToFit style={{ ...font.body(12, 'semibold'), color: colors.goldText }}>{t('cycleOutlook.title')} ›</Text></Pressable> : null}{upcoming ? <Text style={styles.weekBadge}>{t('training.handoff.newCycle')}</Text> : null}</View>
+        {plan ? <Text style={{ ...font.body(13), color: colors.textSecondary }}>{t('training.handoff.subtitle', [plan.name, plan.plan_weeks])}</Text> : null}</View>
 
+        {otherPlan ? <Pressable accessibilityRole="button" accessibilityLabel={t('training.handoff.back')} onPress={backToCurrent}
+          style={{ borderRadius: radius.pill, borderWidth: 1, borderColor: colors.borderDefault, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, flexShrink: 1 }}>
+          <Text style={{ ...font.body(13, 'semibold'), color: colors.textPrimary }}>{t('training.handoff.back')}</Text>
+        </Pressable> : null}
       </View>
-      <View style={{ flex: 1 }} onTouchEnd={() => editor.pad.current?.dismiss()}><ScrollView key={`${studentId}:${plan?.id}:${preview}:${selectedDayID}`} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refreshToday()} tintColor={colors.gold500} />} ref={workoutScroll} innerViewRef={workoutContent}
+      <View style={{ flex: 1 }} onTouchEnd={() => editor.pad.current?.dismiss()}><ScrollView key={`${studentId}:${plan?.id}:${selectedDayID}`} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refreshToday()} tintColor={colors.gold500} />} ref={workoutScroll} innerViewRef={workoutContent}
         onScrollBeginDrag={() => { setSwipeOffer(null); userScrolling.current = true; completedRowToReveal.current = null; }}
         onScrollEndDrag={() => { userScrolling.current = false; }}
         onMomentumScrollBegin={() => { userScrolling.current = true; completedRowToReveal.current = null; }}
@@ -994,17 +999,12 @@ export function TodayWorkoutView() {
         onContentSizeChange={revealAccessoryRow}
         onLayout={revealAccessoryRow}
         contentContainerStyle={[styles.content, { paddingBottom: editor.editing ? spacing.lg : contentBottomPadding }]}>
-        {!preview && !browsing && notice.visible ? <View testID="handoff-notice" style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.sm, borderRadius: radius.control, backgroundColor: colors.goldSoft }}>
-          <Text style={{ ...font.body(13), color: colors.goldText, flex: 1 }}>{t('training.handoff.notice')}</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel={t('training.handoff.dismiss')} onPress={() => void notice.dismiss().catch(() => {})} style={{ minWidth: spacing.minimumHitTarget, minHeight: spacing.minimumHitTarget, alignItems: 'center', justifyContent: 'center' }}><MaterialCommunityIcons name="close" size={spacing.base} color={colors.goldText} /></Pressable>
-        </View> : null}
-        <MeetWeightStrip readOnly={preview} onEditingChange={onWeightEditing} studentId={studentId} profile={profileQuery.data} today={localDateText(clockNow)} />
+        <MeetWeightStrip onEditingChange={onWeightEditing} studentId={studentId} profile={profileQuery.data} today={localDateText(clockNow)} />
         {state.kind !== 'loading' && !showEmpty && plan ? (
-          <View style={{ marginHorizontal: -spacing.base }} onLayout={event => setRestTop(event.nativeEvent.layout.y + event.nativeEvent.layout.height + 12)}><TrainingWeekStrip plan={plan} strip={weekStrip} onSelect={selectDay} preview={preview}
+          <View style={{ marginHorizontal: -spacing.base }} onLayout={event => setRestTop(event.nativeEvent.layout.y + event.nativeEvent.layout.height + 12)}><TrainingWeekStrip plan={plan} strip={weekStrip} onSelect={selectDay}
             onPreviousPlan={previousPlan ? () => browsePlan(previousPlan, 'last') : undefined}
             onNextPlan={nextPlan ? () => browsePlan(nextPlan, 'first') : undefined} /></View>
         ) : null}
-        {resumeMessage?.owner === studentId && <ResumeCompletionNotice message={resumeMessage.text} onHide={clearResumeMessage} />}
         {state.kind === 'loading' ? (
           <ActivityIndicator
             color={colors.gold500}
@@ -1030,16 +1030,16 @@ export function TodayWorkoutView() {
           </Card>
         ) : null}
         {showEmpty && emptyState ? <StudentEmptyState state={emptyState} coachName={coachName} hasCoach={binding.data?.bind_request?.status === 'accepted'} /> : null}
-        {state.kind === 'loaded' && !showEmpty && preview && planDay ? <PlanPreviewBody day={planDay} title={dayCode(planDay, orderedDays)} exerciseName={id => exerciseTitle(resolveExerciseMetadata(id))} unit={workoutProfile?.unit_preference === 'lb' ? 'lb' : 'kg'} /> : null}
-        {state.kind === 'loaded' && !showEmpty && !preview ? (
+        {state.kind === 'loaded' && !showEmpty ? (
           <>
             <AllDayBody swipeOffer={swipeOffer} onVideoActivity={onVideoActivity} key={startKey} sheet={sheet} editable={editable} studentId={studentId} unit={workoutProfile?.unit_preference === 'lb' ? 'lb' : 'kg'}
-              title={planDay && recommendedDate(plan!, planDay) !== today ? dayCode(planDay, orderedDays) : t('training.allDay.today')}
+              title={planDay && (upcoming || planDay.id !== cursor?.id) && recommendedDate(plan!, planDay) !== today ? dayCode(planDay, orderedDays) : t('training.allDay.today')}
               exerciseName={id => exerciseTitle(resolveExerciseMetadata(id))}
               allowsRIR={id => isAccessoryExercise(resolveExerciseMetadata(id)?.exerciseType)}
               editor={editor}
               onEffortChoice={rememberEffort}
-              onSave={row => { void saveRow(row).catch(() => undefined); }}
+              onSave={saveEditedRow}
+              onResult={row => { void saveRow(row, { ...allDayLogRequest(row), completed: row.status === 'pending', failed: row.status === 'complete' }).catch(() => undefined); }}
               onExpand={id => { setSwipeOffer(null); setExpandedExercises(current => ({ ...current, [reviewKey]: sheet.exercises.find(block => block.exercise.id === id)?.collapsed ? id : null })); }}
               onToggle={id => { setSwipeOffer(null); void toggleExercise(id); }}
               onNote={binding.data?.bind_request?.status === 'accepted' ? row => setNoteRow(row) : undefined}
@@ -1059,22 +1059,19 @@ export function TodayWorkoutView() {
       <RestTimer key={studentId} studentId={studentId} exerciseName={restExercise ? exerciseTitle(resolveExerciseMetadata(restExercise.exercise_id)) : ''}
         prescribed={restExercise?.sets.slice().sort((a, b) => a.set_number - b.set_number).find(set => set.rest_seconds !== null)?.rest_seconds}
         accessory={isAccessoryExercise(restExercise ? resolveExerciseMetadata(restExercise.exercise_id)?.exerciseType : undefined)}
-        startupBlocked={!resume.ready || Boolean(resume.previous || resumeBusy || resumeMessage || (selectedDayID && completionGate.datedIntent(selectedDayID))) || outlookOpen || trainingModalVisible || !notice.ready || (!preview && !browsing && notice.visible)}
+        startupBlocked={outlookOpen || trainingModalVisible}
         visible={trainingVisible && editable && state.kind === 'loaded' && !showEmpty && Boolean(restExercise) && !editor.editing && !completionPhase && !pickerVisible && !noteRow}
         top={restTop} bottom={completionDockHeight - spacing.md} completionSignal={restCompletionSignal} />
       </View>
-      {preview ? <View testID="handoff-preview-dock" onLayout={event => setCompletionDockHeight(event.nativeEvent.layout.height)} style={{ padding: spacing.base, gap: spacing.sm, backgroundColor: colors.bgBase }}>
-        <Text style={{ ...font.body(13), color: colors.textSecondary, textAlign: 'center' }}>{t('training.handoff.remaining', [Math.max(0, (activeProgress?.total_training_days ?? 0) - (activeProgress?.completed_training_days ?? 0))])}</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel={t('training.handoff.back')} onPress={backToCurrent} style={{ minHeight: spacing.minimumHitTarget, borderWidth: 1, borderColor: colors.borderDefault, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center', padding: spacing.sm }}><Text style={{ ...font.body(15, 'semibold'), color: colors.textPrimary }}>{t('training.handoff.back')}</Text></Pressable>
-      </View> : null}
       {stickyCompletion && !editor.editing ? <View testID="workout-completion-dock"
         onLayout={event => setCompletionDockHeight(event.nativeEvent.layout.height)}
         style={{ position: 'absolute', left: 0, right: 0, bottom: 0,
           paddingVertical: spacing.md, paddingHorizontal: spacing.base, borderTopWidth: StyleSheet.hairlineWidth,
           borderTopColor: colors.borderDefault, backgroundColor: colors.bgBase }}>
-        {dayState?.kind === 'completed' ? <View testID="training.completedDay">
-          <DayCompletionBanner count={realDrafts.length} onPress={() => setCompletionPhase('review')} />
-          {dayState.canUndo ? <Pressable
+        {retryQueuedSets && selectedDayID ? <SetSyncCompletionControl state="failed" onComplete={() => void setSyncQueue.sendNow(selectedDayID, true)} />
+          : dayState?.kind === 'completed' && !waitingForVideos ? <View testID="training.completedDay">
+          <DayCompletionBanner count={completedDrafts.length} onPress={() => setCompletionPhase('review')} />
+          {dayState.canUndo && !gateIntent ? <Pressable
             accessibilityRole="button"
             accessibilityLabel={t('student.todayWorkoutScreen.copy023')}
             accessibilityState={{ disabled: undoCompletion.isPending }}
@@ -1089,12 +1086,6 @@ export function TodayWorkoutView() {
           <SetSyncCompletionControl state={syncCompletionState} disabled={completion.isPending} onComplete={() => void completeDay()} />
         </VideoCompletionControl>}
       </View> : null}
-      {resume.previous && plan && planDay && <SessionResumeSheet key={`${resumeKey}:${resume.previous}`}
-        previous={resume.previous} lockedDate={resume.selected} today={today} code={dayCode(planDay, plan.days)}
-        recorded={liveDrafts.filter(row => row.kind !== 'warmup' && row.sourceLog && !row.sourceLog.assumed).length}
-        total={liveDrafts.filter(row => row.kind !== 'warmup').length} busy={resumeBusy || syncCompletionState === 'syncing'}
-        onContinue={() => { void resume.resume(gymDayText(new Date())).catch(error => Alert.alert(t('student.setEntrySheet.copy010'), saveErrorCopy(error))); }}
-        onComplete={date => { void completeDay(false, date); }} />}
       {noteRow && binding.data?.bind_request?.status === 'accepted' ? <ExerciseNoteSheet studentId={studentId} coachId={binding.data.bind_request.coach_id}
         reference={{ v: 1, exercise_name: exerciseTitle(resolveExerciseMetadata(noteRow.exercise.exercise_id)), day_date: noteRow.sourceLog?.logged_date ?? today, plan_day_id: noteRow.exercise.plan_day_id, plan_exercise_id: noteRow.kind === 'added' ? null : noteRow.exercise.id, exercise_id: noteRow.exercise.exercise_id }} onClose={() => setNoteRow(null)} /> : null}
       {pickerVisible && editable && planDay ? <StudentExercisePicker planned={planDay.exercises.map(exercise => exercise.exercise_id)} added={liveDrafts.filter(draft => draft.kind === 'added').map(draft => draft.exercise.exercise_id)} onClose={() => setPickerVisible(false)} onSelect={exerciseId => {
@@ -1106,7 +1097,7 @@ export function TodayWorkoutView() {
         <WorkoutCompletionFlowView
           key={reviewKey}
           initialPhase={completionPhase}
-          sending={completion.isPending}
+          sending={completion.isPending || Boolean(gateIntent?.released)}
           presentation={workoutCompletionPresentation({
             planDay,
             drafts: liveDrafts.filter(row => row.kind !== 'warmup'),
@@ -1149,11 +1140,11 @@ export function TodayWorkoutView() {
         />
       ) : null}
       {outlookOpen && hasOutlook && plan ? <CycleOutlookSheet key={outlookKey} studentId={studentId} resolveExercise={resolveExerciseMetadata}
-        input={{ plan, resolveExercise: resolveExerciseMetadata, logs: availableLogs, unit: workoutProfile?.unit_preference === 'lb' ? 'lb' : 'kg', currentWeek: cursor?.week_number ?? null, preview,
+        input={{ plan, resolveExercise: resolveExerciseMetadata, logs: availableLogs, unit: workoutProfile?.unit_preference === 'lb' ? 'lb' : 'kg', currentWeek: cursor?.week_number ?? null, preview: upcoming,
           registeredOneRM: { squat: parseFiniteDecimal(workoutProfile?.squat_1rm_kg ?? ''), bench: parseFiniteDecimal(workoutProfile?.bench_1rm_kg ?? ''), deadlift: parseFiniteDecimal(workoutProfile?.deadlift_1rm_kg ?? '') } }}
         onClose={() => setOutlookOwner(null)} onSelect={id => {
           setOutlookOwner(null);
-          if (preview && selectedPlan) browsePlan(selectedPlan, 'first', id);
+          if (upcoming && selectedPlan) browsePlan(selectedPlan, 'first', id);
           else selectDay(id);
         }} /> : null}
       {editor.panel}

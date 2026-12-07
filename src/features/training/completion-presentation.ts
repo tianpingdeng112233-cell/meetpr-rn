@@ -63,7 +63,11 @@ export function workoutCompletionPresentation({ planDay, drafts: allDrafts, refe
       id: exercise.id,
       name: exerciseNames.get(exercise.exercise_id) ?? t('student.todayWorkoutView.copy011'),
       bestSetText: best ? `${best.weight == null ? '—' : compact(best.weight)}kg × ${best.reps} @${best.rpe === null ? '—' : compact(best.rpe)}` : '—',
-      isPersonalRecord: Boolean(best && best.weight != null && baseline && (best.weight > baseline.weightKg || (best.weight === baseline.weightKg && best.reps > baseline.reps))),
+      isPersonalRecord: Boolean(baseline && sets.some(draft => {
+        if (draft.sourceLog ? draft.sourceLog.filled_by : draft.planSet.filled_by) return false;
+        const actual = resolved(draft);
+        return actual.weight != null && (actual.weight > baseline.weightKg || (actual.weight === baseline.weightKg && actual.reps > baseline.reps));
+      })),
       completedSetCount: sets.length, failedSetCount,
       statusText: failedSetCount ? t('student.workoutCompletionPresentation.copy001', [sets.length, failedSetCount]) : t('student.workoutCompletionPresentation.copy002', [sets.length]),
     };

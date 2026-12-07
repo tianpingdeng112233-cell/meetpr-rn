@@ -5,9 +5,11 @@ import { z } from 'zod';
 import { ReadinessSubmitRequestSchema, type ReadinessCheckin } from '@/api/domains/readiness';
 import { toSetRefWire, ChatSetRefFromWireSchema } from '@/api/domains/chat';
 import type { ApiRequestOptions } from '@/api/client';
+import type { CompletionBody, PlanDay } from '@/api/domains/plans';
+import { decodePrescription } from '@/domain/plan/prescription';
 import { gymDayToday } from '@/domain/plan/workout-date-policy';
 import { buildDemoSeed, demoId, type DemoMessage } from './seed';
-import { SetLogUpsertRequestSchema } from '@/api/domains/sets';
+import { SetLogUpsertRequestSchema, type SetLog } from '@/api/domains/sets';
 import { OnboardingUpsertRequestSchema } from '@/api/domains/onboarding';
 
 export { uploadDemoParts } from './uploads';
@@ -26,6 +28,35 @@ function messageWire(message: DemoMessage) {
   return { ...message, video_url: message.video_id ? demoVideoUrl(message.video_id) : null, video_expires_in: null };
 }
 
+function belongsToDay(log: SetLog, day: PlanDay) {
+  return log.plan_day_id === day.id || day.exercises.some(exercise => exercise.id === log.plan_exercise_id);
+}
+
+function finishDemoDay(day: PlanDay, source: 'auto' | 'hold' | 'silent', at: string, body?: CompletionBody) {
+  if (day.completed_at) return;
+  day.completed_at = at;
+  day.actual_completion_date = body?.actual_completion_date ?? gymDayToday(new Date(at));
+  day.completion_source = source === 'hold' ? 'manual' : source;
+  for (const exercise of day.exercises) {
+    exercise.sets.forEach((set, index) => {
+      const existing = state.logs.find(log => log.plan_exercise_id === exercise.id && log.set_index === index);
+      if (existing?.completed || existing?.failed) return;
+      const fill = body?.fill?.find(item => item.plan_exercise_id === exercise.id && item.set_index === index);
+      if (source === 'auto' || (source === 'hold' && !fill && !body?.fill_remaining)) return;
+      const target = decodePrescription(set);
+      const weight = target.weightKg;
+      const row = { id: existing?.id ?? createUUID(), student_id: state.user.id, exercise_id: exercise.exercise_id,
+        plan_exercise_id: exercise.id, plan_day_id: day.id, set_index: index,
+        weight_kg: fill ? fill.weight_kg : weight == null ? null : String(weight), reps: fill?.reps ?? target.reps,
+        rpe: fill ? fill.rpe ?? null : target.intensity?.kind === 'rpe' ? String(target.intensity.value) : null,
+        completed: true, failed: false, assumed: true, filled_by: source, adhoc: false,
+        logged_date: day.actual_completion_date!, logged_at: at };
+      if (existing) Object.assign(existing, row); else state.logs.push(row);
+      set.filled_by = source;
+    });
+  }
+}
+
 /** Only the fetch response surface consumed by apiRequest; decoding stays in the client. */
 export async function demoResponse(path: string, options: ApiRequestOptions<unknown> = {}) {
   if (options.signal?.aborted) throw new Error('Request aborted');
@@ -35,7 +66,7 @@ export async function demoResponse(path: string, options: ApiRequestOptions<unkn
   const now = new Date().toISOString();
   const student = `/students/${state.user.id}`;
   const plans = [state.plan, state.upcoming];
-  const nextRecorded = state.upcoming.days.some(day => day.completed_at || state.logs.some(log => log.plan_day_id === day.id || day.exercises.some(exercise => exercise.id === log.plan_exercise_id)));
+  const nextRecorded = state.upcoming.days.some(day => state.logs.some(log => !log.filled_by && belongsToDay(log, day)));
   const current = nextRecorded || state.plan.days.every(day => day.completed_at) ? state.upcoming : state.plan;
   let status = 200;
   let payload: unknown;
@@ -92,18 +123,42 @@ export async function demoResponse(path: string, options: ApiRequestOptions<unkn
         (exercise ? log.plan_exercise_id === exercise.id : log.adhoc && log.exercise_id === exerciseId));
       const row = { ...body, id: existing?.id ?? createUUID(), student_id: state.user.id,
         exercise_id: exerciseId, plan_exercise_id: exercise?.id ?? null, logged_date: date, logged_at: now,
-        assumed: false, adhoc: !exercise, rpe: body.rpe ?? null, coach_rpe: null };
+        assumed: false, filled_by: null, adhoc: !exercise, rpe: body.rpe ?? null, coach_rpe: null };
+      const days = plans.flatMap(plan => plan.days);
+      const dayIndex = days.findIndex(day => day.id === (exercise?.plan_day_id ?? ('plan_day_id' in body ? body.plan_day_id : null)));
+      const day = days[dayIndex];
+      const firstLog = day && !state.logs.some(log => belongsToDay(log, day));
       if (existing) Object.assign(existing, row); else state.logs.push(row);
+      if (exercise?.sets[body.set_index]) exercise.sets[body.set_index].filled_by = null;
+      if (firstLog) {
+        for (const earlier of days.slice(0, dayIndex)) {
+          const last = state.logs.filter(log => belongsToDay(log, earlier))
+            .sort((a, b) => b.logged_at.localeCompare(a.logged_at))[0];
+          if (last) finishDemoDay(earlier, 'silent', last.logged_at);
+        }
+      }
+      if (day) {
+        const results = day.exercises.flatMap(ex => ex.sets.map((_, i) => state.logs.some(log =>
+          log.plan_exercise_id === ex.id && log.set_index === i && (log.completed || log.failed))));
+        if (results.length && results.every(Boolean)) finishDemoDay(day, 'auto', now);
+      }
       payload = { id: row.id, logged_at: row.logged_at };
     }
   } else if (['POST', 'DELETE'].includes(method) && /^\/plans\/days\/[^/]+\/complete$/.test(route)) {
     const day = plans.flatMap(plan => plan.days).find(day => day.id === route.split('/')[3]);
     if (!day) { status = 404; payload = { error: 'PLAN_NOT_FOUND' }; }
     else {
-      day.completed_at = method === 'POST' ? now : null;
-      day.completion_source = method === 'POST' ? 'manual' : null;
-      day.actual_completion_date = method === 'POST' ? (options.body as { actual_completion_date?: string } | undefined)?.actual_completion_date ?? null : null;
-      payload = method === 'POST' ? { id: demoId(serial++), plan_day_id: day.id, student_id: state.user.id, source: 'manual', completed_at: now, actual_completion_date: day.actual_completion_date } : {};
+      if (method === 'POST') {
+        finishDemoDay(day, 'hold', now, options.body as CompletionBody | undefined);
+        payload = { id: demoId(serial++), plan_day_id: day.id, student_id: state.user.id,
+          source: day.completion_source, completed_at: day.completed_at, actual_completion_date: day.actual_completion_date };
+      } else {
+        day.completed_at = day.actual_completion_date = day.completion_source = null;
+        const exercises = new Set(day.exercises.map(ex => ex.id));
+        state.logs = state.logs.filter(log => !log.filled_by || !exercises.has(log.plan_exercise_id ?? ''));
+        day.exercises.forEach(ex => ex.sets.forEach(set => { set.filled_by = null; }));
+        payload = {};
+      }
     }
   } else if (method === 'PUT' && route === '/students/me/onboarding') {
     Object.assign(state.profile, OnboardingUpsertRequestSchema.parse(options.body), { updated_at: now });

@@ -21,15 +21,20 @@ test('all-day sheet preserves old actuals and prefills only RPE-only weights fro
 });
 
 
-test('completion writes every untouched group including null weight, and exercise completion also updates old records', () => {
+test('day holds leave prescribed sets to the completion transaction and explicit checks use displayed values', () => {
   const sheet = buildAllDaySheet(selected, [log], []);
-  expect(completionWrites(sheet).map(write => write.request)).toEqual([
-    { plan_exercise_id: 'exercise', set_index: 1, weight_kg: null, reps: 5, rpe: '8', actual_rir: null, completed: true, failed: false },
-    { plan_exercise_id: 'exercise', set_index: 2, weight_kg: null, reps: 5, rpe: '7', actual_rir: null, completed: true, failed: false },
-  ]);
+  expect(completionWrites(sheet)).toEqual([]);
   expect(completionWrites(sheet, 'exercise')[0].request).toMatchObject({ weight_kg: '92.5', reps: 4, rpe: null });
-  const checked = buildAllDaySheet(selected, [log], [], { completedExercises: new Set(['exercise']) });
+  const checked = buildAllDaySheet(selected, [log], [], { exerciseChecks: { exercise: true } });
   expect(checked.exercises[0]).toMatchObject({ collapsed: true, node: 'complete', lastSet: { stableSetId: 'three' } });
+});
+
+test('121 only system-filled assumed rows show a result, including fills supplied in plan detail', () => {
+  const logs = ([null, 'hold', 'silent'] as const).map((filled_by, set_index) => ({ ...log, set_index, filled_by, assumed: true }));
+  const rows = buildAllDaySheet(selected, logs, []).exercises[0].rows;
+  expect(rows.map(row => row.status)).toEqual(['pending', 'complete', 'complete']);
+  const filledPlan = day('day', { exercises: [{ ...exercise, sets: exercise.sets.map(set => ({ ...set, filled_by: 'silent' })) }] });
+  expect(buildAllDaySheet(filledPlan, [], [], { exerciseChecks: { another: false } }).exercises[0].node).toBe('complete');
 });
 
 test('a deliberately empty recorded weight stays empty instead of restoring the prescription on upgrade', () => {
@@ -52,7 +57,7 @@ test('107 provisional backend fixture preserves nullable logs and the suggestion
     sets: [set({ id: suggestions[0].plan_set_id, intensity_mode: 'rpe', target_value: '8' })] }] });
   expect(buildAllDaySheet(planned, [], suggestions).exercises[0].rows[0].weightText).toBe('92.5');
   expect(buildAllDaySheet(planned, [actual], suggestions).exercises[0].rows[0].weightText).toBe('');
-  expect(SetLogUpsertRequestSchema.parse(completionWrites(buildAllDaySheet(planned, [], []))[0].request).weight_kg).toBeNull();
+  expect(SetLogUpsertRequestSchema.parse(completionWrites(buildAllDaySheet(planned, [], []), contract.exerciseRef.plan_exercise_id)[0].request).weight_kg).toBeNull();
 });
 
 
@@ -67,10 +72,10 @@ test('all exercises start collapsed while the first unfinished remains current, 
   const planned = day('day', { exercises: [exercise, second, third] });
   expect(buildAllDaySheet(planned, [], []).exercises.map(block => [block.collapsed, block.node, block.repeatName]))
     .toEqual([[true, 'current', false], [true, 'pending', true], [true, 'pending', false]]);
-  const checked = new Set(['exercise']);
-  expect(buildAllDaySheet(planned, [], [], { completedExercises: checked }).exercises.map(block => [block.collapsed, block.node]))
+  const checked = { exercise: true };
+  expect(buildAllDaySheet(planned, [], [], { exerciseChecks: checked }).exercises.map(block => [block.collapsed, block.node]))
     .toEqual([[true, 'complete'], [true, 'current'], [true, 'pending']]);
-  expect(buildAllDaySheet(planned, [], [], { completedExercises: checked, expandedExerciseId: 'exercise' }).exercises.map(block => [block.collapsed, block.node]))
+  expect(buildAllDaySheet(planned, [], [], { exerciseChecks: checked, expandedExerciseId: 'exercise' }).exercises.map(block => [block.collapsed, block.node]))
     .toEqual([[false, 'complete'], [true, 'current'], [true, 'pending']]);
   expect(buildAllDaySheet(planned, [], [], { expandedExerciseId: null }).exercises.every(block => block.collapsed)).toBe(true);
 });
@@ -82,17 +87,14 @@ test('zero required fields: null planned weights are saved, wholly empty added a
   const added = addStudentExercise(planned, 'other', base)!;
   const extra = { ...addExtraDraft(planned.exercises[0], base)!, weightText: '', repsText: '', rpeText: '' };
   const sheet = buildAllDaySheet(planned, [], [], { drafts: [...base, added, extra] });
-  expect(completionWrites(sheet).map(write => write.request)).toEqual([
-    { plan_exercise_id: 'exercise', set_index: 0, weight_kg: null, reps: 5, rpe: null, actual_rir: null, completed: true, failed: false },
-    { plan_exercise_id: 'exercise', set_index: 1, weight_kg: null, reps: 5, rpe: '8', actual_rir: null, completed: true, failed: false },
-  ]);
+  expect(completionWrites(sheet)).toEqual([]);
   expect(completionWrites(sheet, added.exercise.id)).toEqual([]);
   expect(completionWrites(sheet, exercise.id)).toHaveLength(2);
   expect(completionWrites(buildAllDaySheet(day('empty'), [], []))).toEqual([]);
 });
 
 test('a completed day stays complete even if its local optional checks were never selected', () => {
-  const sheet = buildAllDaySheet({ ...selected, completed_at: '2026-11-10T13:00:00Z' }, [], [], { completedExercises: new Set() });
+  const sheet = buildAllDaySheet({ ...selected, completed_at: '2026-11-10T13:00:00Z' }, [], [], { exerciseChecks: {} });
   expect(sheet.exercises[0]).toMatchObject({ node: 'complete', collapsed: true });
   expect(buildAllDaySheet({ ...selected, completed_at: '2026-11-10T13:00:00Z' }, [], [], { expandedExerciseId: exercise.id }).exercises[0])
     .toMatchObject({ node: 'complete', collapsed: false });

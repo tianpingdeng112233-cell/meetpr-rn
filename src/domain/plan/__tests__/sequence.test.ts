@@ -230,3 +230,16 @@ test('115 late completion belongs to the picked gym-day and undo still starts wh
   expect(canUndoCompletion(days, 'late', new Date(2026, 11, 2, 9))).toBe(true);
   expect(cursorDay(days)?.id).toBe('next');
 });
+
+test('121 cursor skips a partially logged day at 04:00 and keeps an untouched day selectable', () => {
+  const days = [day('yesterday'), day('later', { day_of_week: 2 })];
+  const lastSet = { plan_day_id: 'yesterday', plan_exercise_id: null, logged_at: new Date(2026, 11, 7, 3, 59).toISOString() };
+  expect(cursorDay(days, [lastSet], '2026-12-06')?.id).toBe('yesterday');
+  expect(cursorDay(days, [lastSet], '2026-12-07')?.id).toBe('later');
+});
+
+test('121 a completed day remains writable until the following 04:00', () => {
+  const finished = day('done', { completed_at: new Date(2026, 11, 7, 23).toISOString(), actual_completion_date: '2026-12-07' });
+  expect(canWriteTrainingDay(plan([finished]), finished.id, new Date(2026, 11, 8, 3, 59))).toBe(true);
+  expect(canWriteTrainingDay(plan([finished]), finished.id, new Date(2026, 11, 8, 4))).toBe(false);
+});

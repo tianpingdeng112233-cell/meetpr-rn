@@ -1,4 +1,5 @@
 import type { PlanDay, PlanDetail, PlanSummary } from '@/api/domains/plans';
+import type { SetLog } from '@/api/domains/sets';
 import { gymDayToday, localDateText } from './workout-date-policy';
 
 export function sequenceDays<
@@ -12,8 +13,17 @@ export function sequenceDays<
       a.id.localeCompare(b.id),
   );
 }
-export function cursorDay(days: readonly PlanDay[]): PlanDay | null {
-  return sequenceDays(days).find((day) => day.completed_at == null) ?? null;
+export function cursorDay(days: readonly PlanDay[], logs: readonly Pick<SetLog, 'plan_day_id' | 'plan_exercise_id' | 'logged_at' | 'filled_by'>[] = [], today?: string): PlanDay | null {
+  const dayByExercise = new Map(days.flatMap(day => day.exercises.map(exercise => [exercise.id, day.id] as const)));
+  const lastSet = new Map<string, number>();
+  for (const log of logs) {
+    const id = log.plan_day_id ?? dayByExercise.get(log.plan_exercise_id ?? '');
+    if (id && !log.filled_by) lastSet.set(id, Math.max(lastSet.get(id) ?? 0, Date.parse(log.logged_at)));
+  }
+  return sequenceDays(days).find(day => {
+    const last = lastSet.get(day.id);
+    return !day.completed_at && (!today || !last || gymDayToday(new Date(last)) >= today);
+  }) ?? null;
 }
 export function dayAfter(
   days: readonly PlanDay[],
@@ -159,7 +169,7 @@ export function workoutDayState(
 }
 
 
-export function canWriteTrainingDay(plan: Pick<PlanDetail, 'status' | 'days'>, dayId: string): boolean {
+export function canWriteTrainingDay(plan: Pick<PlanDetail, 'status' | 'days'>, dayId: string, now = new Date()): boolean {
   const selected = plan.days.find(day => day.id === dayId);
-  return plan.status === 'published' && selected != null && workoutDayState(plan.days, selected).kind === 'current';
+  return plan.status === 'published' && selected != null && (!selected.completed_at || (selected.actual_completion_date ?? gymDayToday(new Date(selected.completed_at))) === gymDayToday(now));
 }

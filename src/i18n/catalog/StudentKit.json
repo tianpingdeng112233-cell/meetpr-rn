@@ -2796,12 +2796,12 @@
 "zh": "{0} × {1} · {2} 组"
 },
 "student.todayWorkoutScreen.copy021": {
-"en": "HOLD · COMPLETE TODAY'S WORKOUT",
-"zh": "长按 · 完成今日训练"
+"en": "Hold to finish all",
+"zh": "长按全部完成"
 },
 "student.todayWorkoutScreen.copy022": {
-"en": "Hold to complete today's workout",
-"zh": "长按完成今日训练"
+"en": "Hold to finish all",
+"zh": "长按全部完成"
 },
 "student.todayWorkoutScreen.copy023": {
 "en": "Undo completion",

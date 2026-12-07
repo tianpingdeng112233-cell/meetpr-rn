@@ -9,8 +9,7 @@ import type { trainingWeekStrip } from '@/domain/plan/week-strip';
 import { useTheme } from '@/design/theme';
 import { getLocale, t } from '@/i18n';
 
-export function TrainingWeekStrip({ plan, strip, onSelect, preview = false, onPreviousPlan, onNextPlan }: {
-  preview?: boolean;
+export function TrainingWeekStrip({ plan, strip, onSelect, onPreviousPlan, onNextPlan }: {
   onPreviousPlan?: () => void;
   onNextPlan?: () => void;
   plan: PlanDetail;
@@ -47,7 +46,7 @@ export function TrainingWeekStrip({ plan, strip, onSelect, preview = false, onPr
     const date = `${dateValue.getUTCMonth() + 1}/${dateValue.getUTCDate()}`;
     const weight = 1;
     const size = overflow ? { flex: 0, width: unitWidth * weight } : { flex: weight };
-    const weekdayText = <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.date, cell.kind === 'training' && cell.isSelected && !preview && styles.currentWeekday]}>{weekday}</Text>;
+    const weekdayText = <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.date, cell.kind === 'training' && cell.isSelected && styles.currentWeekday]}>{weekday}</Text>;
     if (cell.kind === 'rest') return <View key={`rest-${cell.date}`} accessible
       accessibilityLabel={t('student.trainingWeekStrip.restAccessibility', [weekday])}
       style={[styles.day, styles.restDay, size]}>
@@ -63,10 +62,10 @@ export function TrainingWeekStrip({ plan, strip, onSelect, preview = false, onPr
       style={[styles.day, size]}>
       {weekdayText}
       <View style={{ height: circle + 8, justifyContent: 'center' }}>
-        <View testID={`week-day-circle-${day.id}`} style={{ width: circle, height: circle, borderRadius: circle / 2, alignItems: 'center', justifyContent: 'center', backgroundColor: preview ? colors.bgStack : scheme === 'dark' ? colors.textPrimary : colors.gold200 }}>
-          {isSelected ? <View testID="week-day-ring" pointerEvents="none" style={{ position: 'absolute', top: -4, right: -4, bottom: -4, left: -4, borderRadius: circle / 2 + 4, borderWidth: 2, borderColor: preview ? colors.textMuted : colors.gold500 }} /> : null}
-          <Text style={{ ...font.mono(circle >= 30 ? 15 : 13, 'semibold'), color: preview ? colors.textSecondary : scheme === 'dark' ? colors.bgBase : colors.gold900 }}>{dateValue.getUTCDate()}</Text>
-          {!preview && dayStatus === 'done' ? <View style={{ position: 'absolute', right: -2, bottom: -2, width: 16, height: 16, borderRadius: 8, backgroundColor: colors.success, borderWidth: 2, borderColor: colors.bgBase, alignItems: 'center', justifyContent: 'center' }}><MaterialCommunityIcons name="check" size={11} color={colors.inkOnCTAFill} /></View> : null}
+        <View testID={`week-day-circle-${day.id}`} style={{ width: circle, height: circle, borderRadius: circle / 2, alignItems: 'center', justifyContent: 'center', backgroundColor: scheme === 'dark' ? colors.textPrimary : colors.gold200 }}>
+          {isSelected ? <View testID="week-day-ring" pointerEvents="none" style={{ position: 'absolute', top: -4, right: -4, bottom: -4, left: -4, borderRadius: circle / 2 + 4, borderWidth: 2, borderColor: colors.gold500 }} /> : null}
+          <Text style={{ ...font.mono(circle >= 30 ? 15 : 13, 'semibold'), color: scheme === 'dark' ? colors.bgBase : colors.gold900 }}>{dateValue.getUTCDate()}</Text>
+          {dayStatus === 'done' ? <View style={{ position: 'absolute', right: -2, bottom: -2, width: 16, height: 16, borderRadius: 8, backgroundColor: colors.success, borderWidth: 2, borderColor: colors.bgBase, alignItems: 'center', justifyContent: 'center' }}><MaterialCommunityIcons name="check" size={11} color={colors.inkOnCTAFill} /></View> : null}
         </View>
       </View>
     </Pressable>;

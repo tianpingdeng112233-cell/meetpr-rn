@@ -6,7 +6,7 @@ export type ExerciseProgressGroup = { exercise: PlanExercise; drafts: readonly W
 
 /** Shared by the hero, exercise partition and set segments, including assumed results. */
 export function needsSetResult(draft: WorkoutSetDraft): boolean {
-  return !draft.kind && (!isDraftTerminal(draft) || Boolean(draft.sourceLog?.assumed));
+  return !draft.kind && (!isDraftTerminal(draft) || Boolean(draft.sourceLog?.assumed && !draft.sourceLog.filled_by));
 }
 
 export function partitionExerciseProgress(groups: readonly ExerciseProgressGroup[]) {
