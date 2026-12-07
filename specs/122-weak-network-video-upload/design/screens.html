@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>弱网视频上传 · 屏幕稿 v2</title>
+<style>
+  :root{
+    --bg:#F3F5F8; --ink:#16130F; --ink2:#5B6170; --ink3:#9AA0AC; --line:#E3E6EC;
+    --gold:#D9800F; --gold-soft:#F3E8DC; --day:#FBF0C6; --day-ink:#8A5A00;
+    --green:#1F7A3A; --green-soft:#DDEBE2; --warn:#C8501E; --warn-soft:#FBE6DE;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:-apple-system,"PingFang SC","Helvetica Neue",sans-serif;background:#E9ECF1;color:var(--ink);padding:32px 28px 64px}
+  h1{font-size:22px;font-weight:800;margin-bottom:6px}
+  .lead{color:var(--ink2);font-size:14px;margin-bottom:8px;max-width:900px;line-height:1.6}
+  h2{font-size:15px;font-weight:700;color:var(--ink2);margin:36px 0 14px}
+  .row{display:flex;gap:28px;flex-wrap:wrap;align-items:flex-start}
+  .cell{width:330px}
+  .tag{display:inline-block;font-size:12px;font-weight:700;color:#fff;background:var(--ink);border-radius:4px;padding:2px 7px;margin-bottom:8px}
+  .tag.old{background:var(--ink3)}
+  .cap{font-size:13px;line-height:1.6;color:var(--ink2);margin-top:10px}
+  .cap b{color:var(--ink)}
+
+  .phone{width:330px;height:680px;background:var(--bg);border-radius:38px;border:8px solid #111;overflow:hidden;display:flex;flex-direction:column;position:relative}
+  .phone.old{opacity:.72}
+  .sb{height:34px;display:flex;justify-content:space-between;align-items:center;padding:0 22px;font-size:13px;font-weight:700;flex:none}
+  .body{flex:1;padding:4px 16px 0;overflow:hidden}
+  .hd{display:flex;align-items:center;gap:8px}
+  .w{font-size:32px;font-weight:900;letter-spacing:-.02em}
+  .chip{font-size:12px;font-weight:700;color:var(--day-ink);background:var(--gold-soft);border-radius:999px;padding:4px 10px}
+  .strip{display:flex;justify-content:space-between;margin:10px 0 4px;padding:0 4px}
+  .d{width:36px;text-align:center;font-size:10px;color:var(--ink2)}
+  .d .c{margin:4px auto 0;width:32px;height:32px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;color:var(--ink2);position:relative}
+  .d.tr .c{background:var(--day);color:var(--day-ink)}
+  .d.sel .c{box-shadow:0 0 0 2px var(--gold)}
+  .d.sel{color:var(--gold)}
+  .d .ok{position:absolute;right:-3px;bottom:-3px;width:14px;height:14px;border-radius:50%;background:var(--green);border:2px solid var(--bg);color:#fff;font-size:8px;line-height:10px;font-style:normal}
+  .d .ok::after{content:"✓"}
+  .sec{display:flex;justify-content:space-between;align-items:baseline;margin:12px 0 8px}
+  .sec .t{font-size:15px;font-weight:800}
+  .sec .r{font-size:12px;color:var(--ink2)}
+  .ex{display:flex;gap:10px;margin-bottom:8px}
+  .tl{width:16px;display:flex;flex-direction:column;align-items:center}
+  .dot{width:16px;height:16px;border-radius:50%;background:#5C6270;flex:none}
+  .dot.cur{background:var(--gold);box-shadow:0 0 0 4px #F6DEC0}
+  .dot.done{background:var(--green);color:#fff;font-size:10px;display:flex;align-items:center;justify-content:center}
+  .dot.done::after{content:"✓"}
+  .stem{flex:1;width:2px;background:#D5D9E0;margin-top:2px}
+  .stem.g{background:var(--green)} .stem.o{background:var(--gold)}
+  .card{flex:1;padding:6px 8px;border-radius:10px;border:1.5px solid transparent}
+  .card.cur{background:var(--gold-soft);border-color:var(--gold)}
+  .card .n{font-size:15px;font-weight:800;display:flex;justify-content:space-between;align-items:center}
+  .card .p{font-size:12px;margin-top:4px;display:flex;gap:22px}
+  .card .p span:last-child{color:var(--gold);margin-left:auto;margin-right:34px}
+  .ring{width:22px;height:22px;border-radius:50%;border:1.8px solid #555B66}
+  .sets{background:#fff;border-radius:10px;margin:0 0 8px 26px;font-size:13px}
+  .set{display:flex;align-items:center;padding:8px 12px;border-bottom:1px solid #EEF0F3;gap:10px}
+  .set:last-child{border-bottom:0}
+  .set .i{color:var(--ink3);width:12px}
+  .set .kg{font-weight:800;font-size:15px}
+  .set .rep{margin-left:auto;font-weight:700}
+  .set .rpe{color:var(--ink3);width:46px;text-align:right}
+  .ic{width:22px;height:22px;flex:none}
+  .foot{padding:10px 16px 8px;border-top:1px solid var(--line);background:var(--bg);flex:none}
+  .btn{height:46px;border-radius:999px;background:var(--ink);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:15px}
+  .tabs{height:50px;display:flex;justify-content:space-around;align-items:center;font-size:11px;color:var(--ink2);border-top:1px solid var(--line);background:var(--bg);flex:none}
+  .tabs .on{color:var(--gold);font-weight:700}
+
+  .banner{display:flex;align-items:center;gap:8px;background:var(--warn-soft);border-radius:12px;padding:9px 12px;font-size:12.5px;color:var(--warn);margin-top:8px}
+  .banner b{margin-left:auto;white-space:nowrap}
+
+  /* 录入页 */
+  .nav{display:flex;align-items:center;font-size:15px;padding:6px 0 10px}
+  .nav span:first-child{color:var(--ink2)} .nav b{margin:0 auto;padding-right:38px}
+  .player{background:#111;border-radius:14px;height:300px;display:flex;align-items:center;justify-content:center;position:relative}
+  .play{width:54px;height:54px;border-radius:50%;background:rgba(255,255,255,.22);display:flex;align-items:center;justify-content:center}
+  .play::after{content:"";border-left:16px solid #fff;border-top:10px solid transparent;border-bottom:10px solid transparent;margin-left:4px}
+  .scrub{position:absolute;left:14px;right:14px;bottom:14px;height:3px;background:rgba(255,255,255,.3);border-radius:2px}
+  .vcard{background:#fff;border-radius:16px;padding:12px}
+  .st{display:flex;align-items:center;gap:6px;font-size:14px;color:var(--ink2);margin-top:12px;min-height:34px}
+  .st .sp{margin-left:auto;display:flex;gap:6px}
+  .mini{font-size:13px;border:1px solid #D5D9E0;border-radius:10px;padding:6px 11px;color:var(--ink);background:#fff}
+  .st.warn{color:var(--warn)} .st.ok{color:var(--ink2)}
+  .states{background:#fff;border-radius:14px;padding:4px 14px;margin-top:14px}
+  .states .st{margin:0;padding:8px 0;border-bottom:1px solid #EEF0F3;font-size:13px}
+  .states .st:last-child{border-bottom:0}
+  .states .mini{font-size:12px;padding:4px 8px}
+  .newmark{font-size:10px;font-weight:800;color:#fff;background:var(--gold);border-radius:4px;padding:1px 5px;margin-left:4px}
+
+  /* 完成后卡片 */
+  .wait{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+  .wait .h{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:800}
+  .wait .h span{margin-left:auto;font-weight:700;color:var(--ink2);font-variant-numeric:tabular-nums}
+  .pb{height:5px;border-radius:3px;background:#E7EAEF;margin:10px 0 8px;overflow:hidden}
+  .pb i{display:block;height:100%;background:var(--gold)}
+  .wait p{font-size:12.5px;color:var(--ink2);line-height:1.5}
+  .done-bar{height:46px;border-radius:12px;background:var(--green-soft);border:1px solid #BCD6C5;display:flex;align-items:center;padding:0 14px;gap:8px;font-size:15px;font-weight:800}
+  .done-bar .g{width:18px;height:18px;border-radius:50%;background:var(--green);color:#fff;font-size:11px;display:flex;align-items:center;justify-content:center}
+  .done-bar .lk{margin-left:auto;font-size:13px;font-weight:500;color:var(--ink2)}
+  .undo{text-align:center;font-size:12px;color:var(--ink2);margin-top:7px}
+  .push{position:absolute;left:10px;right:10px;top:40px;background:rgba(255,255,255,.96);border-radius:18px;padding:11px 13px;box-shadow:0 8px 28px rgba(0,0,0,.18);display:flex;gap:10px;align-items:center;z-index:2}
+  .push .app{width:34px;height:34px;border-radius:9px;background:var(--ink);color:#fff;font-size:9px;font-weight:900;display:flex;align-items:center;justify-content:center;flex:none}
+  .push b{display:block;font-size:13px} .push span{font-size:13px;color:var(--ink)}
+
+  /* 通知对照 */
+  .tbl{background:#fff;border-radius:12px;padding:6px 18px;max-width:900px;font-size:14px}
+  .nr{display:grid;grid-template-columns:1.5fr 1fr 1fr;gap:16px;padding:11px 0;border-bottom:1px solid #EEF0F3;align-items:center}
+  .nr:last-child{border-bottom:0}
+  .nr.h{font-size:12px;font-weight:700;color:var(--ink2)}
+  .off{color:var(--ink3);text-decoration:line-through}
+  .keep{color:var(--green);font-weight:700}
+  .open{margin-top:36px;background:#fff;border-radius:12px;padding:16px 22px;max-width:900px;font-size:14px;line-height:1.7}
+  .open li{margin-left:18px}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="cam" viewBox="0 0 24 24"><rect x="2.5" y="6.5" width="13" height="11" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M15.5 10.5l5-3v9l-5-3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+    <symbol id="camf" viewBox="0 0 24 24"><rect x="2.5" y="6.5" width="13" height="11" rx="2.5" fill="currentColor"/><path d="M15.5 10.5l5-3v9l-5-3z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></symbol>
+    <symbol id="tri" viewBox="0 0 24 24"><path d="M12 3.5l9.5 16.5h-19z" fill="currentColor"/><rect x="11.1" y="9.5" width="1.8" height="5.5" fill="#fff"/><rect x="11.1" y="16.2" width="1.8" height="1.8" fill="#fff"/></symbol>
+    <symbol id="nowifi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 9.5a13 13 0 0118 0"/><path d="M6.3 13a8.3 8.3 0 0111.4 0"/><path d="M9.5 16.3a3.8 3.8 0 015 0"/><circle cx="12" cy="19.3" r=".7" fill="currentColor"/><path d="M4.5 3.5l15 17" stroke-width="2"/></symbol>
+    <symbol id="up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" stroke-dasharray="2.4 3"/><path d="M12 16V8.5M8.8 11.5L12 8.3l3.2 3.2"/></symbol>
+    <symbol id="okc" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12.3l2.8 2.8L16 9.7"/></symbol>
+  </defs>
+</svg>
+
+<h1>弱网视频上传 · 屏幕稿 v2</h1>
+<p class="lead">2026-12-07 grill 共识的界面落点。只画变化的地方，其余沿用现网训练页。场景：学员在地下室练，三组深蹲都拍了视频，一条也传不出去。小档（弱网自动改传小体积）没有任何界面。</p>
+
+<h2>训练中</h2>
+<div class="row">
+  <div class="cell">
+    <span class="tag old">现在</span>
+    <div class="phone old">
+      <div class="sb"><span>18:42</span><span>无服务 ▮</span></div>
+      <div class="body">
+        <div class="hd"><span class="w">W1</span><span class="chip">整个周期 ›</span></div>
+        <div class="strip">
+          <div class="d tr">周二<div class="c">24<i class="ok"></i></div></div><div class="d tr">周三<div class="c">25<i class="ok"></i></div></div><div class="d">周四<div class="c">26</div></div><div class="d tr sel">周五<div class="c">27</div></div><div class="d">周六<div class="c">28</div></div><div class="d">周日<div class="c">29</div></div><div class="d">周一<div class="c">30</div></div>
+        </div>
+        <div class="banner"><svg class="ic" style="width:16px;height:16px"><use href="#tri"/></svg>3 条视频没传上，正在自动重试<b>立即重试</b></div>
+        <div class="sec"><span class="t">今天 · 3 个动作</span><span class="r">3 / 9 组</span></div>
+        <div class="ex"><div class="tl"><div class="dot cur"></div><div class="stem o"></div></div>
+          <div class="card cur"><div class="n">深蹲 <span class="ring"></span></div><div class="p"><span>3×5</span><span>130</span><span>RPE 7</span></div></div></div>
+        <div class="sets">
+          <div class="set"><span class="i">1</span><span class="kg">130 kg</span><span class="rep">× 5</span><span class="rpe">RPE 7</span><svg class="ic" style="color:var(--warn)"><use href="#tri"/></svg></div>
+          <div class="set"><span class="i">2</span><span class="kg">130 kg</span><span class="rep">× 5</span><span class="rpe">RPE 7</span><svg class="ic" style="color:var(--warn)"><use href="#tri"/></svg></div>
+          <div class="set"><span class="i">3</span><span class="kg">130 kg</span><span class="rep">× 5</span><span class="rpe">RPE 7</span><svg class="ic" style="color:var(--warn)"><use href="#tri"/></svg></div>
+        </div>
+        <div class="ex"><div class="tl"><div class="dot"></div></div>
+          <div class="card"><div class="n">窄握卧推 <span class="ring"></span></div><div class="p"><span>3×6</span><span>75</span><span>RPE —</span></div></div></div>
+      </div>
+      <div class="foot"><div class="btn">长按全部完成</div></div>
+      <div class="tabs"><span class="on">训练</span><span>教练</span><span>成长</span><span>我的</span></div>
+    </div>
+    <p class="cap">每条视频都报失败，顶部一直挂着提示条；点「立即重试」在地下室也传不上。</p>
+  </div>
+
+  <div class="cell">
+    <span class="tag">① 改后</span>
+    <div class="phone">
+      <div class="sb"><span>18:42</span><span>无服务 ▮</span></div>
+      <div class="body">
+        <div class="hd"><span class="w">W1</span><span class="chip">整个周期 ›</span></div>
+        <div class="strip">
+          <div class="d tr">周二<div class="c">24<i class="ok"></i></div></div><div class="d tr">周三<div class="c">25<i class="ok"></i></div></div><div class="d">周四<div class="c">26</div></div><div class="d tr sel">周五<div class="c">27</div></div><div class="d">周六<div class="c">28</div></div><div class="d">周日<div class="c">29</div></div><div class="d">周一<div class="c">30</div></div>
+        </div>
+        <div class="sec"><span class="t">今天 · 3 个动作</span><span class="r">3 / 9 组</span></div>
+        <div class="ex"><div class="tl"><div class="dot cur"></div><div class="stem o"></div></div>
+          <div class="card cur"><div class="n">深蹲 <span class="ring"></span></div><div class="p"><span>3×5</span><span>130</span><span>RPE 7</span></div></div></div>
+        <div class="sets">
+          <div class="set"><span class="i">1</span><span class="kg">130 kg</span><span class="rep">× 5</span><span class="rpe">RPE 7</span><svg class="ic" style="color:var(--ink3)"><use href="#camf"/></svg></div>
+          <div class="set"><span class="i">2</span><span class="kg">130 kg</span><span class="rep">× 5</span><span class="rpe">RPE 7</span><svg class="ic" style="color:var(--ink3)"><use href="#camf"/></svg></div>
+          <div class="set"><span class="i">3</span><span class="kg">130 kg</span><span class="rep">× 5</span><span class="rpe">RPE 7</span><svg class="ic" style="color:var(--ink3)"><use href="#camf"/></svg></div>
+        </div>
+        <div class="ex"><div class="tl"><div class="dot"></div></div>
+          <div class="card"><div class="n">窄握卧推 <span class="ring"></span></div><div class="p"><span>3×6</span><span>75</span><span>RPE —</span></div></div></div>
+      </div>
+      <div class="foot"><div class="btn">长按全部完成</div></div>
+      <div class="tabs"><span class="on">训练</span><span>教练</span><span>成长</span><span>我的</span></div>
+    </div>
+    <p class="cap"><b>没有提示条，没有警告图标。</b>组行末尾的摄像机图标三种样子：空心＝没拍，<b>灰色实心＝拍了、还没到教练那</b>，绿色实心＝已送达。</p>
+  </div>
+
+  <div class="cell">
+    <span class="tag">② 点开这一组的视频</span>
+    <div class="phone">
+      <div class="sb"><span>18:43</span><span>无服务 ▮</span></div>
+      <div class="body">
+        <div class="nav"><span>‹ 返回</span><b>深蹲 · 第 1 组</b></div>
+        <div class="vcard">
+          <div class="player"><div class="play"></div><div class="scrub"></div></div>
+          <div class="st"><svg class="ic" style="width:18px;height:18px"><use href="#up"/></svg>还在路上<span class="sp"><span class="mini">更换</span><span class="mini">删除</span></span></div>
+        </div>
+        <div class="states">
+          <div class="st"><svg class="ic" style="width:16px;height:16px"><use href="#up"/></svg>还在路上<span class="sp"><span class="mini">更换</span><span class="mini">删除</span></span></div>
+          <div class="st ok"><svg class="ic" style="width:16px;height:16px"><use href="#okc"/></svg>已送达教练<span class="sp"><span class="mini">更换</span><span class="mini">删除</span></span></div>
+          <div class="st warn"><svg class="ic" style="width:16px;height:16px"><use href="#tri"/></svg>没传上<span class="sp"><span class="mini">重试</span><span class="mini">更换</span><span class="mini">删除</span></span></div>
+        </div>
+      </div>
+    </div>
+    <p class="cap"><b>这一行不加新状态。</b>没网时一直是现在的「还在路上」，不再变成「上传失败」。下面白框是这一行的三种状态对照，不是界面的一部分。橙色「没传上」只在需要学员动手时出现，比如手机里找不到这条视频了。</p>
+  </div>
+</div>
+
+<h2>练完之后</h2>
+<div class="row">
+  <div class="cell">
+    <span class="tag">③ 全部完成、还在地下室</span>
+    <div class="phone">
+      <div class="sb"><span>19:55</span><span>无服务 ▮</span></div>
+      <div class="body">
+        <div class="hd"><span class="w">W1</span><span class="chip">整个周期 ›</span></div>
+        <div class="strip">
+          <div class="d tr">周二<div class="c">24<i class="ok"></i></div></div><div class="d tr">周三<div class="c">25<i class="ok"></i></div></div><div class="d">周四<div class="c">26</div></div><div class="d tr sel">周五<div class="c">27</div></div><div class="d">周六<div class="c">28</div></div><div class="d">周日<div class="c">29</div></div><div class="d">周一<div class="c">30</div></div>
+        </div>
+        <div class="sec"><span class="t">今天 · 3 个动作</span><span class="r">9 组</span></div>
+        <div class="ex"><div class="tl"><div class="dot done"></div><div class="stem g"></div></div>
+          <div class="card"><div class="n">深蹲</div><div class="p"><span>3×5</span><span>130</span><span>RPE 7</span></div></div></div>
+        <div class="ex"><div class="tl"><div class="dot done"></div><div class="stem g"></div></div>
+          <div class="card"><div class="n">窄握卧推</div><div class="p"><span>3×6</span><span>75</span><span>RPE —</span></div></div></div>
+        <div class="ex"><div class="tl"><div class="dot done"></div></div>
+          <div class="card"><div class="n">坐姿划船</div><div class="p"><span>3×10</span><span>55</span><span>RPE 8</span></div></div></div>
+      </div>
+      <div class="foot">
+        <div class="wait">
+          <div class="h"><svg class="ic" style="width:20px;height:20px;color:var(--ink2)"><use href="#up"/></svg>视频上传中<span>0 / 3</span></div>
+          <div class="pb"><i style="width:0"></i></div>
+          <p>传完会自动完成今日训练，可以先离开，完成后会通知你。</p>
+        </div>
+      </div>
+      <div class="tabs"><span class="on">训练</span><span>教练</span><span>成长</span><span>我的</span></div>
+    </div>
+    <p class="cap">奖励页照常先出。关掉后底部就是 101 那张卡，<b>一个字不改</b>。变化只有一处：<b>不再有 30 分钟后的「还有 N 条没传上」提醒。</b></p>
+  </div>
+
+  <div class="cell">
+    <span class="tag">④ 走到有信号的地方</span>
+    <div class="phone">
+      <div class="push"><div class="app">MPR</div><div><b>MeetPR</b><span>今日训练已完成，3 条视频已送达</span></div></div>
+      <div class="sb"><span>20:12</span><span>5G ▮</span></div>
+      <div class="body">
+        <div class="hd"><span class="w">W1</span><span class="chip">整个周期 ›</span></div>
+        <div class="strip">
+          <div class="d tr">周二<div class="c">24<i class="ok"></i></div></div><div class="d tr">周三<div class="c">25<i class="ok"></i></div></div><div class="d">周四<div class="c">26</div></div><div class="d tr sel">周五<div class="c">27<i class="ok"></i></div></div><div class="d">周六<div class="c">28</div></div><div class="d">周日<div class="c">29</div></div><div class="d">周一<div class="c">30</div></div>
+        </div>
+        <div class="sec"><span class="t">今天 · 3 个动作</span><span class="r">9 组</span></div>
+        <div class="ex"><div class="tl"><div class="dot done"></div><div class="stem g"></div></div>
+          <div class="card cur"><div class="n">深蹲 <span style="color:var(--ink3);font-size:12px">⌃</span></div><div class="p"><span>3×5</span><span>130</span><span>RPE 7</span></div></div></div>
+        <div class="sets">
+          <div class="set"><span class="i">1</span><span class="kg">130 kg</span><span class="rep">× 5</span><span class="rpe">RPE 7</span><svg class="ic" style="color:var(--green)"><use href="#camf"/></svg></div>
+          <div class="set"><span class="i">2</span><span class="kg">130 kg</span><span class="rep">× 5</span><span class="rpe">RPE 7</span><svg class="ic" style="color:var(--green)"><use href="#camf"/></svg></div>
+          <div class="set"><span class="i">3</span><span class="kg">130 kg</span><span class="rep">× 5</span><span class="rpe">RPE 7</span><svg class="ic" style="color:var(--green)"><use href="#camf"/></svg></div>
+        </div>
+        <div class="ex"><div class="tl"><div class="dot done"></div></div>
+          <div class="card"><div class="n">窄握卧推</div><div class="p"><span>3×6</span><span>75</span><span>RPE —</span></div></div></div>
+      </div>
+      <div class="foot"><div class="done-bar"><span class="g">✓</span>今日训练完成 · 9 组<span class="lk">查看回顾 ›</span></div><div class="undo">↶ 撤销完成</div></div>
+      <div class="tabs"><span class="on">训练</span><span>教练</span><span>成长</span><span>我的</span></div>
+    </div>
+    <p class="cap">iPhone 不用打开 App：有网后系统自己把视频传完，训练日自动完成，弹这一条通知。再打开时摄像机都是绿色。安卓要打开一次 App 才接着传（现状，本期不变）。</p>
+  </div>
+</div>
+
+<h2>通知</h2>
+<div class="tbl">
+  <div class="nr h"><span>通知</span><span>现在</span><span>改后</span></div>
+  <div class="nr"><span>今日训练已完成，N 条视频已送达</span><span>全部送达时</span><span class="keep">不变</span></div>
+  <div class="nr"><span>还有 N 条视频没传上，点击重试</span><span>长按完成 30 分钟后</span><span class="off">网络原因不再弹</span></div>
+  <div class="nr"><span>有 N 条训练视频没传上，点击重试</span><span>网络失败 30 分钟后；需要处理的失败立即</span><span>只在需要学员动手时弹</span></div>
+</div>
+
+<div class="open"><b>v2 相对 v1</b>：界面上不出现「等网络」「没网络」这类字样。没网时学员看到的和正常上传时完全一样，只是不再报失败。</div>
+
+</body>
+</html>
