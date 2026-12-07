@@ -8,7 +8,6 @@ import { defaultRestPreference } from "@/features/settings/rest-timer";
 import { RestTimer } from "../RestTimer";
 import { RestRingIntroduction } from "../rest-timer-session";
 import { StartupOverlayContext } from "@/navigation/startup-overlay";
-import { useHandoffNotice } from "../handoff-notice";
 
 jest.mock("@react-native-async-storage/async-storage", () =>
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -210,15 +209,6 @@ test.each([false, true])("upgrading a student who closed the old settings skips 
   expect(copy()).toContain("3:00");
   expect(copy()).not.toContain(t("training.restRing.settings"));
   expect(copy()).not.toContain(t("training.restRing.hint"));
-});
-
-test("offline cached training without handoff data still allows first rest settings", async () => {
-  function CachedTraining() {
-    const notice = useHandoffNotice("new-student", "cached-plan");
-    return <RestTimer {...props} studentId="new-student" startupBlocked={!notice.ready || notice.visible} />;
-  }
-  await act(async () => { renderer = create(<CachedTraining />); });
-  expect(copy()).toContain(t("training.restRing.settings"));
 });
 
 test("tap idle ring starts the displayed duration and dismisses the hint permanently", async () => {

@@ -134,20 +134,28 @@ afterEach(async () => {
   resetVideoUploadStoreForTests();
 });
 
-test('110 previews the next cycle without record controls or writes and returns to the cursor', async () => {
+test('121 the next cycle can record, film and finish; its first logged set refreshes the active cycle', async () => {
   await mount();
-  await press(t('student.trainingWeekStrip.next'));
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
-  expect(copy()).toContain('Preview only');
+  await press(t('student.trainingWeekStrip.next')); await settle();
   expect(copy()).toContain('New cycle');
-  expect(renderer.root.findAllByType(HoldToCompleteButton)).toHaveLength(0);
-  expect(renderer.root.findAllByType(VideoAttachmentControls)).toHaveLength(0);
-  expect(renderer.root.findAllByType(NumberPad)).toHaveLength(0);
-  expect(renderer.root.findAll(node => node.props.accessibilityRole === 'checkbox')).toHaveLength(0);
-  expect(jest.mocked(authenticatedRequest).mock.calls.filter(([, options]) => options?.method && options.method !== 'GET')).toHaveLength(0);
-  await press('Back to current training');
   expect(copy()).not.toContain('Preview only');
   expect(renderer.root.findAllByType(HoldToCompleteButton)).toHaveLength(1);
+  await press('Back to current training'); await settle();
+  expect(copy()).toContain('Strength · 4 weeks');
+  await press(t('student.trainingWeekStrip.next')); await settle();
+  await act(async () => renderer.root.findAll(node => node.props.onPress && node.props.testID === `all-day-exercise-${upcoming.days[0].exercises[0].id}`)[0].props.onPress());
+  expect(renderer.root.findByType(VideoAttachmentControls).props.editable).toBe(true);
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path === '/sets/log') currentPlanID = upcoming.id;
+    return original(path, options);
+  });
+  await press('Edit set 1');
+  await act(async () => renderer.root.findByType(NumberPad).props.onChangeText('95'));
+  await settle();
+  expect(copy()).toContain('Next block · 4 weeks');
+  expect(copy()).not.toContain('New cycle');
+  expect(copy()).not.toContain('Back to current training');
 });
 
 const settle = async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 35)); }); };
@@ -155,7 +163,7 @@ const enterTraining = async () => {
   await act(async () => { for (const [callback] of [...jest.mocked(useFocusEffect).mock.calls]) callback(); });
   await settle();
 };
-test('110 keeps the displayed cycle during refresh, then hands off on re-entry and dismisses its notice durably', async () => {
+test('110 keeps the displayed cycle during refresh, then hands off on re-entry without showing a cycle notice', async () => {
   await mount();
   servedPlan = { ...plan, days: plan.days.map(day => ({ ...day, completed_at: new Date().toISOString() })) };
   currentPlanID = upcoming.id;
@@ -164,8 +172,6 @@ test('110 keeps the displayed cycle during refresh, then hands off on re-entry a
   expect(copy()).toContain('Strength · 4 weeks');
   await enterTraining();
   expect(copy()).toContain('Next block · 4 weeks');
-  expect(copy()).toContain('Previous cycle complete. Your new cycle starts here.');
-  await press('Dismiss cycle notice');
   expect(copy()).not.toContain('Previous cycle complete. Your new cycle starts here.');
   act(() => renderer.unmount());
   await mount();
@@ -241,18 +247,6 @@ test('110 completion reward stays on the old day until closed and the next visit
   await enterTraining();
   expect(copy()).toContain('Next block · 4 weeks');
 });
-test('110 completing a set dismisses the new-cycle notice across remounts', async () => {
-  await mount();
-  servedPlan = { ...plan, days: plan.days.map(day => ({ ...day, completed_at: new Date().toISOString() })) };
-  currentPlanID = upcoming.id;
-  await act(async () => { await client.invalidateQueries({ queryKey: planKeys.all }); });
-  await enterTraining();
-  expect(copy()).toContain('Previous cycle complete. Your new cycle starts here.');
-  await press(t('training.allDay.completeExercise')); await settle();
-  expect(copy()).not.toContain('Previous cycle complete. Your new cycle starts here.');
-  act(() => renderer.unmount()); await mount();
-  expect(copy()).not.toContain('Previous cycle complete. Your new cycle starts here.');
-});
 test('110 previous-cycle undo follows the server back to the old day without deleting any sets', async () => {
   servedPlan = { ...plan, days: plan.days.map(day => ({ ...day, completed_at: new Date().toISOString() })) };
   currentPlanID = upcoming.id;
@@ -283,12 +277,12 @@ test('110 uploads keep the old cycle mounted when the server current changes', a
   await enterTraining();
   expect(copy()).toContain('Strength · 4 weeks');
 });
-test('110 preview does not replace the offline workout snapshot or create drafts', async () => {
+test('121 browsing another plan does not replace the offline workout snapshot or create drafts', async () => {
   await mount(); await settle();
   const before = await readWorkoutSnapshot(studentId);
   const draftKeys = Object.keys(accountSetSync(studentId).queue.snapshot().drafts ?? {});
   await press(t('student.trainingWeekStrip.next')); await settle();
-  expect(copy()).toContain('Preview only');
+  expect(copy()).not.toContain('Preview only');
   expect((await readWorkoutSnapshot(studentId))?.plan.id).toBe(before?.plan.id);
   expect(Object.keys(accountSetSync(studentId).queue.snapshot().drafts ?? {})).toEqual(draftKeys);
 });
@@ -301,7 +295,7 @@ test('110 navigation skips empty plans between the current and upcoming cycle', 
     return original(path, options);
   });
   await mount(); await press(t('student.trainingWeekStrip.next')); await settle();
-  expect(copy()).toContain('Preview only');
+  expect(copy()).not.toContain('Preview only');
   expect(copy().some(text => text.startsWith('Next block'))).toBe(true);
 });
 
@@ -317,14 +311,14 @@ test('110 opening the camera holds the original cycle through a late current-pla
   expect(renderer.root.findAllByType(CameraRecorder)).toHaveLength(1);
 });
 
-test('110 preview keeps the weight strip visible but cannot open its writer', async () => {
+test('121 browsing the next cycle retains the weight strip and its writer', async () => {
   await writeDailyWeight(studentId, true);
   await mount(); await press(t('student.trainingWeekStrip.next')); await settle();
   expect(renderer.root.findAllByProps({ testID: 'training.meetWeightStrip' }).length).toBeGreaterThan(0);
   const entry = renderer.root.findAll(node => node.props.onPress && node.props.accessibilityLabel === t('student.weightStrip.log'))[0];
-  expect(entry.props.disabled).toBe(true);
+  expect(entry.props.disabled).toBeFalsy();
   await act(async () => entry.props.onPress());
-  expect(renderer.root.findAllByType(BodyWeightSheet)).toHaveLength(0);
+  expect(renderer.root.findAllByType(BodyWeightSheet)).toHaveLength(1);
 });
 
 test('110 an old workout snapshot remains editable offline before the first handoff cache exists', async () => {
@@ -336,14 +330,14 @@ test('110 an old workout snapshot remains editable offline before the first hand
   expect(renderer.root.findAll(node => node.props.accessibilityRole === 'checkbox').length).toBeGreaterThan(0);
 });
 
-test('110 preview remaining count belongs to the retained cycle during a background handoff', async () => {
+test('121 a background handoff never shows the retired preview dock', async () => {
   await mount(); await press(t('student.trainingWeekStrip.next')); await settle();
   servedPlan = { ...plan, days: plan.days.map(day => ({ ...day, completed_at: new Date().toISOString() })) };
   currentPlanID = upcoming.id;
   await act(async () => { await client.invalidateQueries({ queryKey: planKeys.all }); });
   await settle();
-  expect(copy()).toContain('Preview only');
-  expect(copy()).toContain(t('training.handoff.remaining', [0]));
+  expect(copy()).not.toContain('Preview only');
+  expect(renderer.root.findAllByProps({ testID: 'handoff-preview-dock' })).toHaveLength(0);
 });
 
 // A finished cycle must not be held by background state left on the phone (Android CN16, first real handoff).
@@ -428,16 +422,16 @@ test('114 tapping a column closes the sheet and selects its day in the existing 
   expect(renderer.root.findAllByProps({ testID: `all-day-exercise-${second.exercises[0].id}` }).length).toBeGreaterThan(0);
 });
 
-test('114 preview opens the next plan outlook and column navigation remains read-only without writes', async () => {
-  serveCompetitionCatalog(); await mount(); await press(t('student.trainingWeekStrip.next')); await settle();
-  await act(async () => outlookButton()[0].props.onPress()); await settle();
-  expect(copy()).toContain('Next block · 4 weeks · Starts after your current cycle');
-  expect(copy()).toContain('Scheduled 1 / 4 weeks');
-  expect(copy()).not.toContain('This week');
-  await act(async () => renderer.root.findAll(node => node.props.onPress && node.props.testID === 'cycle-outlook-squat-1')[0].props.onPress());
-  expect(copy()).toContain('Preview only');
-  expect(renderer.root.findAllByType(HoldToCompleteButton)).toHaveLength(0);
-  expect(jest.mocked(authenticatedRequest).mock.calls.filter(([, options]) => options?.method && options.method !== 'GET')).toHaveLength(0);
+test('121 the upcoming header swaps the cycle outlook for the new-cycle badge and return control', async () => {
+  serveCompetitionCatalog(); await mount();
+  expect(outlookButton().length).toBeGreaterThan(0);
+  await press(t('student.trainingWeekStrip.next')); await settle();
+  expect(outlookButton()).toHaveLength(0);
+  expect(copy()).toContain('Next block · 4 weeks');
+  expect(copy()).toContain('New cycle');
+  await press('Back to current training'); await settle();
+  expect(outlookButton().length).toBeGreaterThan(0);
+  expect(copy()).not.toContain('New cycle');
 });
 
 test('114 late-current-week positioning survives initial native clamping and all three rows follow a drag', async () => {
@@ -459,4 +453,38 @@ test('114 late-current-week positioning survives initial native clamping and all
   });
   expect(spies[0]).toHaveBeenLastCalledWith({ x: 120, animated: false });
   expect(spies[2]).toHaveBeenLastCalledWith({ x: 120, animated: false });
+});
+
+test('121 a past training day with a partial record opens the next plan; its first result silently completes the earlier day', async () => {
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  const old = plan.days[0];
+  const ex = old.exercises[0];
+  const lastSet = { id: '90000000-0000-4000-8000-000000000004', student_id: studentId, plan_exercise_id: ex.id,
+    exercise_id: ex.exercise_id, set_index: 0, weight_kg: '80', reps: 5, rpe: null, completed: true, failed: false,
+    assumed: false, adhoc: false, logged_date: '2026-09-01', logged_at: '2026-09-01T12:00:00Z' };
+  servedPlan = { ...plan, days: [{ ...old, exercises: [{ ...ex, sets: [...ex.sets, { ...ex.sets[0], id: 'second', set_number: 2 }] }] }] };
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path.includes('/sets?')) return { logs: [lastSet] } as never;
+    if (path === '/sets/log') {
+      currentPlanID = upcoming.id;
+      servedPlan = { ...servedPlan, days: [{ ...servedPlan.days[0], completed_at: new Date().toISOString(), actual_completion_date: lastSet.logged_date, completion_source: 'silent' }] };
+    }
+    return original(path, options);
+  });
+  await mount(); await settle();
+  expect(copy()).toContain('Next block · 4 weeks');
+  await press(t('student.trainingWeekStrip.previous')); await settle();
+  expect(copy()).toContain('Strength · 4 weeks');
+  expect(renderer.root.findAllByType(HoldToCompleteButton)).toHaveLength(1);
+  await press(t('student.trainingWeekStrip.next')); await settle();
+  const next = upcoming.days[0].exercises[0];
+  await act(async () => renderer.root.findAll(node => node.props.onPress && node.props.testID === `all-day-exercise-${next.id}`)[0].props.onPress());
+  await press('Edit set 1');
+  await act(async () => renderer.root.findByType(NumberPad).props.onChangeText('85'));
+  await press('Hide keyboard'); await settle();
+  expect(copy()).not.toContain('Back to current training');
+  await press(t('student.trainingWeekStrip.previous')); await settle();
+  expect(renderer.root.findAllByProps({ testID: 'training.completedDay' }).length).toBeGreaterThan(0);
+  expect(renderer.root.findAllByType(WorkoutCompletionFlowView)).toHaveLength(0);
+  expect(jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path.endsWith('/complete'))).toHaveLength(0);
 });

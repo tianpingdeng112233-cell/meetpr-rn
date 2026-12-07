@@ -6,7 +6,7 @@ import { BackHandler, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { AddedSetSwipeRow, type AddedSetSwipeOffer } from './AddedSetSwipeRow';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
-import { font, GradientFill, useColors } from '@/design';
+import { font, GradientFill, spacing, useColors } from '@/design';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import { NumberPad, type NumberPadHandle } from '@/design/NumberPad';
 import { accessoryValue, settledAccessoryText, type NumberPadField } from '@/design/number-pad';
@@ -34,13 +34,14 @@ function TimelineConnector({ exerciseId, current, color }: { exerciseId: string;
   </View>;
 }
 
-export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, studentId, title, exerciseName, allowsRIR, onSave, onToggle, onExpand, onNote, onAddWarmup, onAddSet, onRemoveSet, onAddExercise, onRemoveExercise, ensureSetLog, editor, onEffortChoice, unit = 'kg' }: {
+export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, studentId, title, exerciseName, allowsRIR, onSave, onResult, onToggle, onExpand, onNote, onAddWarmup, onAddSet, onRemoveSet, onAddExercise, onRemoveExercise, ensureSetLog, editor, onEffortChoice, unit = 'kg' }: {
   swipeOffer?: AddedSetSwipeOffer | null;
   onVideoActivity?: (stableSetId: string, active: boolean) => void;
   onEffortChoice?: (row: WorkoutSetDraft) => void;
   unit?: 'kg' | 'lb'; onExpand: (id: string) => void;
   sheet: AllDaySheet; editable: boolean; studentId: string; title: string;
   exerciseName: (id: string) => string; allowsRIR: (id: string) => boolean;
+  onResult: (row: WorkoutSetDraft) => void;
   onSave: (row: WorkoutSetDraft) => void; onToggle: (id: string) => void; onNote?: (row: WorkoutSetDraft) => void;
   onAddWarmup?: (exercise: PlanExercise) => void;
   onAddSet: (exercise: PlanExercise) => void; onRemoveSet: (row: WorkoutSetDraft) => void;
@@ -175,6 +176,13 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
                     </Pressable>
                     {percentage}
                   </View>}
+                  {!row.kind ? <Pressable accessibilityRole="button" disabled={!editable} testID={`all-day-result-${row.stableSetId}`}
+                    accessibilityLabel={t(row.status === 'complete' ? 'training.result.markFailed' : row.status === 'failed' ? 'training.result.clear' : 'training.result.complete', [ordinal])}
+                    onPress={() => { pad.current?.dismiss(); onResult(display); }}
+                    style={{ minWidth: spacing.minimumHitTarget, minHeight: spacing.minimumHitTarget, alignItems: 'center', justifyContent: 'center' }}>
+                    <MaterialCommunityIcons name={row.status === 'failed' ? 'close' : row.status === 'complete' ? 'check' : 'circle-outline'} size={18}
+                      color={row.status === 'failed' ? colors.danger : row.status === 'complete' ? colors.success : colors.textMuted} />
+                  </Pressable> : null}
                   {warmup ? <View style={{ width: 44 }} /> : editable ? <VideoAttachmentControls onActivityChange={onVideoActivity} compact studentId={studentId} stableSetId={row.stableSetId} editable
                     badge={badge}
                     buildLogRequest={() => allDayLogRequest(display)} ensureSetLog={() => ensureSetLog(display)} /> : <CompletedSetVideo compact setLogId={row.sourceLog?.id ?? null} stableSetId={row.stableSetId}

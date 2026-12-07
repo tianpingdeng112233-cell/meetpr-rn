@@ -37,6 +37,7 @@ export const PlanSummarySchema = z.object({
 });
 
 export const PlanSetSchema = z.object({
+  filled_by: z.enum(['hold', 'silent']).nullish(),
   id: UuidSchema,
   plan_exercise_id: UuidSchema,
   set_number: z.number().int(),
@@ -89,7 +90,7 @@ export const PlanDaySchema = z.object({
   completed_at: TimestampSchema.nullable().optional(),
   actual_completion_date: DateTextSchema.nullable().optional(),
   completion_source: z
-    .enum(['manual', 'auto', 'backfill'])
+    .enum(['manual', 'auto', 'silent', 'backfill'])
     .nullable()
     .optional(),
   exercises: z.array(PlanExerciseSchema),
@@ -108,7 +109,7 @@ export const DayCompletionSchema = z.object({
   id: UuidSchema,
   plan_day_id: UuidSchema,
   student_id: UuidSchema,
-  source: z.enum(['manual', 'auto', 'backfill']),
+  source: z.enum(['manual', 'auto', 'silent', 'backfill']),
   completed_at: TimestampSchema,
   actual_completion_date: DateTextSchema.nullable().optional(),
 });
@@ -181,11 +182,24 @@ async function detail(planId: string): Promise<PlanDetail> {
   return authenticatedRequest(`/plans/${id}`, { schema: PlanDetailSchema });
 }
 
-async function completeDay(dayId: string, signal?: AbortSignal, actualDate?: string): Promise<DayCompletion> {
+export type CompletionFill = {
+  plan_exercise_id: string;
+  set_index: number;
+  weight_kg: string | null;
+  reps: number;
+  rpe?: string;
+};
+export type CompletionBody = {
+  actual_completion_date?: string;
+  fill?: CompletionFill[];
+  fill_remaining?: boolean;
+};
+
+async function completeDay(dayId: string, signal?: AbortSignal, options?: CompletionBody | string): Promise<DayCompletion> {
   const id = UuidSchema.parse(dayId);
   const completion = await authenticatedRequest(`/plans/days/${id}/complete`, {
     method: 'POST',
-    ...(actualDate ? { body: { actual_completion_date: DateTextSchema.parse(actualDate) } } : {}),
+    ...(options ? { body: typeof options === 'string' ? { actual_completion_date: DateTextSchema.parse(options) } : options } : {}),
     schema: DayCompletionSchema,
     signal,
   });
@@ -236,7 +250,7 @@ export function usePlan(planId: string) {
 export function useDayCompletion(planId: string, undo = false) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (input: string | { dayId: string; actualDate: string }) => {
+    mutationFn: async (input: string | { dayId: string; body: CompletionBody }) => {
       const dayId = typeof input === 'string' ? input : input.dayId;
       if (undo) {
         await plansRepository.undoDayCompletion(dayId);
@@ -247,7 +261,7 @@ export function useDayCompletion(planId: string, undo = false) {
       try {
         // Racing also settles locally if the transport ignores cancellation.
         return await Promise.race([
-          typeof input === 'string' ? plansRepository.completeDay(dayId, controller.signal) : plansRepository.completeDay(dayId, controller.signal, input.actualDate),
+          typeof input === 'string' ? plansRepository.completeDay(dayId, controller.signal) : plansRepository.completeDay(dayId, controller.signal, input.body),
           new Promise<never>((_, reject) => {
             timer = setTimeout(() => {
               reject(new Error('Day completion timed out'));
@@ -260,9 +274,7 @@ export function useDayCompletion(planId: string, undo = false) {
       }
     },
     onMutate: async (input) => {
-      // Dated completion changes the visible cursor only after the server receipt.
-      if (typeof input !== 'string') return;
-      const dayId = input;
+      const dayId = typeof input === 'string' ? input : input.dayId;
       await queryClient.cancelQueries({ queryKey: planKeys.detail(planId) });
       const previous = queryClient.getQueryData<PlanDetail>(
         planKeys.detail(planId),
@@ -290,9 +302,7 @@ export function useDayCompletion(planId: string, undo = false) {
         queryClient.setQueryData(planKeys.detail(planId), context.previous);
     },
     onSuccess: (completion, input) => {
-      // A dated receipt is followed by an authoritative plan read in the completion gate.
-      if (typeof input !== 'string') return;
-      const dayId = input;
+      const dayId = typeof input === 'string' ? input : input.dayId;
       queryClient.setQueryData<PlanDetail>(
         planKeys.detail(planId),
         (plan) =>
@@ -311,8 +321,7 @@ export function useDayCompletion(planId: string, undo = false) {
           },
       );
     },
-    onSettled: (_, error, input) => {
-      if (!error && typeof input !== 'string') return;
+    onSettled: () => {
       const refresh = queryClient.invalidateQueries({ queryKey: planKeys.all });
       // Completion acknowledgement/rollback must not wait for another request.
       if (undo) return refresh;

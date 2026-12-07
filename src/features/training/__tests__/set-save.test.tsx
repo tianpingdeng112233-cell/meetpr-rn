@@ -11,7 +11,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Alert, Text } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { AllDayBody } from '../AllDayBody';
-import { HoldToCompleteButton } from '../HoldToCompleteButton';
+import { WorkoutCompletionFlowView } from '../CompletionControls';
 import type { WorkoutSetDraft } from '../model';
 import { accountSetSync } from '../set-sync/runtime';
 import { trainingE1RMRepository } from '../storage';
@@ -115,7 +115,7 @@ afterEach(async () => {
 
 
 const openSet = mount;
-const saveFirst = async () => { const body = renderer.root.findByType(AllDayBody); await act(async () => body.props.onSave({ ...body.props.sheet.exercises[0].rows[0], rpeText: '8' })); };
+const saveFirst = async () => { const body = renderer.root.findByType(AllDayBody); await act(async () => body.props.onResult({ ...body.props.sheet.exercises[0].rows[0], rpeText: '8' })); };
 const loadFailedTitle = () => renderer.root.findAll(node => node.type === Text && node.props.children === t('student.todayWorkoutScreen.copy001'));
 
 test('102: an already loaded workout survives an offline cold start with its pending completed set', async () => {
@@ -129,8 +129,10 @@ test('102: an already loaded workout survives an offline cold start with its pen
   const body = () => renderer.root.findByType(AllDayBody);
   const draft = body().props.sheet.exercises.flatMap((block: { rows: WorkoutSetDraft[] }) => block.rows)[0];
   jest.mocked(authenticatedRequest).mockRejectedValue(new ApiError('network', 'Offline'));
-  await act(async () => body().props.onSave({ ...draft, weightText: '90', repsText: '5', rpeText: '8' }));
+  await act(async () => body().props.onResult({ ...draft, weightText: '90', repsText: '5', rpeText: '8' }));
   expect(body().props.sheet.exercises.flatMap((block: { rows: WorkoutSetDraft[] }) => block.rows)[0].sourceLog.completed).toBe(true);
+  expect(renderer.root.findAllByType(WorkoutCompletionFlowView)).toHaveLength(1);
+  expect(jest.mocked(authenticatedRequest).mock.calls.some(([path]) => path.endsWith('/complete'))).toBe(false);
   act(() => renderer.unmount()); client.clear();
   useSessionStore.setState({ user: null });
   useSessionStore.setState({ user: { id: studentId, phone: '', role: 'coached_student', created_at: plan.created_at } });
@@ -139,6 +141,8 @@ test('102: an already loaded workout survives an offline cold start with its pen
   expect(renderer.root.findAllByType(AllDayBody)).toHaveLength(1);
   expect(body().props.sheet.exercises.flatMap((block: { rows: WorkoutSetDraft[] }) => block.rows)[0]).toMatchObject({ sourceLog: { completed: true }, weightText: '90' });
 
+  expect(renderer.root.findAllByType(WorkoutCompletionFlowView)).toHaveLength(0);
+  expect(renderer.root.findAllByProps({ testID: 'training.completedDay' }).length).toBeGreaterThan(0);
   expect(body().props.exerciseName(draft.exercise.exercise_id)).toBe('Dumbbell press');
   act(() => renderer.unmount()); client.clear();
   useSessionStore.setState({ user: { id: '10000000-0000-4000-8000-000000000001', phone: '', role: 'coached_student', created_at: plan.created_at } });
@@ -270,7 +274,7 @@ test('in-week switch starts, logs and settles the selected day without changing 
   await saveFirst();
   expect(jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path === '/sets/log').at(-1)?.[1]?.body)
     .toMatchObject({ plan_exercise_id: d4.exercises[0].id, set_index: 0 });
-  await act(async () => renderer.root.findByType(HoldToCompleteButton).props.onComplete());
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
   expect(jest.mocked(authenticatedRequest).mock.calls.some(([path]) => path.includes(d4.id) && path.endsWith('/complete'))).toBe(true);
   expect(servedPlan.days[0].completed_at).toBeUndefined();
 });

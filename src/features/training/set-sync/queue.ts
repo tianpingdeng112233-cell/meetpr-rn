@@ -66,6 +66,7 @@ export class SetSyncQueue {
     });
     this.unsubscribe = deps.network.subscribe(() => { if (deps.network.isOnline()) this.sendNow(); });
   }
+  isOnline = () => this.deps.network.isOnline();
   snapshot = () => this.state;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   pending = (dayId?: string) => this.state.pending.filter(entry => !dayId || entry.dayId === dayId);

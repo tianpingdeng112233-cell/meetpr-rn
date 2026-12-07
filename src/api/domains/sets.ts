@@ -69,6 +69,7 @@ export const SetLogSchema = z.object({
   completed: z.boolean(),
   failed: z.boolean(),
   assumed: z.boolean(),
+  filled_by: z.enum(['hold', 'silent']).nullish(),
   adhoc: z.boolean(),
   /** DATE-text column. */
   logged_date: DateTextSchema,

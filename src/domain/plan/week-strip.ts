@@ -24,9 +24,8 @@ export type TrainingWeek = {
 };
 
 /** Selection is transient; absent or removed selections follow the completion cursor. */
-export function trainingWeekStrip(plan: (Pick<PlanSummary, 'start_date' | 'anchor_weekday'> & { days: readonly PlanDay[] }) | undefined, selectedDayID?: string | null, today = gymDayToday()) {
+export function trainingWeekStrip(plan: (Pick<PlanSummary, 'start_date' | 'anchor_weekday'> & { days: readonly PlanDay[] }) | undefined, selectedDayID?: string | null, today = gymDayToday(), current = cursorDay(plan?.days ?? [])) {
   const sorted = sequenceDays(plan?.days ?? []);
-  const current = cursorDay(sorted);
   const todayDay = current ?? sorted.at(-1) ?? null;
   const selectedDay = sorted.find(day => day.id === selectedDayID) ?? todayDay;
   const weeks: TrainingWeek[] = [...new Set(sorted.map(day => day.week_number))].map(number => {

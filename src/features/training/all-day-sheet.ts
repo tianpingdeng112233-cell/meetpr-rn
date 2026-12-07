@@ -1,8 +1,9 @@
 import { withAccessoryWeightHistory, type AccessoryWeightHistory } from './accessory-history-weight';
-import type { PlanDay, PlanExercise } from '@/api/domains/plans';
+import type { CompletionBody, PlanDay, PlanExercise } from '@/api/domains/plans';
 import { effortFields, emptyEffortKind, type EffortKind } from './actual-effort';
 import type { SetLog, SetLogUpsertRequest } from '@/api/domains/sets';
 import { decodePrescription } from '@/domain/plan/prescription';
+import { needsSetResult } from './exercise-progress';
 import { synthesizeDrafts, studentAddedDrafts } from './drafts';
 import type { WorkoutSetDraft } from './model';
 
@@ -16,12 +17,12 @@ export type AllDayExercise = {
 export type AllDaySheet = { exercises: AllDayExercise[] };
 
 export function buildAllDaySheet(planDay: PlanDay, logs: readonly SetLog[], suggestions: readonly AllDayWeightSuggestion[],
-  options: { accessoryHistory?: AccessoryWeightHistory; effortPreferences?: Readonly<Record<string, EffortKind>>; drafts?: readonly WorkoutSetDraft[]; completedExercises?: ReadonlySet<string>; expandedExerciseId?: string | null } = {}): AllDaySheet {
+  options: { accessoryHistory?: AccessoryWeightHistory; effortPreferences?: Readonly<Record<string, EffortKind>>; drafts?: readonly WorkoutSetDraft[]; exerciseChecks?: Readonly<Record<string, boolean>>; expandedExerciseId?: string | null } = {}): AllDaySheet {
   const currentExerciseIds = new Set(planDay.exercises.map(exercise => exercise.id));
   const rows = (options.drafts ?? [...synthesizeDrafts(planDay, logs), ...studentAddedDrafts(planDay.id, logs)]).map(row => {
     row = withAccessoryWeightHistory(row, options.accessoryHistory, currentExerciseIds);
     const kind = row.rpeText ? row.effortKind : row.kind === 'warmup' ? row.effortKind : emptyEffortKind(row.planSet, options.effortPreferences?.[row.exercise.exercise_id]);
-    row = { ...row, effortKind: kind };
+    row = { ...row, effortKind: kind, status: row.sourceLog?.assumed && !row.sourceLog.filled_by ? 'pending' : row.status };
     if (row.sourceLog || row.kind) return row;
     const prescription = decodePrescription(row.planSet);
     const effort = prescription.intensity;
@@ -39,7 +40,8 @@ export function buildAllDaySheet(planDay: PlanDay, logs: readonly SetLog[], sugg
   const expandedId = options.expandedExerciseId;
   return { exercises: exercises.map((exercise, index) => {
     const exerciseRows = rows.filter(row => row.exercise.id === exercise.id).sort((a, b) => Number(b.kind === 'warmup') - Number(a.kind === 'warmup') || a.setIndex - b.setIndex);
-    const complete = Boolean(planDay.completed_at) || (options.completedExercises?.has(exercise.id) ?? false);
+    const prescribed = exerciseRows.filter(row => !row.kind);
+    const complete = Boolean(planDay.completed_at) || (options.exerciseChecks?.[exercise.id] ?? (prescribed.length > 0 && prescribed.every(row => !needsSetResult(row))));
     const node = complete ? 'complete' : hasCurrent ? 'pending' : 'current';
     if (!complete) hasCurrent = true;
     return { exercise, rows: exerciseRows, collapsed: exercise.id !== expandedId,
@@ -56,10 +58,23 @@ export function allDayLogRequest(row: WorkoutSetDraft): SetLogUpsertRequest {
     : { ...fields, plan_exercise_id: row.exercise.id };
 }
 
-/** Whole-day completion leaves existing actuals intact; checking an exercise saves its displayed values. */
+/** An exercise check saves its rows. A day hold only needs ordinary writes for optional sets. */
 export function completionWrites(sheet: AllDaySheet, exerciseId?: string) {
   return sheet.exercises.filter(block => !exerciseId || block.exercise.id === exerciseId).flatMap(block =>
     block.rows.filter(row => row.kind !== 'warmup' || Boolean(row.weightText.trim())).filter(row => !(row.kind && !row.sourceLog && !row.weightText.trim() && !row.repsText.trim() && !row.rpeText.trim()))
-      .filter(row => exerciseId || !row.sourceLog || row.sourceLog.assumed || (!row.sourceLog.completed && !row.sourceLog.failed))
+      .filter(row => exerciseId || (row.kind && !row.sourceLog?.completed && !row.sourceLog?.failed))
       .map(row => ({ row, request: allDayLogRequest(row) })));
+}
+
+/** Explicit pending edits and suggested loads need the value shown on the phone. */
+export function holdCompletionBody(rows: readonly WorkoutSetDraft[]): CompletionBody {
+  const fill = rows.flatMap(row => {
+    if (row.kind || row.sourceLog?.completed || row.sourceLog?.failed) return [];
+    const suggested = !row.sourceLog && row.weightText && decodePrescription(row.planSet).weightKg == null;
+    if (!suggested && !row.sourceLog && !row.weightEdited) return [];
+    const { weight_kg, reps, rpe } = allDayLogRequest(row);
+    return [{ plan_exercise_id: row.exercise.id, set_index: row.setIndex, weight_kg, reps,
+      ...(rpe != null ? { rpe } : {}) }];
+  });
+  return { fill_remaining: true, ...(fill.length ? { fill } : {}) };
 }

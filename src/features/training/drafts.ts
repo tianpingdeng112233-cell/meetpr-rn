@@ -21,7 +21,7 @@ export function synthesizeDrafts(
             (candidate) =>
               candidate.plan_exercise_id === exercise.id &&
               candidate.set_index === setIndex,
-          ).sort((a, b) => Number(a.assumed) - Number(b.assumed) || new Date(b.logged_at).getTime() - new Date(a.logged_at).getTime())[0];
+          ).sort((a, b) => Number(a.assumed && !a.filled_by) - Number(b.assumed && !b.filled_by) || new Date(b.logged_at).getTime() - new Date(a.logged_at).getTime())[0];
           const prescription = planSetPrescription(planSet);
           return {
             stableSetId: planSet.id,
@@ -31,7 +31,7 @@ export function synthesizeDrafts(
             setIndex,
             status: log?.failed
               ? 'failed'
-              : log?.completed
+              : (log ? log.completed || Boolean(log.filled_by) : Boolean(planSet.filled_by))
                 ? 'complete'
                 : 'pending',
             // Preserve saved precision: checking an exercise writes these values back.
@@ -57,7 +57,7 @@ export function synthesizeDrafts(
     const indices = [...new Set(logs.filter(log => log.plan_exercise_id === exercise.id && log.set_index >= exercise.sets.length).map(log => log.set_index))].sort((a, b) => a - b);
     return indices.map(index => {
       const source = logs.filter(log => log.plan_exercise_id === exercise.id && log.set_index === index)
-        .sort((a, b) => Number(a.assumed) - Number(b.assumed) || Date.parse(b.logged_at) - Date.parse(a.logged_at))[0];
+        .sort((a, b) => Number(a.assumed && !a.filled_by) - Number(b.assumed && !b.filled_by) || Date.parse(b.logged_at) - Date.parse(a.logged_at))[0];
       return unprescribedDraft(exercise, index, source.is_warmup ? 'warmup' : 'extra', exerciseOrdinal, source);
     });
   }));

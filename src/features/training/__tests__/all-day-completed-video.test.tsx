@@ -43,7 +43,7 @@ const noop = () => {};
 function Screen({ editable = false, trainingSheet = sheet }: { editable?: boolean; trainingSheet?: typeof sheet }) {
   const editor = useAllDayEditor(noop, () => 'Squat', noop, 'day');
   return <ColorSchemeProvider scheme="light"><AllDayBody sheet={trainingSheet} editable={editable} studentId="student" title="Today"
-    exerciseName={() => 'Squat'} allowsRIR={() => false} editor={editor} onSave={noop} onToggle={noop} onExpand={noop}
+    exerciseName={() => 'Squat'} allowsRIR={() => false} editor={editor} onSave={noop} onResult={noop} onToggle={noop} onExpand={noop}
     onAddSet={noop} onRemoveSet={noop} onAddExercise={noop} onRemoveExercise={noop} ensureSetLog={async () => 'log'} /></ColorSchemeProvider>;
 }
 function remote(id = 'delivered', created_at = '2026-11-15T12:00:00Z'): StudentVideo {
