@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>弱网视频上传 · 可交互稿</title>
+<style>
+  :root{
+    --bg:#F3F5F8; --ink:#16130F; --ink2:#5B6170; --ink3:#9AA0AC; --line:#E3E6EC;
+    --gold:#D9800F; --gold-soft:#F3E8DC; --day:#FBF0C6; --day-ink:#8A5A00;
+    --green:#1F7A3A; --green-soft:#DDEBE2; --warn:#C8501E;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%}
+  body{font-family:-apple-system,"PingFang SC","Helvetica Neue",sans-serif;background:#E3E7ED;color:var(--ink)}
+  button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+
+  /* 演示控制，不是界面 */
+  .ctl{position:sticky;top:0;z-index:50;background:#1d2230;color:#fff;padding:8px 12px;display:flex;gap:8px;align-items:center;font-size:13px;height:50px}
+  .ctl .now{font-weight:700;margin-right:auto;white-space:nowrap}
+  .ctl button{background:#343b4d;color:#fff;border-radius:8px;padding:6px 10px;font-size:13px;white-space:nowrap}
+  .ctl button.on{background:#D9800F}
+  .hint{font-size:12px;color:#5B6170;text-align:center;padding:8px 12px 0;line-height:1.6;max-width:560px;margin:0 auto}
+
+  .stage{display:flex;justify-content:center;padding:14px 0 30px}
+  .phone{width:390px;height:800px;background:var(--bg);border-radius:46px;border:10px solid #111;position:relative;overflow:hidden;display:flex;flex-direction:column}
+  .sb{height:40px;flex:none;display:flex;justify-content:space-between;align-items:center;padding:0 26px;font-size:14px;font-weight:700}
+  @media (max-width:520px){
+    .stage{padding:0}
+    .phone{width:100%;height:calc(100dvh - 50px);border:0;border-radius:0}
+    .hint,.sb{display:none}
+  }
+  .scroll{flex:1;overflow-y:auto;padding:8px 18px 20px}
+  .hd{display:flex;align-items:center;gap:8px}
+  .w{font-size:38px;font-weight:900;letter-spacing:-.02em}
+  .chip{font-size:13px;font-weight:700;color:var(--day-ink);background:var(--gold-soft);border-radius:999px;padding:5px 11px}
+  .strip{display:flex;justify-content:space-between;margin:12px 0 6px;padding:0 2px}
+  .d{width:40px;text-align:center;font-size:11px;color:var(--ink2)}
+  .d .c{margin:5px auto 0;width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;color:var(--ink2);position:relative}
+  .d.t .c{background:var(--day);color:var(--day-ink)}
+  .d.sel .c{box-shadow:0 0 0 2px var(--gold)} .d.sel{color:var(--gold)}
+  .d .ok{position:absolute;right:-3px;bottom:-3px;width:15px;height:15px;border-radius:50%;background:var(--green);border:2px solid var(--bg);color:#fff;font-size:8px;line-height:11px;font-style:normal}
+  .d .ok::after{content:"✓"}
+  .sec{display:flex;justify-content:space-between;align-items:baseline;margin:14px 0 10px}
+  .sec .t{font-size:16px;font-weight:800} .sec .r{font-size:13px;color:var(--ink2)}
+  .ex{display:flex;gap:10px;margin-bottom:8px}
+  .tl{width:18px;display:flex;flex-direction:column;align-items:center;padding-top:6px}
+  .dot{width:18px;height:18px;border-radius:50%;background:#5C6270;flex:none}
+  .dot.cur{background:var(--gold);box-shadow:0 0 0 4px #F6DEC0}
+  .dot.done{background:var(--green);color:#fff;font-size:11px;display:flex;align-items:center;justify-content:center}
+  .dot.done::after{content:"✓"}
+  .stem{flex:1;width:2px;background:#D5D9E0;margin-top:3px;min-height:14px}
+  .stem.g{background:var(--green)} .stem.o{background:var(--gold)}
+  .card{flex:1;padding:8px 10px;border-radius:12px;border:1.5px solid transparent;text-align:left;display:block}
+  .card.cur{background:var(--gold-soft);border-color:var(--gold)}
+  .card .n{font-size:16px;font-weight:800;display:flex;justify-content:space-between;align-items:center}
+  .card .n i{font-style:normal;color:var(--ink3);font-size:13px}
+  .card .p{font-size:13px;margin-top:5px;display:flex;gap:26px}
+  .card .p span:last-child{color:var(--gold);margin-left:auto;margin-right:30px}
+  .sets{background:#fff;border-radius:12px;margin:0 0 10px 28px;font-size:14px}
+  .set{display:flex;align-items:center;padding:4px 6px 4px 14px;border-bottom:1px solid #EEF0F3;gap:10px;min-height:48px}
+  .set:last-child{border-bottom:0}
+  .set .i{color:var(--ink3);width:14px;text-align:center}
+  .set.ok .i{color:var(--green);font-weight:800}
+  .set .kg{font-weight:800;font-size:16px}
+  .set .rep{margin-left:auto;font-weight:700}
+  .set .rpe{color:var(--ink3);width:48px;text-align:right}
+  .set.ok .kg,.set.ok .rep{color:var(--ink2)}
+  .camb{width:44px;height:44px;display:flex;align-items:center;justify-content:center;flex:none;border-radius:10px}
+  .camb:active{background:#EEF0F3}
+  .camb svg{width:24px;height:24px}
+  .v-none{color:var(--ink2)} .v-pending{color:var(--ink3)} .v-delivered{color:var(--green)} .v-missing{color:var(--warn)}
+
+  .foot{padding:10px 18px 8px;border-top:1px solid var(--line);background:var(--bg);flex:none}
+  .hold{width:100%;height:52px;border-radius:999px;background:var(--ink);color:#fff;font-weight:800;font-size:16px;position:relative;overflow:hidden;user-select:none;-webkit-user-select:none;touch-action:none}
+  .hold::before{content:"";position:absolute;left:0;top:0;bottom:0;width:0;background:var(--gold);transition:width .15s}
+  .hold.holding::before{width:100%;transition:width 1s linear}
+  .hold span{position:relative}
+  .wait{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+  .wait .h{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:800}
+  .wait .h svg{width:20px;height:20px;color:var(--ink2)}
+  .wait .h span{margin-left:auto;font-weight:700;color:var(--ink2);font-variant-numeric:tabular-nums}
+  .pb{height:5px;border-radius:3px;background:#E7EAEF;margin:10px 0 8px;overflow:hidden}
+  .pb i{display:block;height:100%;background:var(--gold);transition:width .5s}
+  .wait p{font-size:13px;color:var(--ink2);line-height:1.5}
+  .miss{display:flex;align-items:center;gap:6px;width:100%;margin-top:10px;padding-top:10px;border-top:1px solid #EEF0F3;font-size:14px;color:var(--warn);font-weight:700}
+  .miss svg{width:18px;height:18px} .miss em{margin-left:auto;font-style:normal;color:var(--ink3)}
+  .done-bar{height:52px;border-radius:14px;background:var(--green-soft);border:1px solid #BCD6C5;display:flex;align-items:center;padding:0 14px;gap:8px;font-size:16px;font-weight:800}
+  .done-bar .g{width:20px;height:20px;border-radius:50%;background:var(--green);color:#fff;font-size:12px;display:flex;align-items:center;justify-content:center}
+  .done-bar .lk{margin-left:auto;font-size:13px;font-weight:500;color:var(--ink2)}
+  .undo{display:block;margin:6px auto 0;font-size:13px;color:var(--ink2);padding:4px 10px}
+  .tabs{height:54px;display:flex;justify-content:space-around;align-items:center;font-size:12px;color:var(--ink2);border-top:1px solid var(--line);background:var(--bg);flex:none}
+  .tabs .on{color:var(--gold);font-weight:700}
+
+  /* 视频页 */
+  .vpage{position:absolute;inset:0;background:var(--bg);z-index:5;display:none;flex-direction:column;padding:0 16px}
+  .vpage.show{display:flex}
+  .nav{display:flex;align-items:center;font-size:16px;height:52px;flex:none;margin-top:40px}
+  @media (max-width:520px){.nav{margin-top:0}}
+  .nav button{color:var(--ink2);padding:10px 10px 10px 0}
+  .nav b{margin:0 auto;padding-right:52px}
+  .vcard{background:#fff;border-radius:18px;padding:12px}
+  .player{background:#111;border-radius:14px;height:380px;display:flex;align-items:center;justify-content:center;position:relative}
+  .play{width:60px;height:60px;border-radius:50%;background:rgba(255,255,255,.22);display:flex;align-items:center;justify-content:center}
+  .play::after{content:"";border-left:18px solid #fff;border-top:11px solid transparent;border-bottom:11px solid transparent;margin-left:5px}
+  .scrub{position:absolute;left:14px;right:14px;bottom:14px;height:3px;background:rgba(255,255,255,.3);border-radius:2px}
+  .st{display:flex;align-items:center;gap:6px;font-size:15px;color:var(--ink2);margin-top:12px;min-height:44px}
+  .st svg{width:19px;height:19px}
+  .st.warn{color:var(--warn);font-weight:700}
+  .st .sp{margin-left:auto;display:flex;gap:6px}
+  .mini{font-size:14px;border:1px solid #D5D9E0;border-radius:10px;padding:9px 13px;color:var(--ink);background:#fff;min-height:40px}
+
+  /* 浮层 */
+  .reward{position:absolute;inset:0;background:var(--ink);color:#fff;z-index:20;display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center}
+  .reward.show{display:flex}
+  .reward .big{font-size:30px;font-weight:900} .reward .s{font-size:15px;opacity:.75} .reward .note{font-size:12px;opacity:.45;margin-top:22px}
+  .rec{position:absolute;inset:0;background:#000;color:#fff;z-index:25;display:none;align-items:flex-start;justify-content:center;padding-top:70px;font-size:15px;font-weight:700}
+  .rec.show{display:flex}
+  .rec i{width:10px;height:10px;border-radius:50%;background:#FF3B30;display:inline-block;margin-right:8px;animation:bl 1s infinite}
+  @keyframes bl{50%{opacity:.2}}
+  .shade{position:absolute;inset:0;background:rgba(0,0,0,.35);z-index:15;display:none;align-items:flex-end}
+  .shade.show{display:flex}
+  .sheet{background:#fff;border-radius:22px 22px 0 0;padding:20px 20px 26px;width:100%}
+  .sheet small{font-size:13px;color:var(--ink2)}
+  .sheet h3{display:flex;align-items:center;gap:8px;font-size:19px;margin:10px 0 8px}
+  .sheet h3 svg{width:22px;height:22px;color:var(--warn)}
+  .sheet p{font-size:14px;color:var(--ink2);line-height:1.6;margin-bottom:18px}
+  .sheet .pri{width:100%;height:50px;border-radius:999px;background:var(--gold);color:#fff;font-weight:800;font-size:16px}
+  .sheet .sec2{width:100%;height:44px;color:var(--ink2);font-size:15px;margin-top:4px}
+  .push{position:absolute;left:10px;right:10px;top:10px;background:rgba(255,255,255,.97);border-radius:20px;padding:12px 14px;box-shadow:0 8px 28px rgba(0,0,0,.2);display:flex;gap:10px;align-items:center;z-index:30;transform:translateY(-140%);transition:transform .35s}
+  .push.show{transform:none}
+  .push .app{width:38px;height:38px;border-radius:10px;background:var(--ink);color:#fff;font-size:10px;font-weight:900;display:flex;align-items:center;justify-content:center;flex:none}
+  .push b{display:block;font-size:14px} .push span{font-size:14px}
+  .toast{position:absolute;left:50%;bottom:130px;transform:translateX(-50%);background:rgba(20,20,20,.88);color:#fff;font-size:13px;padding:8px 14px;border-radius:999px;z-index:40;opacity:0;transition:opacity .2s;pointer-events:none;white-space:nowrap}
+  .toast.show{opacity:1}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute"><defs>
+  <symbol id="cam" viewBox="0 0 24 24"><rect x="2.5" y="6.5" width="13" height="11" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M15.5 10.5l5-3v9l-5-3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+  <symbol id="camf" viewBox="0 0 24 24"><rect x="2.5" y="6.5" width="13" height="11" rx="2.5" fill="currentColor"/><path d="M15.5 10.5l5-3v9l-5-3z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></symbol>
+  <symbol id="tri" viewBox="0 0 24 24"><path d="M12 3.5l9.5 16.5h-19z" fill="currentColor"/><rect x="11.1" y="9.5" width="1.8" height="5.5" fill="#fff"/><rect x="11.1" y="16.2" width="1.8" height="1.8" fill="#fff"/></symbol>
+  <symbol id="up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" stroke-dasharray="2.4 3"/><path d="M12 16V8.5M8.8 11.5L12 8.3l3.2 3.2"/></symbol>
+  <symbol id="okc" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12.3l2.8 2.8L16 9.7"/></symbol>
+</defs></svg>
+
+<div class="ctl">
+  <span class="now" id="now"></span>
+  <button id="net"></button>
+  <button id="lose">丢文件</button>
+  <button id="reset">重置</button>
+</div>
+<p class="hint">深色条是演示控制，不是界面。可以点：组行末尾的摄像机（没拍就录一条，拍了就打开视频）、每一组（打勾）、动作名（展开收起）、长按底部按钮。建议走法：先在「地下室」录两三条、长按完成，再点「走到有信号处」。「丢文件」模拟手机里找不到某条视频的文件。</p>
+
+<div class="stage">
+  <div class="phone">
+    <div class="sb"><span>18:42</span><span id="sig"></span></div>
+    <div class="scroll" id="scroll"></div>
+    <div class="foot" id="foot"></div>
+    <div class="tabs"><span class="on">训练</span><span>教练</span><span>成长</span><span>我的</span></div>
+
+    <div class="vpage" id="vpage"></div>
+    <div class="shade" id="shade"><div class="sheet" id="sheet"></div></div>
+    <div class="reward" id="reward"><div class="big">今日训练完成</div><div class="s">9 组</div><div class="note">奖励页沿用现网 · 自动关闭</div></div>
+    <div class="rec" id="rec"><span><i></i>录制中</span></div>
+    <div class="push" id="push"><div class="app">MPR</div><div><b>MeetPR</b><span id="pushT"></span></div></div>
+    <div class="toast" id="toast"></div>
+  </div>
+</div>
+
+<script>
+const EX = [
+  {n:'深蹲', p:'3×5', kg:130, reps:5, rpe:'RPE 7'},
+  {n:'窄握卧推', p:'3×6', kg:75, reps:6, rpe:'RPE —'},
+  {n:'坐姿划船', p:'3×10', kg:55, reps:10, rpe:'RPE 8'},
+];
+let S;
+function fresh(){
+  S = { net:false, open:0, comp:null, view:null, sheet:false,
+        sets: EX.map(() => [0,1,2].map(() => ({done:false, v:null}))) };
+}
+const $ = id => document.getElementById(id);
+const use = (id, cls='') => `<svg class="${cls}"><use href="#${id}"/></svg>`;
+const all = () => S.sets.flat();
+const vids = () => all().filter(s => s.v);
+const count = st => all().filter(s => s.v === st).length;
+const allDone = () => all().every(s => s.done);
+
+function toast(t){ const el = $('toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('show'), 1600); }
+function push(t){ $('pushT').textContent = t; $('push').classList.add('show'); clearTimeout(push.t); push.t = setTimeout(() => $('push').classList.remove('show'), 4500); }
+
+function record(k, i){
+  $('rec').classList.add('show');
+  setTimeout(() => {
+    $('rec').classList.remove('show');
+    const s = S.sets[k][i]; s.v = 'pending'; s.done = true;
+    render(); autoComplete();
+  }, 900);
+}
+function complete(){
+  all().forEach(s => s.done = true);
+  S.comp = (count('pending') + count('missing')) ? 'waiting' : 'done';
+  S.view = null;
+  $('reward').classList.add('show');
+  clearTimeout(complete.t); complete.t = setTimeout(() => $('reward').classList.remove('show'), 1700);
+  render();
+}
+function autoComplete(){ if (!S.comp && allDone()) complete(); }
+function settle(){
+  if (S.comp === 'waiting' && !count('pending') && !count('missing')) {
+    S.comp = 'done';
+    const n = count('delivered');
+    push(`今日训练已完成，${n} 条视频已送达`);
+  }
+}
+// 上传：有信号时一条一条送达；没信号时什么都不发生，也不报失败
+setInterval(() => {
+  if (!S.net) return;
+  const s = all().find(x => x.v === 'pending');
+  if (!s) return;
+  s.v = 'delivered'; settle(); render();
+}, 1500);
+
+function camIcon(v){
+  if (!v) return use('cam', 'v-none');
+  if (v === 'missing') return use('tri', 'v-missing');
+  return use('camf', 'v-' + v);
+}
+function render(){
+  $('now').textContent = S.net ? '有信号' : '地下室 · 无信号';
+  $('net').textContent = S.net ? '回到地下室' : '走到有信号处';
+  $('net').classList.toggle('on', S.net);
+  $('sig').textContent = S.net ? '5G ▮' : '无服务 ▮';
+
+  const cur = S.comp ? -1 : S.sets.findIndex(ss => ss.some(s => !s.done));
+  const doneSets = all().filter(s => s.done).length;
+  let h = `<div class="hd"><span class="w">W1</span><span class="chip">整个周期 ›</span></div>
+  <div class="strip">${[['周二',24,1,1],['周三',25,1,1],['周四',26,0,0],['周五',27,1,S.comp==='done'],['周六',28,0,0],['周日',29,0,0],['周一',30,0,0]]
+    .map(([w,d,t,ok]) => `<div class="d${t?' t':''}${d===27?' sel':''}">${w}<div class="c">${d}${ok?'<i class="ok"></i>':''}</div></div>`).join('')}</div>
+  <div class="sec"><span class="t">今天 · 3 个动作</span><span class="r">${S.comp ? '9 组' : doneSets + ' / 9 组'}</span></div>`;
+  EX.forEach((e, k) => {
+    const done = S.sets[k].every(s => s.done), open = S.open === k, last = k === EX.length - 1;
+    h += `<div class="ex"><div class="tl"><div class="dot ${done ? 'done' : k === cur ? 'cur' : ''}"></div>${last && !open ? '' : `<div class="stem ${done ? 'g' : k === cur ? 'o' : ''}"></div>`}</div>
+      <button class="card ${open ? 'cur' : ''}" data-ex="${k}"><div class="n">${e.n}<i>${open ? '⌃' : '⌄'}</i></div><div class="p"><span>${e.p}</span><span>${e.kg}</span><span>${e.rpe}</span></div></button></div>`;
+    if (open) h += `<div class="sets">${S.sets[k].map((s, i) =>
+      `<div class="set ${s.done ? 'ok' : ''}" data-set="${k},${i}"><span class="i">${s.done ? '✓' : i + 1}</span><span class="kg">${e.kg} kg</span><span class="rep">× ${e.reps}</span><span class="rpe">${e.rpe}</span><button class="camb" data-cam="${k},${i}">${camIcon(s.v)}</button></div>`).join('')}</div>`;
+  });
+  $('scroll').innerHTML = h;
+
+  let f;
+  if (!S.comp) f = `<button class="hold" id="hold"><span>长按全部完成</span></button>`;
+  else if (S.comp === 'waiting') {
+    const t = vids().length, d = count('delivered'), m = count('missing');
+    f = `<div class="wait"><div class="h">${use('up')}视频上传中<span>${d} / ${t}</span></div>
+      <div class="pb"><i style="width:${t ? d / t * 100 : 0}%"></i></div>
+      <p>传完会自动完成今日训练，可以先离开，完成后会通知你。</p>
+      ${m ? `<button class="miss" id="missBtn">${use('tri')}${m} 条视频没传上<em>›</em></button>` : ''}</div>`;
+  } else f = `<div class="done-bar"><span class="g">✓</span>今日训练完成 · 9 组<span class="lk">查看回顾 ›</span></div><button class="undo" id="undo">↶ 撤销完成</button>`;
+  $('foot').innerHTML = f;
+  bindHold();
+  renderVideo();
+}
+function renderVideo(){
+  const vp = $('vpage');
+  if (!S.view) { vp.classList.remove('show'); $('shade').classList.remove('show'); return; }
+  const [k, i] = S.view, s = S.sets[k][i], e = EX[k];
+  const line = s.v === 'delivered' ? `<div class="st">${use('okc')}已送达教练<span class="sp"><button class="mini" data-a="swap">更换</button><button class="mini" data-a="del">删除</button></span></div>`
+    : s.v === 'missing' ? `<div class="st warn">${use('tri')}没传上<span class="sp"><button class="mini" data-a="retry">重试</button><button class="mini" data-a="swap">更换</button><button class="mini" data-a="del">删除</button></span></div>`
+    : `<div class="st">${use('up')}还在路上<span class="sp"><button class="mini" data-a="swap">更换</button><button class="mini" data-a="del">删除</button></span></div>`;
+  vp.innerHTML = `<div class="nav"><button data-a="back">‹ 返回</button><b>${e.n} · 第 ${i + 1} 组</b></div>
+    <div class="vcard"><div class="player"><div class="play"></div><div class="scrub"></div></div>${line}</div>`;
+  vp.classList.add('show');
+  $('shade').classList.toggle('show', S.sheet);
+  if (S.sheet) $('sheet').innerHTML = `<small>${e.n} · 第 ${i + 1} 组 · ${e.kg} kg × ${e.reps} · ${e.rpe}</small>
+    <h3>${use('tri')}这条视频没传上</h3>
+    <p>手机里找不到这条视频的文件了。录像时它也存了一份到相册，选出来就能挂回这一组。</p>
+    <button class="pri" data-a="pick">从相册重新选这条视频</button><button class="sec2" data-a="later">先不管</button>`;
+}
+function bindHold(){
+  const b = $('hold'); if (!b) return;
+  let t;
+  const start = ev => { ev.preventDefault(); b.classList.add('holding'); t = setTimeout(() => { b.classList.remove('holding'); if (navigator.vibrate) navigator.vibrate([20, 40, 30]); complete(); }, 1000); };
+  const stop = () => { clearTimeout(t); b.classList.remove('holding'); };
+  b.addEventListener('pointerdown', start);
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(e => b.addEventListener(e, stop));
+  b.addEventListener('contextmenu', e => e.preventDefault());
+}
+
+$('scroll').addEventListener('click', ev => {
+  const cam = ev.target.closest('[data-cam]');
+  if (cam) { const [k, i] = cam.dataset.cam.split(',').map(Number); if (S.sets[k][i].v) { S.view = [k, i]; S.sheet = false; render(); } else record(k, i); return; }
+  const set = ev.target.closest('[data-set]');
+  if (set) { const [k, i] = set.dataset.set.split(',').map(Number); const s = S.sets[k][i]; if (S.comp) return; s.done = !s.done; render(); autoComplete(); return; }
+  const ex = ev.target.closest('[data-ex]');
+  if (ex) { const k = +ex.dataset.ex; S.open = S.open === k ? -1 : k; render(); }
+});
+$('foot').addEventListener('click', ev => {
+  if (ev.target.closest('#undo')) { S.comp = null; render(); }
+  if (ev.target.closest('#missBtn')) { S.sets.forEach((ss, k) => ss.forEach((s, i) => { if (s.v === 'missing' && !S.view) S.view = [k, i]; })); S.sheet = false; render(); }
+});
+function act(a){
+  const [k, i] = S.view, s = S.sets[k][i];
+  if (a === 'back') S.view = null;
+  if (a === 'del') { s.v = null; S.view = null; settle(); }
+  if (a === 'swap') { S.view = null; S.sheet = false; render(); record(k, i); return; }
+  if (a === 'retry') S.sheet = true;
+  if (a === 'later') S.sheet = false;
+  if (a === 'pick') { s.v = 'pending'; S.sheet = false; }
+  render();
+}
+$('vpage').addEventListener('click', ev => { const b = ev.target.closest('[data-a]'); if (b) act(b.dataset.a); });
+$('shade').addEventListener('click', ev => { const b = ev.target.closest('[data-a]'); if (b) act(b.dataset.a); else if (ev.target === $('shade')) act('later'); });
+$('reward').addEventListener('click', () => $('reward').classList.remove('show'));
+$('push').addEventListener('click', () => $('push').classList.remove('show'));
+
+$('net').onclick = () => { S.net = !S.net; render(); };
+$('lose').onclick = () => { const s = all().find(x => x.v === 'pending'); if (!s) return toast('先录一条还没送达的视频'); s.v = 'missing'; render(); };
+$('reset').onclick = () => { fresh(); $('push').classList.remove('show'); $('reward').classList.remove('show'); render(); };
+
+fresh(); render();
+</script>
+</body>
+</html>
