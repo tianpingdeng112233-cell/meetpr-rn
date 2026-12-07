@@ -1,5 +1,8 @@
 import { aliasRecordingSource, beginUploadPreparation, uploadPreparationFinished } from './recording-gallery';
-import { reportVideoProcessingFailure } from './diagnostics';
+import { cleanAbandoned } from './abandoned';
+import { debugTierFault, uploadNow } from './debug';
+import { selectUploadTier, WEAK_PART_BYTES } from './tier';
+import { reportUploadCode, uploadErrorCode, reportVideoProcessingFailure } from './diagnostics';
 import { ensureVideoSet } from '../set-sync/runtime';
 import { t } from '@/i18n';
 import { hasVideoDeliveryFailure } from './delivery-failures';
@@ -15,30 +18,29 @@ import type {
   VideoUploadEvent,
   VideoUploadRecord,
 } from './model';
-import { VIDEO_UPLOAD_ERRORS } from './model';
+import { VIDEO_PART_SIZE_BYTES, VIDEO_UPLOAD_ERRORS } from './model';
 import {
   cancelVideoCompression,
   deleteLocalVideo,
-  prepareTrainingVideo,
+  prepareTrainingVideo, prepareLowVideo, FrameRateUnavailable,
   retainVideoSource,
   localVideoSize,
   cleanOrphanVideos,
   VideoNativeError,
 } from './native';
 import {
-  PartUploadError,
+  PartUploadError, SwitchToLowVideo,
   UploadCancelledError,
   cleanInterruptedParts,
 } from './multipart';
-import { hasAllVideoParts, runPreparedVideoUpload } from './upload-runner';
-import { useVideoUploadStore, flushVideoUploads, preserveVideoAttachment } from './store';
+import { RestartPreparedUpload, sessionCannotComplete, hasAllVideoParts, runPreparedVideoUpload } from './upload-runner';
+import { updateUploadMaintenance, useVideoUploadStore, flushVideoUploads, preserveVideoAttachment } from './store';
 import {
   UploadRetryScheduler,
-  UPLOAD_RETRY_WINDOW_MS,
   type UploadFailure,
 } from './retry-scheduler';
 import { localRetentionRemovals, removedVideoUris } from './local-retention';
-import { notifyUploadFailures } from './failure-notifier';
+import { cancelLegacyUploadReminder, notifyUploadFailures } from './failure-notifier';
 
 type UploadIdentity = { studentId: string; stableSetId: string };
 type EnsureSetLog = () => Promise<string>;
@@ -70,9 +72,10 @@ function dispatch(
     .getState()
     .dispatch(id.studentId, id.stableSetId, event);
 }
-function classify(error: unknown): UploadFailure {
-  if (error instanceof PartUploadError && error.status === 403)
-    return 'network';
+export function classifyUploadFailure(error: unknown): UploadFailure {
+  if (error instanceof ApiError && error.status === 409 && error.envelope?.status === 'completing') return 'network';
+  if (error instanceof ApiError && error.status === 400 && error.code === 'UPLOAD_INVALID_PARTS') return 'session';
+  if ((error instanceof PartUploadError && [403, 404].includes(error.status)) || sessionCannotComplete(error)) return 'session';
   if (
     (error instanceof ApiError || error instanceof PartUploadError) &&
     error.status &&
@@ -118,8 +121,8 @@ function resume(id: UploadIdentity, networkRestored = false): void {
   if (record.retry) {
     const decision = UploadRetryScheduler({
       ...record.retry,
-      now: Date.now(),
-      networkRestored,
+      now: uploadNow(),
+      networkRestored: networkRestored && record.retry.failure !== 'session',
     });
     if (decision.kind === 'terminal') {
       terminal(id);
@@ -130,7 +133,7 @@ function resume(id: UploadIdentity, networkRestored = false): void {
         key,
         setTimeout(
           () => resume(id),
-          Math.max(0, decision.retryAt - Date.now()),
+          Math.max(0, decision.retryAt - uploadNow()),
         ),
       );
       return;
@@ -160,18 +163,136 @@ function waitForSetLog(promise: Promise<string>, signal: AbortSignal): Promise<s
 }
 
 function hasUsableLocalVideo(record: VideoUploadRecord): boolean {
-  const uri = record.prepared ? record.localUri : record.source?.uri;
+  const uri = record.prepared ? record.lowFile?.uri ?? record.localUri : record.source?.uri;
   const bytes = uri ? localVideoSize(uri) : 0;
-  return bytes > 0 && (!record.prepared || bytes === record.sizeBytes);
+  return bytes > 0 && (!record.prepared || bytes === (record.lowFile?.sizeBytes ?? record.sizeBytes));
+}
+
+function canRegenerateLow(record: VideoUploadRecord) {
+  return Boolean(record.lowFile && record.localUri && record.sizeBytes && localVideoSize(record.localUri) === record.sizeBytes);
 }
 
 function requiresNewVideoFile(record: VideoUploadRecord): boolean {
-  return !hasUsableLocalVideo(record) && !hasAllVideoParts(record.session, record.parts);
+  return !canRegenerateLow(record) && !hasUsableLocalVideo(record) && !hasAllVideoParts(record.session, record.parts);
 }
 
 function missingVideoError(): VideoNativeError {
   reportVideoProcessingFailure('source_file', { code: 'SOURCE_UNAVAILABLE' });
   return new VideoNativeError(t('student.videoDelivery.missingBody'), { deterministic: true });
+}
+
+function diagnostic(id: UploadIdentity, code: string) {
+  if (recordFor(id)?.reportedCodes?.includes(code)) return;
+  dispatch(id, { type: 'diagnostic', code });
+  reportUploadCode(code, id.stableSetId);
+}
+
+function rememberWeak(studentId: string) {
+  updateUploadMaintenance({
+    lastWeakAt: { ...useVideoUploadStore.getState().lastWeakAt, [studentId]: uploadNow() },
+  });
+}
+
+function cleanup(studentId: string) {
+  return cleanAbandoned(studentId, () => activeStudent === studentId);
+}
+
+async function transfer(
+  id: UploadIdentity,
+  setLogId: string,
+  signal: AbortSignal,
+): Promise<string> {
+  for (;;) {
+    if (signal.aborted) throw new UploadCancelledError();
+    let record = recordFor(id)!;
+    if (
+      record.lowFile &&
+      !hasUsableLocalVideo(record) &&
+      !hasAllVideoParts(record.session, record.parts) &&
+      canRegenerateLow(record)
+    ) {
+      record = dispatch(id, { type: 'lowFileMissing' });
+      await flushVideoUploads();
+    }
+    if (record.tierDecision === 'requested') {
+      try {
+        if (__DEV__ && debugTierFault() === 'unavailable') throw new FrameRateUnavailable();
+        if (__DEV__ && debugTierFault() === 'failed')
+          throw new Error('Injected low export failure');
+        const file = await prepareLowVideo(record.localUri!, signal);
+        if (signal.aborted) {
+          if (file.uri !== record.localUri) deleteLocalVideo(file.uri);
+          throw new UploadCancelledError();
+        }
+        record = dispatch(id, { type: 'lowPrepared', file });
+        diagnostic(id, 'video.upload.tier_low');
+      } catch (error) {
+        if (signal.aborted) throw error;
+        record = dispatch(id, { type: 'tierFallback' });
+        diagnostic(
+          id,
+          error instanceof FrameRateUnavailable
+            ? 'video.upload.tier_low_unavailable'
+            : 'video.upload.tier_low_failed',
+        );
+      }
+      await flushVideoUploads();
+    }
+    if (!record.session && Object.keys(useVideoUploadStore.getState().abandoned).length)
+      await cleanup(id.studentId);
+    if (record.session)
+      dispatch(id, { type: 'uploadStarted', attachmentId: record.session.attachment_id });
+    try {
+      return await runPreparedVideoUpload({
+        videoId: id.stableSetId,
+        localUri: record.lowFile?.uri ?? record.localUri!,
+        sizeBytes: record.lowFile?.sizeBytes ?? record.sizeBytes!,
+        setLogId,
+        signal,
+        session: record.session,
+        parts: record.parts,
+        sessionPartBytes: record.sessionPartBytes,
+        newPartBytes:
+          record.lowFile || record.hadNetworkFailure ? WEAK_PART_BYTES : VIDEO_PART_SIZE_BYTES,
+        sampleSpeed: !record.tierDecision,
+        onSession: async (session, partBytes) => {
+          if (session) dispatch(id, { type: 'uploadSession', session, partBytes });
+          await flushVideoUploads();
+        },
+        onExpired: async () => {
+          const exhausted = (recordFor(id)?.restarts ?? 0) >= 3;
+          dispatch(id, { type: 'sessionExpired', restart: !exhausted, exhausted });
+          if (!exhausted) diagnostic(id, 'video.upload.session_restart');
+          await flushVideoUploads();
+          await cleanup(id.studentId);
+          if (requiresNewVideoFile(recordFor(id)!)) throw missingVideoError();
+          if (exhausted)
+            throw new VideoNativeError(VIDEO_UPLOAD_ERRORS.processing, { deterministic: true });
+        },
+        onInvalidParts: async () => {
+          const updated = dispatch(id, { type: 'invalidParts' });
+          await flushVideoUploads();
+          return updated.invalidPartsCount! > 3;
+        },
+        onPart: async (part) => {
+          if (signal.aborted) throw new UploadCancelledError();
+          dispatch(id, { type: 'partCompleted', part });
+          await flushVideoUploads();
+        },
+        onError: (stage, error) => diagnostic(id, uploadErrorCode(stage, error)),
+        onInitiated: () => {},
+        onProgress: (progress) => {
+          if (!signal.aborted) dispatch(id, { type: 'progress', progress });
+        },
+      });
+    } catch (error) {
+      if (error instanceof RestartPreparedUpload) continue;
+      if (!(error instanceof SwitchToLowVideo) || signal.aborted) throw error;
+      rememberWeak(id.studentId);
+      dispatch(id, { type: 'tierRequested' });
+      await flushVideoUploads();
+    }
+  }
 }
 
 async function run(
@@ -256,38 +377,11 @@ async function run(
       if (sourceUri !== prepared.localUri) deleteLocalVideo(sourceUri);
     }
     check();
-    if (record.session)
-      dispatch(id, { type: 'uploadStarted', attachmentId: record.session.attachment_id });
-    const localFileUsable = hasUsableLocalVideo(record);
-    const attachmentId = await runPreparedVideoUpload({
-      localUri: record.localUri!,
-      setLogId,
-      sizeBytes: record.sizeBytes!,
-      signal,
-      session: record.session,
-      parts: record.parts,
-      onSession: async (session) => {
-        dispatch(
-          id,
-          session
-            ? { type: 'uploadSession', session }
-            : { type: 'sessionExpired' },
-        );
-        await flushVideoUploads();
-        if (!session && !localFileUsable) throw missingVideoError();
-      },
-      onPart: async (part) => {
-        check();
-        dispatch(id, { type: 'partCompleted', part });
-        await flushVideoUploads();
-      },
-      onInitiated: () => {},
-      onProgress: (progress) => {
-        if (!signal.aborted) dispatch(id, { type: 'progress', progress });
-      },
-    });
+    const attachmentId = await transfer(id, setLogId, signal);
     check();
-    const original = recordFor(id)?.source?.uri;
+    record = recordFor(id)!;
+    const localFileUsable = hasUsableLocalVideo(record) || canRegenerateLow(record);
+    const original = record.source?.uri;
     aliasRecordingSource(record.localUri!, attachmentId);
     dispatch(id, { type: 'succeeded', attachmentId });
     if (!localFileUsable) dispatch(id, { type: 'localCleared' });
@@ -303,12 +397,13 @@ async function run(
     if (!job.networkChanged && (signal.aborted || error instanceof UploadCancelledError)) return;
     const record = recordFor(id);
     if (!record) return;
-    const now = Date.now();
+    const now = uploadNow();
     const retry = {
       firstFailureAt: record.retry?.firstFailureAt ?? now,
       lastFailureAt: now,
-      failureCount: (record.retry?.failureCount ?? 0) + 1,
-      failure: classify(error),
+      failureCount: error instanceof ApiError && error.status === 400 && error.code === 'UPLOAD_INVALID_PARTS'
+        ? record.invalidPartsCount ?? 1 : (record.retry?.failure === 'network' ? record.retry.failureCount : 0) + 1,
+      failure: classifyUploadFailure(error),
     };
     if (
       retry.failure === 'network' &&
@@ -326,14 +421,13 @@ async function run(
         },
       }));
     }
+    if (error instanceof ApiError && error.status === 429) await cleanup(id.studentId);
     dispatch(id, { type: 'waiting', retry });
-    if (UploadRetryScheduler({ ...retry, now }).kind === 'terminal')
+    if (UploadRetryScheduler({ ...retry, now }).kind === 'terminal') {
       terminal(id, error instanceof VideoNativeError ? error.copy : undefined);
+      void track(AnalyticsEvent.MediaUpload, { stage: 'failed', context: 'set_log' });
+    }
     await flushVideoUploads();
-    void track(AnalyticsEvent.MediaUpload, {
-      stage: 'failed',
-      context: 'set_log',
-    });
   }
 }
 async function execute(
@@ -349,23 +443,10 @@ async function execute(
     done: Promise.resolve(),
   };
   jobs.set(key, job);
-  const firstFailure = recordFor(id)?.retry?.firstFailureAt;
-  const deadline =
-    firstFailure === undefined
-      ? undefined
-      : setTimeout(
-          () => {
-            job.controller.abort();
-            cancelVideoCompression(job.compressionId);
-            terminal(id);
-          },
-          Math.max(0, firstFailure + UPLOAD_RETRY_WINDOW_MS - Date.now()),
-        );
   job.done = run(id, ensure, job);
   try {
     await job.done;
   } finally {
-    clearTimeout(deadline);
     if (jobs.get(key) === job) jobs.delete(key);
     if (!job.controller.signal.aborted || job.networkChanged) resume(id, job.networkChanged);
   }
@@ -385,7 +466,7 @@ async function removeRecord(id: UploadIdentity): Promise<void> {
   await stop(id);
   const record = recordFor(id);
   if (!record) return;
-  if (record.attachmentId)
+  if (record.attachmentId && !record.session)
     await uploadsRepository.remove(record.attachmentId).catch((error) => {
       if (!(error instanceof ApiError && error.status === 404)) throw error;
     });
@@ -395,6 +476,7 @@ async function removeRecord(id: UploadIdentity): Promise<void> {
   notify(id.studentId);
   ensureCallbacks.delete(keyFor(id));
   await flushVideoUploads();
+  if (record.session) await cleanup(id.studentId);
 }
 async function sweep(): Promise<void> {
   const entries = Object.entries(useVideoUploadStore.getState().records);
@@ -456,8 +538,9 @@ export const videoUploadManager = {
   },
   async retryAll(studentId: string, stableSetIds?: readonly string[]): Promise<void> {
     await useVideoUploadStore.getState().hydrate();
-    const ids = stableSetIds ?? Object.keys(useVideoUploadStore.getState().records)
-      .filter(key => key.startsWith(`${studentId}:`)).map(key => key.slice(studentId.length + 1));
+    const ids = stableSetIds ?? Object.entries(useVideoUploadStore.getState().records)
+      .filter(([key, record]) => key.startsWith(`${studentId}:`) && hasVideoDeliveryFailure(record))
+      .map(([key]) => key.slice(studentId.length + 1));
     await Promise.all(ids.map(stableSetId => videoUploadManager.retry({ studentId, stableSetId })));
   },
   attach(
@@ -471,6 +554,7 @@ export const videoUploadManager = {
     const pending = attachments.get(key);
     if (pending?.sourceUri === source.uri) return pending.done;
     const releaseEdit = preserveVideoAttachment(id.studentId, id.stableSetId, buildLogRequest?.());
+    const selectedAt = uploadNow();
     const finishPreparation = beginUploadPreparation(source.uri);
     const done = (async () => {
       const retainedUri = await mutate(id, async () => {
@@ -482,7 +566,10 @@ export const videoUploadManager = {
         const previous = recordFor(id);
         // Publish the new durable copy before retiring the explicitly replaced local file.
         // Remote deletion is retryable work; it must never discard this new recording.
-        dispatch(id, { type: 'attach', source: retained, logRequest, previousAttachmentId: previous?.attachmentId });
+        const startLow = selectUploadTier({ newVideo: true, now: selectedAt,
+          lastWeakAt: useVideoUploadStore.getState().lastWeakAt[id.studentId],
+          sentBytes: 0, elapsedMs: 0, remainingBytes: 0 }) === 'low';
+        dispatch(id, { type: 'attach', source: retained, logRequest, startLow, previousAttachmentId: previous?.session ? null : previous?.attachmentId });
         pendingPhotoSaves.delete(key);
         if (photoSave) {
           pendingPhotoSaves.set(key, photoSave);
@@ -517,7 +604,7 @@ export const videoUploadManager = {
   },
   async retry(id: UploadIdentity, ensure?: EnsureSetLog, buildLogRequest?: () => SetLogUpsertRequest): Promise<void> {
     const record = recordFor(id);
-    if (!record || !hasVideoDeliveryFailure(record)) return;
+    if (!record || (record.status !== 'waiting' && !hasVideoDeliveryFailure(record))) return;
     // Do not restart an active retry; waiting jobs can jump their backoff timer.
     if (jobs.has(keyFor(id)) && record.status !== 'failed') return;
     clearTimeout(timers.get(keyFor(id)));
@@ -527,7 +614,8 @@ export const videoUploadManager = {
     await jobs.get(keyFor(id))?.done;
     if (recordFor(id) !== record) return;
     const logRequest = buildLogRequest?.();
-    dispatch(id, { type: 'retry', logRequest });
+    if (record.status === 'failed') dispatch(id, { type: 'retry', logRequest });
+    else if (record.retry?.failure === 'session') { resume(id); return; }
     const ensureLog = ensure ?? (async () => {
       const current = recordFor(id);
       if (current?.setLogId) return current.setLogId;
@@ -545,13 +633,28 @@ export const videoUploadManager = {
     activeStudent = studentId;
     let disposed = false;
     let initialized = false;
-    const resumeAll = (restored = false) => {
+    let uninstallControls: (() => void) | undefined;
+    let cleanupTimer: ReturnType<typeof setTimeout> | undefined;
+    const drain = async () => {
+      clearTimeout(cleanupTimer);
+      await cleanup(studentId);
+      clearTimeout(cleanupTimer);
+      cleanupTimer = undefined;
+      if (!disposed && Object.values(useVideoUploadStore.getState().abandoned).some(item => item.studentId === studentId))
+        cleanupTimer = setTimeout(() => void drain(), 60_000);
+    };
+    const watchAbandoned = useVideoUploadStore.subscribe((state, previous) => {
+      if (state.abandoned !== previous.abandoned && !cleanupTimer && !disposed)
+        cleanupTimer = setTimeout(() => void drain(), 60_000);
+    });
+    const resumeAll = (restored = false, interrupt = false) => {
       if (disposed || !initialized || activeSession !== session) return;
+      void drain().catch(() => undefined);
       for (const key of Object.keys(useVideoUploadStore.getState().records)) {
         if (!key.startsWith(`${studentId}:`)) continue;
         const id = { studentId, stableSetId: key.slice(studentId.length + 1) };
         const job = jobs.get(key);
-        if (restored && job && recordFor(id)?.status === 'uploading') {
+        if (interrupt && job && recordFor(id)?.status === 'uploading') {
           job.networkChanged = true;
           job.controller.abort();
         } else resume(id, restored);
@@ -570,24 +673,47 @@ export const videoUploadManager = {
         );
       }
       await sweep();
+      const hasFailures = Object.entries(useVideoUploadStore.getState().records).some(([key, r]) =>
+        key.startsWith(studentId + ':') && r.status === 'failed');
+      await cancelLegacyUploadReminder?.(studentId, hasFailures).catch(() => undefined);
+      if (disposed || activeSession !== session) return;
       initialized = true;
-      notify(studentId);
-      resumeAll();
+      if (__DEV__) {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { installAcceptanceControls } = require('./debug-fixtures') as typeof import('./debug-fixtures');
+        uninstallControls = installAcceptanceControls(studentId, resumeAll, () => rememberWeak(studentId), async () => {
+          if (jobs.size || attachments.size) throw new Error('Wait for uploads to settle before creating a legacy snapshot');
+          activeStudent = null; // Hold queued retries until the fixture is read on reload.
+          await cleanup(studentId);
+        }, () => {
+          if (!disposed) { activeStudent = studentId; resumeAll(); }
+        });
+      }
+      if (hasFailures) notify(studentId);
+      resumeAll(true);
     })().catch(() => undefined);
     let connected: boolean | null = null;
     let networkType: string | null = null;
+    let reachable: boolean | null = null;
     const unsubscribe = NetInfo.addEventListener((state) => {
-      const next =
-        state.isConnected === true && state.isInternetReachable !== false;
-      if (next && (connected === false || (networkType !== null && networkType !== state.type))) resumeAll(true);
-      connected = next;
+      const reconnected = connected === false;
+      const switched = networkType !== null && networkType !== state.type;
+      const probeRecovered = reachable === false && state.isInternetReachable === true;
+      if (state.isConnected && (reconnected || switched || probeRecovered)) resumeAll(true, true);
+      connected = state.isConnected;
+      reachable = state.isInternetReachable;
       networkType = state.type;
     });
+    let previousAppState = AppState.currentState;
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') resumeAll();
+      if (state === 'active' && previousAppState !== 'active') resumeAll(true);
+      previousAppState = state;
     });
     return () => {
       disposed = true;
+      if (__DEV__) uninstallControls?.();
+      clearTimeout(cleanupTimer);
+      watchAbandoned();
       unsubscribe();
       subscription.remove();
       if (activeSession !== session) return;

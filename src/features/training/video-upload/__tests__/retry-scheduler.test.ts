@@ -25,23 +25,23 @@ const base = {
   now: 0,
   failure: 'network' as const,
 };
-test('network restoration jumps the queue, but never extends the time box', () => {
+test('network restoration jumps the queue, including after 35 minutes', () => {
   expect(UploadRetryScheduler({ ...base, networkRestored: true })).toEqual({
     kind: 'immediate',
   });
   expect(
-    UploadRetryScheduler({ ...base, networkRestored: true, now: 1800000 }),
-  ).toEqual({ kind: 'terminal' });
+    UploadRetryScheduler({ ...base, networkRestored: true, now: 2100000 }),
+  ).toEqual({ kind: 'immediate' });
 });
-test('deterministic failures and exhausted rounds are terminal', () => {
+test('deterministic failures are terminal; network retries plateau', () => {
   expect(UploadRetryScheduler({ ...base, failure: 'deterministic' })).toEqual({
     kind: 'terminal',
   });
-  expect(UploadRetryScheduler({ ...base, failureCount: 6 })).toEqual({
-    kind: 'terminal',
+  expect(UploadRetryScheduler({ ...base, failureCount: 7 })).toEqual({
+    kind: 'scheduled', retryAt: 900000,
   });
 });
-test('restart waits only the remaining delay and caps it at the deadline', () => {
+test('restart waits only the remaining delay', () => {
   expect(UploadRetryScheduler({ ...base, now: 30000 })).toEqual({
     kind: 'scheduled',
     retryAt: 60000,
@@ -56,7 +56,7 @@ test('restart waits only the remaining delay and caps it at the deadline', () =>
       lastFailureAt: 1200000,
       now: 1200000,
     }),
-  ).toEqual({ kind: 'scheduled', retryAt: 1800000 });
+  ).toEqual({ kind: 'scheduled', retryAt: 2100000 });
 });
 test('unknown failures use network policy', () => {
   expect(UploadRetryScheduler({ ...base, failure: 'unknown' })).toEqual({

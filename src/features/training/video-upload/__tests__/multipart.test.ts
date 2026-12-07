@@ -8,7 +8,9 @@ import {
 } from '../store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { runPreparedVideoUpload } from '../upload-runner';
-import { PartUploadError, UploadCancelledError, uploadFileParts } from '../multipart';
+import { installUploadDebug } from '../debug';
+import { redirectSystemPath } from '@/app/+native-intent';
+import { PartUploadError, SwitchToLowVideo, UploadCancelledError, uploadFileParts } from '../multipart';
 jest.mock('@react-native-async-storage/async-storage', () =>
   jest.requireActual(
     '@react-native-async-storage/async-storage/jest/async-storage-mock',
@@ -86,7 +88,7 @@ test.each([false, true])('expired PUT signature restarts after cleanup (already 
         onProgress: () => {},
       },
       {
-        repository: { initiate, complete, remove, abort: jest.fn() } as never,
+        repository: { initiate, complete, abort: remove } as never,
         uploadParts: put,
       },
     ),
@@ -146,7 +148,7 @@ jest.mock('expo-file-system/legacy', () => ({
   FileSystemUploadType: { BINARY_CONTENT: 0 },
   createUploadTask: (...args: unknown[]) => mockCreateUploadTask(...args),
 }));
-function startTwoPartUpload() {
+function startTwoPartUpload(options: Partial<import('../multipart').MultipartOptions> = {}) {
   mockFiles.clear();
   mockFiles.set('file:///source', 10 * 1024 * 1024);
   const tasks = [1, 2].map(part_number => {
@@ -161,7 +163,7 @@ function startTwoPartUpload() {
     return {
       cancelAsync,
       progress: (bytes: number) => progress({ totalBytesSent: bytes }),
-      finish: () => finish({ status: 200, headers: { ETag: `etag-${part_number}` } }),
+      finish: (status = 200) => finish({ status, headers: { ETag: `etag-${part_number}` } }),
     };
   });
   const outcome = uploadFileParts('file:///source', [1, 2].map(part_number => ({
@@ -169,7 +171,7 @@ function startTwoPartUpload() {
   })), {
     signal: new AbortController().signal,
     onProgress: () => {},
-    concurrency: 2,
+    concurrency: 2, ...options,
   }).catch((error: unknown) => error);
   return { tasks, outcome };
 }
@@ -609,4 +611,161 @@ test('repeated or regressing byte counts do not postpone the idle timeout', asyn
   } finally {
     jest.useRealTimers();
   }
+});
+
+test.each([
+  ['failed', 'network', 'waiting'],
+  ['waiting', 'network', 'waiting'],
+  ['failed', 'deterministic', 'failed'],
+  ['uploaded', 'network', 'uploaded'],
+])(
+  'upgrades a v1 %s record with %s history to %s before first render',
+  async (status, failure, expected) => {
+    resetVideoUploadStoreForTests();
+    await AsyncStorage.setItem(
+      'training.videoUploads.v1',
+      JSON.stringify({
+        version: 1,
+        records: {
+          'alice:set': {
+            ...EMPTY_VIDEO_UPLOAD,
+            session,
+            status,
+            retry: { firstFailureAt: 1, lastFailureAt: 2, failureCount: 6, failure },
+          },
+        },
+      }),
+    );
+    await useVideoUploadStore.getState().hydrate();
+    expect(useVideoUploadStore.getState().records['alice:set']).toMatchObject({
+      status: expected,
+      session,
+    });
+  },
+);
+
+test('training upload persists a successful sibling after another PUT fails', async () => {
+  const confirmed = jest.fn(async () => {});
+  const { tasks, outcome } = startTwoPartUpload({ trainingUpload: true, onPart: confirmed });
+  tasks[0].finish(503);
+  for (let tick = 0; tick < 8; tick++) await Promise.resolve();
+  expect(tasks[1].cancelAsync).not.toHaveBeenCalled();
+  tasks[1].finish();
+  expect(await outcome).toMatchObject({ status: 503 });
+  expect(confirmed).toHaveBeenCalledWith({ part_number: 2, etag: 'etag-2' });
+});
+
+test.each([
+  [undefined, 2, 3],
+  [1024 * 1024, 6, 1],
+])(
+  'each new session requests the part count for its chunk size',
+  async (partBytes, count, concurrency) => {
+    const initiate = jest.fn(async () => session);
+    const put = jest.fn(async () => [{ part_number: 1, etag: 'tag' }]);
+    await runPreparedVideoUpload(
+      {
+        localUri: 'file:///video',
+        sizeBytes: 6 * 1024 * 1024,
+        setLogId: 'set',
+        signal: new AbortController().signal,
+        newPartBytes: partBytes,
+        onInitiated: () => {},
+        onProgress: () => {},
+      },
+      {
+        repository: {
+          initiate,
+          complete: async () => ({ id: 'v' }),
+          abort: async () => {},
+        } as never,
+        uploadParts: put,
+      },
+    );
+    expect(initiate).toHaveBeenCalledWith(expect.objectContaining({ part_count: count }));
+    expect(put).toHaveBeenCalledWith(
+      'file:///video',
+      session.part_urls,
+      expect.objectContaining({ concurrency, partBytes: partBytes ?? 5 * 1024 * 1024 }),
+    );
+  },
+);
+
+test('at 15 seconds slow bytes request low video; restored ETags and zero-byte windows do not', async () => {
+  jest.useFakeTimers();
+  try {
+    const { tasks, outcome } = startTwoPartUpload({ trainingUpload: true, sampleSpeed: true });
+    await jest.advanceTimersByTimeAsync(15000);
+    expect(tasks[0].cancelAsync).not.toHaveBeenCalled();
+    tasks[0].progress(10000);
+    await jest.advanceTimersByTimeAsync(15000);
+    expect(await outcome).toBeInstanceOf(SwitchToLowVideo);
+    expect(tasks[0].cancelAsync).toHaveBeenCalledTimes(1);
+    expect(tasks[1].cancelAsync).toHaveBeenCalledTimes(1);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+// At 100 kbps the first window sends 187,500 bytes and another 120s sends 1,500,000.
+test.each([
+  { command: 'cmd=slow&value=on', sampleSpeed: true, size: 1_687_501, switches: true },
+  { command: 'cmd=slow&value=on', sampleSpeed: true, size: 1_687_500, switches: false },
+  { command: 'cmd=slow&value=off', sampleSpeed: true, size: 1_687_501, switches: false },
+  { command: 'cmd=clear', sampleSpeed: true, size: 1_687_501, switches: false },
+  { command: 'cmd=slow&value=on', sampleSpeed: false, size: 1_687_501, switches: false },
+])('$command, sampleSpeed=$sampleSpeed, $size bytes, switches at the first 15-second sample: $switches', async ({
+  command, sampleSpeed, size, switches,
+}) => {
+  jest.useFakeTimers();
+  const uninstall = installUploadDebug(jest.fn(), async () => {}, jest.fn(), jest.fn(), async () => '');
+  const send = (query: string) => redirectSystemPath({ path: 'meetpr://dev-122?' + query, initial: false });
+  const controller = new AbortController();
+  try {
+    send('cmd=slow&value=on');
+    send(command);
+    mockFiles.set('file:///source', size);
+    let finish!: (value: unknown) => void;
+    mockUploadAsync.mockReset().mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    const outcome = uploadFileParts('file:///source', session.part_urls, {
+      signal: controller.signal, sampleSpeed, onProgress: () => {},
+    }).catch((error: unknown) => error);
+    const settled = jest.fn();
+    void outcome.then(settled);
+    const delayed = sampleSpeed && command === 'cmd=slow&value=on';
+    expect(mockUploadAsync).toHaveBeenCalledTimes(delayed ? 0 : 1);
+    await jest.advanceTimersByTimeAsync(14_999);
+    expect(settled).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(1);
+    if (switches) {
+      expect(settled).toHaveBeenCalledWith(expect.any(SwitchToLowVideo));
+      expect(mockUploadAsync).not.toHaveBeenCalled();
+    } else {
+      if (delayed) {
+        await jest.advanceTimersByTimeAsync(4_999);
+        expect(mockUploadAsync).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(1);
+      }
+      expect(mockUploadAsync).toHaveBeenCalledTimes(1);
+      finish({ status: 200, headers: { ETag: 'etag' } });
+      expect(await outcome).toEqual([{ part_number: 1, etag: 'etag' }]);
+    }
+    expect(jest.getTimerCount()).toBe(0);
+  } finally {
+    controller.abort();
+    send('cmd=clear');
+    uninstall?.();
+    jest.useRealTimers();
+  }
+});
+
+test('a resumed normal session keeps its original part boundaries after a network failure', async () => {
+  const put = jest.fn(async () => [{part_number:1,etag:'tag'}]);
+  const initiate = jest.fn();
+  await runPreparedVideoUpload({
+    localUri: 'file:///video', setLogId:'set', sizeBytes: 2*1024*1024, signal: new AbortController().signal,
+    session, newPartBytes: 1024*1024, onInitiated:()=>{}, onProgress:()=>{},
+  }, { repository: { initiate, abort:async()=>{}, complete:async()=>({id:'video'}) } as never, uploadParts:put });
+  expect(initiate).not.toHaveBeenCalled();
+  expect(put).toHaveBeenCalledWith('file:///video',session.part_urls,expect.objectContaining({partBytes:5242880, concurrency:3}));
 });

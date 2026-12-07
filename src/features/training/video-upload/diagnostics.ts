@@ -37,3 +37,44 @@ export function reportVideoProcessingFailure(stage: VideoProcessingStage, error:
     domain: ['trim_copy', 'retain_source', 'retain_export', 'source_file', 'export_file'].includes(stage) ? 'persistence' : 'decode', code, screen: AnalyticsScreen.TodayWorkout,
   }).then(() => flushNow()).catch(() => undefined);
 }
+
+export type UploadStage = 'initiate' | 'part' | 'complete' | 'abort';
+const networkSymbols: [RegExp, string][] = [
+  [/SocketTimeoutException|timed? ?out/i, 'timeout'],
+  [/UnknownHostException|EAI_AGAIN|ENOTFOUND/i, 'dns'],
+  [/SSLHandshakeException|SSLException|certificate/i, 'tls'],
+  [/ECONNRESET|connection reset|socket closed/i, 'connection_reset'],
+  [/offline|ENETUNREACH|no connection|network is unreachable/i, 'offline'],
+];
+export function uploadErrorCode(stage: UploadStage, error: unknown): string {
+  const detail = error as {
+    status?: number;
+    reason?: string;
+    name?: string;
+    code?: string;
+    cause?: { code?: string };
+  } | null;
+  const message = error instanceof Error ? error.message : '';
+  const symbol = networkSymbols.find(([pattern]) => pattern.test(message))?.[1];
+  let reason = symbol ?? errorCode(detail?.cause ?? detail).toLowerCase();
+  if (detail?.name === 'TimeoutError') reason = 'timeout';
+  if (
+    typeof detail?.status === 'number' &&
+    Number.isInteger(detail.status) &&
+    detail.status >= 100 &&
+    detail.status <= 599
+  )
+    reason = `http${detail.status}`;
+  if (detail?.reason === 'timeout' || detail?.reason === 'no_progress') reason = detail.reason;
+  return `video.upload.${stage}_${reason}`;
+}
+export function reportUploadCode(code: string, videoId: string) {
+  if (__DEV__) console.log(`[122] ${videoId} ${code}`);
+  void track(AnalyticsEvent.ClientError, {
+    domain: code.includes('.tier') ? 'decode' : 'network',
+    code,
+    screen: AnalyticsScreen.TodayWorkout,
+  })
+    .then(() => flushNow())
+    .catch(() => undefined);
+}

@@ -4,10 +4,13 @@ import {
   type UploadInitiateResponse,
   type UploadCompleteRequest,
 } from '@/api/domains/uploads';
-import { videoPartCount } from './model';
+import { WEAK_PART_BYTES } from './tier';
+import { debugStatus } from './debug';
+import type { UploadStage } from './diagnostics';
+import { VIDEO_PART_SIZE_BYTES, videoPartCount } from './model';
 import {
   uploadFileParts,
-  PartUploadError,
+  PartUploadError, SwitchToLowVideo,
   UploadCancelledError,
   type MultipartOptions,
 } from './multipart';
@@ -17,14 +20,23 @@ type UploadRepository = Pick<
   'abort' | 'complete' | 'initiate'
 > &
   Partial<Pick<typeof uploadsRepository, 'remove' | 'url'>>;
+export class RestartPreparedUpload extends Error {}
+
 export type PreparedUploadInput = {
+  videoId?: string;
   localUri: string;
   setLogId: string;
   sizeBytes: number;
   signal: AbortSignal;
   session?: UploadInitiateResponse | null;
   parts?: UploadCompleteRequest['parts'];
-  onSession?: (session: UploadInitiateResponse | null) => Promise<void>;
+  newPartBytes?: number;
+  sessionPartBytes?: number;
+  sampleSpeed?: boolean;
+  onError?: (stage: UploadStage, error: unknown) => void;
+  onInvalidParts?: () => Promise<boolean>;
+  onExpired?: () => Promise<void>;
+  onSession?: (session: UploadInitiateResponse | null, partBytes?: number) => Promise<void>;
   onPart?: MultipartOptions['onPart'];
   onInitiated: (attachmentId: string) => void;
   onProgress: (progress: number) => void;
@@ -47,7 +59,7 @@ export function hasAllVideoParts(
   return session.part_urls.every(target => confirmed.has(target.part_number));
 }
 
-function sessionCannotComplete(error: unknown): boolean {
+export function sessionCannotComplete(error: unknown): boolean {
   if (!(error instanceof ApiError)) return false;
   if (error.status === 404) return error.code === 'ATTACHMENT_NOT_FOUND';
   if (error.status !== 409) return false;
@@ -64,17 +76,24 @@ export async function runPreparedVideoUpload(
   const uploadParts = dependencies.uploadParts ?? uploadFileParts;
   let session = input.session;
   let parts = input.parts ?? [];
-  let refreshed = false;
+  let partBytes = (session ? input.sessionPartBytes : input.newPartBytes) ?? VIDEO_PART_SIZE_BYTES;
+  let restarts = 0;
   for (;;) {
     if (input.signal.aborted) throw new UploadCancelledError();
-    let completing = false;
+    let stage: UploadStage = session ? 'part' : 'initiate';
     try {
       if (!session) {
+        const partCount = videoPartCount(input.sizeBytes, partBytes);
+        if (__DEV__) {
+          const injected = debugStatus('initiate');
+          console.log(`[122] initiate ${input.videoId ?? input.setLogId} parts=${partCount} partSize=${partBytes}${injected ? ' injected=' + injected : ''}`);
+          injectResponse('initiate', injected);
+        }
         session = await repository.initiate({
           kind: 'set_video',
           content_type: 'video/mp4',
           size_bytes: input.sizeBytes,
-          part_count: videoPartCount(input.sizeBytes),
+          part_count: partCount,
           filename: `setlog-${input.setLogId}-${
             input.localUri
               .split('/')
@@ -84,23 +103,35 @@ export async function runPreparedVideoUpload(
           set_log_id: input.setLogId,
         });
         // Persist the session before sending any parts, even if cancellation raced initiate.
-        await input.onSession?.(session);
+        await input.onSession?.(session, partBytes);
         input.onInitiated(session.attachment_id);
       }
       if (input.signal.aborted) throw new UploadCancelledError();
+      stage = 'part';
+      const lanes = partBytes === WEAK_PART_BYTES ? 1 : 3;
+      if (__DEV__) console.log(`[122] session ${session.upload_id} lanes=${lanes} savedParts=[${parts.map(p => p.part_number)}]`);
       const completed = hasAllVideoParts(session, parts) ? parts : await uploadParts(input.localUri, session.part_urls, {
         signal: input.signal,
         onProgress: input.onProgress,
-        completedParts: parts,
-        onPart: input.onPart,
+        completedParts: parts, partBytes, concurrency: lanes, videoId: input.videoId ?? input.setLogId,
+        sampleSpeed: input.sampleSpeed, trainingUpload: true,
+        onPart: input.onPart, onPartError: error => input.onError?.('part', error),
       });
       if (input.signal.aborted) throw new UploadCancelledError();
-      completing = true;
+      stage = 'complete';
+      if (__DEV__) {
+        const injected = debugStatus('complete');
+        console.log(`[122] complete ${session.upload_id} parts=[${completed.map(p => p.part_number)}]${injected ? ' injected=' + injected : ''}`);
+        injectResponse('complete', injected);
+      }
       const attachment = await repository.complete(session.attachment_id, {
         parts: completed,
       });
       return attachment.id;
     } catch (error) {
+      if (error instanceof SwitchToLowVideo || error instanceof UploadCancelledError) throw error;
+      input.onError?.(stage, error);
+      const completing = stage === 'complete';
       const completeConflict =
         completing && error instanceof ApiError && error.status === 409;
       let terminal = completing && sessionCannotComplete(error);
@@ -110,28 +141,33 @@ export async function runPreparedVideoUpload(
           await repository.url(session.attachment_id);
           return session.attachment_id;
         } catch (lookupError) {
-          if (!sessionCannotComplete(lookupError)) throw lookupError;
+          if (!sessionCannotComplete(lookupError)) {
+            input.onError?.('complete', lookupError);
+            throw lookupError;
+          }
           terminal = true;
         }
       }
 
-      const expired = error instanceof PartUploadError && error.status === 403;
+      if (completing && error instanceof ApiError && error.status === 400 && error.code === 'UPLOAD_INVALID_PARTS') {
+        terminal = await input.onInvalidParts?.() ?? false;
+      }
+      const expired = error instanceof PartUploadError && [403, 404].includes(error.status);
       if (session && (terminal || expired)) {
-        if (expired) {
-          try {
-            await (repository.remove ?? repository.abort)(session.attachment_id);
-          } catch (cleanupError) {
-            if (!(cleanupError instanceof ApiError && cleanupError.status === 404
-              && cleanupError.code === 'ATTACHMENT_NOT_FOUND')) throw cleanupError;
-          }
+        if (input.onExpired) {
+          await input.onExpired();
+          throw new RestartPreparedUpload();
+        } else {
+          await repository.abort(session.attachment_id).catch(error => {
+            if (!(error instanceof ApiError && error.status === 404)) throw error;
+          });
+          await input.onSession?.(null);
+          if (++restarts > 3) throw error;
         }
         session = null;
         parts = [];
-        await input.onSession?.(null);
-        if (!refreshed) {
-          refreshed = true;
-          continue;
-        }
+        partBytes = input.newPartBytes ?? VIDEO_PART_SIZE_BYTES;
+        continue;
       }
       if (
         session &&
@@ -143,4 +179,10 @@ export async function runPreparedVideoUpload(
       throw error;
     }
   }
+}
+
+export function injectResponse(stage: 'abort' | 'complete' | 'initiate', status: number | undefined) {
+  if (!__DEV__) return;
+  if (status) throw new ApiError('backend', 'Injected upload response', { status,
+    code: stage === 'complete' && status === 400 ? 'UPLOAD_INVALID_PARTS' : undefined });
 }

@@ -20,7 +20,6 @@ type GateDay = {
 };
 type CompletionVideos = {
   summary(dayId: string, context: VideoCompletionContext): ReturnType<typeof completionVideoSummary>;
-  timeout(dayId: string, count: number): Promise<void>;
   delivered(dayId: string, count: number): Promise<void>;
 };
 
@@ -34,7 +33,6 @@ export class CompletionGate {
   private key: string;
   private publishedDays: Readonly<Record<string, GateDay>> = {};
   private listeners = new Set<() => void>();
-  private timers = new Map<string, ReturnType<typeof setTimeout>>();
   private rejections = new Map<string, unknown>();
   snapshot = () => this.publishedDays;
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; };
@@ -54,7 +52,7 @@ export class CompletionGate {
       }
     });
   }
-  dispose() { this.disposed = true; this.timers.forEach(timer => this.clock.clearTimeout(timer)); this.timers.clear(); }
+  dispose() { this.disposed = true; }
   /** Released with no video intent: only the completion request is waiting (offline). */
   awaitingNetwork(dayId: string) { const day = this.days[dayId]; return Boolean(day?.released && !day.completed && !day.video && day.heldOffline); }
   async holdForNetwork(dayId: string) {
@@ -93,7 +91,7 @@ export class CompletionGate {
   }
   async forget(dayId: string) {
     await this.ready;
-    return this.serial.enqueue(async () => { if (this.disposed) return; delete this.days[dayId]; this.clearTimer(dayId); await this.persist(); });
+    return this.serial.enqueue(async () => { if (this.disposed) return; delete this.days[dayId]; await this.persist(); });
   }
   async updateConditions(dayId: string, conditions: CompletionConditions): Promise<void> {
     await this.ready;
@@ -102,7 +100,6 @@ export class CompletionGate {
       // The background queue may already have received the rejection before the screen's own check.
       if (!day && this.rejections.has(dayId)) throw this.rejections.get(dayId);
       if (this.disposed || !day || !day.released || day.completed) return;
-      await this.checkTimeout(dayId);
       const summary = day.video && this.videos?.summary(dayId, day.video);
       if (!day.receipt) {
         if (!conditions.setsSynchronized || !conditions.videosDelivered || (summary && !summary.delivered)) return;
@@ -114,14 +111,14 @@ export class CompletionGate {
           if (error instanceof ApiError && error.kind === 'backend' && error.status !== undefined
               && error.status >= 400 && error.status < 500 && ![401, 408, 429].includes(error.status)) {
             this.rejections.set(dayId, error);
-            delete this.days[dayId]; this.clearTimer(dayId); await this.persist();
+            delete this.days[dayId]; await this.persist();
           }
           throw error;
         }
       }
       if (this.disposed) return;
       delete this.days[dayId];
-      this.clearTimer(dayId);
+
       await this.persist();
       // A day held only for the network still tells the student it finished.
       if (summary || day.heldOffline) await this.videos?.delivered(dayId, summary?.total ?? 0).catch(() => {});
@@ -134,23 +131,6 @@ export class CompletionGate {
       if (this.disposed || !day?.video || JSON.stringify({ sets: day.video.sets, exerciseIds: day.video.exerciseIds }) === JSON.stringify(context)) return;
       day.video = { ...day.video, ...context }; await this.persist();
     });
-  }
-  private clearTimer(dayId: string) {
-    const timer = this.timers.get(dayId); if (timer) this.clock.clearTimeout(timer); this.timers.delete(dayId);
-  }
-  private async checkTimeout(dayId: string) {
-    const intent = this.days[dayId]?.video;
-    if (this.disposed || !intent || intent.timedOut || !this.videos) return;
-    this.clearTimer(dayId);
-    const remaining = intent.heldAt + 30 * 60_000 - this.clock.now();
-    if (remaining > 0) {
-      this.timers.set(dayId, this.clock.setTimeout(() => { void this.serial.enqueue(() => this.checkTimeout(dayId)).catch(() => {}); }, remaining));
-      return;
-    }
-    const summary = this.videos.summary(dayId, intent);
-    if (!summary.undelivered) return;
-    intent.timedOut = true; await this.persist();
-    await this.videos.timeout(dayId, summary.undelivered).catch(() => {});
   }
   private persist() {
     this.emit();

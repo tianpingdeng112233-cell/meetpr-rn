@@ -7,7 +7,7 @@ import {
   VIDEO_MAX_DURATION_SECONDS,
   VIDEO_UPLOAD_ERRORS,
 } from './model';
-import { passthroughEligibility, type TrackMetadata } from './passthrough';
+import { lowVideoConfig, passthroughEligibility, type TrackMetadata } from './passthrough';
 import { UploadCancelledError } from './multipart';
 import * as ImagePicker from 'expo-image-picker';
 import * as Compressor from 'react-native-compressor';
@@ -198,7 +198,7 @@ export async function prepareTrainingVideo(
       cause instanceof VideoNativeError
     )
       throw cause;
-    throw new VideoNativeError(VIDEO_UPLOAD_ERRORS.transcode, { cause });
+    throw new VideoNativeError(VIDEO_UPLOAD_ERRORS.transcode, { cause, deterministic: true });
   }
 }
 export function cancelVideoCompression(id: string | null): void {
@@ -267,5 +267,87 @@ export function cleanOrphanVideos(referencedUris: readonly string[]): void {
   for (const file of directory().list()) {
     if (file instanceof File && !referenced.has(file.uri))
       deleteLocalVideo(file.uri);
+  }
+}
+
+export class FrameRateUnavailable extends Error {}
+
+export function prepareLowVideo(uri: string, signal: AbortSignal) {
+  return new Promise<{ uri: string; sizeBytes: number }>((resolve, reject) => {
+    const cancelQueued = () => reject(new UploadCancelledError());
+    if (signal.aborted) {
+      cancelQueued();
+      return;
+    }
+    signal.addEventListener('abort', cancelQueued, { once: true });
+    void videoTranscodes.enqueue(() => {
+      signal.removeEventListener('abort', cancelQueued);
+      return exportLowVideo(uri, signal);
+    }).then(resolve, reject);
+  });
+}
+
+async function exportLowVideo(uri: string, signal: AbortSignal) {
+  if (signal.aborted) throw new UploadCancelledError();
+  const module = requireNativeModule<{
+    readTracks(uri: string): Promise<TrackMetadata>;
+    cancelLowVideo(destination: string): Promise<void>;
+    sampleFrameRate(uri: string): Promise<number | null>;
+    trimInfo(
+      uri: string,
+    ): Promise<{ displayWidth: number; displayHeight: number; durationMs: number }>;
+    exportLowVideo(
+      uri: string,
+      destination: string,
+      fps: number,
+      videoRate: number,
+      audioRate: number,
+      channels: number,
+    ): Promise<void>;
+  }>('TrainingVideo');
+  const source = await module.readTracks(uri);
+  const measured = await module.sampleFrameRate(uri);
+  if (!measured || !Number.isFinite(measured)) throw new FrameRateUnavailable();
+  // MediaExtractor timestamps have microsecond rounding (e.g. 30.00001).
+  const fps = Math.abs(measured - 30) < 0.01 ? 30 : measured;
+  if (signal.aborted) throw new UploadCancelledError();
+  const config = lowVideoConfig({ ...source, frameRate: fps });
+  if (config.passthrough) return { uri, sizeBytes: localVideoSize(uri) };
+  const target = new File(directory(), `${uuid.v4()}.mp4`);
+  const cancel = () => {
+    void module.cancelLowVideo(target.uri).catch(() => undefined);
+  };
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    await module.exportLowVideo(
+      uri,
+      target.uri,
+      fps,
+      config.videoBitrate,
+      config.audioBitrate,
+      source.audio?.channels ?? 0,
+    );
+    const actualFps = await module.sampleFrameRate(target.uri);
+    if (!actualFps || actualFps > 30.05 || Math.abs(actualFps - config.frameRate) > 0.6)
+      throw new FrameRateUnavailable();
+    const out = await module.readTracks(target.uri);
+    const before = await module.trimInfo(uri);
+    const after = await module.trimInfo(target.uri);
+    if (
+      out.codec !== 'video/avc' ||
+      before.displayWidth !== after.displayWidth ||
+      before.displayHeight !== after.displayHeight ||
+      Math.abs(before.durationMs - after.durationMs) > 100 ||
+      !target.size ||
+      (source.audio && (out.audio?.channels !== 1 || out.audio.codec !== 'audio/mp4a-latm'))
+    )
+      throw new Error('Invalid low video output');
+    if (signal.aborted) throw new UploadCancelledError();
+    return { uri: target.uri, sizeBytes: target.size };
+  } catch (error) {
+    deleteLocalVideo(target.uri);
+    throw error;
+  } finally {
+    signal.removeEventListener('abort', cancel);
   }
 }

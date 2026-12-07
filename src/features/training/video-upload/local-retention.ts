@@ -35,12 +35,13 @@ export function localRetentionRemovals(
   return [...removed];
 }
 export function removedVideoUris(record: {
+  lowFile?: { uri: string };
   localUri: string | null;
   source: { uri: string } | null;
 }): string[] {
   return [
     ...new Set(
-      [record.localUri, record.source?.uri].filter((uri): uri is string =>
+      [record.localUri, record.source?.uri, record.lowFile?.uri].filter((uri): uri is string =>
         Boolean(uri),
       ),
     ),

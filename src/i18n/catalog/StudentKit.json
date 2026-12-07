@@ -2180,8 +2180,8 @@
 "zh": "已附视频"
 },
 "student.setVideoUploadIndicator.copy003": {
-"en": "Video upload failed",
-"zh": "视频上传失败"
+"en": "Video not uploaded",
+"zh": "视频没传上"
 },
 "student.startCoachConversation": {
 "en": "No messages yet. Tap to start a conversation",
@@ -3052,8 +3052,8 @@
 "zh": "知道了"
 },
 "student.todayWorkoutView.copy004": {
-"en": "Video upload failed",
-"zh": "视频上传失败"
+"en": "Video not uploaded",
+"zh": "视频没传上"
 },
 "student.todayWorkoutView.copy005": {
 "en": "Retry upload",
@@ -3416,8 +3416,8 @@
 "zh": "条未读"
 },
 "student.uploadFailureNotifier.copy001": {
-"en": "Training video upload failed",
-"zh": "训练视频上传失败"
+"en": "Training video not uploaded",
+"zh": "训练视频没传上"
 },
 "student.uploadFailureNotifier.copy002": {
 "en": "{0} videos didn't upload. Tap to retry.",
@@ -3472,8 +3472,8 @@
 "zh": "还在路上"
 },
 "student.videoAttachmentV3Controls.copy008": {
-"en": "Upload failed",
-"zh": "上传失败"
+"en": "Not uploaded",
+"zh": "没传上"
 },
 "student.videoAttachmentV3Controls.copy009": {
 "en": "Retry",

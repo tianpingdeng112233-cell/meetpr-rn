@@ -1,6 +1,6 @@
 import { afterEach, expect, jest, test } from '@jest/globals';
 import * as Notifications from 'expo-notifications';
-import { notifyUploadFailures, notifyVideoCompletion } from '../failure-notifier';
+import { cancelLegacyUploadReminder, notifyUploadFailures, notifyVideoCompletion } from '../failure-notifier';
 
 jest.mock('expo-notifications', () => ({
   AndroidImportance: { DEFAULT: 3, LOW: 2, NONE: 0 },
@@ -11,6 +11,7 @@ jest.mock('expo-notifications', () => ({
   setNotificationChannelAsync: jest.fn(async () => null),
   getPermissionsAsync: jest.fn(async () => ({ granted: false, canAskAgain: true })),
   requestPermissionsAsync: jest.fn(async () => ({ granted: true })),
+  getAllScheduledNotificationsAsync: jest.fn(async () => []),
   scheduleNotificationAsync: jest.fn(async () => 'video-upload-failures'),
   cancelScheduledNotificationAsync: jest.fn(async () => {}),
   dismissNotificationAsync: jest.fn(async () => {}),
@@ -25,7 +26,9 @@ test('failure notification requests normal permission and publishes one DEFAULT 
   expect(Notifications.requestPermissionsAsync).toHaveBeenCalledWith();
   expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledTimes(1);
   expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledWith(expect.objectContaining({
-    identifier: 'video-upload-failures', content: expect.objectContaining({ body: "2 videos didn't upload. Tap to retry.", sound: 'default' }),
+    identifier: 'video-upload-failures', content: expect.objectContaining({
+      title: 'Training video not uploaded', body: "2 videos didn't upload. Tap to retry.", sound: 'default',
+    }),
   }));
 });
 
@@ -59,11 +62,11 @@ test('delivery clears the single outstanding aggregate', async () => {
   expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
 });
 
-test('completion and timeout reuse the failure aggregate identifier and route to the waiting day', async () => {
-  await notifyVideoCompletion('timeout', 2, 'alice', 'day');
-  expect(Notifications.scheduleNotificationAsync).toHaveBeenLastCalledWith(expect.objectContaining({
-    identifier: 'video-upload-failures', content: expect.objectContaining({ title: 'MeetPR', body: "2 videos didn't upload. Tap to retry.", data: expect.objectContaining({ studentId: 'alice', dayId: 'day' }) }),
-  }));
+test('upgrade cancels the old timeout and still publishes completion', async () => {
+  jest.mocked(Notifications.getAllScheduledNotificationsAsync).mockResolvedValueOnce([{identifier:'video-upload-failures', trigger:null, content:{ title:'MeetPR', body:'', categoryIdentifier:null, sound:null, subtitle:null, data:{kind:'timeout'}}}]);
+  await cancelLegacyUploadReminder('alice', false);
+  expect(Notifications.cancelScheduledNotificationAsync).toHaveBeenCalledWith('video-upload-failures');
+  expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
   await notifyVideoCompletion('complete', 1, 'alice', 'day');
   expect(Notifications.scheduleNotificationAsync).toHaveBeenLastCalledWith(expect.objectContaining({
     identifier: 'video-upload-failures', content: expect.objectContaining({ title: 'MeetPR', body: 'Workout complete. 1 video delivered.' }),

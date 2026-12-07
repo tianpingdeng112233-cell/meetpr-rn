@@ -10,7 +10,7 @@ test('completion counts waiting-for-set and backoff as undelivered, separates fa
     { ...EMPTY_VIDEO_UPLOAD, status: 'uploading', retry: { failureCount: 1, firstFailureAt: 0, lastFailureAt: 0, failure: 'network' } },
     EMPTY_VIDEO_UPLOAD,
   ]);
-  expect(summary).toEqual({ failed: 2, uploading: 1, done: 1, total: 4, undelivered: 3, delivered: false });
+  expect(summary).toEqual({ failed: 0, uploading: 3, done: 1, total: 4, undelivered: 3, delivered: false });
 });
 
 test('waiting-day videos include later additions and replacements but never other days or accounts', () => {

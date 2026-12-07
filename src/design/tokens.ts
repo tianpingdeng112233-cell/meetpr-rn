@@ -63,6 +63,8 @@ export const palette = {
   coachNoteText: { light: '#4B5563', dark: '#C4C4C8' },
   success: { light: '#15803D', dark: '#5E9E78' },
   successSoft: { light: '#15803D', dark: '#9FC7AE' },
+  videoFailureSoft: { light: '#FBE6DE', dark: '#382A24' },
+  videoFailure: { light: '#C8501E', dark: '#FFAB62' },
   danger: { light: '#E5484D', dark: '#E5484D' },
   dangerMuted: { light: '#A33B40', dark: '#C88888' },
   dangerFill: { light: '#C0343A', dark: '#C0343A' },

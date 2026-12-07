@@ -16,9 +16,8 @@ export function SetVideoUploadIndicator({
   const colors = useColors();
   const record = useVideoUploadStore(selectVideoUpload(studentId, stableSetId));
   const failed = hasVideoDeliveryFailure(record);
-  if (!failed && record.status !== 'uploaded' && record.status !== 'none') return null;
   return <MaterialCommunityIcons accessibilityLabel={failed ? t('student.videoDelivery.notUploaded') : undefined}
-    color={failed ? colors.danger : record.status === 'uploaded' ? colors.success : colors.textGhost}
-    name={failed ? 'alert-circle-outline' : 'video-outline'} size={size} />;
+    color={failed ? colors.videoFailure : record.status === 'uploaded' && record.setLogId && record.attachmentId ? colors.success : colors.textMuted}
+    name={failed ? 'alert' : record.status === 'none' ? 'video-outline' : 'video'} size={size} />;
 }
 export const VideoStatusIcon = SetVideoUploadIndicator;
