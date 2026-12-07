@@ -200,7 +200,7 @@ export function TodayWorkoutView() {
   const recorder = useMemo(() => new E1RMRecorder(trainingE1RMRepository, {
     resolveFamily: resolveE1RMFamily,
   }), [resolveE1RMFamily]);
-  const { queue: setSyncQueue, gate: completionGate, completionIntents, snapshot: syncSnapshot, setCompletionHandler, dayVideos, retryWaitingVideos } = useSetSync(studentId);
+  const { queue: setSyncQueue, gate: completionGate, completionIntents, snapshot: syncSnapshot, setCompletionHandler, dayVideos } = useSetSync(studentId);
   const [syncReadyOwner, setSyncReadyOwner] = useState<string | null>(null);
   useEffect(() => { let active = true; void Promise.all([setSyncQueue.ready, completionGate.ready]).then(() => { if (active) setSyncReadyOwner(studentId); }); return () => { active = false; }; }, [studentId, setSyncQueue, completionGate]);
   const plansQuery = usePlanHandoff(studentId);
@@ -1128,10 +1128,7 @@ export function TodayWorkoutView() {
             await writeReview(studentId, selectedDayID!, next);
             setReviewState({ key: reviewKey, status: 'loaded', value: next });
             setCompletionPhase(null);
-            if (completionGate.videoIntent(selectedDayID!)) {
-              void retryWaitingVideos(selectedDayID!).catch(() => {});
-              return;
-            }
+            if (completionGate.videoIntent(selectedDayID!)) return;
             await track(AnalyticsEvent.WorkoutLogSave, {
               date: today,
               sets: liveDrafts.length,

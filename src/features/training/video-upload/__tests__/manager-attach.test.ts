@@ -11,10 +11,10 @@ import { accountSetSync } from '../../set-sync/runtime';
 import { uploadsRepository } from '@/api/domains/uploads';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { videoUploadManager } from '../manager';
-import { resetVideoUploadStoreForTests, useVideoUploadStore } from '../store';
+import { flushVideoUploads, resetVideoUploadStoreForTests, useVideoUploadStore } from '../store';
 import * as Compressor from 'react-native-compressor';
 import type { TrackMetadata } from '../passthrough';
-import { VideoNativeError } from '../native';
+import { VideoNativeError, prepareLowVideo } from '../native';
 import { EMPTY_VIDEO_UPLOAD, type SelectedVideo } from '../model';
 
 const mockFiles = new Map<string, number>();
@@ -27,6 +27,10 @@ let mockDeleteFailure: string | null = null;
 let mockOnCopied: (() => void) | undefined;
 let mockNeedsTranscode = false;
 const mockReadTracks = jest.fn(async (): Promise<TrackMetadata> => ({ codec: mockNeedsTranscode ? 'hevc' : 'h264', width: 1280, height: 720, bitrate: 700000, audio: null }));
+const mockSampleRate = jest.fn<(uri: string) => Promise<number>>();
+const mockLowExport = jest.fn(async (_uri: string, target: string, _fps: number, _videoRate: number, _audioRate: number, _channels: number) => {
+  mockFiles.set(target, 175000);
+});
 const mockReadMetadata = jest.fn(async (uri: string) => {
   mockOperations.push(`prepare:${uri}:${mockFiles.get(uri) ?? 0}`);
   return { duration: 4, width: 1280, height: 720 };
@@ -43,7 +47,8 @@ jest.mock('expo-modules-core', () => ({
   ...jest.requireActual<typeof import('expo-modules-core')>('expo-modules-core'),
   uuid: { v4: () => `retained-${++mockSequence}` },
   requireNativeModule: (name: string) => name === 'TrainingVideo'
-    ? { readTracks: mockReadTracks }
+    ? { readTracks: mockReadTracks, sampleFrameRate:mockSampleRate, exportLowVideo:mockLowExport, cancelLowVideo:async()=>{},
+      trimInfo:async()=>({displayWidth:720,displayHeight:1280,durationMs:4000}) }
     : jest.requireActual<typeof import('expo-modules-core')>('expo-modules-core').requireNativeModule(name),
 }));
 jest.mock('react-native-compressor', () => ({
@@ -68,7 +73,7 @@ jest.mock('expo-file-system/legacy', () => ({
 jest.mock('@/api/domains/uploads', () => ({ uploadsRepository: {
   initiate: jest.fn(async () => ({ attachment_id: 'attachment', upload_id: 'upload', part_urls: [{ part_number: 1, url: 'https://upload.test/1' }] })),
   complete: jest.fn(async () => ({ id: 'attachment' })),
-  remove: jest.fn(async () => {}),
+  abort: jest.fn(async () => {}), remove: jest.fn(async () => {}),
 } }));
 jest.mock('expo-file-system', () => {
   const path = (parts: (string | { uri: string })[]) => parts.map((p) => (typeof p === 'string' ? p : p.uri).replace(/\/$/, '')).join('/');
@@ -424,10 +429,14 @@ test('a retry whose retained file disappeared sends a source-file diagnostic', a
   } });
   mockUploadAsync.mockRejectedValueOnce(new TypeError('offline'));
   await videoUploadManager.attach(id, source, async () => 'original-log');
+  await flushNow();
   mockFiles.delete(useVideoUploadStore.getState().records['student:set'].localUri!);
   await videoUploadManager.retry(id);
+  expect(useVideoUploadStore.getState().records['student:set'].status).toBe('failed');
   await flushNow();
   expect(events).toEqual([expect.objectContaining({ name: 'client_error', props: {
+    domain: 'network', code: 'video.upload.part_offline', screen: 'today_workout',
+  } }), expect.objectContaining({ name: 'client_error', props: {
     domain: 'persistence', code: 'video.source_file.SOURCE_UNAVAILABLE', screen: 'today_workout',
   } })]);
 });
@@ -489,7 +498,7 @@ test('an album export inspection failure sends only its symbolic code and keeps 
   expect(JSON.stringify(events)).not.toMatch(/file:|content:|private|secret|stack/);
   expect(Compressor.Video.compress).not.toHaveBeenCalled();
   const record = useVideoUploadStore.getState().records['student:set'];
-  expect(record.status).toBe('waiting');
+  expect(record.status).toBe('failed');
   expect(mockFiles.get(record.source!.uri)).toBe(350000);
 });
 
@@ -581,4 +590,242 @@ test('finishes acknowledged remote parts before asking to replace a truncated lo
   });
   expect(mockUploadAsync).not.toHaveBeenCalled();
   expect(mockFiles.has(uri)).toBe(false);
+});
+
+test('complete retries ambiguous 400s with the same ETags across hydration; 503 does not spend a retry', async () => {
+  const complete = jest.mocked(uploadsRepository.complete);
+  const mismatch = new ApiError('backend', 'invalid parts', {
+    status: 400,
+    code: 'UPLOAD_INVALID_PARTS',
+  });
+  complete
+    .mockClear()
+    .mockRejectedValueOnce(mismatch)
+    .mockRejectedValueOnce(new ApiError('backend', 'upstream unavailable', { status: 503 }))
+    .mockRejectedValueOnce(mismatch)
+    .mockRejectedValueOnce(mismatch)
+    .mockRejectedValueOnce(mismatch);
+  const initiate = jest.mocked(uploadsRepository.initiate);
+  initiate.mockClear();
+  mockUploadAsync.mockClear();
+  await videoUploadManager.attach(id, source, async () => 'set-log');
+  const state = () => useVideoUploadStore.getState().records['student:set'];
+  const old = state().session!;
+  expect(state()).toMatchObject({
+    invalidPartsCount: 1,
+    session: old,
+    parts: [{ part_number: 1, etag: 'etag' }],
+  });
+  // Start the account with a virtual clock, after the old process has exited.
+  resetVideoUploadStoreForTests();
+  jest.useFakeTimers({ now: Date.now() + 60_000 });
+  const dispose = videoUploadManager.start('student');
+  try {
+    await jest.advanceTimersByTimeAsync(0);
+    expect(complete).toHaveBeenCalledTimes(2);
+    expect(state()).toMatchObject({ session: old, invalidPartsCount: 1, status: 'waiting' });
+    for (const [delay, count] of [
+      [60000, 2],
+      [120000, 3],
+    ]) {
+      await jest.advanceTimersByTimeAsync(delay);
+      expect(state()).toMatchObject({
+        session: old,
+        invalidPartsCount: count,
+        retry: { failureCount: count },
+      });
+    }
+    expect(initiate).toHaveBeenCalledTimes(1);
+    expect(mockUploadAsync).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(300000);
+    expect(state()).toMatchObject({ status: 'uploaded', restarts: 0, session: null });
+    expect(initiate).toHaveBeenCalledTimes(2);
+    expect(mockUploadAsync).toHaveBeenCalledTimes(2);
+    expect(
+      state().reportedCodes?.filter((code) => code === 'video.upload.complete_http400'),
+    ).toHaveLength(1);
+  } finally {
+    dispose();
+    jest.useRealTimers();
+  }
+});
+
+test('three replacement sessions may self-heal; the fourth expired upload requires action', async () => {
+  mockUploadAsync.mockClear();
+  const expired = { status: 403, headers: { ETag: '' }, body: '' };
+  for (let attempt = 0; attempt < 4; attempt++) mockUploadAsync.mockResolvedValueOnce(expired);
+  const initiate = jest.mocked(uploadsRepository.initiate).mockClear();
+  await videoUploadManager.attach(id, source, async () => 'set-log');
+  expect(initiate).toHaveBeenCalledTimes(4);
+  expect(useVideoUploadStore.getState().records['student:set']).toMatchObject({
+    status: 'failed',
+    restarts: 3,
+  });
+});
+
+test('confirmed parts break the restart streak across four expired sessions', async () => {
+  mockFiles.set(source.uri, 6 * 1024 * 1024);
+  const initiate = jest.mocked(uploadsRepository.initiate).mockClear();
+  const accepted = { status: 200, headers: { ETag: 'confirmed' }, body: '' };
+  const expired = { status: 403, headers: { ETag: '' }, body: '' };
+  for (let session = 0; session < 4; session++) {
+    mockUploadAsync.mockResolvedValueOnce(accepted).mockResolvedValueOnce(expired);
+  }
+  await initiate.withImplementation(async () => ({
+    attachment_id: 'attachment-' + initiate.mock.calls.length,
+    upload_id: 'upload-' + initiate.mock.calls.length,
+    part_urls: [1, 2].map(part_number => ({ part_number, url: 'https://upload.test/' + part_number })),
+  }), async () => {
+    await videoUploadManager.attach(id, source, async () => 'set-log');
+  });
+  expect(useVideoUploadStore.getState().records['student:set']).toMatchObject({
+    status: 'uploaded', restarts: 0,
+  });
+  expect(initiate).toHaveBeenCalledTimes(5);
+});
+
+test('on restart abort retries until confirmed even when no videos remain', async () => {
+  const abort = jest
+    .mocked(uploadsRepository.abort)
+    .mockClear()
+    .mockRejectedValueOnce(new ApiError('backend', 'unavailable', { status: 503 }));
+  const store = useVideoUploadStore.getState();
+  store.dispatch(id.studentId, id.stableSetId, {
+    type: 'uploadSession',
+    session: { attachment_id: 'retired', upload_id: 'old', part_urls: [] },
+  });
+  store.dispatch(id.studentId, id.stableSetId, { type: 'sessionExpired' });
+  store.dispatch(id.studentId, id.stableSetId, { type: 'remove' });
+  await flushVideoUploads();
+  resetVideoUploadStoreForTests();
+  jest.useFakeTimers();
+  const dispose = videoUploadManager.start(id.studentId);
+  try {
+    await jest.advanceTimersByTimeAsync(0);
+    expect(useVideoUploadStore.getState().abandoned.retired.reportedCodes).toContain(
+      'video.upload.abort_http503',
+    );
+    await jest.advanceTimersByTimeAsync(60000);
+    expect(abort.mock.calls).toEqual([['retired'], ['retired']]);
+    expect(useVideoUploadStore.getState().abandoned).toEqual({});
+    await flushVideoUploads();
+    resetVideoUploadStoreForTests();
+    await useVideoUploadStore.getState().hydrate();
+    expect(useVideoUploadStore.getState().abandoned).toEqual({});
+  } finally {
+    dispose();
+    jest.useRealTimers();
+  }
+});
+
+test('quota backoff clears the abandoned session and resumes a new upload', async () => {
+  const abort = jest.mocked(uploadsRepository.abort).mockClear();
+  const initiate = jest
+    .mocked(uploadsRepository.initiate)
+    .mockClear()
+    .mockRejectedValueOnce(new ApiError('backend', 'quota', { status: 429 }));
+  await videoUploadManager.attach(id, source, async () => 'log');
+  expect(useVideoUploadStore.getState().records['student:set']).toMatchObject({
+    status: 'waiting',
+    reportedCodes: ['video.upload.initiate_http429'],
+  });
+  const store = useVideoUploadStore.getState();
+  store.dispatch('student', 'old', {
+    type: 'uploadSession',
+    session: { attachment_id: 'abandoned', upload_id: 'old', part_urls: [] },
+  });
+  store.dispatch('student', 'old', { type: 'sessionExpired' });
+  store.dispatch('student', 'old', { type: 'remove' });
+  await flushVideoUploads();
+  resetVideoUploadStoreForTests();
+  const dispose = videoUploadManager.start('student');
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(abort).toHaveBeenCalledWith('abandoned');
+    expect(abort.mock.invocationCallOrder[0]).toBeLessThan(initiate.mock.invocationCallOrder[1]);
+    expect(useVideoUploadStore.getState().records['student:set'].status).toBe('uploaded');
+  } finally {
+    dispose();
+  }
+});
+
+test.each(['low', 'failed', 'unavailable'] as const)(
+  'a new video inherits weak network and delivers after low export outcome %s',
+  async (outcome) => {
+    await useVideoUploadStore.getState().hydrate();
+    useVideoUploadStore.setState({ lastWeakAt: { student: Date.now() - 599000 } });
+    const tracks = {
+      codec: 'video/avc',
+      width: 720,
+      height: 1280,
+      bitrate: 2750000,
+      audio: { codec: 'audio/mp4a-latm', bitrate: 96000, channels: 2 },
+    };
+    mockReadTracks.mockResolvedValueOnce(tracks).mockResolvedValueOnce(tracks);
+    mockSampleRate.mockReset().mockResolvedValueOnce(60);
+    mockLowExport.mockClear();
+    if (outcome === 'failed') mockLowExport.mockRejectedValueOnce(new Error('encoder failed'));
+    else {
+      mockSampleRate.mockResolvedValueOnce(outcome === 'unavailable' ? 60 : 30);
+      if (outcome === 'low')
+        mockReadTracks.mockResolvedValueOnce({
+          ...tracks,
+          bitrate: 1200000,
+          audio: { ...tracks.audio, channels: 1, bitrate: 64000 },
+        });
+    }
+    await videoUploadManager.attach(id, source, async () => 'log');
+    const record = useVideoUploadStore.getState().records['student:set'];
+    expect(record.status).toBe('uploaded');
+    expect(mockLowExport).toHaveBeenCalledWith(
+      record.localUri,
+      expect.any(String),
+      60,
+      1200000,
+      64000,
+      2,
+    );
+    expect(mockFiles.has(record.localUri!)).toBe(true);
+    expect(record.reportedCodes).toContain(
+      outcome === 'low' ? 'video.upload.tier_low' : `video.upload.tier_low_${outcome}`,
+    );
+    expect(jest.mocked(uploadsRepository.initiate)).toHaveBeenLastCalledWith(
+      expect.objectContaining({ size_bytes: outcome === 'low' ? 175000 : 350000 }),
+    );
+    if (outcome === 'low') expect(mockFiles.has(record.lowFile!.uri)).toBe(true);
+    else expect(record.lowFile).toBeUndefined();
+  },
+);
+
+test('removal after a lost completion reply deletes the remote attachment even if it is already ready', async () => {
+  jest.mocked(uploadsRepository.complete).mockRejectedValueOnce(new TypeError('offline'));
+  await videoUploadManager.attach(id, source, async () => 'log');
+  const before = useVideoUploadStore.getState().records['student:set'];
+  expect(before.parts).toHaveLength(1);
+  await videoUploadManager.remove(id);
+  expect(useVideoUploadStore.getState().abandoned[before.attachmentId!]).toMatchObject({
+    remove: true,
+  });
+  const dispose = videoUploadManager.start('student');
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(uploadsRepository.remove).toHaveBeenCalledWith(before.attachmentId!);
+    expect(useVideoUploadStore.getState().abandoned).toEqual({});
+  } finally {
+    dispose();
+  }
+});
+
+test('cancelling a queued low export does not wait for another recording to finish', async () => {
+  let release!: () => void;
+  const blocker = videoTranscodes.enqueue(() => new Promise<void>(done => { release = done; }));
+  await Promise.resolve();
+  const controller = new AbortController();
+  let cancelled = false;
+  const low = prepareLowVideo(source.uri, controller.signal).catch(() => { cancelled = true; });
+  controller.abort();
+  try {
+    for (let tick = 0; tick < 10; tick++) await Promise.resolve();
+    expect(cancelled).toBe(true);
+  } finally { release(); await Promise.all([blocker, low]); }
 });

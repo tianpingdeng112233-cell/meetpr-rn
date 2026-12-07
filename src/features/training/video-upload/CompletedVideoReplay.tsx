@@ -76,7 +76,7 @@ export function CompletedVideoGroup({ sets, children, compact = false }: { sets:
   const records = useVideoUploadStore(state => state.records);
   const resolved = sets.map(set => resolveSetVideo(studentId, videos, records, set));
   const failed = resolved.some(set => hasVideoDeliveryFailure(set.entry));
-  const hasVideo = failed || resolved.some(set => set.video !== null || (compact && set.entry.status !== 'none'));
+  const hasVideo = failed || resolved.some(set => set.video !== null || set.entry.status !== 'none');
   const width = compact ? (hasVideo ? 40 : 0) : failed ? 100 : hasVideo ? 22 : 0;
   return <VideoColumnContext.Provider value={width}>{children(hasVideo)}</VideoColumnContext.Provider>;
 }
@@ -98,8 +98,7 @@ export function CompletedSetVideo({ setLogId, stableSetId, badge, compact = fals
     return <Pressable accessibilityRole="button" accessibilityValue={transferring ? { min: 0, max: 100, now: Math.round(entry.progress * 100) } : undefined} accessibilityLabel={t(delivered ? 'chat.playVideo' : state === 'failed' ? 'student.videoDelivery.notUploaded' : 'student.videoUpload.sending')}
       disabled={!delivered} onPress={() => { if (delivered && video) play({ ...video, badge }); }}
       style={{ width: 40, minHeight: spacing.minimumHitTarget, alignItems: 'center', justifyContent: 'center' }}>
-      <SetVideoCamera state={state}
-        fraction={delivered || entry.status === 'uploaded' ? 1 : transferring ? entry.progress : 0} />
+      <SetVideoCamera state={state} />
     </Pressable>;
   }
   if (hasVideoDeliveryFailure(entry) && indicatorSetId) {
@@ -107,12 +106,13 @@ export function CompletedSetVideo({ setLogId, stableSetId, badge, compact = fals
       <Pressable accessibilityRole="button" accessibilityLabel={t('student.videoDelivery.notUploaded') + ' · ' + t('student.videoAttachmentV3Controls.copy009')}
         onPress={() => void retry([{ stableSetId: indicatorSetId, badge }])}
         style={{ minHeight: spacing.minimumHitTarget, width: reserveColumn || 100, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: spacing.xs }}>
-        <Text style={{ ...font.body(11), color: colors.danger, flexShrink: 1 }}>{t('student.videoDelivery.notUploaded')}</Text>
-        <MaterialCommunityIcons name="alert-circle-outline" color={colors.danger} size={20} />
+        <Text style={{ ...font.body(11), color: colors.videoFailure, flexShrink: 1 }}>{t('student.videoDelivery.notUploaded')}</Text>
+        <MaterialCommunityIcons name="alert" color={colors.videoFailure} size={20} />
       </Pressable>
       {recovery}
     </>;
   }
+  if (!video && entry.status !== 'none' && entry.status !== 'uploaded') return <CompletedVideoSlot><SetVideoCamera state="sending" /></CompletedVideoSlot>;
   if (!video) return reserveColumn ? <CompletedVideoSlot /> : null;
   return <CompletedVideoSlot>
     <Pressable accessibilityRole="button" accessibilityLabel={t('chat.playVideo')} hitSlop={(spacing.minimumHitTarget - 22) / 2}

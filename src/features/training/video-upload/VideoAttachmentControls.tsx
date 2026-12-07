@@ -218,29 +218,52 @@ export function VideoAttachmentControls({
       showActionError(error);
     }
   };
-  const playable = Boolean(record.localUri || record.source?.uri || record.attachmentId);
+  const localUri = record.localUri ?? record.source?.uri ?? null;
+  const playbackId = record.status === 'uploaded' ? record.attachmentId : null;
+  const playable = Boolean(localUri || playbackId);
   const failed = hasVideoDeliveryFailure(record);
-  const preparing = !failed && (isPreparing || record.status === 'preparing');
+  const preparing = isPreparing && record.status === 'none';
   const errorMessage = actionErrorMessage ?? (failed && videoUploadManager.needsReselection(identity)
-    ? t('student.videoDelivery.missingBody') : record.errorMessage);
+    ? t('student.videoDelivery.missingBody') : failed ? record.errorMessage : null);
   const percentage = Math.round(record.progress * 100);
-  const statusLabel = failed ? t('student.videoAttachmentV3Controls.copy008') : record.status === 'uploading'
-    ? t(percentage > 0 ? 'student.videoUpload.sendingProgress' : 'student.videoUpload.sending', [percentage])
-    : t(record.status === 'failed' ? 'student.videoAttachmentV3Controls.copy008' : record.status === 'uploaded' ? 'student.videoAttachmentV3Controls.copy006' : 'student.videoAttachmentV3Controls.copy007');
+  const statusLabel = failed ? t('student.videoDelivery.notUploaded') : record.status === 'uploaded'
+    ? t('student.videoAttachmentV3Controls.copy006')
+    : t(percentage > 0 ? 'student.videoUpload.sendingProgress' : 'student.videoUpload.sending', [percentage]);
   const delivered = record.status === 'uploaded' && Boolean(record.setLogId && record.attachmentId);
   const transferring = record.status === 'uploading';
   const cameraState = setVideoCameraState(record, delivered, isPreparing);
+  const statusText = <Text style={{ ...font.body(fontMetrics.size12), color: failed ? colors.videoFailure : colors.textSecondary, flexShrink: 1 }}>
+    {statusLabel}
+  </Text>;
+  const statusRow = <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+        {!playable && record.status === 'none' ? <Text style={{ color: colors.textPrimary, ...font.body(fontMetrics.size16, 'medium') }}>{t('student.videoAttachmentSection.copy001')}</Text> : null}
+        {preparing ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flex: 1 }}>
+          <ActivityIndicator color={colors.gold500} />
+          <Text style={{ ...font.body(fontMetrics.size12, 'medium'), color: colors.textSecondary, flexShrink: 0 }}>{t('student.videoAttachmentV3Controls.copy003')}</Text>
+        </View> : record.status !== 'none' ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flex: 1 }}>
+          {statusText}
+        </View> : <View style={{ flex: 1 }} />}
+        {!preparing ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginLeft: 'auto', flexShrink: 0 }}>
+          {record.status === 'none' ? <>
+            <VideoAction icon="video" label={t('student.videoAttachmentV3Controls.copy001')} disabled={!editable || choosing || isPreparing || !hasCamera} onPress={() => void choose('camera')} />
+            <VideoAction icon="image" label={t('student.videoAttachmentV3Controls.copy002')} disabled={!editable || choosing || isPreparing} onPress={() => void choose('library')} />
+          </> : <>
+            {failed ? <VideoAction compact={compact} icon="refresh" label={t('student.videoAttachmentV3Controls.copy009')} disabled={!editable || choosing || isPreparing}
+              onPress={() => void retry([{ stableSetId, badge: badge ?? undefined }])} /> : null}
+            <VideoAction compact={compact && failed} icon={cameraOnly && delivered ? 'video' : 'image'}
+              label={t(cameraOnly && delivered ? 'student.videoAttachmentV3Controls.copy001' : 'student.videoAttachmentV3Controls.copy004')} disabled={!editable || choosing || isPreparing} onPress={() => void choose(cameraOnly && delivered ? 'camera' : 'library')} />
+            <VideoAction compact={compact && failed} icon="trash-can-outline" label={t('student.videoAttachmentV3Controls.copy005')} disabled={!editable || choosing || isPreparing} onPress={() => void remove().then(() => setDetailVisible(false))} />
+          </>}
+        </View> : null}
+      </View>;
   if (cameraOnly) return <>
-    <Pressable accessibilityRole="button" accessibilityValue={transferring ? { min: 0, max: 100, now: percentage } : undefined} accessibilityLabel={t(cameraLabels[cameraState])} onPress={() => { if (playable || failed) setDetailVisible(true); else void choose('camera'); }} style={{ width: 40, minHeight: 38, justifyContent: 'center', alignItems: 'center' }}>
-      <SetVideoCamera state={cameraState}
-        fraction={record.status === 'uploaded' ? 1 : transferring ? record.progress : 0} />
+    <Pressable accessibilityRole="button" accessibilityValue={transferring ? { min: 0, max: 100, now: percentage } : undefined} accessibilityLabel={t(cameraLabels[cameraState])} onPress={() => { if (record.status !== 'none') setDetailVisible(true); else void choose('camera'); }} style={{ width: 40, minHeight: 38, justifyContent: 'center', alignItems: 'center' }}>
+      <SetVideoCamera state={cameraState} />
     </Pressable>
     {detailVisible ? <Modal visible animationType="slide" onRequestClose={() => setDetailVisible(false)}><View style={{ flex: 1, backgroundColor: colors.bgBase, padding: 16, paddingTop: 48 }}>
       <VideoAction icon="close" label={t('training.allDay.done')} disabled={false} onPress={() => setDetailVisible(false)} />
-      {playable ? <VideoPlayback allowGalleryExport inline badge={badge} localUri={record.localUri ?? record.source?.uri ?? null} attachmentId={record.attachmentId} onClose={() => setDetailVisible(false)} /> : null}
-      <VideoAction icon="video" label={t('student.videoAttachmentV3Controls.copy001')} disabled={!editable || choosing || isPreparing} onPress={() => void choose('camera')} />
-      {failed ? <VideoAction icon="refresh" label={t('student.videoAttachmentV3Controls.copy009')} disabled={!editable} onPress={() => void retry([{ stableSetId }])} /> : null}
-      <VideoAction icon="trash-can-outline" label={t('student.videoAttachmentV3Controls.copy005')} disabled={!editable} onPress={() => void remove().then(() => setDetailVisible(false))} />
+      {playable ? <VideoPlayback allowGalleryExport inline badge={badge} localUri={localUri} attachmentId={playbackId} onClose={() => setDetailVisible(false)} /> : null}
+      {statusRow}
     </View></Modal> : null}
     {recovery}
     {videoToTrim ? <VideoTrimView uri={videoToTrim.uri} onOutcome={outcome => {
@@ -252,29 +275,8 @@ export function VideoAttachmentControls({
   </>;
   return (
     <View style={{ backgroundColor: colors.surfaceCard, borderRadius: radius.card, paddingHorizontal: spacing.point14, paddingVertical: spacing.point11, gap: spacing.space2 }}>
-      {playable ? <VideoPlayback allowGalleryExport key={record.createdAt} inline badge={badge} localUri={record.localUri ?? record.source?.uri ?? null} attachmentId={record.attachmentId} onClose={() => undefined} /> : null}
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-        {!playable && record.status === 'none' ? <Text style={{ color: colors.textPrimary, ...font.body(fontMetrics.size16, 'medium') }}>{t('student.videoAttachmentSection.copy001')}</Text> : null}
-        {preparing ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flex: 1 }}>
-          <ActivityIndicator color={colors.gold500} />
-          <Text style={{ ...font.body(fontMetrics.size12, 'medium'), color: colors.textSecondary, flexShrink: 0 }}>{t('student.videoAttachmentV3Controls.copy003')}</Text>
-        </View> : record.status !== 'none' ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flex: 1 }}>
-          <Text style={{ ...font.body(fontMetrics.size12), color: failed ? colors.danger : colors.textSecondary, flexShrink: 1 }}>
-            {statusLabel}
-          </Text>
-        </View> : <View style={{ flex: 1 }} />}
-        {!preparing ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginLeft: 'auto', flexShrink: 0 }}>
-          {record.status === 'none' ? <>
-            <VideoAction icon="video" label={t('student.videoAttachmentV3Controls.copy001')} disabled={!editable || choosing || isPreparing || !hasCamera} onPress={() => void choose('camera')} />
-            <VideoAction icon="image" label={t('student.videoAttachmentV3Controls.copy002')} disabled={!editable || choosing || isPreparing} onPress={() => void choose('library')} />
-          </> : <>
-            {failed ? <VideoAction compact={compact} icon="refresh" label={t('student.videoAttachmentV3Controls.copy009')} disabled={!editable || choosing || isPreparing}
-              onPress={() => void retry([{ stableSetId, badge: badge ?? undefined }])} /> : null}
-            <VideoAction compact={compact && failed} icon="image" label={t('student.videoAttachmentV3Controls.copy004')} disabled={!editable || choosing || isPreparing} onPress={() => void choose('library')} />
-            <VideoAction compact={compact && failed} icon="trash-can-outline" label={t('student.videoAttachmentV3Controls.copy005')} disabled={!editable || choosing || isPreparing} onPress={() => void remove()} />
-          </>}
-        </View> : null}
-      </View>
+      {playable ? <VideoPlayback allowGalleryExport key={record.createdAt} inline badge={badge} localUri={localUri} attachmentId={playbackId} onClose={() => undefined} /> : null}
+      {statusRow}
       {errorMessage ? <Text style={{ ...font.body(fontMetrics.size11, 'medium'), color: colors.danger }}>{errorMessage}</Text> : null}
       {recovery}
       {videoToTrim ? <VideoTrimView uri={videoToTrim.uri} onOutcome={outcome => {

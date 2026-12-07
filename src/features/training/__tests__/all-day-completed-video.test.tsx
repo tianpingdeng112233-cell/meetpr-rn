@@ -115,19 +115,19 @@ test.each(['delivered', 'uploading', 'failed'] as const)('completed blocks reser
   }
 });
 
-test('completion preserves yellow upload status and upload events turn it green without reopening the day', async () => {
+test('completion preserves gray upload status and upload events turn it green without reopening the day', async () => {
   jest.mocked(videosRepository.list).mockResolvedValue({ videos: [] });
   const dispatch = useVideoUploadStore.getState().dispatch;
   dispatch('student', 'one', { type: 'failed', message: 'Previous attempt failed' });
   dispatch('student', 'one', { type: 'uploadStarted', attachmentId: 'delivered' });
   dispatch('student', 'one', { type: 'setLogReady', setLogId: 'log' });
   await mount(true);
-  expect(cameras()[0].findAllByType(Path)[0].props.stroke).toBe(colors.gold500);
+  expect(cameras()[0].findAllByType(Path)[0].props.stroke).toBe(colors.textMuted);
   await act(async () => { renderer.update(<Screen />); });
   expect(cameras()).toHaveLength(1);
-  expect(cameras()[0].findAllByType(Path)[0].props.stroke).toBe(colors.gold500);
+  expect(cameras()[0].findAllByType(Path)[0].props.stroke).toBe(colors.textMuted);
   await act(async () => { dispatch('student', 'one', { type: 'progress', progress: 0.5 }); });
-  expect(cameras()[0].props.fraction).toBe(0.5);
+  expect(cameras()[0].findByType(Path).props.fill).toBe(colors.textMuted);
   expect(buttons().filter(node => node.props.accessibilityLabel === t('chat.playVideo'))).toHaveLength(0);
   await act(async () => { dispatch('student', 'one', { type: 'succeeded', attachmentId: 'delivered' }); });
   expect(cameras()[0].findAllByType(Path)[0].props.stroke).toBe(colors.success);
@@ -136,13 +136,14 @@ test('completion preserves yellow upload status and upload events turn it green 
 });
 
 
-test.each(['failed', 'waiting'] as const)('completed sets retain red %s status without capture or replay', async status => {
+test.each(['failed', 'waiting'] as const)('completed sets render %s status without capture or replay', async status => {
   useVideoUploadStore.setState({ records: { 'student:one': {
     ...EMPTY_VIDEO_UPLOAD, status, setLogId: 'log', localUri: 'file:///pending.mp4', attachmentId: 'old',
   } } });
   await mount();
   expect(cameras()).toHaveLength(1);
-  expect(cameras()[0].findAllByType(Path)[0].props.stroke).toBe(colors.danger);
+  expect(cameras()[0].props.state).toBe(status === 'failed' ? 'failed' : 'sending');
+  if (status === 'waiting') expect(cameras()[0].findByType(Path).props.fill).toBe(colors.textMuted);
   expect(buttons().filter(node => node.props.accessibilityLabel === t('chat.playVideo'))).toHaveLength(0);
   expect(buttons().filter(node => node.props.accessibilityLabel === t('student.videoAttachmentV3Controls.copy001'))).toHaveLength(0);
 });
@@ -155,7 +156,7 @@ test.each([false, true])('an uploaded file without a set binding never turns gre
   } } });
   await mount();
   expect(cameras()).toHaveLength(1);
-  expect(cameras()[0].findAllByType(Path)[0].props.stroke).toBe(colors.gold500);
+  expect(cameras()[0].findAllByType(Path)[0].props.stroke).toBe(colors.textMuted);
   expect(buttons().filter(node => node.props.accessibilityLabel === t('chat.playVideo'))).toHaveLength(0);
 });
 

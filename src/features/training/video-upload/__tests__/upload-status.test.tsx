@@ -4,7 +4,7 @@ import { Path } from 'react-native-svg';
 import { afterEach, expect, jest, test } from '@jest/globals';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { FeedbackPressable } from '@/design/FeedbackPressable';
-import { Modal, StyleSheet, Text, View } from 'react-native';
+import { Modal, Text } from 'react-native';
 import { CameraView } from 'expo-camera';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { OverlayHostProvider } from '../../OverlayHost';
@@ -44,7 +44,7 @@ afterEach(async () => {
   setLocaleOverride(null);
 });
 
-test.each(['en', 'zh'] as const)('the video row shows live integer upload percentages in %s', async locale => {
+test.each(['en', 'zh', 'zh-Hant'] as const)('the video row shows live integer upload percentages in %s', async locale => {
   setLocaleOverride(locale);
   const dispatch = useVideoUploadStore.getState().dispatch;
   dispatch('student', 'set', { type: 'uploadStarted', attachmentId: 'attachment' });
@@ -53,14 +53,20 @@ test.each(['en', 'zh'] as const)('the video row shows live integer upload percen
       ensureSetLog={async () => 'set-log'} buildLogRequest={() => { throw new Error('unused'); }} />);
   });
   const text = () => renderer.root.findAllByType(Text).map(node => node.props.children);
-  expect(text()).toContain(locale === 'en' ? 'Sending' : '发送中');
+  expect(text()).toContain(t('student.videoUpload.sending'));
   act(() => { dispatch('student', 'set', { type: 'progress', progress: 0.424 }); });
-  expect(text()).toContain(locale === 'en' ? 'Sending · 42%' : '发送中 · 42%');
+  expect(text()).toContain(t('student.videoUpload.sendingProgress', [42]));
   act(() => { dispatch('student', 'set', { type: 'waiting', retry: {
     failureCount: 1, firstFailureAt: 0, lastFailureAt: 0, failure: 'network',
   } }); });
-  expect(text()).toContain(locale === 'en' ? 'Upload failed' : '上传失败');
-  expect(text()).not.toContain(locale === 'en' ? 'Sending · 42%' : '发送中 · 42%');
+  expect(text()).not.toContain(t('student.videoDelivery.notUploaded'));
+  expect(text()).toContain(t('student.videoUpload.sendingProgress', [42]));
+  const retryLabel = t('student.videoAttachmentV3Controls.copy009');
+  const actionLabels = () => renderer.root.findAllByType(FeedbackPressable).map(node => node.props.accessibilityLabel);
+  expect(actionLabels()).not.toContain(retryLabel);
+  act(() => { dispatch('student', 'set', {type:'failed',message:'local file missing'}); });
+  expect(text()).toContain({en:'Not uploaded', zh:'没传上', 'zh-Hant':'沒傳上'}[locale]);
+  expect(actionLabels()).toContain(retryLabel);
 });
 
 
@@ -90,7 +96,7 @@ jest.mock('@/api/domains/uploads', () => ({ uploadsRepository: {
 } }));
 jest.mock('@/analytics', () => ({ AnalyticsEvent: { MediaUpload: 'media_upload' }, track: async () => {} }));
 
-test.each([false, true])('retry keeps failure visible until delivery (saved session: %s)', async resumed => {
+test.each([false, true])('retry shows transfer progress (saved session: %s)', async resumed => {
   setLocaleOverride('en');
   useVideoUploadStore.setState({ records: { 'student:set': {
     ...EMPTY_VIDEO_UPLOAD, status: 'failed', localUri: 'file:///source', sizeBytes: 100,
@@ -107,7 +113,7 @@ test.each([false, true])('retry keeps failure visible until delivery (saved sess
   });
   try {
     act(() => { mockProgress({ totalBytesSent: 42, totalBytesExpectedToSend: 100 }); });
-    expect(renderer.root.findAllByType(Text).map(node => node.props.children)).toContain('Upload failed');
+    expect(renderer.root.findAllByType(Text).map(node => node.props.children)).toContain('Sending · 42%');
   } finally {
     await act(async () => {
       mockFinish({ status: 200, headers: { ETag: 'etag' } });
@@ -149,7 +155,6 @@ test('all-day capture button uses a video camera before, during and after delive
       ensureSetLog={async () => 'set-log'} buildLogRequest={() => { throw new Error('unused'); }} />);
   });
   const camera = () => renderer.root.findByType(SetVideoCamera);
-  const surface = () => StyleSheet.flatten(camera().findAllByType(View).find(node => node.props.testID === 'set-video-fill')!.props.style);
   const dispatch = useVideoUploadStore.getState().dispatch;
   expect(camera().props.state).toBe('empty');
   act(() => {
@@ -159,8 +164,7 @@ test('all-day capture button uses a video camera before, during and after delive
   });
   expect(camera().props.state).toBe('sending');
   expect(renderer.root.findAllByType(FeedbackPressable)[0].props.accessibilityLabel).toBe(t('student.videoUpload.sending'));
-  expect(surface().height).toBeCloseTo(20 * 29 / 45 * 0.42);
-  expect(surface().bottom).toBe(0);
+  expect(camera().findByType(Path).props.fill).toBe(camera().findByType(Path).props.stroke);
   act(() => { dispatch('student', 'set', { type: 'progress', progress: 1 }); });
   expect(camera().props.state).toBe('sending');
   expect(camera().findByType(Path).props.fill).toBe(camera().findByType(Path).props.stroke);

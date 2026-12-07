@@ -49,6 +49,20 @@ test('Today header joins the localized date and weekday without duplicating the 
   expect(t('student.dashboardTodayPresentation.copy004', ['Oct 2', 'Fri'])).toBe('Oct 2 · Fri');
 });
 
+test.each([
+  { locale: 'en', title: 'Training video not uploaded', video: 'Video not uploaded', status: 'Not uploaded', one: '1 not uploaded', two: '2 not uploaded' },
+  { locale: 'zh', title: '训练视频没传上', video: '视频没传上', status: '没传上', one: '1 条视频没传上', two: '2 条视频没传上' },
+  { locale: 'zh-Hant', title: '訓練影片沒傳上', video: '影片沒傳上', status: '沒傳上', one: '1 條影片沒傳上', two: '2 條影片沒傳上' },
+] as const)('training video failure copy in $locale', ({ locale, title, video, status, one, two }) => {
+  setLocaleOverride(locale);
+  expect(t('student.uploadFailureNotifier.copy001')).toBe(title);
+  expect(t('student.todayWorkoutView.copy004')).toBe(video);
+  expect(t('student.setVideoUploadIndicator.copy003')).toBe(video);
+  expect(t('student.videoAttachmentV3Controls.copy008')).toBe(status);
+  expect(t('student.videoDelivery.failedOne', [1])).toBe(one);
+  expect(t('student.videoDelivery.failed', [2])).toBe(two);
+});
+
 test('substitutes object and positional placeholders without reprocessing parameter text', () => {
   expect(t('student.filter.accessibilityLabel %@', ['Squat'])).toBe('Filter by exercise, currently Squat');
   expect(t('student.pendingBindViewModel.copy002', ['%@', '{0}'])).toBe('%@d {0}h');

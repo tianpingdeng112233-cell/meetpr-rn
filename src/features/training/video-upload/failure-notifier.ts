@@ -5,7 +5,7 @@ import { t } from '@/i18n';
 configureNotificationHandler();
 const publications = new SerialTaskQueue();
 let revision = 0;
-let lastKind: 'failure' | 'complete' | 'timeout' = 'failure';
+let lastKind: 'failure' | 'complete' = 'failure';
 let timer: ReturnType<typeof setTimeout> | undefined;
 export const VIDEO_UPLOAD_CHANNEL = 'video-upload-v2';
 let channelMigration: Promise<void> | undefined;
@@ -76,7 +76,7 @@ async function publish(getCount: () => number, studentId: string | undefined, ve
 }
 
 /** All video notices share one OS identifier, so success replaces failure. */
-export async function notifyVideoCompletion(kind: 'complete' | 'timeout', count: number, studentId: string, dayId: string): Promise<void> {
+export async function notifyVideoCompletion(kind: 'complete', count: number, studentId: string, dayId: string): Promise<void> {
   clearTimeout(timer);
   const version = ++revision;
   lastKind = kind;
@@ -87,15 +87,27 @@ export async function notifyVideoCompletion(kind: 'complete' | 'timeout', count:
     if (!permission.granted && permission.canAskAgain) permission = await Notifications.requestPermissionsAsync();
     if (!permission.granted || version !== revision) return;
     lastKind = kind;
-    const key = kind === 'complete' ? 'complete' : 'videoTimeout';
     await Notifications.cancelScheduledNotificationAsync('video-upload-failures');
     if (version !== revision) return;
     await Notifications.dismissNotificationAsync('video-upload-failures');
     if (version !== revision) return;
     await Notifications.scheduleNotificationAsync({ identifier: 'video-upload-failures', content: {
-      title: 'MeetPR', body: kind === 'complete' && count === 0 ? t('student.videoDelivery.completeNoVideos')
-        : t(`student.videoDelivery.${key}${count === 1 ? 'One' : ''}`, [count]),
+      title: 'MeetPR', body: count === 0 ? t('student.videoDelivery.completeNoVideos')
+        : t(`student.videoDelivery.complete${count === 1 ? 'One' : ''}`, [count]),
       sound: 'default', data: { screen: 'training', category: 'video-upload', studentId, dayId, kind },
     }, trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: 1, channelId: VIDEO_UPLOAD_CHANNEL } });
+  });
+}
+
+/** The previous release used this identifier for both completion and timeout. */
+export function cancelLegacyUploadReminder(studentId: string, hasFailures: boolean): Promise<void> {
+  return publications.enqueue(async () => {
+    const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+    const obsolete = scheduled.some(({ identifier, content }) => {
+      const data = content.data;
+      if (identifier !== 'video-upload-failures' || (data?.studentId && data.studentId !== studentId)) return false;
+      return data?.kind === 'timeout' || (!hasFailures && !data?.kind);
+    });
+    if (obsolete) await Notifications.cancelScheduledNotificationAsync('video-upload-failures');
   });
 }

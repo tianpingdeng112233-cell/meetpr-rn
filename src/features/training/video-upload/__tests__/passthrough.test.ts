@@ -1,5 +1,5 @@
 import { test, expect } from '@jest/globals';
-import { passthroughEligibility } from '../passthrough';
+import { passthroughEligibility, lowVideoConfig } from '../passthrough';
 const meta = {
   codec: 'h264',
   width: 720,
@@ -26,3 +26,22 @@ test.each([
     expect(passthroughEligibility(input)).toBe(expected);
   },
 );
+
+test('low export caps fps and bitrate without raising a lower source bitrate', () => {
+  expect(lowVideoConfig({ ...meta, frameRate: 60, bitrate: 900000 })).toEqual({
+    passthrough: false,
+    frameRate: 30,
+    videoBitrate: 900000,
+    audioBitrate: 64000,
+    channels: 1,
+  });
+  expect(
+    lowVideoConfig({
+      ...meta,
+      frameRate: 24,
+      bitrate: 800000,
+      audio: { codec: 'aac', channels: 1, bitrate: 64000 },
+    }),
+  ).toMatchObject({ passthrough: true, frameRate: 24 });
+  expect(lowVideoConfig({ ...meta, frameRate: 60 })).toMatchObject({ videoBitrate: 1200000 });
+});

@@ -1,6 +1,7 @@
 import { SetLogUpsertRequestSchema, type SetLogUpsertRequest } from '@/api/domains/sets';
 import { videosRepository, type StudentVideo } from '@/api/domains/videos';
 import AsyncStorage from '@/demo/storage';
+import { t } from '@/i18n';
 import { z } from 'zod';
 import { create } from 'zustand';
 
@@ -26,6 +27,13 @@ const SelectedVideoSchema = z.object({
 });
 
 const VideoUploadRecordSchema = z.object({
+  lowFile: z.object({ uri: z.string(), sizeBytes: z.number().positive() }).optional(),
+  tierDecision: z.enum(['requested', 'low', 'fallback']).optional(),
+  hadNetworkFailure: z.boolean().optional(),
+  sessionPartBytes: z.number().positive().optional(),
+  restarts: z.number().optional(),
+  invalidPartsCount: z.number().optional(),
+  reportedCodes: z.array(z.string()).optional(),
   savedToPhotos: z.boolean().optional(),
   logRequest: SetLogUpsertRequestSchema.nullable().default(null),
   createdAt: z.number().default(0),
@@ -34,7 +42,7 @@ const VideoUploadRecordSchema = z.object({
       failureCount: z.number(),
       firstFailureAt: z.number(),
       lastFailureAt: z.number(),
-      failure: z.enum(['network', 'deterministic', 'unknown']),
+      failure: z.enum(['network', 'deterministic', 'unknown', 'session']),
     })
     .nullable()
     .default(null),
@@ -71,7 +79,9 @@ const VideoUploadRecordSchema = z.object({
 });
 
 const StoredUploadsSchema = z.object({
-  version: z.literal(1),
+  version: z.union([z.literal(1), z.literal(2)]),
+  abandoned: z.record(z.string(), z.object({studentId: z.string(), stableSetId: z.string(), createdAt: z.number(), uploadId: z.string().optional(), remove: z.boolean().optional(), reportedCodes: z.array(z.string())})).default({}),
+  lastWeakAt: z.record(z.string(), z.number()).default({}),
   records: z.record(z.string(), VideoUploadRecordSchema),
 });
 
@@ -79,15 +89,8 @@ function uploadKey(studentId: string, stableSetId: string): string {
   return `${studentId}:${stableSetId}`;
 }
 
-async function persist(
-  records: Record<string, VideoUploadRecord>,
-): Promise<void> {
-  await AsyncStorage.setItem(
-    VIDEO_UPLOAD_STORAGE_KEY,
-    JSON.stringify({ version: 1, records }),
-  );
-}
-
+type UploadRecords = Record<string, VideoUploadRecord>;
+let legacyFixture: ((records: UploadRecords) => UploadRecords) | undefined;
 let persistChain: Promise<void> = Promise.resolve();
 const remoteRequests = new Map<string, symbol>();
 const attachmentEdits = new Map<string, Map<symbol, SetLogUpsertRequest | undefined>>();
@@ -121,13 +124,21 @@ export function videoUploadsForCompletion(): Readonly<Record<string, VideoUpload
 }
 
 function schedulePersist(records: Record<string, VideoUploadRecord>): void {
+  const { abandoned, lastWeakAt } = useVideoUploadStore.getState();
+  const snapshot = { version: 2, records, abandoned, lastWeakAt };
+  if (__DEV__ && legacyFixture) {
+    snapshot.version = 1;
+    snapshot.records = legacyFixture(records);
+  }
   persistChain = persistChain
     .catch(() => undefined)
-    .then(() => persist(records));
+    .then(() => AsyncStorage.setItem(VIDEO_UPLOAD_STORAGE_KEY, JSON.stringify(snapshot)));
   void persistChain.catch(() => undefined);
 }
 
 type VideoUploadStore = {
+  abandoned: z.infer<typeof StoredUploadsSchema>['abandoned'];
+  lastWeakAt: Record<string, number>;
   attachmentEditRevision: number;
   hydrated: boolean;
   records: Record<string, VideoUploadRecord>;
@@ -140,6 +151,7 @@ type VideoUploadStore = {
 };
 
 export const useVideoUploadStore = create<VideoUploadStore>((set, get) => ({
+  abandoned: {}, lastWeakAt: {},
   attachmentEditRevision: 0,
   hydrated: false,
   records: {},
@@ -147,15 +159,32 @@ export const useVideoUploadStore = create<VideoUploadStore>((set, get) => ({
     if (get().hydrated) return;
     let records: Record<string, VideoUploadRecord> = {};
     const raw = await AsyncStorage.getItem(VIDEO_UPLOAD_STORAGE_KEY);
-    if (raw) {
-      const parsed = StoredUploadsSchema.safeParse(JSON.parse(raw));
-      if (!parsed.success) throw new Error('Invalid video upload storage');
-      records = parsed.data.records;
+    const parsed = raw ? StoredUploadsSchema.parse(JSON.parse(raw)) : undefined;
+    if (parsed) records = parsed.records;
+    if (parsed?.version === 1) {
+      for (const record of Object.values(records)) {
+        if (!record.retry || record.status === 'uploaded') continue;
+        if (record.retry.failure === 'deterministic') {
+          if (record.status === 'waiting') record.status = 'failed';
+          continue;
+        }
+        // v1 marked local codec errors as network, but retained the localized transcode message.
+        if ((['zh','en','zh-Hant'] as const).some(locale => record.errorMessage === t('student.videoAttachmentViewModel.copy004', [], locale))) {
+          record.retry.failure = 'deterministic';
+          record.status = 'failed';
+          continue;
+        }
+        record.hadNetworkFailure = true;
+        if (record.status === 'failed' || record.status === 'waiting') {
+          record.status = 'waiting';
+          record.errorMessage = null;
+        }
+      }
     }
-
-    // Never overwrite newer in-memory records when root and attach hydrate together.
-    if (!get().hydrated)
-      set({ hydrated: true, records: { ...records, ...get().records } });
+    if (!get().hydrated) {
+      set({ hydrated: true, records: { ...records, ...get().records }, abandoned: parsed?.abandoned ?? {}, lastWeakAt: parsed?.lastWeakAt ?? {} });
+      if (parsed?.version === 1) schedulePersist(get().records);
+    }
   },
   dispatch: (studentId, stableSetId, event) => {
     const key = uploadKey(studentId, stableSetId);
@@ -165,7 +194,16 @@ export const useVideoUploadStore = create<VideoUploadStore>((set, get) => ({
     const records = { ...get().records };
     if (next.status === 'none') delete records[key];
     else records[key] = next;
-    set({ records });
+    let abandoned = get().abandoned;
+    if (current.session && !next.session && ['sessionExpired', 'lowPrepared', 'lowFileMissing', 'attach', 'remove'].includes(event.type)) {
+      abandoned = { ...abandoned, [current.session.attachment_id]: {
+        studentId, stableSetId, createdAt: current.createdAt,
+        ...(__DEV__ ? { uploadId: current.session.upload_id } : {}),
+        remove: event.type === 'attach' || event.type === 'remove',
+        reportedCodes: current.reportedCodes ?? [],
+      } };
+    }
+    set({ records, abandoned });
     schedulePersist(records);
     return next;
   },
@@ -243,13 +281,32 @@ export async function hydrateRemoteVideoAttachments(
   }
 }
 
+/** Late remote receipts still persist while the debug upgrade fixture is awaiting reload. */
+export async function persistLegacyFixture(overlay: (records: UploadRecords) => UploadRecords) {
+  if (!__DEV__) return;
+  legacyFixture = overlay;
+  try {
+    schedulePersist(useVideoUploadStore.getState().records);
+    await flushVideoUploads();
+  } catch (error) {
+    legacyFixture = undefined;
+    throw error;
+  }
+}
+
 export function resetVideoUploadStoreForTests(): void {
+  legacyFixture = undefined;
   persistChain = Promise.resolve();
   remoteRequests.clear();
   attachmentEdits.clear();
-  useVideoUploadStore.setState({ hydrated: false, records: {}, attachmentEditRevision: 0 });
+  useVideoUploadStore.setState({ hydrated: false, abandoned: {}, lastWeakAt: {}, records: {}, attachmentEditRevision: 0 });
 }
 
 export async function flushVideoUploads(): Promise<void> {
   await persistChain;
+}
+
+export function updateUploadMaintenance(patch: Partial<Pick<VideoUploadStore, 'abandoned' | 'lastWeakAt'>>) {
+  useVideoUploadStore.setState(patch);
+  schedulePersist(useVideoUploadStore.getState().records);
 }

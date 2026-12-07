@@ -1,9 +1,7 @@
 import type { VideoUploadRecord } from './model';
 
-/** Delivery is the only successful end state; a retry must not hide a failure. */
 export function hasVideoDeliveryFailure(record: VideoUploadRecord): boolean {
-  return record.status !== 'none' && record.status !== 'uploaded' &&
-    (record.status === 'failed' || record.status === 'waiting' || record.retry !== null || Boolean(record.errorMessage));
+  return record.status === 'failed';
 }
 
 export function videoDeliveryFailures(rows: readonly { stableSetId: string; exerciseId: string; upload: VideoUploadRecord }[]) {

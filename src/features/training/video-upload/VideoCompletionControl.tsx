@@ -30,11 +30,11 @@ export function VideoCompletionControl({ studentId, videos, waiting, showSummary
   const visible = showSummary && !summary.delivered;
   return <View style={{ gap: spacing.sm }}>
     {visible ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-      {summary.failed ? <MaterialCommunityIcons name="alert-circle-outline" size={20} color={colors.danger} /> : null}
-      <Text style={{ flex: 1, ...font.body(13), color: summary.failed ? colors.danger : colors.textSecondary }}>{summary.failed
+      {summary.failed ? <MaterialCommunityIcons name="alert" size={20} color={colors.videoFailure} /> : null}
+      <Text style={{ flex: 1, ...font.body(13), color: summary.failed ? colors.videoFailure : colors.textSecondary }}>{summary.failed
         ? t('student.videoDelivery.summary', [summary.failed, summary.uploading])
         : t(summary.uploading === 1 ? 'student.videoDelivery.uploadingOne' : 'student.videoDelivery.uploading', [summary.uploading])}</Text>
-      {summary.failed ? <Pressable accessibilityRole="button" onPress={() => void retry(videos)}
+      {summary.failed ? <Pressable accessibilityRole="button" onPress={() => void retry(videos.filter(row => row.upload.status === 'failed'))}
         style={{ minHeight: spacing.minimumHitTarget, minWidth: spacing.minimumHitTarget, justifyContent: 'center' }}>
         <Text style={{ ...font.body(13, 'semibold'), color: colors.goldText }}>{t('student.videoDelivery.retryNow')}</Text>
       </Pressable> : null}

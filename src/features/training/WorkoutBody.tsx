@@ -237,7 +237,7 @@ export function WorkoutBody({
         >
           {exerciseTitle(resolveExerciseMetadata(exercise.exercise_id))}
         </Text>
-        {failures.exerciseIds.includes(exercise.id) ? <MaterialCommunityIcons accessibilityLabel={t('student.videoDelivery.notUploaded')} name="alert-circle-outline" size={18} color={colors.danger} /> : null}
+        {failures.exerciseIds.includes(exercise.id) ? <MaterialCommunityIcons accessibilityLabel={t('student.videoDelivery.notUploaded')} name="alert" size={18} color={colors.videoFailure} /> : null}
         {completed ? <Text style={{ color: completedLabelColor, ...font.mono(fontMetrics.size12, 'semibold') }}>{t(rows.filter(row => !row.kind).length === 1 ? 'student.trainingFlow.completedOne' : 'student.trainingFlow.completedMany', [rows.filter(row => !row.kind).length])}</Text> : null}
         <Text style={{ color: completed ? completedLabelColor : colors.textMuted }}>
           {collapsed[exercise.id] ? '›' : '⌄'}
@@ -429,7 +429,7 @@ export function WorkoutBody({
                 <MaterialCommunityIcons name="check" size={spacing.point14} color={completedLabelColor} />
               </View> : <Text style={{ ...font.mono(11, 'bold'), color: colors.goldText, backgroundColor: `${colors.goldRGB}1F`, borderRadius: 7, width: 22, height: 22, textAlign: 'center', textAlignVertical: 'center' }}>{index + 1}</Text>}
               <Text style={{ flex: 1, color: colors.textPrimary, ...font.body(14, 'bold') }}>{title}</Text>
-              {failures.exerciseIds.includes(exercise.id) ? <MaterialCommunityIcons accessibilityLabel={t('student.videoDelivery.notUploaded')} name="alert-circle-outline" size={18} color={colors.danger} /> : null}
+              {failures.exerciseIds.includes(exercise.id) ? <MaterialCommunityIcons accessibilityLabel={t('student.videoDelivery.notUploaded')} name="alert" size={18} color={colors.videoFailure} /> : null}
               <Text style={{ color: colors.textTertiary, ...font.mono(12) }}>{added ? t('student.completedDay.addedSets %lld', [logged]) : t('student.completedDay.loggedSets %lld %lld', [logged, prescribed.length])}</Text>
               <Text style={{ color: colors.textMuted }}>{open ? '⌄' : '›'}</Text>
             </Pressable>

@@ -281,12 +281,12 @@ test.each(['failed', 'uploading', 'preparing', 'uploaded'] as const)('video atta
   setLocaleOverride('en');
   useVideoUploadStore.setState({ records: { 'student:set': { ...EMPTY_VIDEO_UPLOAD, status } } });
   await act(async () => { renderer = create(<VideoAttachmentControls studentId="student" stableSetId="set" editable ensureSetLog={async () => 'log'} buildLogRequest={() => { throw new Error('not used'); }} />); });
-  const label = t(status === 'failed' ? 'student.videoAttachmentV3Controls.copy008' : status === 'uploaded' ? 'student.videoAttachmentV3Controls.copy006' : status === 'preparing' ? 'student.videoAttachmentV3Controls.copy003' : 'student.videoAttachmentV3Controls.copy007');
+  const label = t(status === 'failed' ? 'student.videoDelivery.notUploaded' : status === 'uploaded' ? 'student.videoAttachmentV3Controls.copy006' : 'student.videoUpload.sending');
   const text = renderer.root.findAllByType(Text).find(node => node.props.children === label)!;
   let group = text.parent!;
   while (group.type !== View) group = group.parent!;
   expect(StyleSheet.flatten(group.props.style)).toMatchObject({ flex: 1 });
-  expect(StyleSheet.flatten(text.props.style).flexShrink).toBe(status === 'preparing' ? 0 : 1);
+  expect(StyleSheet.flatten(text.props.style).flexShrink).toBe(1);
   let row = group.parent!;
   while (row.type !== View) row = row.parent!;
   expect(StyleSheet.flatten(row.props.style).flexWrap).not.toBe('wrap');

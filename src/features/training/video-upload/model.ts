@@ -45,6 +45,13 @@ export type VideoUploadStatus =
   | 'waiting';
 
 export type VideoUploadRecord = {
+  lowFile?: { uri: string; sizeBytes: number };
+  tierDecision?: 'requested' | 'low' | 'fallback';
+  hadNetworkFailure?: boolean;
+  sessionPartBytes?: number;
+  restarts?: number;
+  invalidPartsCount?: number;
+  reportedCodes?: string[];
   savedToPhotos?: boolean;
   logRequest: SetLogUpsertRequest | null;
   createdAt: number;
@@ -63,9 +70,15 @@ export type VideoUploadRecord = {
 };
 
 export type VideoUploadEvent =
-  | { type: 'uploadSession'; session: UploadInitiateResponse }
+  | { type: 'uploadSession'; session: UploadInitiateResponse; partBytes?: number }
+  | { type: 'tierRequested' }
+  | { type: 'lowPrepared'; file: { uri: string; sizeBytes: number } }
+  | { type: 'tierFallback' }
+  | { type: 'diagnostic'; code: string }
+  | { type: 'invalidParts' }
   | { type: 'partCompleted'; part: UploadCompleteRequest['parts'][number] }
-  | { type: 'sessionExpired' }
+  | { type: 'sessionExpired'; restart?: boolean; exhausted?: boolean }
+  | { type: 'lowFileMissing' }
   | { type: 'waiting'; retry: RetryState }
   | { type: 'savedToPhotos' }
   | { type: 'localCleared' }
@@ -73,6 +86,7 @@ export type VideoUploadEvent =
       type: 'attach';
       source: SelectedVideo;
       logRequest?: SetLogUpsertRequest;
+      startLow?: boolean;
       previousAttachmentId?: string | null;
     }
   | { type: 'setLogReady'; setLogId: string }
@@ -111,17 +125,32 @@ export function videoUploadReducer(
   event: VideoUploadEvent,
 ): VideoUploadRecord {
   switch (event.type) {
+    case 'diagnostic':
+      return { ...state, reportedCodes: [...(state.reportedCodes ?? []), event.code] };
+    case 'lowFileMissing':
+      return { ...state, lowFile: undefined, session: null, parts: [], invalidPartsCount: 0, attachmentId: null, progress: 0, tierDecision: 'requested' };
+    case 'tierRequested':
+      return { ...state, tierDecision: 'requested' };
+    case 'tierFallback':
+      return { ...state, tierDecision: 'fallback' };
+    case 'lowPrepared':
+      return { ...state, lowFile: event.file, tierDecision: 'low', progress: 0,
+        session: null, attachmentId: null, parts: [], invalidPartsCount: 0 };
+    case 'invalidParts':
+      return { ...state, invalidPartsCount: (state.invalidPartsCount ?? 0) + 1 };
     case 'uploadSession':
       return {
         ...state,
         status: 'uploading',
         session: event.session,
+        sessionPartBytes: event.partBytes,
         attachmentId: event.session.attachment_id,
         parts: [],
       };
     case 'partCompleted':
       return {
         ...state,
+        restarts: 0,
         parts: [
           ...state.parts.filter(
             (part) => part.part_number !== event.part.part_number,
@@ -130,14 +159,17 @@ export function videoUploadReducer(
         ].sort((a, b) => a.part_number - b.part_number),
       };
     case 'sessionExpired':
-      return { ...state, session: null, parts: [], attachmentId: null };
+      return { ...state, session: null, parts: [], attachmentId: null, progress: 0, invalidPartsCount: 0,
+        status: event.exhausted ? 'failed' : state.status, errorMessage: event.exhausted ? VIDEO_UPLOAD_ERRORS.processing : state.errorMessage,
+        restarts: (state.restarts ?? 0) + (event.restart ? 1 : 0) };
     case 'waiting':
-      return { ...state, status: 'waiting', retry: event.retry };
+      return { ...state, status: 'waiting', retry: event.retry, hadNetworkFailure: state.hadNetworkFailure || event.retry.failure === 'network' };
     case 'savedToPhotos':
       return { ...state, savedToPhotos: true };
     case 'localCleared':
       return {
         ...state,
+        lowFile: undefined,
         localUri: null,
         source: null,
         sizeBytes: null,
@@ -147,6 +179,7 @@ export function videoUploadReducer(
       return {
         ...EMPTY_VIDEO_UPLOAD,
         status: 'pending',
+        tierDecision: event.startLow ? 'requested' : undefined,
         createdAt: Date.now(),
         source: event.source,
         savedToPhotos: event.source.savedToPhotos ?? false,
@@ -199,11 +232,12 @@ export function videoUploadReducer(
     case 'retry':
       return {
         ...state,
+        restarts: state.status === 'failed' ? 0 : state.restarts,
         logRequest: event.logRequest ?? state.logRequest,
         status: state.prepared ? 'preparing' : 'pending',
         progress: 0,
         retry: null,
-        errorMessage: state.errorMessage ?? t('student.videoAttachmentV3Controls.copy008'),
+        errorMessage: null,
       };
     case 'remove':
       return EMPTY_VIDEO_UPLOAD;
@@ -217,9 +251,9 @@ export function recoverInterruptedVideoUploads(
   return records;
 }
 
-export function videoPartCount(sizeBytes: number): number {
+export function videoPartCount(sizeBytes: number, partBytes = VIDEO_PART_SIZE_BYTES): number {
   if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
     throw new Error('Video size must be positive');
   }
-  return Math.ceil(sizeBytes / VIDEO_PART_SIZE_BYTES);
+  return Math.ceil(sizeBytes / partBytes);
 }

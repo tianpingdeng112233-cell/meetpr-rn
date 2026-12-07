@@ -13,7 +13,7 @@ import { CompletionGate, type VideoCompletionContext } from './completion';
 import { hydrateVideoUploads, useVideoUploadStore, videoUploadsForCompletion } from '../video-upload/store';
 import { completionVideoSummary, dayCompletionVideos } from '../video-upload/completion-delivery';
 
-type AccountSync = { dayVideos: (dayId: string, context?: VideoCompletionContext) => ReturnType<typeof dayCompletionVideos>; retryWaitingVideos: (dayId: string) => Promise<void>; queue: SetSyncQueue; gate: CompletionGate; stop: () => void; setCompletionHandler: (handler: (dayId: string, body?: CompletionBody) => Promise<DayCompletion | null>) => () => void };
+type AccountSync = { dayVideos: (dayId: string, context?: VideoCompletionContext) => ReturnType<typeof dayCompletionVideos>; queue: SetSyncQueue; gate: CompletionGate; stop: () => void; setCompletionHandler: (handler: (dayId: string, body?: CompletionBody) => Promise<DayCompletion | null>) => () => void };
 const accounts = new Map<string, AccountSync>();
 type CompletionListener = (studentId: string, dayId: string) => Promise<void> | void;
 const completionListeners = new Set<CompletionListener>();
@@ -57,10 +57,10 @@ export function accountSetSync(studentId: string): AccountSync {
         ...Object.values(snapshot.drafts ?? {}).map(draft => ({ stableSetId: draft.stableSetId, dayId: draft.exercise.plan_day_id, remove: false, log: { id: draft.sourceLog?.id ?? '' } })),
         ...Object.values(snapshot.confirmed), ...snapshot.pending]);
   };
-  const notify = async (dayId: string, count: number, kind: 'complete' | 'timeout') => {
+  const notify = async (dayId: string, count: number) => {
     if (!active()) return;
     const { notifyVideoCompletion } = await import('../video-upload/failure-notifier');
-    if (active()) await notifyVideoCompletion(kind, count, studentId, dayId);
+    if (active()) await notifyVideoCompletion('complete', count, studentId, dayId);
   };
   const gate = new CompletionGate(studentId, AsyncStorage, async (dayId, body) => {
     await hydrateVideoUploads();
@@ -69,13 +69,7 @@ export function accountSetSync(studentId: string): AccountSync {
     if (!active()) return;
     await Promise.all([...completionListeners].map(fn => fn(studentId, dayId)));
   }, { summary: (dayId, context) => completionVideoSummary(dayVideos(dayId, context).map(row => row.upload)),
-    timeout: (dayId, count) => notify(dayId, count, 'timeout'), delivered: (dayId, count) => notify(dayId, count, 'complete') });
-  const retryWaitingVideos = async (dayId: string) => {
-    await Promise.all([queue.ready, gate.ready, hydrateVideoUploads()]);
-    if (!active() || !gate.videoIntent(dayId)) return;
-    const { videoUploadManager } = await import('../video-upload/manager');
-    if (active()) await videoUploadManager.retryAll(studentId, dayVideos(dayId).map(row => row.stableSetId));
-  };
+    delivered: notify });
   const resumeGate = async () => {
     await Promise.all([queue.ready, gate.ready]);
     if (!active() || !gate.pendingDays().length) return;
@@ -89,7 +83,6 @@ export function accountSetSync(studentId: string): AccountSync {
     }
   };
   const stopVideos = useVideoUploadStore.subscribe(() => { void resumeGate().catch(() => {}); });
-  const retryWaiting = () => { for (const dayId of gate.pendingDays()) void retryWaitingVideos(dayId).catch(() => {}); };
   const stopReceipts = queue.subscribe(() => { reconcileIds(); void resumeGate().catch(() => {}); });
   const stopNetwork = NetInfo.addEventListener(state => {
     const wasOnline = online;
@@ -97,15 +90,15 @@ export function accountSetSync(studentId: string): AccountSync {
     online = state.isConnected !== false;
     const internetRecovered = internetReachable === false && state.isInternetReachable === true;
     internetReachable = state.isInternetReachable;
-    if (online && (!wasOnline || internetRecovered)) { networkListeners.forEach(fn => fn()); retryWaiting(); void resumeGate().catch(() => {}); }
+    if (online && (!wasOnline || internetRecovered)) { networkListeners.forEach(fn => fn()); void resumeGate().catch(() => {}); }
   });
-  const appState = AppState.addEventListener('change', state => { if (state === 'active' && active()) { queue.sendNow(); retryWaiting(); void resumeGate().catch(() => {}); } });
+  const appState = AppState.addEventListener('change', state => { if (state === 'active' && active()) { queue.sendNow(); void resumeGate().catch(() => {}); } });
   const stopSession = useSessionStore.subscribe(state => { if (state.user?.id !== studentId) { accounts.get(studentId)?.stop(); accounts.delete(studentId); } });
-  const account = { queue, gate, dayVideos, retryWaitingVideos, setCompletionHandler: (handler: (dayId: string, body?: CompletionBody) => Promise<DayCompletion | null>) => {
+  const account = { queue, gate, dayVideos, setCompletionHandler: (handler: (dayId: string, body?: CompletionBody) => Promise<DayCompletion | null>) => {
     completionHandler = handler; return () => { if (completionHandler === handler) completionHandler = defaultCompletionHandler; };
   }, stop: () => { disposed = true; queue.dispose(); gate.dispose(); stopVideos(); stopReceipts(); stopNetwork(); appState.remove(); stopSession(); } };
   accounts.set(studentId, account);
-  void resumeGate().then(retryWaiting).catch(() => {});
+  void resumeGate().catch(() => {});
   return account;
 }
 export function useSetSync(studentId: string) {

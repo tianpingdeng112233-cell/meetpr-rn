@@ -30,6 +30,7 @@ class TrainingVideoModule : Module() {
   private val reservations = ConcurrentHashMap.newKeySet<GalleryReservation>()
   private val watchdog = ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
   @Volatile private var backgrounded = false
+  private val lowExporter by lazy { LowVideoExporter() }
   private val trimExporter by lazy {
     VideoTrimExporter { uri, code -> sendEvent("onTrimDiagnostic", mapOf("uri" to uri, "code" to code)) }
   }
@@ -105,6 +106,7 @@ class TrainingVideoModule : Module() {
       reservations.forEach { it.publication.interrupt() }
       watchdog.shutdownNow()
       trimExporter.close()
+      lowExporter.close()
     }
     AsyncFunction("hasCamera") {
       val context = requireNotNull(appContext.reactContext)
@@ -112,6 +114,30 @@ class TrainingVideoModule : Module() {
       manager.cameraIdList.any {
         manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
       }
+    }
+    AsyncFunction("exportLowVideo") { uri: String, destination: String, fps: Double, videoRate: Int, audioRate: Int, channels: Int, promise: Promise ->
+      lowExporter.export(requireNotNull(appContext.reactContext), uri, destination, fps, videoRate, audioRate, channels) { error ->
+        if (error == null) promise.resolve() else promise.reject("LOW_EXPORT_FAILED", "Low export failed", error)
+      }
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("cancelLowVideo") { destination: String -> lowExporter.cancel(destination) }.runOnQueue(Queues.MAIN)
+    AsyncFunction("sampleFrameRate") { uri: String ->
+      val extractor = MediaExtractor()
+      try {
+        extractor.setDataSource(requireNotNull(appContext.reactContext), Uri.parse(uri), null)
+        val index = (0 until extractor.trackCount).first { extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
+        extractor.selectTrack(index)
+        var first = Long.MAX_VALUE
+        var last = Long.MIN_VALUE
+        var count = 0L
+        while (extractor.sampleTime >= 0) {
+          first = minOf(first, extractor.sampleTime)
+          last = maxOf(last, extractor.sampleTime)
+          count++
+          if (!extractor.advance()) break
+        }
+        if (count > 1 && last > first) (count - 1) * 1_000_000.0 / (last - first) else null
+      } finally { extractor.release() }
     }
     AsyncFunction("readTracks") { uri: String ->
       val context = requireNotNull(appContext.reactContext)
@@ -129,7 +155,7 @@ class TrainingVideoModule : Module() {
             video = mapOf("codec" to mime, "width" to format.getInteger(MediaFormat.KEY_WIDTH),
               "height" to format.getInteger(MediaFormat.KEY_HEIGHT), "bitrate" to rate, "frameRate" to frameRate(format))
           } else {
-            audio = mapOf("codec" to mime, "bitrate" to rate)
+            audio = mapOf("codec" to mime, "bitrate" to rate, "channels" to format.getInteger(MediaFormat.KEY_CHANNEL_COUNT))
           }
         }
         requireNotNull(video) { "No video track" } + mapOf("audio" to audio)
