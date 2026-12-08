@@ -919,7 +919,7 @@ test('report selects only coach content, retains choices on back and submits aft
   await press('Submit');
   expect(chatRepository.report).toHaveBeenLastCalledWith(conversationId, { reason: 'other', items: [{ kind: 'message', id: 'a' }], explanation: 'Context' });
   expect(receipt).toHaveBeenCalledWith(t('chat.report.received'), 'receipt');
-  expect(copy()).toContain(t('student.coachTab.subtitle'));
+  expect(renderer.root.findAll(node => node.props.accessibilityLabel === t('chat.more') && typeof node.props.onPress === 'function')).not.toHaveLength(0);
 });
 
 test('a blocked text stays editable without a retry bubble and the edited link sends normally', async () => {
@@ -981,7 +981,7 @@ test('keeps 50 selections across pagination and Android Back, then cancels and s
   await act(async () => { expect([...handlers].at(-1)!()).toBe(true); });
   expect(copy()).toContain('50 selected');
   await act(async () => { expect([...handlers].at(-1)!()).toBe(true); });
-  expect(copy()).toContain(t('student.coachTab.subtitle'));
+  expect(renderer.root.findAll(node => node.props.accessibilityLabel === t('chat.more') && typeof node.props.onPress === 'function')).not.toHaveLength(0);
   await press('More'); await press('Report'); await press('Next'); await press('Other'); await press('Submit');
   expect(chatRepository.report).toHaveBeenLastCalledWith(conversationId, { reason: 'other', items: [] });
 });
