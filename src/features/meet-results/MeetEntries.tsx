@@ -8,6 +8,7 @@ import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import { useMeetList, type MeetList } from '@/api/domains/meet-results';
 import { localDateText } from '@/domain/plan/workout-date-policy';
 import { t } from '@/i18n';
+import { bestMeet } from './meet-trend';
 import { dismissalKey, firstMeetRun } from './reminder-storage';
 import { Copy, kg, row } from './ui';
 
@@ -27,7 +28,7 @@ export function MeetGrowthRow({ studentId, today = localDateText(new Date()) }: 
   const c = useColors();
   if (!data) return null;
   const target = pendingTarget(data, today);
-  const best = data.items.find(item => item.is_total_pr);
+  const best = bestMeet(data.items);
   const kind = target ? 'pending' : data.items.length ? 'recorded' : 'empty';
   const meta = [t('meet.count', [data.items.length]), best?.gl_points && 'GL ' + best.gl_points].filter(Boolean).join(' · ');
   return <Pressable accessibilityRole="button" testID={'meet-growth-' + kind}

@@ -11,6 +11,8 @@ import { ProgressLoadState } from '@/features/history/ProgressLoadState';
 import { ProgressPageHeader } from '@/features/history/ProgressPageHeader';
 import { getLocale, t } from '@/i18n';
 import { AttemptGrid, nineAttempts } from './AttemptGrid';
+import { MeetTrendCard } from './MeetTrendCard';
+import { bestMeet } from './meet-trend';
 import { isGood } from './scoring';
 import { Copy, Place, breakdown, kg, meetClass, page, row } from './ui';
 
@@ -28,7 +30,8 @@ export function MeetsScreen() {
   const list = useMeetList(student);
   const router = useRouter();
   const c = useColors();
-  const best = list.data?.items.find(m => m.is_total_pr && m.total_kg !== null);
+  const openMeet = (id: string) => router.push({ pathname: '/progress/meet', params: { id } });
+  const best = bestMeet(list.data?.items ?? []);
   return <Screen><ProgressPageHeader title={t('meet.mine')} onBack={() => router.back()} />
     {list.data ? <ScrollView contentContainerStyle={page}>
       <Card fill={c.reviewHeroTop} style={{ gap: 12, padding: 20 }}>
@@ -44,15 +47,16 @@ export function MeetsScreen() {
         style={[row, { paddingHorizontal: 18, minHeight: 56, borderRadius: 18, borderWidth: 1.5, borderStyle: 'dashed', borderColor: c.borderStrong }]}>
         <MaterialCommunityIcons name="flag-outline" size={20} color={c.goldText} /><Copy bold style={{ flex: 1 }}>{t('meet.nextMeet')}</Copy>
         <MaterialCommunityIcons name="chevron-right" size={18} color={c.textMuted} /></Pressable>
+      <MeetTrendCard meets={list.data.items} onOpen={openMeet} />
       <View style={row}><Copy bold size={18} style={{ flex: 1 }}>{t('meet.all', [list.data.items.length])}</Copy>
         <Pressable accessibilityRole="button" onPress={() => router.push('/progress/meet-entry')} style={{ paddingVertical: 10, paddingHorizontal: 14, borderRadius: 22, backgroundColor: c.goldSoft }}>
           <Copy bold gold>{t('meet.add')}</Copy></Pressable></View>
-      <View>{list.data.items.map((m, i, items) => <Pressable key={m.id} accessibilityRole="button" onPress={() => router.push({ pathname: '/progress/meet', params: { id: m.id } })}>
+      <View>{list.data.items.map((m, i, items) => <Pressable key={m.id} accessibilityRole="button" onPress={() => openMeet(m.id)}>
         <View style={[row, { alignItems: 'stretch' }]}><View style={{ width: 38, alignItems: 'center' }}>
           <Place place={m.place} />{m.place !== null && i < items.length - 1 && <View style={{ width: 2, flex: 1, backgroundColor: c.borderSubtle }} />}</View>
           <View style={{ gap: 5, flex: 1, paddingBottom: 18 }}>
           <View style={row}><Copy bold size={17} style={{ flex: 1 }}>{m.name}</Copy>
-            {m.is_total_pr && <View style={{ borderWidth: 1, borderRadius: 6, paddingHorizontal: 5, borderColor: c.gold500 }}><Copy bold gold size={10}>PR</Copy></View>}</View>
+            {m.id === best?.id && <View style={{ borderWidth: 1, borderRadius: 6, paddingHorizontal: 5, borderColor: c.gold500 }}><Copy bold gold size={10}>PR</Copy></View>}</View>
           <View style={row}><Copy muted size={12} style={{ flex: 1 }}>{m.meet_date} · {meetClass(m)}</Copy><Copy gold mono bold size={21}>{kg(m.total_kg)}</Copy></View>
           <Copy mono size={12} muted>{lifts.map(lift => kg(m[`${lift}_best_kg`], '×')).join(' / ')}{m.gl_points && ' · GL ' + m.gl_points}</Copy>
         </View></View></Pressable>)}</View>
