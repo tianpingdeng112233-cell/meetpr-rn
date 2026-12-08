@@ -1,9 +1,11 @@
 import { expect, jest, test } from '@jest/globals';
 import { Circle, Text as SvgText } from 'react-native-svg';
 import { act } from 'react-test-renderer';
-import { AccessibilityInfo, Image, ScrollView, Switch, TextInput, View } from 'react-native';
-import { render, renderer, buttons, button, texts, mockNavigate, mockParams } from '@/features/history/test-support/progress-screen';
+import { AccessibilityInfo, Image, ScrollView, Switch, Text, TextInput, View } from 'react-native';
+import { render, renderer, buttons, button, textOf, texts, mockNavigate, mockParams } from '@/features/history/test-support/progress-screen';
 import { meetRepository, type MeetDetail } from '@/api/domains/meet-results';
+import { Card } from '@/design';
+import { MeetGrowthRow } from '../MeetEntries';
 import { MeetScreen, MeetsScreen } from '../MeetPages';
 import { MeetEntryScreen } from '../MeetForm';
 import { AttemptGrid, nineAttempts } from '../AttemptGrid';
@@ -107,7 +109,7 @@ test.each([{ roll: 0.1, variant: 'ridges' }, { roll: 0.9, variant: 'laurel' }])(
   expect(mockNavigate).toHaveBeenCalledWith('/(student)/growth');
 });
 
-test('My meets starts with totals, switches to GL and opens the meet belonging to the tapped point', async () => {
+test('My meets keeps GL when returning from a point detail and starts on Total after reopening', async () => {
   const focus = jest.spyOn(jest.requireMock<typeof import('expo-router')>('expo-router'), 'useFocusEffect');
   const older = { ...result, id: 'older', name: 'Spring Open', meet_date: '2026-03-22', total_kg: '480.00', gl_points: '96.3' };
   const withoutGL = { ...result, id: 'no-gl', name: 'Summer Open', meet_date: '2026-06-14', gl_points: null };
@@ -125,8 +127,42 @@ test('My meets starts with totals, switches to GL and opens the meet belonging t
   expect(button('Summer Open, 2026-06-14, Total 512.5 kg')).toBeUndefined();
   tap('Spring Open, 2026-03-22, GL 96.30');
   expect(mockNavigate).toHaveBeenCalledWith({ pathname: '/progress/meet', params: { id: 'older' } });
-  act(() => { focus.mock.lastCall![0](); });
+  act(() => { focus.mock.lastCall?.[0](); });
+  expect(button('GL').props.accessibilityState.selected).toBe(true);
+  expect(plotLabels()).toEqual(['96.30', '26.03', '101.42', '26.10']);
+  act(() => renderer.unmount());
+  await render(<MeetsScreen />);
   expect(button('Total').props.accessibilityState.selected).toBe(true);
+});
+
+test.each([true, false])('BEST TOTAL, growth row and PR badge agree (raw total available=%s)', async hasRawTotal => {
+  const raw = { ...result, is_total_pr: false, total_kg: hasRawTotal ? '512.50' : null, gl_points: hasRawTotal ? '101.42' : null };
+  const equipped = { ...result, id: 'equipped', name: 'Cup', meet_date: '2026-11-01', equipment: 'equipped' as const,
+    total_kg: '650', gl_points: '115.30', squat_best_kg: '240', bench_best_kg: '150', deadlift_best_kg: '260', is_total_pr: true };
+  jest.spyOn(meetRepository, 'list').mockResolvedValue({ items: [equipped, raw], target: null });
+  await render(<><MeetGrowthRow studentId="student" /><MeetsScreen /></>);
+
+  const total = hasRawTotal ? '512.5' : '650';
+  const gl = hasRawTotal ? 'GL 101.42' : 'GL 115.30';
+  const hero = renderer.root.findByType(Card);
+  expect(hero.findAllByType(Text).map(textOf)).toEqual(expect.arrayContaining([
+    total, gl, ...(hasRawTotal ? ['192.5', '100', '220', '2026-10-01 · Open'] : ['240', '150', '260', '2026-11-01 · Cup']),
+  ]));
+  const growth = renderer.root.findByProps({ testID: 'meet-growth-recorded' });
+  expect(growth.findAllByType(Text).map(textOf)).toEqual(expect.arrayContaining([total, t('meet.count', [2]) + ' · ' + gl]));
+  const markedRows = buttons().filter(row => row.findAllByType(Text).some(node => textOf(node) === 'PR'));
+  expect(markedRows).toHaveLength(1);
+  expect(markedRows[0].findAllByType(Text).map(textOf)).toContain(hasRawTotal ? 'Open' : 'Cup');
+});
+
+test.each([0, 1])('no best total or PR when %i meets have been recorded without a total', async count => {
+  const items = count ? [{ ...result, total_kg: null, gl_points: null, squat_best_kg: null, is_total_pr: false }] : [];
+  jest.spyOn(meetRepository, 'list').mockResolvedValue({ items, target: null });
+  await render(<><MeetGrowthRow studentId="student" /><MeetsScreen /></>);
+  expect(renderer.root.findByType(Card).findAllByType(Text).map(textOf)).toEqual([t('meet.bestTotal'), '—']);
+  const growth = renderer.root.findByProps({ testID: count ? 'meet-growth-recorded' : 'meet-growth-empty' });
+  expect(growth.findAllByType(Text).map(textOf)).toEqual(expect.arrayContaining(count ? [t('meet.count', [1]), '—'] : [t('meet.empty')]));
+  expect(texts()).not.toContain('PR');
 });
 
 test('My meets shows two raw totals without a selector when only one has a GL score', async () => {

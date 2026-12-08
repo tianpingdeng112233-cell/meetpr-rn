@@ -12,6 +12,7 @@ import { ProgressPageHeader } from '@/features/history/ProgressPageHeader';
 import { getLocale, t } from '@/i18n';
 import { AttemptGrid, nineAttempts } from './AttemptGrid';
 import { MeetTrendCard } from './MeetTrendCard';
+import { bestMeet } from './meet-trend';
 import { isGood } from './scoring';
 import { Copy, Place, breakdown, kg, meetClass, page, row } from './ui';
 
@@ -30,7 +31,7 @@ export function MeetsScreen() {
   const router = useRouter();
   const c = useColors();
   const openMeet = (id: string) => router.push({ pathname: '/progress/meet', params: { id } });
-  const best = list.data?.items.find(m => m.is_total_pr && m.total_kg !== null);
+  const best = bestMeet(list.data?.items ?? []);
   return <Screen><ProgressPageHeader title={t('meet.mine')} onBack={() => router.back()} />
     {list.data ? <ScrollView contentContainerStyle={page}>
       <Card fill={c.reviewHeroTop} style={{ gap: 12, padding: 20 }}>
@@ -55,7 +56,7 @@ export function MeetsScreen() {
           <Place place={m.place} />{m.place !== null && i < items.length - 1 && <View style={{ width: 2, flex: 1, backgroundColor: c.borderSubtle }} />}</View>
           <View style={{ gap: 5, flex: 1, paddingBottom: 18 }}>
           <View style={row}><Copy bold size={17} style={{ flex: 1 }}>{m.name}</Copy>
-            {m.is_total_pr && <View style={{ borderWidth: 1, borderRadius: 6, paddingHorizontal: 5, borderColor: c.gold500 }}><Copy bold gold size={10}>PR</Copy></View>}</View>
+            {m.id === best?.id && <View style={{ borderWidth: 1, borderRadius: 6, paddingHorizontal: 5, borderColor: c.gold500 }}><Copy bold gold size={10}>PR</Copy></View>}</View>
           <View style={row}><Copy muted size={12} style={{ flex: 1 }}>{m.meet_date} · {meetClass(m)}</Copy><Copy gold mono bold size={21}>{kg(m.total_kg)}</Copy></View>
           <Copy mono size={12} muted>{lifts.map(lift => kg(m[`${lift}_best_kg`], '×')).join(' / ')}{m.gl_points && ' · GL ' + m.gl_points}</Copy>
         </View></View></Pressable>)}</View>

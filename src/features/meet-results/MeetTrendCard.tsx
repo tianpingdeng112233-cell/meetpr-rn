@@ -1,5 +1,4 @@
-import { useFocusEffect } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import Svg, { Circle, Defs, G, LinearGradient, Path, Rect, Stop, Text as SvgText } from 'react-native-svg';
 
@@ -80,7 +79,6 @@ function TrendPlot({ trend, onOpen }: { trend: ReturnType<typeof meetTrend>; onO
 export function MeetTrendCard({ meets, onOpen }: { meets: readonly MeetSummary[]; onOpen: (id: string) => void }) {
   const colors = useColors();
   const [view, setView] = useState<TrendView>('total');
-  useFocusEffect(useCallback(() => { setView('total'); }, []));
   const trend = meetTrend(meets, view);
   if (!trend.visible) return null;
   return <Card style={{ borderRadius: 20, paddingHorizontal: 0, paddingTop: 16, paddingBottom: 12, gap: 6 }}>

@@ -1,9 +1,11 @@
 import { expect, test } from '@jest/globals';
 import type { MeetSummary } from '@/api/domains/meet-results';
-import { meetTrend } from '../meet-trend';
+import { bestMeet, meetTrend } from '../meet-trend';
 
-function meet(id: string, day: string, total: string | null, gl: string | null, equipment: MeetSummary['equipment'] = 'raw') {
-  return { id, name: id, meet_date: day, total_kg: total, gl_points: gl, equipment };
+function meet(id: string, day: string, total: string | null, gl: string | null, equipment: MeetSummary['equipment'] = 'raw'): MeetSummary {
+  return { id, name: id, meet_date: day, total_kg: total, gl_points: gl, equipment, federation: 'IPF',
+    weight_class: '76', place: null, entry_mode: 'best', squat_best_kg: null, bench_best_kg: null,
+    deadlift_best_kg: null, is_total_pr: false };
 }
 
 const meets = [
@@ -13,6 +15,25 @@ const meets = [
   meet('tie', '2026-03-22', '512.50', null),
   meet('no total', '2025-11-02', null, null),
 ];
+
+test('best meet prefers the highest raw total to a higher equipped total and breaks ties by earliest date', () => {
+  expect(bestMeet(meets)?.id).toBe('tie');
+});
+
+test('best meet falls back to the earliest highest equipped total when no raw meet has a total', () => {
+  const items = [
+    meet('lighter', '2025-02-01', '990', null, 'equipped'),
+    meet('later', '2026-02-01', '1000', null, 'equipped'),
+    meet('earlier', '2025-12-03', '1000.00', null, 'equipped'),
+    meet('raw', '2026-12-08', null, null),
+  ];
+  expect(bestMeet(items)?.id).toBe('earlier');
+});
+
+test('best meet is null for an empty list or when neither equipment has a total', () => {
+  expect(bestMeet([])).toBeNull();
+  expect(bestMeet([meet('raw', '2026-10-02', null, null), meet('equipped', '2026-04-10', null, null, 'equipped')])).toBeNull();
+});
 
 test('total includes scored raw meets in date order and highlights the earliest tied maximum', () => {
   const trend = meetTrend(meets, 'total');
