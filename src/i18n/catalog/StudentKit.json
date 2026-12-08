@@ -3827,5 +3827,289 @@
 "student.setSync.logoutBody": {"en": "They'll stay on this phone and upload next time you log in.", "zh": "直接退出也会保留，下次登录这个账号时接着传。"},
 "student.setSync.uploadLogout": {"en": "Upload, then log out", "zh": "先上传再退出"},
 "student.setSync.logoutNow": {"en": "Log out now", "zh": "直接退出"},
-"student.setSync.logoutProgress": {"en": {"one": "{n} set hasn't uploaded yet", "other": "{n} sets haven't uploaded yet"}, "zh": "还有 {n} 组没上传"}
+"student.setSync.logoutProgress": {"en": {"one": "{n} set hasn't uploaded yet", "other": "{n} sets haven't uploaded yet"}, "zh": "还有 {n} 组没上传"},
+"meet.mine": {
+"en": "My meets",
+"zh": "我的比赛"
+},
+"meet.pending": {
+"en": "Result pending",
+"zh": "待录入成绩"
+},
+"meet.empty": {
+"en": "Record a meet",
+"zh": "记录一场比赛"
+},
+"meet.count": {
+"en": "{0} meets",
+"zh": "{0} 场"
+},
+"meet.count.one": {
+"en": "{0} meet",
+"zh": "{0} 场"
+},
+"meet.reminder": {
+"en": "Great work at your meet",
+"zh": "比赛辛苦了"
+},
+"meet.entry": {
+"en": "Record result",
+"zh": "录入成绩"
+},
+"meet.close": {
+"en": "Close",
+"zh": "关闭"
+},
+"meet.nextMeet": {
+"en": "Set next meet",
+"zh": "设下一场"
+},
+"meet.all": {
+"en": "All meets · {0}",
+"zh": "全部比赛 · {0}"
+},
+"meet.add": {
+"en": "+ Add meet",
+"zh": "+ 补录"
+},
+"meet.new": {
+"en": "Record meet result",
+"zh": "录入比赛成绩"
+},
+"meet.back": {
+"en": "Back",
+"zh": "返回"
+},
+"meet.edit": {
+"en": "Edit result",
+"zh": "编辑成绩"
+},
+"meet.name": {
+"en": "Meet name",
+"zh": "比赛名称"
+},
+"meet.date": {
+"en": "Date",
+"zh": "日期"
+},
+"meet.federation": {
+"en": "Federation",
+"zh": "协会"
+},
+"meet.class": {
+"en": "Weight class (kg)",
+"zh": "体重级别 (kg)"
+},
+"meet.bw": {
+"en": "Weigh-in (kg)",
+"zh": "称重体重 (kg)"
+},
+"meet.gear": {
+"en": "Equipment",
+"zh": "装备"
+},
+"meet.raw": {
+"en": "Raw",
+"zh": "无装备"
+},
+"meet.equipped": {
+"en": "Equipped",
+"zh": "装备"
+},
+"meet.result": {
+"en": "Results (kg)",
+"zh": "成绩 (kg)"
+},
+"meet.best": {
+"en": "Best lifts",
+"zh": "最好成绩"
+},
+"meet.attempts": {
+"en": "Nine attempts",
+"zh": "九把"
+},
+"meet.noLift": {
+"en": "No lift",
+"zh": "无成绩"
+},
+"meet.lights": {
+"en": "Referee lights",
+"zh": "裁判灯"
+},
+"meet.recordLights": {
+"en": "Record referee lights",
+"zh": "记录裁判灯"
+},
+"meet.place": {
+"en": "Place",
+"zh": "名次"
+},
+"meet.optional": {
+"en": "Optional",
+"zh": "选填"
+},
+"meet.rank": {
+"en": "Place {0}",
+"zh": "第 {0} 名"
+},
+"meet.savedHint": {
+"en": "You can edit this result in meet details.",
+"zh": "保存后可在比赛详情里修改"
+},
+"meet.save": {
+"en": "Save",
+"zh": "保存"
+},
+"meet.total": {
+"en": "Meet total",
+"zh": "总成绩"
+},
+"meet.noTotal": {
+"en": "No total",
+"zh": "无总成绩"
+},
+"meet.attempt1": {
+"en": "First attempt",
+"zh": "第一把"
+},
+"meet.attempt2": {
+"en": "Second attempt",
+"zh": "第二把"
+},
+"meet.attempt3": {
+"en": "Third attempt",
+"zh": "第三把"
+},
+"meet.weight": {
+"en": "Weight (kg)",
+"zh": "重量 (kg)"
+},
+"meet.next": {
+"en": "Next attempt",
+"zh": "下一把"
+},
+"meet.done": {
+"en": "Done",
+"zh": "完成"
+},
+"meet.left": {
+"en": "Left",
+"zh": "左"
+},
+"meet.center": {
+"en": "Head",
+"zh": "主裁"
+},
+"meet.right": {
+"en": "Right",
+"zh": "右"
+},
+"meet.white": {
+"en": "White",
+"zh": "白灯"
+},
+"meet.red": {
+"en": "Red",
+"zh": "红灯"
+},
+"meet.good": {
+"en": "Good lift",
+"zh": "成功"
+},
+"meet.failed": {
+"en": "No lift",
+"zh": "失败"
+},
+"meet.gender": {
+"en": "Sex",
+"zh": "性别"
+},
+"meet.male": {
+"en": "Male",
+"zh": "男"
+},
+"meet.female": {
+"en": "Female",
+"zh": "女"
+},
+"meet.archived": {
+"en": "Meet result archived",
+"zh": "比赛成绩已存档"
+},
+"meet.details": {
+"en": "View meet details",
+"zh": "查看比赛详情"
+},
+"meet.record": {
+"en": "New meet total · {0} kg vs last meet",
+"zh": "总成绩新纪录 · 比上一场 {0} kg"
+},
+"meet.delta": {
+"en": "{0} kg vs last meet",
+"zh": "比上一场 {0} kg"
+},
+"meet.recordAll": {
+"en": "Meet bests in total and all three lifts",
+"zh": "总成绩和三项都是比赛最好成绩"
+},
+"meet.recordTotal": {
+"en": "Best meet total",
+"zh": "总成绩是比赛最好成绩"
+},
+"meet.recordLifts": {
+"en": "Meet bests: {0}",
+"zh": "{0}是比赛最好成绩"
+},
+"meet.attemptCount": {
+"en": "Nine attempts · {0}/{1} successful",
+"zh": "九把 · {0}/{1} 成功"
+},
+"meet.invalid": {
+"en": "Check this field: {0}",
+"zh": "请检查：{0}"
+},
+"meet.weightRule": {
+"en": "Enter 0.5–600 kg in 0.5 kg increments.",
+"zh": "重量须在 0.5–600 kg 之间，按 0.5 kg 递增。"
+},
+"meet.saveError": {
+"en": "Couldn’t save. Check the result and try again.",
+"zh": "保存失败，请检查成绩后重试。"
+},
+"meet.squat": {
+"en": "Squat",
+"zh": "深蹲"
+},
+"meet.bench": {
+"en": "Bench",
+"zh": "卧推"
+},
+"meet.deadlift": {
+"en": "Deadlift",
+"zh": "硬拉"
+},
+"meet.bestTotal": {
+"en": "BEST TOTAL",
+"zh": "BEST TOTAL"
+},
+"meet.weighed": {
+"en": "Weigh-in {0} kg",
+"zh": "称重 {0} kg"
+},
+"meet.pastDate": {
+"en": "Date (today or earlier)",
+"zh": "日期（今天或更早）"
+},
+"meet.noBest": {
+"en": "Enter a weight or select No lift.",
+"zh": "填写重量或选择无成绩"
+},
+"meet.retry": {
+"en": "Retry",
+"zh": "重试"
+},
+"meet.dismissError": {
+"en": "Couldn’t dismiss the reminder. Please try again.",
+"zh": "关闭提醒失败，请重试。"
+}
 }

@@ -72,10 +72,11 @@ export function growthChartGeometry(
   samples: readonly { date: Date; valueKg: number }[],
   rawEligible: readonly { date: Date; valueKg: number; winnerOrigin: 'logged' | 'imported' }[],
   width = 320,
+  annotationDates: readonly Date[] = [],
 ) {
   const all = [...samples, ...rawEligible];
   const domain = growthValueDomain(all.map(point => point.valueKg));
-  const axis = growthChartDateAxis(all.map(point => point.date));
+  const axis = growthChartDateAxis([...all.map(point => point.date), ...annotationDates]);
   const points = samples.map(point => plotPoint(point.date, point.valueKg, axis, domain));
   const line = linePath(points);
   const first = points[0], last = points.at(-1);
@@ -83,6 +84,7 @@ export function growthChartGeometry(
   const position = last ? currentPointLabel(last) : null;
   const currentText = current ? monthDay(current.date) : '';
   return {
+    axis, domain,
     axisFontSize: 9 * 320 / Math.max(width, 1),
     line,
     area: first && last ? `${line} L ${last.x} 84 L ${first.x} 84 Z` : '',

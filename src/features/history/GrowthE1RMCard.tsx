@@ -4,14 +4,14 @@ import { GrowthRangeControl } from './GrowthRangeControl';
 import { AppButton, Card, font, spacing, useColors } from '@/design';
 import { t } from '@/i18n';
 
-import { GrowthE1RMChart } from './GrowthE1RMChart';
+import { GrowthE1RMChart, type MeetMark } from './GrowthE1RMChart';
 import { GrowthFormingTrendChart } from './GrowthFormingTrendChart';
 import { GrowthZeroGhostChart } from './GrowthZeroGhostChart';
 import { growthRangeLabel, growthSnapshot, LIFT_PRESENTATION, TREND_UNLOCK_THRESHOLD, type GrowthTimeRange } from './model';
 import type { E1RMSample } from '@/domain/e1rm';
 import type { GrowthCurve } from './types';
 
-export function GrowthE1RMCard({ curve, isZeroTraining, onToday, onSelect, onRangeChange, range, selectedPointId }: { selectedPointId?: string | null; curve: GrowthCurve; isZeroTraining: boolean; onToday: () => void; onSelect?: (sample: E1RMSample) => void; range: GrowthTimeRange; onRangeChange: (range: GrowthTimeRange) => void }) {
+export function GrowthE1RMCard({ meetMarks = [], curve, isZeroTraining, onToday, onSelect, onRangeChange, range, selectedPointId }: { meetMarks?: readonly MeetMark[]; selectedPointId?: string | null; curve: GrowthCurve; isZeroTraining: boolean; onToday: () => void; onSelect?: (sample: E1RMSample) => void; range: GrowthTimeRange; onRangeChange: (range: GrowthTimeRange) => void }) {
   const colors = useColors();
   const snapshot = growthSnapshot(curve, range);
   const name = LIFT_PRESENTATION[curve.family].name;
@@ -29,7 +29,7 @@ export function GrowthE1RMCard({ curve, isZeroTraining, onToday, onSelect, onRan
       <View style={{ flex: 1 }} />
       {snapshot.state === 'formingProgress' ? <Text style={{ ...font.mono(12), color: colors.textMuted }}>{t('student.growthE1Rmcard.copy003')}</Text> : snapshot.state === 'chart' && delta !== null ? <Text style={{ ...font.mono(13, 'bold'), color: colors.goldText }}>{delta < 0 ? '−' : '+'}{Math.abs(delta).toFixed(1)}</Text> : null}
     </View>
-    {snapshot.state === 'chart' ? <View style={{ paddingTop: spacing.space2 }}><GrowthE1RMChart selectedPointId={selectedPointId} onSelect={onSelect} samples={snapshot.samples} rawEligiblePoints={snapshot.rawEligiblePoints} /><Text style={{ ...font.body(11), color: colors.textMuted, marginTop: 8, textAlign: 'center' }}>{t('student.e1rmSourceHint')}</Text></View> : snapshot.state === 'formingWindowSparse' ? <View style={{ height: 126, justifyContent: 'center' }}>
+    {snapshot.state === 'chart' ? <View style={{ paddingTop: spacing.space2 }}><GrowthE1RMChart meetMarks={meetMarks} selectedPointId={selectedPointId} onSelect={onSelect} samples={snapshot.samples} rawEligiblePoints={snapshot.rawEligiblePoints} /><Text style={{ ...font.body(11), color: colors.textMuted, marginTop: 8, textAlign: 'center' }}>{t('student.e1rmSourceHint')}</Text></View> : snapshot.state === 'formingWindowSparse' ? <View style={{ height: 126, justifyContent: 'center' }}>
       <Text style={{ ...font.body(13), color: colors.textMuted, textAlign: 'center' }}>{t('student.growthScreenPresentation.copy004').replace('{window}', rangeLabel)}</Text>
     </View> : snapshot.state === 'zero' ? <View style={{ height: 228, gap: 10, alignItems: 'center', justifyContent: 'center' }}>
       <GrowthZeroGhostChart />
@@ -45,5 +45,6 @@ export function GrowthE1RMCard({ curve, isZeroTraining, onToday, onSelect, onRan
         <Text numberOfLines={2} ellipsizeMode="tail" style={{ ...font.body(12), color: colors.textTertiary, flex: 1 }}>{t('student.growthEmptyStates.copy003')}<Text style={{ ...font.mono(12), color: colors.textPrimary }}>{snapshot.eligibleDataPointCount}/{TREND_UNLOCK_THRESHOLD}</Text>{t('student.growthEmptyStates.copy004')}<Text style={{ ...font.mono(12), color: colors.textPrimary }}>{remaining}</Text>{t(remaining === 1 ? 'student.growthEmptyStates.copy005.one' : 'student.growthEmptyStates.copy005', [name])}</Text>
       </View>
     </View>}
+    {snapshot.state !== 'chart' && meetMarks.length > 0 && <GrowthE1RMChart meetMarks={meetMarks} samples={[]} />}
   </Card>;
 }

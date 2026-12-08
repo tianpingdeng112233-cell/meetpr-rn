@@ -1,3 +1,5 @@
+import { meetRepository } from '@/api/domains/meet-results';
+import { localDateText } from '@/domain/plan/workout-date-policy';
 import { expect, test, jest } from '@jest/globals';
 import { act } from 'react-test-renderer';
 import { render, renderer, texts, buttons, button, seedPoints, mockNavigate, textOf } from '../test-support/progress-screen';
@@ -128,4 +130,26 @@ test('Total headline and comparison both show a dash when lift headlines are inc
   await render(<E1RMScreen />);
   expect(renderer.root.findByType(GrowthTotalCard).findAllByType(Text).map(textOf)).toContain('—');
   expect(renderer.root.findAllByType(StatTile).find(tile => tile.props.label === t('student.trainingHistoryView.copy015'))!.props.value).toBe('—');
+});
+
+test('meet marks show the selected result without changing training samples or the Total headline', async () => {
+  seedPoints();
+  const date = localDateText(new Date());
+  jest.spyOn(meetRepository, 'list').mockResolvedValue({ target: null, items: [{
+    id: 'meet', name: 'December Open', meet_date: date, weight_class: '76', federation: 'IPF', equipment: 'raw',
+    place: null, entry_mode: 'best', squat_best_kg: '192.50', bench_best_kg: '100', deadlift_best_kg: '220',
+    total_kg: '512.50', gl_points: '101.42', is_total_pr: true,
+  }] });
+  await render(<E1RMScreen />);
+  const mark = () => buttons().find(node => node.props.testID === 'meet-point-meet');
+  act(() => mark()!.props.onPress());
+  expect(texts().some(s => s.includes('December Open') && s.includes('512.5 kg'))).toBe(true);
+  expect(renderer.root.findByType(GrowthTotalCard).props.headlineKg).toBe(480);
+  expect(renderer.root.findByType(GrowthE1RMChart).props.samples.map((s: { valueKg: number }) => s.valueKg)).not.toContain(512.5);
+  act(() => button('Squat').props.onPress());
+  act(() => mark()!.props.onPress());
+  expect(texts().some(s => s.includes('December Open') && s.includes('192.5 kg'))).toBe(true);
+  act(() => button('Bench').props.onPress());
+  act(() => mark()!.props.onPress());
+  expect(texts().some(s => s.includes('December Open') && s.includes('100 kg'))).toBe(true);
 });

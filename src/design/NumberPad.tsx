@@ -42,6 +42,22 @@ type NumberPadProps = {
   onCommit: (value: number | null) => void;
 });
 
+export function NumberPadDigits({ field, text, pristine, enter }: {
+  field: NumberPadField; text: string; pristine: boolean; enter: (next: string) => void;
+}) {
+  const colors = useColors();
+  return <View style={{ flex: 3, gap: 8 }}>{[['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9'], ['.', '0', '⌫']].map((row, index) =>
+    <View key={index} style={{ flexDirection: 'row', gap: 8 }}>{row.map(ch => {
+      const disabled = ch === '.' && (field === 'reps' || field === 'rir');
+      return <Pressable key={ch} accessibilityRole="button" accessibilityLabel={ch === '⌫' ? t('designSystem.numberPad.backspace') : ch === '.' ? t('designSystem.numberPad.decimalPoint') : ch}
+        disabled={disabled} accessibilityState={{ disabled }} onPress={() => enter(ch === '⌫' ? text.slice(0, -1) : appendAccessory(pristine ? '' : text, ch, field))}
+        style={{ flex: 1, height: 52, borderRadius: radius.control, backgroundColor: colors.surfaceKey, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.25 : 1 }}>
+        <Text style={{ ...font.mono(21, 'bold'), color: colors.textPrimary }}>{ch}</Text>
+      </Pressable>;
+    })}</View>)}
+  </View>;
+}
+
 export type NumberPadHandle = { dismiss: () => void };
 
 export const NumberPad = forwardRef<NumberPadHandle, NumberPadProps>(function NumberPad(props, ref) {
@@ -96,16 +112,7 @@ export const NumberPad = forwardRef<NumberPadHandle, NumberPadProps>(function Nu
           </Pressable>)}
         </View> : null}
         <View style={{ flexDirection: 'row', gap: 8 }}>
-          <View style={{ flex: 3, gap: 8 }}>{[['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9'], ['.', '0', '⌫']].map((row, index) =>
-            <View key={index} style={{ flexDirection: 'row', gap: 8 }}>{row.map(ch => {
-              const disabled = ch === '.' && (field === 'reps' || field === 'rir');
-              return <Pressable key={ch} accessibilityRole="button" accessibilityLabel={ch === '⌫' ? t('designSystem.numberPad.backspace') : ch === '.' ? t('designSystem.numberPad.decimalPoint') : ch}
-                disabled={disabled} accessibilityState={{ disabled }} onPress={() => enter(ch === '⌫' ? text.slice(0, -1) : appendAccessory(pristine ? '' : text, ch, field))}
-                style={{ flex: 1, height: 52, borderRadius: radius.control, backgroundColor: colors.surfaceKey, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.25 : 1 }}>
-                <Text style={{ ...font.mono(21, 'bold'), color: colors.textPrimary }}>{ch}</Text>
-              </Pressable>;
-            })}</View>)}
-          </View>
+          <NumberPadDigits field={field} text={text} pristine={pristine} enter={enter} />
           <View style={{ flex: 1, gap: 8 }}>
             {functionKey(t('training.pad.addSet'), props.onAddSet, undefined, false, props.addSetDisabled)}
             {functionKey(t('training.pad.fillUp'), () => props.onFill?.('up'), t('training.pad.up'))}
