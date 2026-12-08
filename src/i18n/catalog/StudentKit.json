@@ -3960,6 +3960,18 @@
 "en": "Save",
 "zh": "保存"
 },
+"meet.trend": {
+"en": "Trend",
+"zh": "成绩走势"
+},
+"meet.trendTotal": {
+"en": "Total",
+"zh": "总成绩"
+},
+"meet.gl": {
+"en": "GL",
+"zh": "GL"
+},
 "meet.total": {
 "en": "Meet total",
 "zh": "总成绩"

@@ -1,0 +1,46 @@
+import { expect, test } from '@jest/globals';
+import type { MeetSummary } from '@/api/domains/meet-results';
+import { meetTrend } from '../meet-trend';
+
+function meet(id: string, day: string, total: string | null, gl: string | null, equipment: MeetSummary['equipment'] = 'raw') {
+  return { id, name: id, meet_date: day, total_kg: total, gl_points: gl, equipment };
+}
+
+const meets = [
+  meet('recent', '2026-12-05', '512.50', '98'),
+  meet('equipped', '2026-09-08', '600', '120', 'equipped'),
+  meet('first', '2025-01-03', '480.00', '99.10'),
+  meet('tie', '2026-03-22', '512.50', null),
+  meet('no total', '2025-11-02', null, null),
+];
+
+test('total includes scored raw meets in date order and highlights the earliest tied maximum', () => {
+  const trend = meetTrend(meets, 'total');
+  expect(trend.visible).toBe(true);
+  expect(trend.points.map(p => [p.id, p.value])).toEqual([['first', 480], ['tie', 512.5], ['recent', 512.5]]);
+  expect(trend.bestId).toBe('tie');
+});
+
+test('GL skips missing scores and highlights its own maximum', () => {
+  const trend = meetTrend(meets, 'gl');
+  expect(trend.showSegments).toBe(true);
+  expect(trend.points.map(p => [p.id, p.value])).toEqual([['first', 99.1], ['recent', 98]]);
+  expect(trend.bestId).toBe('first');
+});
+
+test('losing GL eligibility falls back to total, and fewer than two raw totals hides the card', () => {
+  const partial = meetTrend([meets[0], meets[1], meets[3]], 'gl');
+  expect(partial.showSegments).toBe(false);
+  expect(partial.visible).toBe(true);
+  expect(partial.view).toBe('total');
+  expect(partial.points.map(p => p.id)).toEqual(['tie', 'recent']);
+  for (const items of [[], [meets[1]], [meets[0], meets[1], meets[4]]]) {
+    expect(meetTrend(items, 'total').visible).toBe(false);
+  }
+});
+
+test('scrolling starts at six eligible points in the displayed view', () => {
+  const six = Array.from({ length: 6 }, (_, i) => meet(String(i), '2026-03-22', '480', i === 0 ? null : '90'));
+  expect(meetTrend(six, 'total').scrollable).toBe(true);
+  expect(meetTrend(six, 'gl').scrollable).toBe(false);
+});

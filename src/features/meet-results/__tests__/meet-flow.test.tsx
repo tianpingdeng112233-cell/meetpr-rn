@@ -1,9 +1,10 @@
 import { expect, jest, test } from '@jest/globals';
+import { Circle, Text as SvgText } from 'react-native-svg';
 import { act } from 'react-test-renderer';
-import { AccessibilityInfo, Image, Switch, TextInput } from 'react-native';
+import { AccessibilityInfo, Image, ScrollView, Switch, TextInput, View } from 'react-native';
 import { render, renderer, buttons, button, texts, mockNavigate, mockParams } from '@/features/history/test-support/progress-screen';
 import { meetRepository, type MeetDetail } from '@/api/domains/meet-results';
-import { MeetScreen } from '../MeetPages';
+import { MeetScreen, MeetsScreen } from '../MeetPages';
 import { MeetEntryScreen } from '../MeetForm';
 import { AttemptGrid, nineAttempts } from '../AttemptGrid';
 import { t } from '@/i18n';
@@ -104,4 +105,54 @@ test.each([{ roll: 0.1, variant: 'ridges' }, { roll: 0.9, variant: 'laurel' }])(
   expect(mockNavigate).toHaveBeenCalledWith({ archived: '0' });
   tap(t('meet.done'));
   expect(mockNavigate).toHaveBeenCalledWith('/(student)/growth');
+});
+
+test('My meets starts with totals, switches to GL and opens the meet belonging to the tapped point', async () => {
+  const focus = jest.spyOn(jest.requireMock<typeof import('expo-router')>('expo-router'), 'useFocusEffect');
+  const older = { ...result, id: 'older', name: 'Spring Open', meet_date: '2026-03-22', total_kg: '480.00', gl_points: '96.3' };
+  const withoutGL = { ...result, id: 'no-gl', name: 'Summer Open', meet_date: '2026-06-14', gl_points: null };
+  jest.spyOn(meetRepository, 'list').mockResolvedValue({ items: [result, withoutGL, older], target: null });
+  await render(<MeetsScreen />);
+  expect(texts()).toContain('Trend');
+  expect(button('Total').props.accessibilityState.selected).toBe(true);
+  expect(button('Spring Open, 2026-03-22, Total 480 kg')).toBeDefined();
+  expect(button('Summer Open, 2026-06-14, Total 512.5 kg')).toBeDefined();
+  const plotLabels = () => renderer.root.findAllByType(SvgText).map(node => node.props.children);
+  expect(plotLabels()).toEqual(['480', '26.03', '512.5', '26.06', '512.5', '26.10']);
+  tap('GL');
+  expect(plotLabels()).toEqual(['96.30', '26.03', '101.42', '26.10']);
+  expect(button('GL').props.accessibilityState.selected).toBe(true);
+  expect(button('Summer Open, 2026-06-14, Total 512.5 kg')).toBeUndefined();
+  tap('Spring Open, 2026-03-22, GL 96.30');
+  expect(mockNavigate).toHaveBeenCalledWith({ pathname: '/progress/meet', params: { id: 'older' } });
+  act(() => { focus.mock.lastCall![0](); });
+  expect(button('Total').props.accessibilityState.selected).toBe(true);
+});
+
+test('My meets shows two raw totals without a selector when only one has a GL score', async () => {
+  jest.spyOn(meetRepository, 'list').mockResolvedValue({ items: [result, { ...result, id: 'second', gl_points: null }], target: null });
+  await render(<MeetsScreen />);
+  expect(texts()).toContain('Trend');
+  expect(button('Total')).toBeUndefined();
+  expect(button('GL')).toBeUndefined();
+});
+
+test.each([{ items: [] }, { items: [result] }, { items: [result, { ...result, id: 'equipped', equipment: 'equipped' as const }] }])(
+  'My meets keeps the existing list without a trend for fewer than two qualifying totals (%#)', async ({ items }) => {
+    jest.spyOn(meetRepository, 'list').mockResolvedValue({ items, target: null });
+    await render(<MeetsScreen />);
+    expect(texts()).not.toContain('Trend');
+    expect(texts()).toContain(t('meet.all', [items.length]));
+    expect(button(t('meet.add'))).toBeDefined();
+  });
+
+test('a long meet trend scrolls horizontally with fixed point spacing on wider layouts', async () => {
+  const items = Array.from({ length: 6 }, (_, index) => ({ ...result, id: String(index) }));
+  jest.spyOn(meetRepository, 'list').mockResolvedValue({ items, target: null });
+  await render(<MeetsScreen />);
+  const scroll = renderer.root.findAllByType(ScrollView).find(node => node.props.horizontal)!;
+  expect(scroll).toBeDefined();
+  const plotContainer = renderer.root.findAllByType(View).find(node => node.props.onLayout && node.findAllByType(ScrollView).includes(scroll));
+  act(() => plotContainer!.props.onLayout({ nativeEvent: { layout: { width: 500 } } }));
+  expect(scroll.findAllByType(Circle).map(point => point.props.cx)).toEqual([34, 106, 178, 250, 322, 394]);
 });
