@@ -31,7 +31,7 @@ import { NumberPad } from '@/design/NumberPad';
 import { AnalyticsEvent, track } from '@/analytics';
 jest.mock('react-native-safe-area-context', () => (jest.requireActual('react-native-safe-area-context/jest/mock') as { default: unknown }).default);
 jest.mock('expo-media-library', () => ({}));
-jest.mock('expo-camera', () => ({ CameraView: 'CameraView', Camera: { requestCameraPermissionsAsync: async () => ({ granted: true }), requestMicrophonePermissionsAsync: async () => ({ granted: true }), isAvailableAsync: async () => true } }));
+jest.mock('expo-camera', () => ({ CameraView: 'CameraView', Camera: { getCameraPermissionsAsync: async () => ({ status: 'granted', granted: true, canAskAgain: true }), getMicrophonePermissionsAsync: async () => ({ status: 'granted', granted: true, canAskAgain: true }), isAvailableAsync: async () => true } }));
 jest.mock('react-native-compressor', () => ({}));
 jest.mock('react-native-video', () => 'Video');
 jest.mock('@/analytics', () => ({ ...jest.requireActual<typeof import('@/analytics')>('@/analytics'), track: jest.fn(async () => {}) }));

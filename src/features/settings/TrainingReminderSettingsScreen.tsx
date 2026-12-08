@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { AppState, Linking, Text, ToastAndroid, View } from 'react-native';
 import { BrandSwitch } from '@/design/BrandSwitch';
 import { useQueryClient } from '@tanstack/react-query';
-import * as Notifications from 'expo-notifications';
+import { readNotificationPermission, reminderPermission } from '@/features/permissions/notification-permission';
+import { permissionDecision } from '@/features/permissions/permission-decision';
 import { AppButton, font, useColors } from '@/design';
 import { t } from '@/i18n';
 import { NumberWheel } from '@/features/onboarding/controls';
 import { useSessionStore } from '@/api/session';
 import { ProfileText, MyProfileGroupCard, MyProfileDivider } from '@/features/profile/components';
-import { canScheduleExactReminders, openExactReminderSettings, reminderRevision, reminderWeekdays, replaceReminders, requestReminderPermission, type ReminderSettings } from './training-reminder';
+import { canScheduleExactReminders, openExactReminderSettings, reminderRevision, reminderWeekdays, replaceReminders, prepareReminderChannel, type ReminderSettings } from './training-reminder';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import { SettingsPage, SettingsSectionTitle } from './SettingsPage';
 import { preferenceKeys, writeReminderPreference } from './storage';
@@ -32,9 +33,9 @@ export function TrainingReminderSettingsScreen({ studentId, initial, onClose }: 
       const revision = reminderRevision();
       const current = () => active && id === query && !changing.current && useSessionStore.getState().user?.id === studentId;
       try {
-        const [permission, exact] = await Promise.all([Notifications.getPermissionsAsync(), canScheduleExactReminders()]);
+        const [permission, exact] = await Promise.all([readNotificationPermission(), canScheduleExactReminders()]);
         if (!current() || revision !== reminderRevision()) return;
-        setDenied(!permission.granted && !permission.canAskAgain);
+        setDenied(!permission.granted && permissionDecision(permission) === 'denied');
         setExactAuthorized(exact);
         if (lastExactAuthorization.current !== null && lastExactAuthorization.current !== exact && settings.enabled && permission.granted) {
           await replaceReminders(settings);
@@ -52,7 +53,9 @@ export function TrainingReminderSettingsScreen({ studentId, initial, onClose }: 
     if (changing.current) return;
     changing.current = true; setBusy(true); setError(false);
     try {
-      if (next.enabled && !(await requestReminderPermission())) {
+      const permission = next.enabled ? await reminderPermission(prepareReminderChannel, !settings.enabled) : 'granted';
+      if (permission === 'later') return;
+      if (permission === 'denied') {
         if (useSessionStore.getState().user?.id !== studentId) return;
         const off = { ...settings, enabled: false };
         await replaceReminders(off);

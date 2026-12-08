@@ -19,6 +19,9 @@ import { ApiError } from '@/api/client';
 import { showToast } from '@/design/Toast';
 import { globalAuthErrorMessage } from '../error-copy';
 
+const mockOpenBrowser = jest.fn<(url: string) => unknown>();
+jest.mock('expo-web-browser', () => ({ ...jest.requireActual<typeof import('expo-web-browser')>('expo-web-browser'), openBrowserAsync: (url: string) => Promise.resolve(mockOpenBrowser(url)) }));
+
 const { setLocaleOverride, t } = i18n;
 
 jest.mock('@react-native-async-storage/async-storage', () =>
@@ -207,14 +210,13 @@ function fillSignup() {
 
 test('CN login route uses email, the fixed slogan and Chinese privacy URL without Google', async () => {
   china();
-  const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValueOnce(undefined);
   act(() => { renderer = create(<LoginRoute />); });
   expect(copy()).toContain('Meet Your PR Here.');
   expect(input('EMAIL')).toBeDefined();
   expect(button('Continue with Google')).toBeUndefined();
   expect(renderer.root.findAllByType(Text).some(node => node.props.children === 'or')).toBe(false);
   await act(async () => renderer.root.findAllByType(Text).find(node => node.props.children === 'Privacy Policy')!.props.onPress());
-  expect(openURL).toHaveBeenCalledWith('https://meetpr.app/privacy');
+  expect(mockOpenBrowser).toHaveBeenCalledWith('https://meetpr.cn/privacy/');
 });
 
 test('CN signup requires four valid fields and sends only email, password and six digit code', async () => {
@@ -533,7 +535,8 @@ test.each(['global', 'china'] as const)('%s login links to the shared Terms of S
   const terms = renderer.root.findAllByType(Text).find(node => node.props.accessibilityRole === 'link' && node.props.children === 'Terms of Service');
   expect(terms).toBeDefined();
   await act(async () => { terms!.props.onPress(); });
-  expect(openURL).toHaveBeenCalledWith('https://meetpr.app/terms');
+  if (track === 'china') expect(mockOpenBrowser).toHaveBeenCalledWith('https://meetpr.cn/terms/');
+  else expect(openURL).toHaveBeenCalledWith('https://meetpr.app/terms');
   expect(copy()).toContain('By continuing, you agree to our Terms of Service and Privacy Policy');
 });
 

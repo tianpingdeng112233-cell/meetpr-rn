@@ -33,7 +33,8 @@ jest.mock('@/config/build-track', () => ({
 }));
 
 const mockReplace = jest.fn();
-jest.mock('expo-router', () => ({ useRouter: () => ({ replace: mockReplace }) }));
+const mockPush = jest.fn();
+jest.mock('expo-router', () => ({ useRouter: () => ({ replace: mockReplace, push: mockPush }) }));
 
 const STUDENT_ID = '10000000-0000-4000-8000-000000000000';
 const completedProfile: OnboardingProfile = {
@@ -87,6 +88,12 @@ test('needsOnboarding opens immediately and save-and-exit allows continuing from
   expect(renderer.root.findByType(Modal).props.visible).toBe(false);
   await act(async () => press(t('student.onboardingWizardView.copy003')));
   expect(renderer.root.findByType(Modal).props.visible).toBe(true);
+});
+
+test('an unbound student can open settings before entering an invite code', async () => {
+  await renderGate();
+  act(() => press(t('student.rn.profile.settings')));
+  expect(mockPush).toHaveBeenCalledWith('/profile/settings');
 });
 
 test('submitting a code for an incomplete profile opens onboarding immediately', async () => {

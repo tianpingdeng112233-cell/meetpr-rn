@@ -490,6 +490,7 @@ function PendingBindView({
   return (
     <Screen>
       <View testID="pending-bind-header" style={[styles.topBar, styles.pendingHeader]}>
+        <GateSettingsButton />
         <View style={styles.topSpacer} />
         <AppButton accessibilityLabel={t('student.bindGateView.copy007')} label={t('student.bindGateView.copy006')} onPress={onLogout} style={styles.pendingLogout} variant="link" />
       </View>
@@ -559,6 +560,11 @@ function Notice({ children }: { children: string }) {
   );
 }
 
+function GateSettingsButton() {
+  const router = useRouter();
+  return <AppButton variant="link" label={t('student.rn.profile.settings')} onPress={() => router.push('/profile/settings')} />;
+}
+
 function GateFrame({
   children,
   onLogout,
@@ -568,12 +574,11 @@ function GateFrame({
   const styles = useMemo(() => createStyles(colors), [colors]);
   return (
     <Screen>
-      {onLogout ? (
-        <View style={styles.topBar}>
-          <View style={styles.topSpacer} />
-          <AppButton accessibilityLabel={t('student.bindGateView.copy007')} label={t('student.bindGateView.copy006')} onPress={onLogout} variant="link" />
-        </View>
-      ) : null}
+      <View style={styles.topBar}>
+        <GateSettingsButton />
+        <View style={styles.topSpacer} />
+        {onLogout && <AppButton accessibilityLabel={t('student.bindGateView.copy007')} label={t('student.bindGateView.copy006')} onPress={onLogout} variant="link" />}
+      </View>
       <View style={styles.content}>
         <Card style={styles.card}>
           <Text style={styles.gateTitle}>{title}</Text>

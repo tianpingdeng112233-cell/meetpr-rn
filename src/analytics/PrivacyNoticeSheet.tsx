@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { BackHandler, Linking, Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { t } from '@/i18n';
 import { BUILD_TRACK } from '@/config/build-track';
@@ -8,7 +8,7 @@ import { useColors } from '@/design/theme';
 import { type Colors, radius, spacing, typography } from '@/design/tokens';
 
 import { confirmPrivacyNotice } from './client';
-import { PRIVACY_POLICY_URL, TERMS_URL } from './legal';
+import { legalDocuments, openLegalDocument } from './legal';
 
 export { PRIVACY_POLICY_URL, TERMS_URL } from './legal';
 
@@ -39,8 +39,9 @@ export function PrivacyNoticeSheet({
     }
   };
 
+  const documents = legalDocuments(BUILD_TRACK);
   const openPrivacyPolicy = () => {
-    void Linking.openURL(PRIVACY_POLICY_URL);
+    void openLegalDocument(documents.privacy);
   };
 
   return (
@@ -63,7 +64,7 @@ export function PrivacyNoticeSheet({
             <ScrollView style={styles.bodyScroll}>
               <Text style={styles.body}>
                 {t('appShell.privacy.intro')}
-                <Text accessibilityRole="link" accessibilityLabel={t('appShell.privacy.terms')} onPress={() => void Linking.openURL(TERMS_URL)} style={styles.link}>{t('appShell.privacy.terms')}</Text>
+                <Text accessibilityRole="link" accessibilityLabel={t('appShell.privacy.terms')} onPress={() => void openLegalDocument(documents.terms)} style={styles.link}>{t('appShell.privacy.terms')}</Text>
                 {t('appShell.privacy.and')}
                 <Text accessibilityRole="link" accessibilityLabel={t('appShell.privacy.policy')} onPress={openPrivacyPolicy} style={styles.link}>{t('appShell.privacy.policy')}</Text>
                 {t('appShell.privacy.protection')}

@@ -29,8 +29,8 @@ jest.mock('react-native-compressor', () => ({}));
 jest.mock('react-native-video', () => 'Video');
 jest.mock('expo-camera', () => ({
   CameraView: 'CameraView', Camera: {
-    requestCameraPermissionsAsync: async () => ({ granted: true }),
-    requestMicrophonePermissionsAsync: async () => ({ granted: true }),
+    getCameraPermissionsAsync: async () => ({ status: 'granted', granted: true, canAskAgain: true }),
+    getMicrophonePermissionsAsync: async () => ({ status: 'granted', granted: true, canAskAgain: true }),
   },
 }));
 // Native video I/O is the boundary; keep the real controls, manager and save queue.

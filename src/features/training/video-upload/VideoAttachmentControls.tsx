@@ -1,3 +1,6 @@
+import { allowRecorder } from '@/features/permissions/recording-permission';
+import { offerUploadNotification } from '@/features/permissions/notification-permission';
+import { configureVideoUploadChannel } from './failure-notifier';
 import { SetVideoCamera, setVideoCameraState } from './SetVideoCamera';
 import { hasVideoDeliveryFailure } from './delivery-failures';
 import { useVideoDeliveryRetry } from './VideoDeliveryRecovery';
@@ -145,6 +148,7 @@ export function VideoAttachmentControls({
       if (!(await requestVideoUploadConsent(AsyncStorage, promptConsent)))
         return;
       if (source === 'camera') {
+        if (!(await allowRecorder()) || !mounted.current) return;
         present(
           <CameraRecorder badge={badge} getBadge={() => logCallbacks.current.badge}
             onClose={dismiss}
@@ -185,6 +189,7 @@ export function VideoAttachmentControls({
     onActivityChange?.(stableSetId, true);
     setActionErrorMessage(null);
     setIsPreparing(true);
+    void offerUploadNotification(configureVideoUploadChannel).catch(() => {});
     void videoUploadManager
       .attach(identity, photoSave ? { ...video, photoSave } : video, () => {
         waitingForInput.current = !logCallbacks.current.inputReady;

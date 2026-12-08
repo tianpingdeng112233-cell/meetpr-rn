@@ -1,3 +1,5 @@
+import { showPermissionNotice } from '@/features/permissions/notice-store';
+import { permissionDecision } from '@/features/permissions/permission-decision';
 import { File, Paths } from 'expo-file-system';
 import * as MediaLibrary from 'expo-media-library';
 import { uuid } from 'expo-modules-core';
@@ -11,9 +13,14 @@ import { trainingVideoTrim } from './trim-native';
 import { reportVideoProcessingFailure } from './diagnostics';
 import { pendingRecordingSave, pendingUploadPreparation, startRecordingSave, videoTranscodes } from './recording-gallery';
 
+export class GallerySaveCancelled extends Error {}
+
 export async function galleryPermission(): Promise<boolean> {
   const current = await MediaLibrary.getPermissionsAsync(true, ['video']);
-  return current.granted || (current.canAskAgain && (await MediaLibrary.requestPermissionsAsync(true, ['video'])).granted);
+  if (current.granted) return true;
+  if (permissionDecision(current) !== 'sheet') return false;
+  if (!(await showPermissionNotice('gallery'))) throw new GallerySaveCancelled();
+  return (await MediaLibrary.requestPermissionsAsync(true, ['video'])).granted;
 }
 
 type ReplayStage = 'JOIN_RECORDING' | 'PERMISSION' | 'DOWNLOAD' | 'REFRESH_URL' | 'INSPECT' | 'WAIT_UPLOAD'

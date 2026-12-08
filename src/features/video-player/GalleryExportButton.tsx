@@ -23,12 +23,17 @@ export function GalleryExportButton({ uri, videoId, badge, getBadge, refreshURL 
     try {
       // The shared coach/chat player can mount without initializing Android gallery services.
       // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { galleryPermission, saveReplayVideo } = require('@/features/training/video-upload/gallery-save') as typeof import('@/features/training/video-upload/gallery-save');
+      const { galleryPermission, saveReplayVideo, GallerySaveCancelled } = require('@/features/training/video-upload/gallery-save') as typeof import('@/features/training/video-upload/gallery-save');
       setupStage = 'BADGE_DATA';
       const current = getBadge ? await getBadge() : badge;
       if (!presentBadge(current, 'export')) throw new Error('Badge unavailable');
       setupStage = null;
-      await saveReplayVideo(uri, current, capture, galleryPermission, refreshURL, videoId);
+      try {
+        await saveReplayVideo(uri, current, capture, galleryPermission, refreshURL, videoId);
+      } catch (error) {
+        if (error instanceof GallerySaveCancelled) return;
+        throw error;
+      }
       ToastAndroid.show(t('chat.videoExport.saved'), ToastAndroid.SHORT);
     } catch (error) {
       if (setupStage) console.warn('[video.replay_save]', setupStage);

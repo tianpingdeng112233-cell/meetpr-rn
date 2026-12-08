@@ -25,6 +25,10 @@ jest.mock('@react-native-async-storage/async-storage', () =>
   jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 jest.mock('@/api/domains/videos', () => ({ videosRepository: { list: jest.fn() } }));
 jest.mock('@react-native-community/netinfo', () => ({ addEventListener: () => () => {} }));
+jest.mock('expo-camera', () => ({ Camera: {
+  getCameraPermissionsAsync: async () => ({ granted: true, status: 'granted' }),
+  getMicrophonePermissionsAsync: async () => ({ granted: true, status: 'granted' }),
+}, CameraView: 'CameraView' }));
 jest.mock('expo-media-library', () => ({}));
 jest.mock('react-native-compressor', () => ({ getVideoMetaData: jest.fn(async () => ({ duration: 8 })), Video: { compress: jest.fn(), cancelCompression: jest.fn() } }));
 const mockSeek = jest.fn();

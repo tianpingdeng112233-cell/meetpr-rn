@@ -130,3 +130,35 @@ index 0000000..e8ac843
 +    }
 +  }
 +}
+diff --git a/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerModule.kt b/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerModule.kt
+--- a/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerModule.kt
++++ b/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerModule.kt
+@@ -281,23 +281,13 @@
+-    permissions.askForPermissions(
++    // CameraContract grants the camera app a FileProvider URI in our private cache.
++    // The caller already requested CAMERA after explaining it to the student.
++    permissions.getPermissions(
+       { permissionsResponse ->
+-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+-          if (permissionsResponse[Manifest.permission.CAMERA]?.status == PermissionsStatus.GRANTED) {
+-            continuation.resume(Unit)
+-          } else {
+-            continuation.resumeWithException(UserRejectedPermissionsException())
+-          }
+-        } else if (
+-          permissionsResponse[Manifest.permission.WRITE_EXTERNAL_STORAGE]?.status == PermissionsStatus.GRANTED &&
+-          permissionsResponse[Manifest.permission.CAMERA]?.status == PermissionsStatus.GRANTED
+-        ) {
++        if (permissionsResponse[Manifest.permission.CAMERA]?.status == PermissionsStatus.GRANTED) {
+           continuation.resume(Unit)
+         } else {
+           continuation.resumeWithException(UserRejectedPermissionsException())
+         }
+       },
+-      *listOfNotNull(
+-        Manifest.permission.WRITE_EXTERNAL_STORAGE.takeIf { Build.VERSION.SDK_INT < Build.VERSION_CODES.Q },
+-        Manifest.permission.CAMERA
+-      ).toTypedArray()
++      Manifest.permission.CAMERA
+     )
+   }

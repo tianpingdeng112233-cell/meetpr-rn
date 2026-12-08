@@ -1,0 +1,31 @@
+import { nativeApplicationVersion } from 'expo-application';
+import { openBrowserAsync } from 'expo-web-browser';
+import { Text, View } from 'react-native';
+import publisher from '@/config/publisher.json';
+import { BUILD_TRACK } from '@/config/build-track';
+import { font, spacing, useColors } from '@/design';
+import { MeetPRMark } from '@/design/MeetPRMark';
+import { MyProfileDivider, MyProfileGroupCard } from '@/features/profile/components';
+import { ProfilePage, ProfilePageRow } from '@/features/profile/ProfilePage';
+import { t } from '@/i18n';
+
+export default function AboutMeetPRPage() {
+  const colors = useColors();
+  return <ProfilePage title={t('compliance.about')}>
+    <View style={{ alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xl }}>
+      <MeetPRMark height={36} accessibilityLabel="MeetPR" />
+      {nativeApplicationVersion && <Text style={{ ...font.mono(14), color: colors.textSecondary }}>{t('compliance.version', [nativeApplicationVersion])}</Text>}
+    </View>
+    <MyProfileGroupCard>
+      <View style={{ padding: spacing.base, gap: spacing.xs }}>
+        <Text style={{ ...font.body(15, 'semibold'), color: colors.textPrimary }}>{t('compliance.developer')}</Text>
+        <Text style={{ ...font.body(13), color: colors.textSecondary }}>{publisher.legalName}</Text>
+      </View>
+      {BUILD_TRACK === 'china' && <><MyProfileDivider inset />
+        <ProfilePageRow title={t('compliance.filing')} value={publisher.appRegistration} onPress={() => void openBrowserAsync('https://beian.miit.gov.cn/')} />
+      </>}
+      <MyProfileDivider inset />
+      <ProfilePageRow singleLine title={t('compliance.website')} value="meetpr.cn" onPress={() => void openBrowserAsync('https://meetpr.cn/')} />
+    </MyProfileGroupCard>
+  </ProfilePage>;
+}

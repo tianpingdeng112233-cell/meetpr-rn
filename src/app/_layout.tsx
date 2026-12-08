@@ -1,3 +1,4 @@
+import { PermissionNoticeHost } from '@/features/permissions/PermissionNotice';
 import { BadgeCaptureHost } from '@/features/video-player/BadgeCaptureHost';
 import { useChatVideoSession } from '@/features/chat/chat-videos';
 import { startExerciseNoteOutbox } from '@/features/chat/exercise-note-outbox';
@@ -88,6 +89,10 @@ function RootNavigator() {
         <Stack.Screen name="profile/about" />
         <Stack.Screen name="profile/health" />
         <Stack.Screen name="profile/settings" />
+        <Stack.Screen name="profile/about-meetpr" />
+        <Stack.Screen name="profile/help" />
+        <Stack.Screen name="profile/feedback" />
+        <Stack.Screen name="profile/permissions" />
         <Stack.Screen name="progress/e1rm" />
         <Stack.Screen name="progress/intensity" />
         <Stack.Screen name="progress/body-weight" />
@@ -182,6 +187,7 @@ function ThemedRoot() {
         <TrainingReminderSession />
         <PlanNotificationSession />
         <VideoUploadNotificationSession />
+        {user && <PermissionNoticeHost key={user.id} />}
         <Toast />
         <PrivacyNoticeSheet
           onConfirmed={() => setPrivacyNoticeVisible(false)}

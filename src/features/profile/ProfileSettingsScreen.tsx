@@ -1,6 +1,9 @@
 import { useState } from 'react';
-import { Platform, Text, View } from 'react-native';
-import * as Application from 'expo-application';
+import { Text, View } from 'react-native';
+import { nativeApplicationVersion } from 'expo-application';
+import { useRouter } from 'expo-router';
+import { openBrowserAsync } from 'expo-web-browser';
+import { PRIVACY_POLICY_URL, TERMS_URL } from '@/analytics/legal';
 import { FeedbackPressable } from '@/design/FeedbackPressable';
 import { useDailyWeight } from '@/features/settings/daily-weight';
 import { PendingSetsSignOut } from '@/features/training/set-sync/PendingSetsSignOut';
@@ -41,8 +44,7 @@ export function ProfileSettingsScreen() {
   const studentId = useSessionStore(state => state.user?.id ?? '');
   const profile = useOnboardingProfile(studentId);
   const colors = useColors();
-  const version = Platform.OS === 'android' && Application.nativeApplicationVersion && Application.nativeBuildVersion
-    ? t('settings.version', [Application.nativeApplicationVersion, Application.nativeBuildVersion]) : null;
+  const router = useRouter();
   const labelStyle = { ...font.body(13), color: colors.textMuted, marginLeft: spacing.xs, marginBottom: -spacing.sm };
   return <ProfilePage title={t('student.rn.profile.settings')}>
     <Text style={labelStyle}>{t('student.studentRootView.copy002')}</Text>
@@ -50,7 +52,18 @@ export function ProfileSettingsScreen() {
     <Text style={labelStyle}>{t('student.rn.profile.account')}</Text>
     <AccountSecuritySection studentId={studentId} />
     {profile.isError ? <ProfilePageStatus pending={false} failed retry={() => void profile.refetch()} /> : null}
+    <Text style={labelStyle}>{t('compliance.group')}</Text>
+    <MyProfileGroupCard>
+      <ProfilePageRow singleLine title={t('compliance.help')} onPress={() => router.push('/profile/help')} />
+      <MyProfileDivider inset />
+      <ProfilePageRow singleLine title={t('appShell.privacy.terms')} onPress={() => void openBrowserAsync(TERMS_URL)} />
+      <MyProfileDivider inset />
+      <ProfilePageRow singleLine title={t('appShell.privacy.policy')} onPress={() => void openBrowserAsync(PRIVACY_POLICY_URL)} />
+      <MyProfileDivider inset />
+      <ProfilePageRow singleLine title={t('compliance.permissions')} onPress={() => router.push('/profile/permissions')} />
+      <MyProfileDivider inset />
+      <ProfilePageRow singleLine title={t('compliance.about')} value={nativeApplicationVersion ?? undefined} onPress={() => router.push('/profile/about-meetpr')} />
+    </MyProfileGroupCard>
     <PendingSetsSignOut />
-    {version ? <Text style={{ ...font.body(12), color: colors.textMuted, textAlign: 'center' }}>{version}</Text> : null}
   </ProfilePage>;
 }
