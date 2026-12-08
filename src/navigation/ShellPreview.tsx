@@ -73,7 +73,7 @@ function SampleContent({ page, seed, day, today }: { page: Page; seed: Seed; day
   const dateLabel = (date: string) => new Intl.DateTimeFormat(getLocale(), { month: 'short', day: 'numeric', weekday: 'short', timeZone: 'UTC' }).format(new Date(date + 'T12:00:00Z'));
   if (page === 'training') return <>
     <TrainingWeekStrip plan={seed.plan} strip={trainingWeekStrip(seed.plan, day.id, today)} readOnly onSelect={ignorePress} />
-    <PlanPreviewBody day={day} title={dateLabel(today)} unit="kg" showPreviewLabel={false}
+    <PlanPreviewBody day={day} title={dateLabel(today)} unit="kg"
       exerciseName={exerciseName} />
   </>;
   if (page === 'chat') {
