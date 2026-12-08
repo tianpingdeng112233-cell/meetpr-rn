@@ -44,17 +44,6 @@ test.each([[2, 3], [0, 0]])('migrates legacy importance %s to v2 importance %s w
   expect(jest.mocked(Notifications.setNotificationChannelAsync).mock.invocationCallOrder[0]).toBeLessThan(jest.mocked(Notifications.deleteNotificationChannelAsync).mock.invocationCallOrder[0]);
 });
 
-test('background failure and completion cannot prompt even when permission is requestable', async () => {
-  jest.useFakeTimers();
-  jest.mocked(Notifications.getPermissionsAsync).mockResolvedValueOnce({ granted: false, canAskAgain: true } as Notifications.NotificationPermissionsStatus);
-  notifyUploadFailures(() => 2);
-  await jest.advanceTimersByTimeAsync(1000);
-  jest.mocked(Notifications.getPermissionsAsync).mockResolvedValueOnce({ granted: false, canAskAgain: true } as Notifications.NotificationPermissionsStatus);
-  await notifyVideoCompletion('timeout', 1, 'alice', 'day');
-  expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
-  expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
-});
-
 test('delivery clears the single outstanding aggregate', async () => {
   jest.useFakeTimers();
   notifyUploadFailures(() => 0);
@@ -93,4 +82,16 @@ test.each(['dismiss', 'schedule'])('a newer completion remains the aggregate whe
   release(); await completion;
   for (let i = 0; i < 30; i++) await Promise.resolve();
   expect(published.at(-1)).toBe('Workout complete. 2 videos delivered.');
+});
+
+// Completion sets module-level state synchronously, so this stays last.
+test('background failure and completion cannot prompt even when permission is requestable', async () => {
+  jest.useFakeTimers();
+  jest.mocked(Notifications.getPermissionsAsync).mockResolvedValueOnce({ granted: false, canAskAgain: true } as Notifications.NotificationPermissionsStatus);
+  notifyUploadFailures(() => 2);
+  await jest.advanceTimersByTimeAsync(1000);
+  jest.mocked(Notifications.getPermissionsAsync).mockResolvedValueOnce({ granted: false, canAskAgain: true } as Notifications.NotificationPermissionsStatus);
+  await notifyVideoCompletion('complete', 1, 'alice', 'day');
+  expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+  expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
 });
