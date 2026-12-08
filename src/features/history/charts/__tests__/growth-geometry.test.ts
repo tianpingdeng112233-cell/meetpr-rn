@@ -19,6 +19,14 @@ test('date axis sorts the combined history and bisects its endpoints', () => {
   expect(growthChartDateAxis([end, start])).toEqual({ start, end, middle: new Date('2026-08-02T12:00:00Z') });
 });
 
+test('chart date labels span the earliest raw training point through the latest training sample', () => {
+  const geometry = growthChartGeometry(
+    [{ date: new Date(2026, 7, 5, 12), valueKg: 120 }],
+    [{ date: new Date(2026, 7, 1, 12), valueKg: 100, winnerOrigin: 'logged' }],
+  );
+  expect(geometry.dates.map(label => label.text)).toEqual(['8/1', '8/3', '8/5']);
+});
+
 test('identical endpoint dates use one second and a half-second midpoint', () => {
   const start = new Date('2026-08-01T12:00:00Z');
   expect(growthChartDateAxis([start, start])).toEqual({

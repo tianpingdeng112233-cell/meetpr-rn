@@ -175,7 +175,7 @@ export function growthRangeLabel(range: GrowthTimeRange): string {
 }
 
 // The 30-day control uses the four-week rolling training window.
-export function growthRangeStart(range: GrowthTimeRange, now = new Date()) {
+function growthRangeStart(range: GrowthTimeRange, now: Date) {
   const days = range === '30' ? E1RM_POLICY.rollingWindowDays : 90;
   return range === 'all' ? -Infinity : now.getTime() - days * E1RM_MATH.millisecondsPerDay;
 }

@@ -4,9 +4,9 @@ import { getLocale, t } from '@/i18n';
 import type { GrowthLoaded } from './types';
 import { growthRangeLabel, LIFT_PRESENTATION, totalSnapshot, type GrowthTimeRange } from './model';
 import { GrowthRangeControl } from './GrowthRangeControl';
-import { GrowthE1RMChart, type MeetMark } from './GrowthE1RMChart';
+import { GrowthE1RMChart } from './GrowthE1RMChart';
 
-export function GrowthTotalCard({ meetMarks = [], curves, headlineKg, range, onRangeChange }: { meetMarks?: readonly MeetMark[]; curves: GrowthLoaded['curves']; headlineKg: number | null; range: GrowthTimeRange; onRangeChange: (range: GrowthTimeRange) => void }) {
+export function GrowthTotalCard({ curves, headlineKg, range, onRangeChange }: { curves: GrowthLoaded['curves']; headlineKg: number | null; range: GrowthTimeRange; onRangeChange: (range: GrowthTimeRange) => void }) {
   const colors = useColors();
   const snapshot = totalSnapshot(curves, range);
   const delta = snapshot.deltaKg;
@@ -21,10 +21,9 @@ export function GrowthTotalCard({ meetMarks = [], curves, headlineKg, range, onR
       <View style={{ flex: 1 }} />
       {snapshot.state === 'chart' && delta !== null ? <Text style={{ ...font.mono(13, 'bold'), color: colors.goldText }}>{delta < 0 ? '−' : '+'}{Math.abs(delta).toFixed(1)}</Text> : null}
     </View>
-    {snapshot.state === 'chart' ? <GrowthE1RMChart meetMarks={meetMarks} samples={snapshot.samples} /> : <View style={{ paddingVertical: spacing.xl, gap: spacing.space3 }}>
+    {snapshot.state === 'chart' ? <GrowthE1RMChart samples={snapshot.samples} /> : <View style={{ paddingVertical: spacing.xl, gap: spacing.space3 }}>
       <Text style={{ ...font.body(13), color: colors.textMuted, textAlign: 'center' }}>{snapshot.state === 'missing' ? t('student.progressMenu.totalEmpty') : t('student.growthScreenPresentation.copy004').replace('{window}', growthRangeLabel(range))}</Text>
       {snapshot.state === 'missing' ? <Text style={{ ...font.body(13), color: colors.textMuted, textAlign: 'center' }}>{t('student.progressMenu.missing', [snapshot.missing.map(family => LIFT_PRESENTATION[family].name).join(getLocale().startsWith('zh') ? '、' : ', ')])}</Text> : null}
     </View>}
-    {snapshot.state !== 'chart' && meetMarks.length > 0 && <GrowthE1RMChart meetMarks={meetMarks} samples={[]} />}
   </Card>;
 }
