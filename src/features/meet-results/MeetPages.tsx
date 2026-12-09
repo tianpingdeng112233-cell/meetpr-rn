@@ -9,6 +9,7 @@ import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import { RewardEntrance } from '@/design/TrainingRewardMotion';
 import { ProgressLoadState } from '@/features/history/ProgressLoadState';
 import { ProgressPageHeader } from '@/features/history/ProgressPageHeader';
+import { TargetMeetEditor } from '@/features/profile/ProfileEditor';
 import { getLocale, t } from '@/i18n';
 import { AttemptGrid, nineAttempts } from './AttemptGrid';
 import { MeetTrendCard } from './MeetTrendCard';
@@ -28,6 +29,7 @@ function Total({ value, archived = false, best = false }: { value: string | null
 export function MeetsScreen() {
   const student = useSessionStore(s => s.user?.id ?? '');
   const list = useMeetList(student);
+  const [editingTarget, setEditingTarget] = useState(false);
   const router = useRouter();
   const c = useColors();
   const openMeet = (id: string) => router.push({ pathname: '/progress/meet', params: { id } });
@@ -43,7 +45,7 @@ export function MeetsScreen() {
             <Copy bold mono>{kg(best[`${lift}_best_kg`], '×')}</Copy></View>)}</View>
           <Copy muted size={12}>{best.meet_date} · {best.name}</Copy></>}
       </Card>
-      <Pressable accessibilityRole="button" onPress={() => router.navigate({ pathname: '/(student)/profile', params: { edit: 'competition' } })}
+      <Pressable accessibilityRole="button" onPress={() => setEditingTarget(true)}
         style={[row, { paddingHorizontal: 18, minHeight: 56, borderRadius: 18, borderWidth: 1.5, borderStyle: 'dashed', borderColor: c.borderStrong }]}>
         <MaterialCommunityIcons name="flag-outline" size={20} color={c.goldText} /><Copy bold style={{ flex: 1 }}>{t('meet.nextMeet')}</Copy>
         <MaterialCommunityIcons name="chevron-right" size={18} color={c.textMuted} /></Pressable>
@@ -61,6 +63,7 @@ export function MeetsScreen() {
           <Copy mono size={12} muted>{lifts.map(lift => kg(m[`${lift}_best_kg`], '×')).join(' / ')}{m.gl_points && ' · GL ' + m.gl_points}</Copy>
         </View></View></Pressable>)}</View>
     </ScrollView> : <ProgressLoadState failed={!list.isPending} onRetry={() => void list.refetch()} />}
+    {editingTarget && <TargetMeetEditor onClose={() => setEditingTarget(false)} />}
   </Screen>;
 }
 

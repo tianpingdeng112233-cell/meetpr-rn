@@ -1,9 +1,14 @@
 import { expect, jest, test } from '@jest/globals';
 import { Circle, Text as SvgText } from 'react-native-svg';
 import { act } from 'react-test-renderer';
-import { AccessibilityInfo, Image, ScrollView, Switch, Text, TextInput, View } from 'react-native';
+import { AccessibilityInfo, Alert, Image, ScrollView, Switch, Text, TextInput, View } from 'react-native';
 import { render, renderer, buttons, button, textOf, texts, mockNavigate, mockParams } from '@/features/history/test-support/progress-screen';
 import { meetRepository, type MeetDetail } from '@/api/domains/meet-results';
+import { onboardingRepository, useOnboardingProfile } from '@/api/domains/onboarding';
+import { bodyWeightsRepository } from '@/api/domains/body-weights';
+import { buildDemoSeed, offsetDate } from '@/demo/seed';
+import { localDay } from '@/domain/coach/detail-week';
+import { MeetWeightStrip } from '@/features/training/MeetWeightStrip';
 import { Card } from '@/design';
 import { MeetGrowthRow } from '../MeetEntries';
 import { MeetScreen, MeetsScreen } from '../MeetPages';
@@ -191,4 +196,55 @@ test('a long meet trend scrolls horizontally with fixed point spacing on wider l
   const plotContainer = renderer.root.findAllByType(View).find(node => node.props.onLayout && node.findAllByType(ScrollView).includes(scroll));
   act(() => plotContainer!.props.onLayout({ nativeEvent: { layout: { width: 500 } } }));
   expect(scroll.findAllByType(Circle).map(point => point.props.cx)).toEqual([34, 106, 178, 250, 322, 394]);
+});
+
+test('setting the next meet and removing it from training update the countdown and pending result in place', async () => {
+  const today = localDay(new Date());
+  let profile: ReturnType<typeof buildDemoSeed>['profile'] = {
+    ...buildDemoSeed(today).profile, user_id: 'student', is_competing: false, competition_date: null, target_weight_class: null,
+  };
+  jest.mocked(onboardingRepository.get).mockImplementation(async () => profile);
+  jest.spyOn(onboardingRepository, 'upsert').mockImplementation(async patch => (profile = { ...profile, ...patch }));
+  let finishRefresh!: () => void;
+  const delayedList = new Promise<void>(resolve => { finishRefresh = resolve; });
+  jest.spyOn(meetRepository, 'list').mockImplementation(async () => {
+    if (profile.is_competing) await delayedList;
+    return { items: [], target: profile.competition_date
+      ? { competition_date: profile.competition_date, target_weight_class: profile.target_weight_class, recorded: false } : null };
+  });
+  jest.spyOn(bodyWeightsRepository, 'list').mockResolvedValue({ records: [] });
+  const alert = jest.spyOn(Alert, 'alert');
+  function TrainingStrip() {
+    const query = useOnboardingProfile('student');
+    return <MeetWeightStrip studentId="student" profile={query.data} today={today} />;
+  }
+  // Observe the growth row as of the following day, when the saved target is due for entry.
+  await render(<><MeetsScreen /><TrainingStrip /><MeetGrowthRow studentId="student" today={offsetDate(today, 1)} /></>);
+  const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+  const pressText = (label: string) => act(() => renderer.root.findAll(node => typeof node.props.onPress === 'function'
+    && node.findAllByType(Text).some(text => textOf(text) === label))[0].props.onPress());
+  pressText(t('meet.nextMeet'));
+  await settle();
+  expect(texts()).toContain(t('student.rn.meet.federation'));
+  pressText('IPF');
+  pressText('83 kg');
+  pressText(t('student.profileCardsSection.copy013'));
+  await settle();
+  expect(texts()).not.toContain(t('student.rn.meet.federation'));
+  expect(texts()).toContain(t('student.weightStrip.meetToday'));
+  finishRefresh();
+  await settle();
+  expect(renderer.root.findByProps({ testID: 'meet-growth-pending' })).toBeDefined();
+
+  tap(t('student.weightStrip.meetToday'));
+  pressText(t('student.rn.meet.remove'));
+  const confirm = alert.mock.lastCall?.[2]?.find(action => action.style === 'destructive');
+  expect(confirm).toBeDefined();
+  await act(async () => { await confirm!.onPress!(); });
+  await settle();
+  expect(texts()).not.toContain(t('student.rn.meet.federation'));
+  expect(texts()).not.toContain(t('student.weightStrip.meetToday'));
+  expect(renderer.root.findByProps({ testID: 'meet-growth-empty' })).toBeDefined();
+  expect(texts()).toContain(t('meet.nextMeet'));
+  expect(mockNavigate).not.toHaveBeenCalled();
 });
