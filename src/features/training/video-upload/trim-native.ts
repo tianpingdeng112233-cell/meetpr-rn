@@ -4,10 +4,10 @@ import { deleteLocalVideo } from './native';
 import { withVideoDeadline } from './video-deadline';
 import type { TrimmedVideo } from './trim-session';
 import { reportVideoProcessingFailure } from './diagnostics';
-
-export { trainingVideoTrim, type BadgeBitmap, type GalleryReservation } from './training-video-module';
 import { trainingVideoTrim } from './training-video-module';
 import { holdPickerVideo } from './picker-cache';
+
+export { trainingVideoTrim, type BadgeBitmap, type GalleryReservation } from './training-video-module';
 
 const fallbackCodes = new Set([
   'AUDIO_DROPPED_NO_DECODER', 'AUDIO_DROPPED_PROCESSING',

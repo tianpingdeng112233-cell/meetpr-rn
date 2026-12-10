@@ -25,8 +25,7 @@ export function ChatStandaloneVideo({ message, outgoing, read, onPress }: { mess
     {outgoing ? <Text style={{ textAlign: 'right', ...font.body(12), color: colors.textTertiary }}>{t(read ? 'chat.read' : 'chat.delivered')}</Text> : null}
   </View>;
 }
-export function ChatPendingVideo({ item, retry }: { item: ChatVideoItem; retry: () => void }) {
-  const colors = useColors();
+function PendingVideoCover({ uri, durationSeconds }: Pick<ChatVideoDraft, 'uri' | 'durationSeconds'>) {
   const [poster, setPoster] = useState<string>();
   useEffect(() => {
     let active = true;
@@ -37,18 +36,22 @@ export function ChatPendingVideo({ item, retry }: { item: ChatVideoItem; retry: 
         if (file.exists) file.delete();
       }
     };
-    setPoster(undefined);
     void (async () => {
-      [frame] = await trainingVideoTrim().thumbnails(item.draft.uri, 1);
+      [frame] = await trainingVideoTrim().thumbnails(uri, 1);
       if (active) setPoster(frame);
       else removeFrame();
     })().catch(() => undefined);
     return () => { active = false; try { removeFrame(); } catch { /* reclaimed cache */ } };
-  }, [item.draft.uri]);
+  }, [uri]);
+  return <ChatVideoCover posterURL={poster} durationSeconds={durationSeconds} />;
+}
+
+export function ChatPendingVideo({ item, retry }: { item: ChatVideoItem; retry: () => void }) {
+  const colors = useColors();
   const percent = Math.floor(item.progress * 100);
   return <View testID={`chat.video.pending.${item.draft.clientId}`} style={{ alignSelf: 'flex-end', gap: spacing.xs }}>
     <View style={{ width: 215, height: 245, overflow: 'hidden', borderRadius: radius.card, backgroundColor: colors.surfaceRaised }}>
-      <ChatVideoCover posterURL={poster} durationSeconds={item.draft.durationSeconds} />
+      <PendingVideoCover key={item.draft.uri} uri={item.draft.uri} durationSeconds={item.draft.durationSeconds} />
       {item.state === 'sending' ? <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', gap: spacing.sm, backgroundColor: 'rgba(0,0,0,0.65)' }]}>
         <Text accessibilityLiveRegion="polite" style={{ ...font.body(13), color: colors.ctaTopHighlight }}>{t(percent < 100 ? 'chat.standaloneVideoUploading' : 'chat.videoConfirming', [percent])}</Text>
         <View accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: percent }} style={{ width: 130, height: 4, backgroundColor: colors.borderStrong, borderRadius: 2 }}>

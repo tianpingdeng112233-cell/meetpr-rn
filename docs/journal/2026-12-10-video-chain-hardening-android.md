@@ -31,6 +31,12 @@
 - **验证。** 定向运行 `npx jest --watchman=false --runInBand --silent --runTestsByPath src/features/training/video-upload/__tests__/{network-handover,manager-attach,multipart,remote-hydration,retry-scheduler}.test.ts`，5/5 套、154/154 项通过。全量 `npx jest --watchman=false --maxWorkers=3 --silent` 通过 245/245 套、2750/2750 项。`npx tsc --noEmit` 退出码 0，类型错误 0 个。`git diff --check` 通过。
 - **设备验收。** 主会话在 Android 上重点观察持续弱网及切网后的视频是否仍等待、恢复网络能否自动送达。连续缺 ETag 或磁盘满触顶后，确认本地视频可用并可手动重试。
 
+## PR #282 的 lint 返修
+
+- 在 `56492f4` 复现 lint 的 1 个错误、2 个警告。新增回归测试记录每次渲染收到的首帧，旧实现在切换视频后的第一次渲染仍传入上一条视频的 JPEG。
+- 待发送气泡按视频 URI 重建封面。新视频从占位底色开始，取帧失败时保留占位。卸载时释放临时首帧，取帧晚于卸载完成时也会清理。剪辑模块的两个 import 已移至 re-export 前。
+- `env -u EXPO_PUBLIC_DEMO_MODE -u EXPO_PUBLIC_BUILD_TRACK -u CI npm run lint` 通过，0 个错误、0 个警告。`npx tsc --noEmit` 通过，0 个类型错误。`npx jest --watchman=false --maxWorkers=3 --silent` 通过 245/245 套、2751/2751 项。
+
 ## 主会话验收
 
 1. 对新版 APK 运行 `bash scripts/verify-video-player-apk.sh <apk>`。用 60 秒、28 Mbps、211 MB 的高码率样片进剪辑停留 15 秒，记录进程存活与 Java 堆增量，目标约 40 MB 以内。用 5 Mbps 对照样片重复。
