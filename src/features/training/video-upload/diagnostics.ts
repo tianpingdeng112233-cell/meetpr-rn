@@ -1,7 +1,7 @@
 import { flushNow, track } from '@/analytics/client';
 import { AnalyticsEvent, AnalyticsScreen } from '@/analytics/types';
 
-export type VideoProcessingStage = 'badge_export' | 'picker' | 'trim_copy' | 'trim_info' | 'trim_thumbnails' | 'trim_preview' | 'trim_export'
+export type VideoProcessingStage = 'hydrate' | 'badge_export' | 'picker' | 'trim_copy' | 'trim_info' | 'trim_thumbnails' | 'trim_preview' | 'trim_export'
   | 'retain_source' | 'retain_export' | 'source_file' | 'metadata' | 'tracks' | 'duration' | 'compress' | 'export_file';
 
 // compressor 2.0.3's Nitro adapter forwards message-only Errors. Exact known
@@ -34,17 +34,18 @@ export function reportVideoProcessingFailure(stage: VideoProcessingStage, error:
   console.warn('[VideoProcessing]', code);
   // Enqueue before flushing; network delivery must never delay error UI or cleanup.
   void track(AnalyticsEvent.ClientError, {
-    domain: ['trim_copy', 'retain_source', 'retain_export', 'source_file', 'export_file'].includes(stage) ? 'persistence' : 'decode', code, screen: AnalyticsScreen.TodayWorkout,
+    domain: ['hydrate', 'trim_copy', 'retain_source', 'retain_export', 'source_file', 'export_file'].includes(stage) ? 'persistence' : 'decode', code, screen: AnalyticsScreen.TodayWorkout,
   }).then(() => flushNow()).catch(() => undefined);
 }
 
 export type UploadStage = 'initiate' | 'part' | 'complete' | 'abort';
 const networkSymbols: [RegExp, string][] = [
-  [/SocketTimeoutException|timed? ?out/i, 'timeout'],
-  [/UnknownHostException|EAI_AGAIN|ENOTFOUND/i, 'dns'],
+  [/SocketTimeoutException|ETIMEDOUT|timed? ?out/i, 'timeout'],
+  [/UnknownHostException|Unable to resolve host|EAI_AGAIN|ENOTFOUND/i, 'dns'],
   [/SSLHandshakeException|SSLException|certificate/i, 'tls'],
-  [/ECONNRESET|connection reset|socket closed/i, 'connection_reset'],
-  [/offline|ENETUNREACH|no connection|network is unreachable/i, 'offline'],
+  [/ECONNRESET|connection reset|socket closed|broken pipe|unexpected end of stream/i, 'connection_reset'],
+  [/offline|ENETUNREACH|EHOSTUNREACH|no connection|network is unreachable/i, 'offline'],
+  [/ECONNREFUSED|ConnectException|failed to connect|connection (?:failed|refused)|network request failed|network error|^fetch failed$/i, 'connection_failed'],
 ];
 export function uploadErrorCode(stage: UploadStage, error: unknown): string {
   const detail = error as {

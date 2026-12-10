@@ -55,9 +55,11 @@ export function useVideoDeliveryRetry(studentId: string, callbacks?: {
           void (async () => {
             const { pickTrainingVideo } = await import('./native');
             const { videoUploadManager } = await import('./manager');
-            const video = await pickTrainingVideo();
-            if (!video) return;
-            await videoUploadManager.replaceMissing({ studentId, stableSetId: selected.stableSetId }, video, callbacks?.ensureSetLog);
+            const selection = await pickTrainingVideo();
+            if (!selection) return;
+            const replacement = videoUploadManager.replaceMissing({ studentId, stableSetId: selected.stableSetId }, selection.video, callbacks?.ensureSetLog);
+            selection.release(false); // attach takes ownership before its first await
+            await replacement;
             setMissing(current => current.slice(1));
           })().catch(cause => setError(cause instanceof VideoNativeError ? cause.copy : t('student.videoAttachmentViewModel.copy001'))).finally(() => setBusy(false));
         }} />

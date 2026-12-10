@@ -1,15 +1,19 @@
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import Video from 'react-native-video';
-import { ChatVideoPreview } from '../ChatStandaloneVideo';
+import { ChatPendingVideo, ChatVideoPreview } from '../ChatStandaloneVideo';
+import * as videoCover from '../ChatVideoCover';
 import { useEffect } from 'react';
 import * as ImagePicker from 'expo-image-picker';
 import { useSessionStore } from '@/api/session';
+import { useVideoUploadStore } from '@/features/training/video-upload/store';
 import { t } from '@/i18n';
 import { chatVideoOutbox, useChatVideos } from '../chat-videos';
 jest.mock('@react-native-async-storage/async-storage', () => jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 jest.mock('react-native-video', () => 'Video');
 jest.mock('expo-image-picker', () => ({ launchImageLibraryAsync: jest.fn() }));
+const mockThumbnails = jest.fn<() => Promise<string[]>>().mockResolvedValue(['file:///cache/poster.jpg']);
+jest.mock('@/features/training/video-upload/training-video-module', () => ({ trainingVideoTrim: () => ({ thumbnails: mockThumbnails }) }));
 const mockDelete = jest.fn();
 const mockCopy = jest.fn<() => Promise<void>>();
 const mockMetadata = jest.fn<() => Promise<{duration: number; width: number; height: number}>>();
@@ -18,7 +22,7 @@ jest.mock('expo-file-system', () => ({ File: class {
   uri: string; exists = true; size = mockSize;
   constructor(input: unknown, filename?: string) { this.uri = filename ? `file:///cache/${filename}` : String(input); }
   delete() { mockDelete(this.uri); } copy() { return mockCopy(); }
-}, Directory: class { create() {} }, Paths: { cache: 'file:///cache' } }));
+}, Directory: class { create() {} }, Paths: { cache: { uri: 'file:///cache/' } } }));
 jest.mock('react-native-compressor', () => ({ getVideoMetaData: () => mockMetadata() }));
 let renderer: ReactTestRenderer;
 let vm: ReturnType<typeof useChatVideos>;
@@ -87,4 +91,44 @@ test('the preview of a picked chat video leaves music focus with the other app',
     renderer.update(<ChatVideoPreview video={vm.preview!} coachName="Coach" cancel={jest.fn()} reselect={jest.fn()} send={jest.fn()} />);
   });
   expect(renderer.root.findByType(Video).props.disableFocus).toBe(true);
+});
+
+test('pending bubble displays a static first frame without mounting a player', async () => {
+  await mount();
+  await act(async () => { await vm.pick(); });
+  const draft = vm.preview!;
+  await act(async () => {
+    renderer.update(<ChatPendingVideo item={{ draft, state: 'sending', progress: 0.2 }} retry={jest.fn()} />);
+  });
+  expect(renderer.root.findAllByType(Video)).toHaveLength(0);
+  expect(renderer.root.findAll(n => n.props.posterURL === 'file:///cache/poster.jpg').length).toBeGreaterThan(0);
+});
+
+test('switching pending videos shows the placeholder from the first render when the new frame is unavailable', async () => {
+  const cover = jest.spyOn(videoCover, 'ChatVideoCover');
+  await mount();
+  await act(async () => { await vm.pick(); });
+  const item = { draft: vm.preview!, state: 'sending' as const, progress: 0.2 };
+  const retry = jest.fn();
+  await act(async () => { renderer.update(<ChatPendingVideo item={item} retry={retry} />); });
+  expect(cover.mock.lastCall?.[0].posterURL).toBe('file:///cache/poster.jpg');
+
+  cover.mockClear();
+  mockThumbnails.mockRejectedValueOnce(new Error('Frame unavailable'));
+  const next = { ...item, draft: { ...item.draft, uri: 'file:///cache/second.mp4', durationSeconds: 12 } };
+  await act(async () => { renderer.update(<ChatPendingVideo item={next} retry={retry} />); });
+  expect(cover).toHaveBeenCalled();
+  for (const [props] of cover.mock.calls) expect(props.posterURL).toBeUndefined();
+  expect(mockDelete).toHaveBeenCalledWith('file:///cache/poster.jpg');
+});
+
+test.each([100, 200 * 1024 * 1024 + 1])('chat retires the picker file after staging or size rejection (%i bytes)', async size => {
+  mockSize = size;
+  const uri = 'file:///cache/ImagePicker/chat.mp4';
+  useVideoUploadStore.setState({ hydrated: true });
+  jest.mocked(ImagePicker.launchImageLibraryAsync).mockResolvedValueOnce({ canceled: false,
+    assets: [{ uri, width: 100, height: 200, mimeType: 'video/mp4' }] });
+  await mount(); await act(async () => { await vm.pick(); });
+  expect(mockDelete).toHaveBeenCalledWith(uri);
+  expect(Boolean(vm.preview)).toBe(size === 100);
 });

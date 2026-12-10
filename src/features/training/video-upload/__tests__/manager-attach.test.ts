@@ -829,3 +829,39 @@ test('cancelling a queued low export does not wait for another recording to fini
     expect(cancelled).toBe(true);
   } finally { release(); await Promise.all([blocker, low]); }
 });
+
+test('a stalled low rendition cancels and delivers the retained normal video', async () => {
+  jest.useFakeTimers();
+  try {
+    await useVideoUploadStore.getState().hydrate();
+    useVideoUploadStore.setState({ lastWeakAt: { student: Date.now() } });
+    const tracks = { codec: 'video/avc', width: 720, height: 1280, bitrate: 2750000, audio: null };
+    mockReadTracks.mockResolvedValueOnce(tracks).mockResolvedValueOnce(tracks);
+    mockSampleRate.mockReset().mockResolvedValueOnce(60);
+    mockLowExport.mockImplementationOnce(() => new Promise(() => {}));
+    const attaching = videoUploadManager.attach(id, source, async () => 'log');
+    await jest.advanceTimersByTimeAsync(121_000);
+    const record = useVideoUploadStore.getState().records['student:set'];
+    expect(record.status).toBe('uploaded');
+    expect(record.reportedCodes).toContain('video.upload.tier_low_failed');
+    expect(mockFiles.has(record.localUri!)).toBe(true);
+    await attaching;
+  } finally { jest.useRealTimers(); }
+});
+
+test('startup skips a broken upload, preserves its only copy, and accepts a new attachment', async () => {
+  const oldFile = 'file:///documents/training-videos/broken.mp4';
+  mockFiles.set(oldFile, 321);
+  await AsyncStorage.setItem('training.videoUploads.v1', JSON.stringify({ version: 2, records: {
+    'other:set': { localUri: oldFile, status: 'unrecognized' },
+  } }));
+  const dispose = videoUploadManager.start(id.studentId);
+  try {
+    for (let i = 0; i < 80; i++) await Promise.resolve();
+    expect(mockFiles.get(oldFile)).toBe(321);
+    expect(useVideoUploadStore.getState().records['other:set']).toBeUndefined();
+    await videoUploadManager.attach(id, source, async () => 'new-log');
+    expect(useVideoUploadStore.getState().records['student:set'].status).toBe('uploaded');
+    expect(mockFiles.get(oldFile)).toBe(321);
+  } finally { dispose(); }
+});

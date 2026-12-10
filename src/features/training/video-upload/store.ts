@@ -3,6 +3,7 @@ import { videosRepository, type StudentVideo } from '@/api/domains/videos';
 import AsyncStorage from '@/demo/storage';
 import { t } from '@/i18n';
 import { z } from 'zod';
+import { reportVideoProcessingFailure } from './diagnostics';
 import { create } from 'zustand';
 
 import {
@@ -35,7 +36,7 @@ const VideoUploadRecordSchema = z.object({
   invalidPartsCount: z.number().optional(),
   reportedCodes: z.array(z.string()).optional(),
   savedToPhotos: z.boolean().optional(),
-  logRequest: SetLogUpsertRequestSchema.nullable().default(null),
+  logRequest: SetLogUpsertRequestSchema.nullable().default(null).catch(null),
   createdAt: z.number().default(0),
   retry: z
     .object({
@@ -82,7 +83,8 @@ const StoredUploadsSchema = z.object({
   version: z.union([z.literal(1), z.literal(2)]),
   abandoned: z.record(z.string(), z.object({studentId: z.string(), stableSetId: z.string(), createdAt: z.number(), uploadId: z.string().optional(), remove: z.boolean().optional(), reportedCodes: z.array(z.string())})).default({}),
   lastWeakAt: z.record(z.string(), z.number()).default({}),
-  records: z.record(z.string(), VideoUploadRecordSchema),
+  records: z.record(z.string(), z.unknown()),
+  protectedUris: z.array(z.string()).default([]),
 });
 
 function uploadKey(studentId: string, stableSetId: string): string {
@@ -124,8 +126,8 @@ export function videoUploadsForCompletion(): Readonly<Record<string, VideoUpload
 }
 
 function schedulePersist(records: Record<string, VideoUploadRecord>): void {
-  const { abandoned, lastWeakAt } = useVideoUploadStore.getState();
-  const snapshot = { version: 2, records, abandoned, lastWeakAt };
+  const { abandoned, lastWeakAt, protectedUris } = useVideoUploadStore.getState();
+  const snapshot = { version: 2, records, abandoned, lastWeakAt, protectedUris };
   if (__DEV__ && legacyFixture) {
     snapshot.version = 1;
     snapshot.records = legacyFixture(records);
@@ -136,7 +138,16 @@ function schedulePersist(records: Record<string, VideoUploadRecord>): void {
   void persistChain.catch(() => undefined);
 }
 
+// A malformed row can still own the only local copy, including either rendition.
+function protectLocalUris(value: unknown, protectedUris: Set<string>) {
+  if (typeof value === 'string' && value.startsWith('file://')) protectedUris.add(value);
+  else if (value && typeof value === 'object') {
+    for (const child of Object.values(value)) protectLocalUris(child, protectedUris);
+  }
+}
+
 type VideoUploadStore = {
+  protectedUris: string[];
   abandoned: z.infer<typeof StoredUploadsSchema>['abandoned'];
   lastWeakAt: Record<string, number>;
   attachmentEditRevision: number;
@@ -151,16 +162,27 @@ type VideoUploadStore = {
 };
 
 export const useVideoUploadStore = create<VideoUploadStore>((set, get) => ({
-  abandoned: {}, lastWeakAt: {},
+  abandoned: {}, lastWeakAt: {}, protectedUris: [],
   attachmentEditRevision: 0,
   hydrated: false,
   records: {},
   hydrate: async () => {
     if (get().hydrated) return;
-    let records: Record<string, VideoUploadRecord> = {};
+    const records: Record<string, VideoUploadRecord> = {};
     const raw = await AsyncStorage.getItem(VIDEO_UPLOAD_STORAGE_KEY);
+    if (get().hydrated) return;
     const parsed = raw ? StoredUploadsSchema.parse(JSON.parse(raw)) : undefined;
-    if (parsed) records = parsed.records;
+    const protectedUris = new Set(parsed?.protectedUris);
+    let skipped = false;
+    for (const [key, rawRecord] of Object.entries(parsed?.records ?? {})) {
+      const record = VideoUploadRecordSchema.safeParse(rawRecord);
+      if (record.success) records[key] = record.data;
+      else {
+        skipped = true;
+        protectLocalUris(rawRecord, protectedUris);
+        reportVideoProcessingFailure('hydrate', { code: 'INVALID_RECORD' });
+      }
+    }
     if (parsed?.version === 1) {
       for (const record of Object.values(records)) {
         if (!record.retry || record.status === 'uploaded') continue;
@@ -174,6 +196,8 @@ export const useVideoUploadStore = create<VideoUploadStore>((set, get) => ({
           record.status = 'failed';
           continue;
         }
+        // v1 used its unknown bucket for transport backoff. Reclassify on the next real failure.
+        if (record.retry.failure === 'unknown') record.retry.failure = 'network';
         record.hadNetworkFailure = true;
         if (record.status === 'failed' || record.status === 'waiting') {
           record.status = 'waiting';
@@ -181,10 +205,9 @@ export const useVideoUploadStore = create<VideoUploadStore>((set, get) => ({
         }
       }
     }
-    if (!get().hydrated) {
-      set({ hydrated: true, records: { ...records, ...get().records }, abandoned: parsed?.abandoned ?? {}, lastWeakAt: parsed?.lastWeakAt ?? {} });
-      if (parsed?.version === 1) schedulePersist(get().records);
-    }
+    set({ hydrated: true, protectedUris: [...protectedUris], records: { ...records, ...get().records },
+      abandoned: parsed?.abandoned ?? {}, lastWeakAt: parsed?.lastWeakAt ?? {} });
+    if (skipped || parsed?.version === 1) schedulePersist(get().records);
   },
   dispatch: (studentId, stableSetId, event) => {
     const key = uploadKey(studentId, stableSetId);
@@ -299,7 +322,7 @@ export function resetVideoUploadStoreForTests(): void {
   persistChain = Promise.resolve();
   remoteRequests.clear();
   attachmentEdits.clear();
-  useVideoUploadStore.setState({ hydrated: false, abandoned: {}, lastWeakAt: {}, records: {}, attachmentEditRevision: 0 });
+  useVideoUploadStore.setState({ hydrated: false, protectedUris: [], abandoned: {}, lastWeakAt: {}, records: {}, attachmentEditRevision: 0 });
 }
 
 export async function flushVideoUploads(): Promise<void> {
