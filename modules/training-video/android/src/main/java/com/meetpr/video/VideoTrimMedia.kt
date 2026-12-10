@@ -111,7 +111,7 @@ internal object VideoTrimMedia {
       val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
       require(durationMs > 0) { "Invalid duration" }
       for (index in 0 until count) {
-        val timeUs = ((index + 0.5) / count * durationMs * 1000).toLong()
+        val timeUs = if (count == 1) 0L else ((index + 0.5) / count * durationMs * 1000).toLong()
         val frame = requireNotNull(if (Build.VERSION.SDK_INT >= 27) {
           retriever.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST, 320, 180)
         } else {

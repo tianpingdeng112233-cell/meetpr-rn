@@ -7,7 +7,7 @@ import { uploadFileParts } from '@/features/training/video-upload/multipart';
 import { VIDEO_PART_SIZE_BYTES } from '@/features/training/video-upload/model';
 import { t } from '@/i18n';
 import { Directory, File, Paths } from 'expo-file-system';
-import * as ImagePicker from 'expo-image-picker';
+import { launchVideoPicker } from '@/features/training/video-upload/picker-cache';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import { createChatVideoOutbox, type ChatVideoDraft } from './chat-video-outbox';
@@ -81,10 +81,13 @@ export function useChatVideos(ownerId: string, coachId: string, conversationId: 
     busy.current = true; setPreparing(true); setError(null);
     const version = generation.current;
     let copied: File | undefined;
+    let releasePicker: (() => void) | undefined;
     try {
-      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['videos'], allowsEditing: false, allowsMultipleSelection: false, selectionLimit: 1, quality: 1 });
-      if (!owned(version) || result.canceled || !result.assets[0]) return;
-      const asset = result.assets[0];
+      const result = await launchVideoPicker({ mediaTypes: ['videos'], allowsEditing: false, allowsMultipleSelection: false, selectionLimit: 1, quality: 1 });
+      if (!result) return;
+      const { asset } = result;
+      releasePicker = result.release;
+      if (!owned(version)) return;
       const extension = asset.fileName ?? asset.uri;
       const type = asset.mimeType ?? (/\.mov(?:$|\?)/i.test(extension) ? 'video/quicktime' : /\.mp4(?:$|\?)/i.test(extension) ? 'video/mp4' : null);
       if (type !== 'video/mp4' && type !== 'video/quicktime') throw new Error(t('chat.videoUnsupported'));
@@ -96,6 +99,8 @@ export function useChatVideos(ownerId: string, coachId: string, conversationId: 
       const clientId = createUUID();
       copied = new File(folder, `${clientId}.${type === 'video/mp4' ? 'mp4' : 'mov'}`);
       await original.copy(copied);
+      releasePicker();
+      releasePicker = undefined;
       if (!owned(version)) return;
       // Use the existing native decoder to reject non-video/invalid sources.
       // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -108,7 +113,7 @@ export function useChatVideos(ownerId: string, coachId: string, conversationId: 
       discardPreview();
       retained.current = video; setPreview(video); copied = undefined;
     } catch (cause) { if (owned(version)) setError(cause instanceof Error && (['chat.videoUnsupported', 'chat.videoTooLarge', 'chat.standaloneVideoUnavailable'] as const).some(key => t(key) === cause.message) ? cause.message : t('chat.videoPreparationFailed')); }
-    finally { if (copied) removeFile(copied.uri); busy.current = false; if (owned(version)) setPreparing(false); }
+    finally { releasePicker?.(); if (copied) removeFile(copied.uri); busy.current = false; if (owned(version)) setPreparing(false); }
   }
   function sendPreview() {
     const video = retained.current;

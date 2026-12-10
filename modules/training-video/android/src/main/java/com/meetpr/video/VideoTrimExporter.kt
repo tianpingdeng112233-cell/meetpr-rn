@@ -111,7 +111,7 @@ internal class VideoTrimExporter(private val onDiagnostic: (String, String) -> U
             start(context, uri, startMs.toLong(), endMs.toLong(), info, job, attempt)
           }
         }
-      } catch (error: Exception) { main.post { fail(uri, job, error) } }
+      } catch (error: Throwable) { main.post { fail(uri, job, error) } }
     }
   }
 
@@ -122,10 +122,10 @@ internal class VideoTrimExporter(private val onDiagnostic: (String, String) -> U
     val output = job.output
     // Keep the handler body trivial: with the retry call inside the catch block, R8 emitted a
     // start() that ART's verifier rejected in release builds, so the whole class failed to load.
-    val startFailure: Exception? = try {
+    val startFailure: Throwable? = try {
       startTransformer(context, uri, startMs, endMs, info, job, attempt, output)
       null
-    } catch (error: Exception) { error }
+    } catch (error: Throwable) { error }
     if (startFailure != null) retryOrFail(context, uri, startMs, endMs, info, job, attempt, output, startFailure)
   }
 
@@ -153,7 +153,7 @@ internal class VideoTrimExporter(private val onDiagnostic: (String, String) -> U
           job.work = worker.submit {
             try {
               complete(context, uri, startMs, endMs, info, job, output, attempt.retainAudio, attempt)
-            } catch (error: Exception) {
+            } catch (error: Throwable) {
               main.post { retryOrFail(context, uri, startMs, endMs, info, job, attempt, output, error) }
             }
           }
@@ -191,8 +191,9 @@ internal class VideoTrimExporter(private val onDiagnostic: (String, String) -> U
     transformer.start(composition, output.absolutePath)
   }
 
-  private fun retryOrFail(context: Context, uri: String, startMs: Long, endMs: Long, info: VideoTrimInfo, job: Job, attempt: VideoTrimAttempt, output: File, error: Exception) {
+  private fun retryOrFail(context: Context, uri: String, startMs: Long, endMs: Long, info: VideoTrimInfo, job: Job, attempt: VideoTrimAttempt, output: File, error: Throwable) {
     if (jobs[uri] !== job || job.attempt !== attempt) { output.delete(); return }
+    if (error !is Exception) { fail(uri, job, error); return }
     val failure = when {
       error is ExportException -> videoTrimFailureCategory(error.errorCode, error.codecInfo?.isVideo)
       error.message == "Trim output is HDR" -> TrimFailure.HDR
@@ -242,7 +243,7 @@ internal class VideoTrimExporter(private val onDiagnostic: (String, String) -> U
     }
   }
 
-  private fun fail(uri: String, job: Job, error: Exception) {
+  private fun fail(uri: String, job: Job, error: Throwable) {
     if (jobs[uri] !== job) {
       if (job.cancelled) job.output.delete()
       return

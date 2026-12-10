@@ -1,3 +1,4 @@
+import { withVideoDeadline } from './video-deadline';
 import { videoTranscodes } from './recording-gallery';
 import { t } from '@/i18n';
 import { Directory, File, Paths } from 'expo-file-system';
@@ -9,7 +10,7 @@ import {
 } from './model';
 import { lowVideoConfig, passthroughEligibility, type TrackMetadata } from './passthrough';
 import { UploadCancelledError } from './multipart';
-import * as ImagePicker from 'expo-image-picker';
+import { cleanPickerVideos, holdPickerVideo, isPickerVideo, launchVideoPicker, pickerVideoIsUnused } from './picker-cache';
 import * as Compressor from 'react-native-compressor';
 import { VideoNativeError } from './native-error';
 import { reportVideoProcessingFailure, type VideoProcessingStage } from './diagnostics';
@@ -28,6 +29,7 @@ function cachedExports(): File[] {
 async function compressVideo(
   source: SelectedVideo,
   control: PrepareVideoControl,
+  durationMs: number,
 ): Promise<string> {
   let cancellationId: string | null = null;
   let abort!: () => void;
@@ -38,34 +40,41 @@ async function compressVideo(
     };
   });
   control.signal.addEventListener('abort', abort, { once: true });
-  const encode = videoTranscodes.enqueue(async () => {
-    if (control.signal.aborted) throw new UploadCancelledError();
-    const before = new Set(cachedExports().map(file => file.uri));
-    const pending = Compressor.Video.compress(source.uri, {
-      compressionMethod: 'manual',
-      maxSize: 1280,
-      bitrate: 2_750_000,
-      minimumFileSizeForCompress: 0,
-      getCancellationId: (id) => {
-        cancellationId = id;
-        control.setCompressionCancellationId(id);
-      },
-    });
-    try {
-      const uri = await pending;
-      if (control.signal.aborted) {
-        if (uri !== source.uri) deleteLocalVideo(uri);
-        throw new UploadCancelledError();
-      }
-      return uri;
-    } catch (error) {
-      for (const file of cachedExports()) if (!before.has(file.uri)) deleteLocalVideo(file.uri);
-      throw error;
-    }
-  });
   try {
-    if (control.signal.aborted) abort();
-    return await Promise.race([encode, cancelled]);
+    return await withVideoDeadline(durationMs, async expired => {
+      expired.addEventListener('abort', abort, { once: true });
+      const encode = videoTranscodes.enqueue(async () => {
+        if (expired.aborted || control.signal.aborted) throw new UploadCancelledError();
+        const before = new Set(cachedExports().map(file => file.uri));
+        const pending = Compressor.Video.compress(source.uri, {
+          compressionMethod: 'manual',
+          maxSize: 1280,
+          bitrate: 2_750_000,
+          minimumFileSizeForCompress: 0,
+          getCancellationId: (id) => {
+            cancellationId = id;
+            if (expired.aborted || control.signal.aborted) cancelVideoCompression(id);
+            else control.setCompressionCancellationId(id);
+          },
+        }).then(uri => {
+          if (expired.aborted || control.signal.aborted) {
+            if (uri !== source.uri) deleteLocalVideo(uri);
+            throw new UploadCancelledError();
+          }
+          return uri;
+        });
+        try {
+          return await Promise.race([pending, cancelled]);
+        } catch (error) {
+          if (!expired.aborted && !control.signal.aborted) {
+            for (const file of cachedExports()) if (!before.has(file.uri)) deleteLocalVideo(file.uri);
+          }
+          throw error;
+        }
+      });
+      if (control.signal.aborted) abort();
+      return Promise.race([encode, cancelled]);
+    });
   } finally { control.signal.removeEventListener('abort', abort); }
 }
 const directory = () => {
@@ -84,9 +93,9 @@ export async function hasTrainingCamera(): Promise<boolean> {
 }
 export async function pickTrainingVideo(
   _source: VideoSource = 'library',
-): Promise<SelectedVideo | null> {
+): Promise<{ video: SelectedVideo; release: (retire?: boolean) => void } | null> {
   // Android's system photo picker grants access only to the selected item.
-  const result = await ImagePicker.launchImageLibraryAsync({
+  const result = await launchVideoPicker({
     mediaTypes: ['videos'],
     allowsEditing: false,
     quality: 1,
@@ -98,9 +107,9 @@ export async function pickTrainingVideo(
     }
     throw error;
   });
-  if (result.canceled || !result.assets[0]) return null;
-  const asset = result.assets[0];
-  return {
+  if (!result) return null;
+  const { asset, release } = result;
+  const video: SelectedVideo = {
     uri: asset.uri,
     width: asset.width,
     height: asset.height,
@@ -110,22 +119,24 @@ export async function pickTrainingVideo(
     codec: null,
     rotationDegrees: 0,
   };
+  return { video, release };
 }
-export async function retainVideoSource(source: SelectedVideo): Promise<SelectedVideo> {
+export async function retainVideoSource(source: SelectedVideo, copied?: () => void): Promise<SelectedVideo> {
   try {
-    return await copyVideoSource(source);
+    return await copyVideoSource(source, copied);
   } catch (error) {
     reportVideoProcessingFailure('retain_source', error);
     throw error;
   }
 }
 
-async function copyVideoSource(source: SelectedVideo): Promise<SelectedVideo> {
+async function copyVideoSource(source: SelectedVideo, copied?: () => void): Promise<SelectedVideo> {
   let file: File | undefined;
   try {
     file = new File(directory(), `${uuid.v4()}.mp4`);
     await new File(source.uri).copy(file);
     if (!file.exists || file.size <= 0) throw Object.assign(new Error('Empty retained video'), { code: 'EMPTY_SOURCE' });
+    copied?.();
     const deletionError = deleteLocalVideo(source.uri);
     if (deletionError) throw deletionError;
     return { ...source, uri: file.uri };
@@ -180,7 +191,7 @@ export async function prepareTrainingVideo(
     if (passthroughEligibility(tracks) === 'passthrough')
       return { localUri: source.uri, sizeBytes: new File(source.uri).size };
     stage = 'compress';
-    output = await compressVideo(source, control);
+    output = await compressVideo(source, control, metadata.duration * 1000);
     check();
     stage = 'retain_export';
     const retained = await copyVideoSource({ ...source, uri: output });
@@ -219,6 +230,10 @@ const galleryReaders = new Map<string, { readers: number; deleteWhenFree: boolea
 
 /** Upload may retire this same URI as soon as its durable source is ready. */
 export function holdLocalVideo(uri: string) {
+  if (isPickerVideo(uri)) {
+    const release = holdPickerVideo(uri);
+    return () => release(false);
+  }
   const entry = galleryReaders.get(uri) ?? { readers: 0, deleteWhenFree: false };
   galleryReaders.set(uri, entry);
   entry.readers++;
@@ -236,6 +251,7 @@ export function deleteLocalVideo(uri: string | null): VideoNativeError | null {
     (!uri.startsWith(Paths.cache.uri) && !uri.startsWith(Paths.document.uri))
   )
     return null;
+  if (isPickerVideo(uri) && !pickerVideoIsUnused(uri)) return null;
   const held = galleryReaders.get(uri);
   if (held) {
     held.deleteWhenFree = true;
@@ -256,6 +272,7 @@ export function deleteLocalVideo(uri: string | null): VideoNativeError | null {
 /** Sources copied before a crash but never attached are safe to reclaim at cold startup. */
 export function cleanOrphanVideos(referencedUris: readonly string[]): void {
   const referenced = new Set(referencedUris);
+  cleanPickerVideos(referenced);
   // Trim owns a separate prefix so a concurrent compressor failure cannot reclaim its files.
   // Only cold startup may collect abandoned trim sessions, including their JPEG thumbnails.
   for (const file of new Directory(Paths.cache).list()) {
@@ -319,19 +336,20 @@ async function exportLowVideo(uri: string, signal: AbortSignal) {
   };
   signal.addEventListener('abort', cancel, { once: true });
   try {
-    await module.exportLowVideo(
-      uri,
-      target.uri,
-      fps,
-      config.videoBitrate,
-      config.audioBitrate,
-      source.audio?.channels ?? 0,
-    );
+    const before = await module.trimInfo(uri);
+    if (signal.aborted) throw new UploadCancelledError();
+    await withVideoDeadline(before.durationMs, async expired => {
+      expired.addEventListener('abort', cancel, { once: true });
+      try {
+        await module.exportLowVideo(uri, target.uri, fps, config.videoBitrate, config.audioBitrate, source.audio?.channels ?? 0);
+      } finally {
+        if (expired.aborted) deleteLocalVideo(target.uri);
+      }
+    });
     const actualFps = await module.sampleFrameRate(target.uri);
     if (!actualFps || actualFps > 30.05 || Math.abs(actualFps - config.frameRate) > 0.6)
       throw new FrameRateUnavailable();
     const out = await module.readTracks(target.uri);
-    const before = await module.trimInfo(uri);
     const after = await module.trimInfo(target.uri);
     if (
       out.codec !== 'video/avc' ||

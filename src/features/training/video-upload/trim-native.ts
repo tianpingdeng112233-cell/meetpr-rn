@@ -1,23 +1,13 @@
 import { File, Paths } from 'expo-file-system';
-import { requireNativeModule, uuid } from 'expo-modules-core';
+import { uuid } from 'expo-modules-core';
 import { deleteLocalVideo } from './native';
+import { withVideoDeadline } from './video-deadline';
 import type { TrimmedVideo } from './trim-session';
 import { reportVideoProcessingFailure } from './diagnostics';
 
-export type BadgeBitmap = { release(): void };
-export type GalleryReservation = { finish(replacement: string | null): Promise<boolean>; release(): void };
-type TrimNativeModule = {
-  cancelBadge(uri: string, jobId: string): Promise<void>;
-  reserveGalleryOriginal(uri: string, timeoutMs: number, jobId: string): Promise<GalleryReservation>;
-  burnBadge(uri: string, bitmap: BadgeBitmap, left: number, bottom: number, scale: number, jobId: string): Promise<TrimmedVideo>;
-  trimInfo(uri: string): Promise<{ durationMs: number; videoTrackCount: number; displayWidth: number; displayHeight: number }>;
-  thumbnails(uri: string, count: number): Promise<string[]>;
-  trim(uri: string, startMs: number, endMs: number): Promise<TrimmedVideo>;
-  cancelTrim(uri: string): Promise<void>;
-  addListener(event: 'onTrimDiagnostic', listener: (event: { uri: string; code: unknown }) => void): { remove(): void };
-};
-
-export const trainingVideoTrim = () => requireNativeModule<TrimNativeModule>('TrainingVideo');
+export { trainingVideoTrim, type BadgeBitmap, type GalleryReservation } from './training-video-module';
+import { trainingVideoTrim } from './training-video-module';
+import { holdPickerVideo } from './picker-cache';
 
 const fallbackCodes = new Set([
   'AUDIO_DROPPED_NO_DECODER', 'AUDIO_DROPPED_PROCESSING',
@@ -33,10 +23,21 @@ export async function trimAlbumVideo(uri: string, startMs: number, endMs: number
     }
   });
   try {
-    return await native.trim(uri, startMs, endMs);
+    return await trimVideo(uri, startMs, endMs);
   } finally {
     subscription.remove();
   }
+}
+
+export function trimVideo(uri: string, startMs: number, endMs: number) {
+  const native = trainingVideoTrim();
+  return withVideoDeadline(endMs - startMs, async expired => {
+    expired.addEventListener('abort', () => { void native.cancelTrim(uri).catch(() => undefined); }, { once: true });
+    const release = holdPickerVideo(uri);
+    const result = await native.trim(uri, startMs, endMs).finally(() => release(false));
+    if (expired.aborted && result.uri !== uri) deleteLocalVideo(result.uri);
+    return result;
+  });
 }
 
 /** Only this new cache file belongs to the trim session; never remove the caller's original. */

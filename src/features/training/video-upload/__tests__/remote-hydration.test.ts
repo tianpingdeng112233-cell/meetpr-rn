@@ -165,3 +165,35 @@ test('a refresh started during Replace cannot erase the original after cancellat
   await hydrateRemoteVideoAttachments('student', sets);
   expect(read().status).toBe('none');
 });
+
+test('restores v1 siblings and malformed log requests, protecting skipped files after the next save', async () => {
+  const log = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    const legacy = seedLocal('uploading');
+    await flushVideoUploads();
+    resetVideoUploadStoreForTests();
+    const uri = 'file:///cache/ImagePicker/undelivered.mp4';
+    await AsyncStorage.setItem('training.videoUploads.v1', JSON.stringify({ version: 1, records: {
+      good: legacy, partial: { ...legacy, logRequest: { obsolete: true } },
+      broken: { ...legacy, progress: 'bad', source: { uri } },
+    } }));
+    await Promise.all([useVideoUploadStore.getState().hydrate(), useVideoUploadStore.getState().hydrate()]);
+    expect(useVideoUploadStore.getState().records).toEqual({ good: legacy, partial: { ...legacy, logRequest: null } });
+    expect(log.mock.calls.filter(args => args.includes('video.hydrate.INVALID_RECORD'))).toHaveLength(1);
+    await flushVideoUploads();
+    resetVideoUploadStoreForTests();
+    await useVideoUploadStore.getState().hydrate();
+    expect(useVideoUploadStore.getState().protectedUris).toContain(uri);
+  } finally { log.mockRestore(); }
+});
+
+test('a legacy unknown retry treated as network by v1 can still resume after upgrade', async () => {
+  const legacy = seedLocal('uploading');
+  await flushVideoUploads();
+  resetVideoUploadStoreForTests();
+  await AsyncStorage.setItem('training.videoUploads.v1', JSON.stringify({ version: 1, records: {
+    old: { ...legacy, status: 'failed', retry: { failure: 'unknown', failureCount: 6, firstFailureAt: 0, lastFailureAt: 0 } },
+  } }));
+  await useVideoUploadStore.getState().hydrate();
+  expect(useVideoUploadStore.getState().records.old).toMatchObject({ status: 'waiting', retry: { failure: 'network' } });
+});
