@@ -76,7 +76,7 @@ export function CoachMyProfileScreen(dependencies: InviteDependencies = {}) {
         </Pressable>)}
         <View testID="coach.profile.appVersion" accessible accessibilityRole="text" style={[profileStyles.row, { borderTopWidth: 1, borderColor: colors.borderHairline }]}>
           <ProfileText style={{ flex: 1 }}>{t('coach.profile.appVersion')}</ProfileText>
-          <ProfileText style={{ ...font.mono(13), color: colors.textTertiary }}>{t('coach.profile.appVersionValue').replace('{version}', Constants.expoConfig?.version ?? '0.1').replace('{channel}', t('coach.profile.internalBeta'))}</ProfileText>
+          <ProfileText style={{ ...font.mono(13), color: colors.textTertiary }}>{Constants.expoConfig?.version}</ProfileText>
         </View>
       </Card>
       <Capsule danger label={t('coach.profile.logout')} onPress={() => setOverlay('logout')} testID="coach.profile.logout" />

@@ -755,6 +755,17 @@ describe('student-only app', () => {
   });
 });
 
+test('multipart requests preserve the native form, authentication and the generated boundary', async () => {
+  const body = new FormData();
+  body.append('message', 'Hello');
+  jest.mocked(fetch).mockResolvedValueOnce(mockResponse(201, { ok: true }));
+  await apiRequest('/student/feedback', { method: 'POST', body, accessToken: 'test-token' });
+  const [, init] = jest.mocked(fetch).mock.calls[0];
+  expect(init?.body).toBe(body);
+  expect(requestHeaders(init).authorization).toBe('Bearer test-token');
+  expect(requestHeaders(init)['content-type']).toBeUndefined();
+});
+
 function renderedText(node: ReactTestInstance | string): string {
   return typeof node === 'string' ? node : node.children.map(renderedText).join('');
 }

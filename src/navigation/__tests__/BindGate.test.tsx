@@ -102,10 +102,19 @@ test('a stashed invite opens from the shell with code and name, and save-and-exi
   await openDetails();
   expect(codeField().props.value).toBe('XK7M PQ2 RVT');
   expect(renderer.root.findByProps({ placeholder: t('student.enterCodeView.copy002') }).props.value).toBe(stash.displayName);
+  expect(hasText(t('student.rn.profile.settings'))).toBe(false);
   await act(async () => press(t('student.bindEnterCodeSubviews.copy005')));
+  expect(hasText(t('student.rn.profile.settings'))).toBe(false);
   await act(async () => press(t('student.onboardingWizardView.copy011')));
   expect(hasText('invite card')).toBe(true);
   expect(renderer.root.findAllByType(TextInput)).toHaveLength(0);
+});
+
+test('the invite code page has no settings entry', async () => {
+  await renderGate();
+  await openDetails();
+  expect(hasText(t('student.bindEnterCodeSubviews.copy001'))).toBe(true);
+  expect(hasText(t('student.rn.profile.settings'))).toBe(false);
 });
 
 test('submitting a code for an incomplete profile opens onboarding immediately', async () => {
@@ -341,6 +350,7 @@ test.each<[Locale, string | null, string, string]>([
   await openDetails('waiting card');
   expect(hasText(subtitle)).toBe(true);
   expect(hasText(basicProfile)).toBe(true);
+  expect(hasText(t('student.rn.profile.settings'))).toBe(false);
   expect(hasText('Complete onboarding profile')).toBe(false);
   const scroll = renderer.root.findByType(ScrollView);
   expect(scroll.findAllByType(Text).some(node => node.props.children === t('student.pendingBindView.copy001'))).toBe(true);

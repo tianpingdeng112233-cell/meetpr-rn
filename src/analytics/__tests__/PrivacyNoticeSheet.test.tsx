@@ -1,3 +1,4 @@
+import * as WebBrowser from 'expo-web-browser';
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { BackHandler, Linking, ScrollView, StyleSheet, Text } from 'react-native';
@@ -74,6 +75,7 @@ test.each([
   ['global', 'zh'],
 ] satisfies [typeof buildTrack.BUILD_TRACK, Locale][])('%s notice opens the existing policy URL in %s', async (track, locale) => {
   jest.replaceProperty(buildTrack, 'BUILD_TRACK', track);
+  const browser = jest.spyOn(WebBrowser, 'openBrowserAsync').mockResolvedValue({ type: WebBrowser.WebBrowserResultType.CANCEL });
   setLocaleOverride(locale);
   const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
   let renderer!: ReactTestRenderer;
@@ -83,7 +85,8 @@ test.each([
     });
     const link = renderer.root.findAllByProps({ accessibilityRole: 'link' }).find(node => node.props.accessibilityLabel === t('appShell.privacy.policy'))!;
     await act(async () => link.props.onPress());
-    expect(openURL).toHaveBeenCalledWith('https://meetpr.app/privacy');
+    if (track === 'china') expect(browser).toHaveBeenCalledWith('https://meetpr.cn/privacy/');
+    else expect(openURL).toHaveBeenCalledWith('https://meetpr.app/privacy');
   } finally {
     act(() => renderer?.unmount());
   }

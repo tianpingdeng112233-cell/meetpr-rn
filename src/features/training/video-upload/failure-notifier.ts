@@ -41,9 +41,7 @@ async function publish(getCount: () => number, studentId: string | undefined, ve
     return;
   }
   await configureVideoUploadChannel();
-  let permission = await Notifications.getPermissionsAsync();
-  if (!permission.granted && permission.canAskAgain)
-    permission = await Notifications.requestPermissionsAsync();
+  const permission = await Notifications.getPermissionsAsync();
   if (!permission.granted) return;
   if (!getCount() || version !== revision) return;
   lastKind = 'failure';
@@ -83,8 +81,7 @@ export async function notifyVideoCompletion(kind: 'complete', count: number, stu
   return publications.enqueue(async () => {
     if (version !== revision) return;
     await configureVideoUploadChannel();
-    let permission = await Notifications.getPermissionsAsync();
-    if (!permission.granted && permission.canAskAgain) permission = await Notifications.requestPermissionsAsync();
+    const permission = await Notifications.getPermissionsAsync();
     if (!permission.granted || version !== revision) return;
     lastKind = kind;
     await Notifications.cancelScheduledNotificationAsync('video-upload-failures');

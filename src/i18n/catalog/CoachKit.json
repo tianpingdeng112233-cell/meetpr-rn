@@ -2447,10 +2447,6 @@
 "en": "App Version",
 "zh": "App 版本"
 },
-"coach.profile.appVersionValue": {
-"en": "{version} · {channel}",
-"zh": "{version} · {channel}"
-},
 "coach.profile.basicInfo": {
 "en": "Basic Info",
 "zh": "基础信息"
@@ -2566,10 +2562,6 @@
 "coach.profile.injuryHistory": {
 "en": "Injury History",
 "zh": "伤病史"
-},
-"coach.profile.internalBeta": {
-"en": "Beta",
-"zh": "内测"
 },
 "coach.profile.inviteCard": {
 "en": "Invite Code",

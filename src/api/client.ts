@@ -154,7 +154,8 @@ export async function apiRequest<T = unknown>(
     'X-MeetPR-Caps': 'set-weight-nullable',
   };
 
-  if (options.body !== undefined) {
+  const multipart = options.body instanceof FormData ? options.body : undefined;
+  if (options.body !== undefined && !multipart) {
     headers['content-type'] = 'application/json';
   }
 
@@ -170,7 +171,7 @@ export async function apiRequest<T = unknown>(
       : await fetch(`${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`, {
       method: options.method ?? 'GET',
       headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body: multipart ?? JSON.stringify(options.body),
       signal: options.signal,
     });
   } catch (cause) {

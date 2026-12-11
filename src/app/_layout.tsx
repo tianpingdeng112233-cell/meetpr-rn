@@ -1,3 +1,4 @@
+import { PermissionNoticeHost } from '@/features/permissions/PermissionNotice';
 import { useQueryClient } from '@tanstack/react-query';
 import { BindGate } from '@/navigation/BindGate';
 import { useUnboundShell } from '@/navigation/unbound-shell';
@@ -92,6 +93,10 @@ function RootNavigator() {
         <Stack.Screen name="profile/about" />
         <Stack.Screen name="profile/health" />
         <Stack.Screen name="profile/settings" />
+        <Stack.Screen name="profile/about-meetpr" />
+        <Stack.Screen name="profile/help" />
+        <Stack.Screen name="profile/feedback" />
+        <Stack.Screen name="profile/permissions" />
         <Stack.Protected guard={user?.role === 'coached_student'}>
           <Stack.Screen name="progress/calculator" />
         </Stack.Protected>
@@ -150,6 +155,11 @@ function NavigationLayout({ children }: PropsWithChildren) {
 
 function renderNavigationLayout({ children }: PropsWithChildren) {
   return <NavigationLayout>{children}</NavigationLayout>;
+}
+
+function PermissionNotices() {
+  const userId = useSessionStore(state => state.user?.id);
+  return userId ? <PermissionNoticeHost key={userId} /> : null;
 }
 
 function ThemedRoot() {
@@ -215,6 +225,7 @@ function ThemedRoot() {
           <BadgeCaptureHost><RootNavigator /></BadgeCaptureHost>
         </StartupOverlayContext.Provider>
         <TrainingReminderSession />
+        <PermissionNotices />
         <Toast />
         <PrivacyNoticeSheet
           onConfirmed={() => setPrivacyNoticeVisible(false)}

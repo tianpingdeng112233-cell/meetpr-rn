@@ -1,3 +1,5 @@
+import { showPermissionNotice } from '@/features/permissions/notice-store';
+import { permissionDecision } from '@/features/permissions/permission-decision';
 import { createUUID } from '@/analytics/uuid';
 import { chatRepository, type ChatMessage } from '@/api/domains/chat';
 import { uploadsRepository } from '@/api/domains/uploads';
@@ -53,7 +55,12 @@ export function useChatPhotos(studentId: string, conversationId: string, onSent:
   async function takePhoto() {
     if (busy.current || !owned()) return;
     try {
-      const permission = await ImagePicker.requestCameraPermissionsAsync();
+      let permission = await ImagePicker.getCameraPermissionsAsync();
+      if (!owned()) return;
+      if (!permission.granted && permissionDecision(permission) === 'sheet') {
+        if (!(await showPermissionNotice('photo')) || !owned()) return;
+        permission = await ImagePicker.requestCameraPermissionsAsync();
+      }
       if (!owned() || busy.current) return;
       if (!permission.granted) {
         Alert.alert(t('student.coachTab.cameraTitle'), t('student.coachTab.cameraPermission'), [

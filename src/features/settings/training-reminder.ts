@@ -107,14 +107,7 @@ export function replaceReminders(settings: ReminderSettings): Promise<void> {
     }
   });
 }
-export async function requestReminderPermission(): Promise<boolean> {
-  const notifications = notificationCenter();
-  await prepareReminderChannel();
-  const existing = await notifications.getPermissionsAsync();
-  return existing.granted || (await notifications.requestPermissionsAsync()).granted;
-}
-
-async function prepareReminderChannel(): Promise<void> {
+export async function prepareReminderChannel(): Promise<void> {
   const notifications = notificationCenter();
   await notifications.setNotificationChannelAsync(REMINDER_CHANNEL, {
     name: t('student.trainingReminderPreferenceRow.copy001'),

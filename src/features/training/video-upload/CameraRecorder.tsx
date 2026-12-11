@@ -5,7 +5,7 @@ import { useBadgeCapture } from '@/features/video-player/BadgeCaptureHost';
 import { VideoBadgeCard } from '@/features/video-player/VideoBadgeCard';
 import type { VideoBadgeInfo } from '@/features/video-player/types';
 import { videoBadgeLayout } from '@/features/video-player/video-badge-layout';
-import { galleryPermission, saveRecordingVideo } from './gallery-save';
+import { GallerySaveCancelled, galleryPermission, saveRecordingVideo } from './gallery-save';
 import { useEffect, useId, useRef, useState } from 'react';
 import { AppState, Linking, Modal, StatusBar, StyleSheet, Text, ToastAndroid, useWindowDimensions, View } from 'react-native';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
@@ -111,15 +111,21 @@ export function CameraRecorder({
     closeRef.current = onClose;
   }, [onClose]);
   const requestPhotos = () => {
-    photosPermission.current ??= galleryPermission().catch(() => false);
+    photosPermission.current ??= galleryPermission().catch(error => {
+      if (error instanceof GallerySaveCancelled && !closed.current) {
+        setSaveToPhotos(false);
+        photosPermission.current = null;
+      }
+      return false;
+    });
     return photosPermission.current;
   };
   useEffect(() => {
     let live = true;
     closed.current = false;
     void (async () => {
-      const camera = await Camera.requestCameraPermissionsAsync();
-      const microphone = await Camera.requestMicrophonePermissionsAsync();
+      const camera = await Camera.getCameraPermissionsAsync();
+      const microphone = await Camera.getMicrophonePermissionsAsync();
       if (live)
         setPermission(
           camera.granted && microphone.granted ? 'granted' : 'denied',

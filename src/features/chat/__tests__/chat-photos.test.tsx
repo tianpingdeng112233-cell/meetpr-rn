@@ -10,7 +10,7 @@ import { useSessionStore } from '@/api/session';
 import { readChatPhotos, useChatPhotos, writeChatPhotos } from '../chat-photos';
 import { t } from '@/i18n';
 jest.mock('@react-native-async-storage/async-storage', () => jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
-jest.mock('expo-image-picker', () => ({ requestCameraPermissionsAsync: jest.fn(), launchCameraAsync: jest.fn() }));
+jest.mock('expo-image-picker', () => ({ getCameraPermissionsAsync: jest.fn(), launchCameraAsync: jest.fn() }));
 const mockDelete = jest.fn();
 jest.mock('expo-file-system', () => ({ File: class { uri = 'file:///documents/photo.jpg'; size = 100; delete = mockDelete; copy() {} }, Directory: class { create() {} }, Paths: { document: 'file:///documents' } }));
 jest.mock('react-native-compressor', () => ({ Image: { compress: async () => 'file:///compressed.jpg' } }));
@@ -50,7 +50,7 @@ test('failed image survives remount and retries the same attachment and client i
   expect(sent).toHaveBeenCalledWith(message);
 });
 test('camera denial offers system settings without opening the camera', async () => {
-  jest.mocked(ImagePicker.requestCameraPermissionsAsync).mockResolvedValue({ granted: false } as ImagePicker.CameraPermissionResponse);
+  jest.mocked(ImagePicker.getCameraPermissionsAsync).mockResolvedValue({ granted: false } as ImagePicker.CameraPermissionResponse);
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   await mount(); await act(async () => { await vm.takePhoto(); });
   expect(ImagePicker.launchCameraAsync).not.toHaveBeenCalled();
@@ -86,7 +86,7 @@ test('switching accounts while persisting a photo blocks the subsequent upload i
 });
 
 test('cancel and retake cannot destroy a photo while its send is being persisted', async () => {
-  jest.mocked(ImagePicker.requestCameraPermissionsAsync).mockResolvedValue({ granted: true } as ImagePicker.CameraPermissionResponse);
+  jest.mocked(ImagePicker.getCameraPermissionsAsync).mockResolvedValue({ granted: true } as ImagePicker.CameraPermissionResponse);
   jest.mocked(ImagePicker.launchCameraAsync).mockResolvedValue({ canceled: false, assets: [{ uri: 'file:///camera.jpg', width: 100, height: 150 }] });
   const { uploadsRepository } = jest.requireActual<typeof import('@/api/domains/uploads')>('@/api/domains/uploads');
   jest.spyOn(uploadsRepository, 'initiate').mockRejectedValue(new Error('Offline'));

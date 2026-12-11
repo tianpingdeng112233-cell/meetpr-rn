@@ -48,8 +48,8 @@ jest.mock('expo-camera', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   return {
     Camera: {
-      requestCameraPermissionsAsync: jest.fn(async () => ({ granted: true })),
-      requestMicrophonePermissionsAsync: async () => ({ granted: true }),
+      getCameraPermissionsAsync: jest.fn(async () => ({ granted: true })),
+      getMicrophonePermissionsAsync: async () => ({ granted: true }),
     },
     CameraView: React.forwardRef(function MockCameraView(_props, ref) {
       React.useImperativeHandle(ref, () => ({
@@ -285,7 +285,7 @@ test('background releases keep-awake and returning to idle capture acquires a ne
 });
 
 test('denied camera permission releases keep-awake', async () => {
-  jest.mocked(Camera.requestCameraPermissionsAsync).mockResolvedValueOnce({ granted: false } as Awaited<ReturnType<typeof Camera.requestCameraPermissionsAsync>>);
+  jest.mocked(Camera.getCameraPermissionsAsync).mockResolvedValueOnce({ granted: false } as Awaited<ReturnType<typeof Camera.getCameraPermissionsAsync>>);
   await mountCamera();
   expect(activateKeepAwakeAsync).toHaveBeenCalledTimes(1);
   expect(deactivateKeepAwake).toHaveBeenCalledWith(jest.mocked(activateKeepAwakeAsync).mock.calls[0][0]);

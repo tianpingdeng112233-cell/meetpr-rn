@@ -9,7 +9,7 @@ jest.mock('expo-notifications', () => ({
   getNotificationChannelAsync: jest.fn(async () => null),
   deleteNotificationChannelAsync: jest.fn(async () => {}),
   setNotificationChannelAsync: jest.fn(async () => null),
-  getPermissionsAsync: jest.fn(async () => ({ granted: false, canAskAgain: true })),
+  getPermissionsAsync: jest.fn(async () => ({ granted: true, canAskAgain: true })),
   requestPermissionsAsync: jest.fn(async () => ({ granted: true })),
   getAllScheduledNotificationsAsync: jest.fn(async () => []),
   scheduleNotificationAsync: jest.fn(async () => 'video-upload-failures'),
@@ -17,13 +17,13 @@ jest.mock('expo-notifications', () => ({
   dismissNotificationAsync: jest.fn(async () => {}),
 }));
 afterEach(() => { jest.useRealTimers(); jest.clearAllMocks(); jest.mocked(Notifications.getNotificationChannelAsync).mockReset().mockResolvedValue(null); });
-test('failure notification requests normal permission and publishes one DEFAULT aggregate with retry copy', async () => {
+test('failure notification publishes one DEFAULT aggregate with retry copy', async () => {
   jest.useFakeTimers();
   notifyUploadFailures(() => 1);
   notifyUploadFailures(() => 2);
   await jest.advanceTimersByTimeAsync(1000);
   expect(Notifications.setNotificationChannelAsync).toHaveBeenCalledWith('video-upload-v2', expect.objectContaining({ importance: 3 }));
-  expect(Notifications.requestPermissionsAsync).toHaveBeenCalledWith();
+  expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
   expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledTimes(1);
   expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledWith(expect.objectContaining({
     identifier: 'video-upload-failures', content: expect.objectContaining({
@@ -42,15 +42,6 @@ test.each([[2, 3], [0, 0]])('migrates legacy importance %s to v2 importance %s w
   expect(Notifications.setNotificationChannelAsync).toHaveBeenCalledWith('video-upload-v2', expect.objectContaining({ importance: expectedImportance }));
   expect(Notifications.deleteNotificationChannelAsync).toHaveBeenCalledWith('video-upload');
   expect(jest.mocked(Notifications.setNotificationChannelAsync).mock.invocationCallOrder[0]).toBeLessThan(jest.mocked(Notifications.deleteNotificationChannelAsync).mock.invocationCallOrder[0]);
-});
-
-test('denied notification permission stays denied and does not publish', async () => {
-  jest.useFakeTimers();
-  jest.mocked(Notifications.getPermissionsAsync).mockResolvedValueOnce({ granted: false, canAskAgain: false } as Notifications.NotificationPermissionsStatus);
-  notifyUploadFailures(() => 2);
-  await jest.advanceTimersByTimeAsync(1000);
-  expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
-  expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
 });
 
 test('delivery clears the single outstanding aggregate', async () => {
@@ -91,4 +82,16 @@ test.each(['dismiss', 'schedule'])('a newer completion remains the aggregate whe
   release(); await completion;
   for (let i = 0; i < 30; i++) await Promise.resolve();
   expect(published.at(-1)).toBe('Workout complete. 2 videos delivered.');
+});
+
+// Completion sets module-level state synchronously, so this stays last.
+test('background failure and completion cannot prompt even when permission is requestable', async () => {
+  jest.useFakeTimers();
+  jest.mocked(Notifications.getPermissionsAsync).mockResolvedValueOnce({ granted: false, canAskAgain: true } as Notifications.NotificationPermissionsStatus);
+  notifyUploadFailures(() => 2);
+  await jest.advanceTimersByTimeAsync(1000);
+  jest.mocked(Notifications.getPermissionsAsync).mockResolvedValueOnce({ granted: false, canAskAgain: true } as Notifications.NotificationPermissionsStatus);
+  await notifyVideoCompletion('complete', 1, 'alice', 'day');
+  expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+  expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
 });

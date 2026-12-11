@@ -21,8 +21,8 @@ jest.mock('@react-native-community/netinfo', () => jest.requireActual('@react-na
 jest.mock('expo-media-library', () => ({}));
 jest.mock('expo-camera', () => ({
   Camera: {
-    requestCameraPermissionsAsync: async () => ({ granted: true }),
-    requestMicrophonePermissionsAsync: async () => ({ granted: true }),
+    getCameraPermissionsAsync: async () => ({ status: 'granted', granted: true, canAskAgain: true }),
+    getMicrophonePermissionsAsync: async () => ({ status: 'granted', granted: true, canAskAgain: true }),
     isAvailableAsync: async () => true,
   },
   CameraView: 'NativeCameraView',
