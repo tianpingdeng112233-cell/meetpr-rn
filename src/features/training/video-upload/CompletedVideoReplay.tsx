@@ -1,3 +1,4 @@
+import { useUnboundShell } from '@/navigation/unbound-shell';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Modal, Text, View } from 'react-native';
@@ -25,7 +26,8 @@ export function CompletedVideoReplayProvider({ studentId, children, onNavigate }
   const router = useRouter();
   const [selection, setSelection] = useState<ReplaySelection | null>(null);
   const [feedback, setFeedback] = useState<{ studentId: string; items: FeedbackItem[] } | null>(null);
-  const videoId = selection?.attachmentId ?? null;
+  const shell = useUnboundShell();
+  const videoId = shell ? null : selection?.attachmentId ?? null;
   useEffect(() => {
     let live = true;
     if (studentId && videoId) void feedbackRepository.list(studentId).then(({ items }) => { if (live) setFeedback({ studentId, items }); }).catch(() => {});
@@ -75,7 +77,8 @@ export function CompletedVideoGroup({ sets, children, compact = false }: { sets:
   const { studentId, videos } = useContext(ReplayContext);
   const records = useVideoUploadStore(state => state.records);
   const resolved = sets.map(set => resolveSetVideo(studentId, videos, records, set));
-  const failed = resolved.some(set => hasVideoDeliveryFailure(set.entry));
+  const shell = useUnboundShell();
+  const failed = !shell && resolved.some(set => hasVideoDeliveryFailure(set.entry));
   const hasVideo = failed || resolved.some(set => set.video !== null || set.entry.status !== 'none');
   const width = compact ? (hasVideo ? 40 : 0) : failed ? 100 : hasVideo ? 22 : 0;
   return <VideoColumnContext.Provider value={width}>{children(hasVideo)}</VideoColumnContext.Provider>;
@@ -84,6 +87,7 @@ export function CompletedVideoGroup({ sets, children, compact = false }: { sets:
 export function CompletedSetVideo({ setLogId, stableSetId, badge, compact = false }: ReplaySet & { badge: VideoBadgeInfo; compact?: boolean }) {
   const { studentId, videos, play } = useContext(ReplayContext);
   const reserveColumn = useContext(VideoColumnContext);
+  const shell = useUnboundShell();
   const { retry, recovery } = useVideoDeliveryRetry(studentId);
   const colors = useColors();
   const records = useVideoUploadStore(state => state.records);
@@ -101,7 +105,7 @@ export function CompletedSetVideo({ setLogId, stableSetId, badge, compact = fals
       <SetVideoCamera state={state} />
     </Pressable>;
   }
-  if (hasVideoDeliveryFailure(entry) && indicatorSetId) {
+  if (!shell && hasVideoDeliveryFailure(entry) && indicatorSetId) {
     return <>
       <Pressable accessibilityRole="button" accessibilityLabel={t('student.videoDelivery.notUploaded') + ' · ' + t('student.videoAttachmentV3Controls.copy009')}
         onPress={() => void retry([{ stableSetId: indicatorSetId, badge }])}

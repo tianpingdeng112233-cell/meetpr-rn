@@ -39,10 +39,9 @@ export function oneRMValues(profile: Pick<OnboardingProfile, 'squat_1rm_kg' | 'b
 function label(labels: Record<string, string>, token: string | null): string {
   return token ? labels[token] ?? token : '';
 }
-export function profileRowValues(profile: OnboardingProfile): Record<ProfileSection, string> {
+export function profileRowValues(profile: OnboardingProfile) {
   return {
     injuries: injurySummary(profile.injury_areas),
-    competition: rowValue(profile.is_competing && profile.competition_date ? [profile.competition_date, profile.target_weight_class ?? ''] : null),
     note: rowValue(profile.note_to_coach?.split(/\r?\n/)[0]),
     weight: rowValue(profile.weight_kg ? `${formatBodyWeightKg(profile.weight_kg)} kg` : null),
     basics: rowValue([profile.height_cm ? `${Number(profile.height_cm)} cm` : '', profile.weight_kg ? `${formatBodyWeightKg(profile.weight_kg)} kg` : '']),
@@ -71,7 +70,6 @@ export function profileMenuValues(profile: OnboardingProfile) {
   return {
     about: profile.height_cm || profile.weight_kg ? values.basics : '—',
     health: profile.injury_areas?.length ? injurySummary(profile.injury_areas) : t('student.rn.profile.noInjuries'),
-    competition: profile.is_competing && profile.competition_date ? values.competition : '—',
     note: profile.note_to_coach?.trim() ? t('student.rn.profile.added') : '—',
     settings: '',
   };

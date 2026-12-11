@@ -5,18 +5,23 @@ import * as analytics from '@/analytics/client';
 import { AnalyticsEvent } from '@/analytics/types';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
-import { AppState, Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, AppState, Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
 import { ApiError, apiRequest } from '@/api/client';
+import { QueryClient } from '@tanstack/react-query';
+import { bindKeys } from '@/api/domains/bind';
+import { ShellPreview } from '../ShellPreview';
 import { bindRepository, onboardingRepository, plansRepository, type BindRequest, type OnboardingProfile } from '@/api/domains';
 import * as buildTrack from '@/config/build-track';
+import { OnboardingWizard } from '@/features/onboarding/OnboardingWizard';
 import { inviteStashStorage } from '@/features/onboarding/storage';
 import { plan as makePlan } from '@/domain/plan/test-fixtures';
 import { saveWorkoutSnapshot } from '@/features/training/set-sync/workout-snapshot';
 
 import { accountRepository } from '@/api/domains/account';
-import { unbindTrainingCoach, useBindingUpdates } from '@/features/onboarding/offline-binding';
+import { unbindTrainingCoach } from '@/features/onboarding/offline-binding';
+import { useUnboundShell } from '../unbound-shell';
 import { BindGate } from '../BindGate';
 
 jest.mock('@react-native-async-storage/async-storage', () => {
@@ -77,28 +82,42 @@ function press(label: string) {
   button!.props.onPress();
 }
 
-async function renderGate() {
-  await act(async () => { renderer = create(<BindGate studentId={STUDENT_ID}><Text>tabs</Text></BindGate>); });
+function TestTabs() {
+  const shell = useUnboundShell();
+  return shell ? <Text onPress={shell.openDetails}>{shell.pending ? 'waiting card' : 'invite card'}</Text> : <Text>tabs</Text>;
 }
 
-test('needsOnboarding opens immediately and save-and-exit allows continuing from the interstitial', async () => {
+async function openDetails(label = 'invite card') {
+  await act(async () => renderer.root.findAllByType(Text).find(node => node.props.children === label)!.props.onPress());
+}
+
+async function renderGate(client?: QueryClient) {
+  await act(async () => { renderer = create(<BindGate client={client} studentId={STUDENT_ID}><TestTabs /></BindGate>); });
+}
+
+test('a stashed invite opens from the shell with code and name, and save-and-exit returns there', async () => {
   await inviteStashStorage.write(STUDENT_ID, stash);
   await renderGate();
-  expect(renderer.root.findByType(Modal).props.visible).toBe(true);
+  expect(hasText('invite card')).toBe(true);
+  await openDetails();
+  expect(codeField().props.value).toBe('XK7M PQ2 RVT');
+  expect(renderer.root.findByProps({ placeholder: t('student.enterCodeView.copy002') }).props.value).toBe(stash.displayName);
+  await act(async () => press(t('student.bindEnterCodeSubviews.copy005')));
   await act(async () => press(t('student.onboardingWizardView.copy011')));
-  expect(renderer.root.findByType(Modal).props.visible).toBe(false);
-  await act(async () => press(t('student.onboardingWizardView.copy003')));
-  expect(renderer.root.findByType(Modal).props.visible).toBe(true);
+  expect(hasText('invite card')).toBe(true);
+  expect(renderer.root.findAllByType(TextInput)).toHaveLength(0);
 });
 
 test('submitting a code for an incomplete profile opens onboarding immediately', async () => {
   await renderGate();
+  await openDetails();
   act(() => {
     renderer.root.findByProps({ placeholder: 'XXXXXXXXXX' }).props.onChangeText(stash.code);
     renderer.root.findByProps({ placeholder: t('student.enterCodeView.copy002') }).props.onChangeText(stash.displayName);
   });
   await act(async () => press(t('student.bindEnterCodeSubviews.copy005')));
-  expect(renderer.root.findByType(Modal).props.visible).toBe(true);
+  expect(renderer.root.findByType(OnboardingWizard).props.visible).toBe(true);
+  expect(renderer.root.findAllByProps({ placeholder: 'XXXXXXXXXX' })).toHaveLength(0);
 });
 
 test('invalid stashed invite returns to an empty code field with the stashed name', async () => {
@@ -106,10 +125,11 @@ test('invalid stashed invite returns to an empty code field with the stashed nam
   jest.spyOn(bindRepository, 'create').mockRejectedValue(new ApiError('backend', 'INVITE_CODE_INVALID', { code: 'INVITE_CODE_INVALID' }));
   await inviteStashStorage.write(STUDENT_ID, stash);
   await renderGate();
+  await openDetails();
   expect(renderer.root.findByProps({ placeholder: 'XXXXXXXXXX' }).props.value).toBe('');
   expect(renderer.root.findByProps({ placeholder: t('student.enterCodeView.copy002') }).props.value).toBe(stash.displayName);
   expect(await inviteStashStorage.read(STUDENT_ID)).toBeNull();
-  expect(renderer.root.findAllByType(Modal)).toHaveLength(0);
+  expect(renderer.root.findAllByType(TextInput)).toHaveLength(2);
 });
 
 test.each([
@@ -119,6 +139,7 @@ test.each([
   jest.spyOn(onboardingRepository, 'get').mockResolvedValue(completedProfile);
   jest.spyOn(bindRepository, 'create').mockRejectedValue(error);
   await renderGate();
+  await openDetails();
   act(() => {
     renderer.root.findAllByType(TextInput)[0].props.onChangeText(stash.code);
     renderer.root.findAllByType(TextInput)[1].props.onChangeText(` ${stash.displayName} `);
@@ -133,12 +154,14 @@ const hasText = (value: string) => renderer.root.findAllByType(Text).some((node)
 
 test('pasting a whole invite message into the code field keeps the code (spec 093)', async () => {
   await renderGate();
+  await openDetails();
   act(() => codeField().props.onChangeText('点这个链接安装 App：https://app.meetpr.cn/i/XK7MPQ2RVT\n或输入：XK7M PQ2 RVT'));
   expect(codeField().props.value).toBe('XK7M PQ2 RVT');
 });
 
 test('Global track has no paste button', async () => {
   await renderGate();
+  await openDetails();
   expect(hasText(t('student.inviteCode.paste'))).toBe(false);
 });
 
@@ -146,6 +169,7 @@ test('China track paste button fills the code from a copied invite message', asy
   jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'china');
   jest.spyOn(Clipboard, 'getStringAsync').mockResolvedValue('安装：https://app.meetpr.cn/i/XK7MPQ2RVT —— 王教练');
   await renderGate();
+  await openDetails();
   await act(async () => press(t('student.inviteCode.paste')));
   expect(codeField().props.value).toBe('XK7M PQ2 RVT');
   expect(hasText(t('student.inviteCode.pasteEmpty'))).toBe(false);
@@ -155,6 +179,7 @@ test('China track paste button explains when the clipboard has no code', async (
   jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'china');
   jest.spyOn(Clipboard, 'getStringAsync').mockResolvedValue('明天见');
   await renderGate();
+  await openDetails();
   await act(async () => press(t('student.inviteCode.paste')));
   expect(codeField().props.value).toBe('');
   expect(hasText(t('student.inviteCode.pasteEmpty'))).toBe(true);
@@ -167,6 +192,7 @@ test.each([
   jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'china');
   jest.spyOn(Clipboard, 'getStringAsync').mockResolvedValue('明天见');
   await renderGate();
+  await openDetails();
   await act(async () => press(t('student.inviteCode.paste')));
   expect(hasText(t('student.inviteCode.pasteEmpty'))).toBe(true);
   act(() => codeField().props.onChangeText(input));
@@ -220,7 +246,7 @@ test('pending polling stops in background, refreshes on foreground, survives a t
   expect(mine).toHaveBeenCalledTimes(2);
   mine.mockRejectedValueOnce(new Error('offline'));
   await act(async () => { await jest.advanceTimersByTimeAsync(30_000); });
-  expect(hasText(t('student.pendingBindView.copy001'))).toBe(true);
+  expect(hasText('waiting card')).toBe(true);
   await act(async () => { await jest.advanceTimersByTimeAsync(30_000); });
   expect(mine).toHaveBeenCalledTimes(4);
   act(() => renderer.unmount());
@@ -312,6 +338,7 @@ test.each<[Locale, string | null, string, string]>([
   jest.mocked(bindRepository.mine).mockResolvedValue({ bind_request: { ...pendingRequest, coach_display_name: coachName } });
   jest.mocked(onboardingRepository.get).mockResolvedValue(completedProfile);
   await renderGate();
+  await openDetails('waiting card');
   expect(hasText(subtitle)).toBe(true);
   expect(hasText(basicProfile)).toBe(true);
   expect(hasText('Complete onboarding profile')).toBe(false);
@@ -325,10 +352,32 @@ test.each<[Locale, string | null, string, string]>([
 });
 
 
+test('self-unbind returns to the training shell once and preserves the local marker on restart', async () => {
+  const client = new QueryClient();
+  const accepted = { ...pendingRequest, status: 'accepted' as const };
+  jest.mocked(bindRepository.mine).mockResolvedValue({ bind_request: accepted });
+  await renderGate(client);
+  jest.spyOn(accountRepository, 'unbind').mockResolvedValue(undefined);
+  await act(async () => {
+    client.setQueryData(bindKeys.mine, await unbindTrainingCoach(STUDENT_ID, accepted.id, () => true));
+  });
+  expect(hasText('invite card')).toBe(true);
+  expect(mockReplace).toHaveBeenCalledTimes(1);
+  expect(mockReplace).toHaveBeenCalledWith('/(student)/training');
+  act(() => renderer.unmount());
+  jest.mocked(bindRepository.mine).mockResolvedValue({ bind_request: { ...accepted, status: 'cancelled', ended_at: '2026-12-11T10:00:00Z' } });
+  await renderGate();
+  expect(hasText('invite card')).toBe(true);
+  await openDetails();
+  expect(renderer.root.findAllByType(Text).some(node => String(node.props.children).includes('has unlinked you'))).toBe(false);
+  client.clear();
+});
+
 test.each([false, true])('unbind conflict reconciles the gate and cold start (previous lost receipt: %s)', async lostReceipt => {
   const accepted = { ...pendingRequest, status: 'accepted' as const, coach_display_name: 'Alex' };
   jest.mocked(bindRepository.mine).mockResolvedValue({ bind_request: accepted });
-  await renderGate();
+  const client = new QueryClient();
+  await renderGate(client);
   expect(hasText('tabs')).toBe(true);
   const post = jest.spyOn(accountRepository, 'unbind');
   if (lostReceipt) {
@@ -342,17 +391,19 @@ test.each([false, true])('unbind conflict reconciles the gate and cold start (pr
   jest.mocked(bindRepository.mine).mockResolvedValue({ bind_request: {
     ...accepted, status: 'cancelled', ended_at: '2026-11-30T11:00:00Z',
   } });
-  await act(async () => { await unbindTrainingCoach(STUDENT_ID, accepted.id, () => true); });
-  const expectGate = () => {
+  await act(async () => { client.setQueryData(bindKeys.mine, await unbindTrainingCoach(STUDENT_ID, accepted.id, () => true)); });
+  const expectGate = async () => {
+    expect(hasText('invite card')).toBe(true);
+    await openDetails();
     expect(codeField()).toBeDefined();
     const notice = t('student.bindGateViewModel.unlinkedNamed', ['Alex']);
     expect(renderer.root.findAllByType(Text).some(node => String(node.props.children).includes(notice))).toBe(!lostReceipt);
   };
-  expectGate();
+  await expectGate();
   act(() => renderer.unmount());
-  useBindingUpdates.setState({}, true);
   await renderGate();
-  expectGate();
+  await expectGate();
+  client.clear();
 });
 
 test.each([false, true])('offline training with a saved workout survives cold start (failed unbind: %s)', async failedUnbind => {
@@ -370,7 +421,6 @@ test.each([false, true])('offline training with a saved workout survives cold st
   if (failedUnbind) {
     jest.spyOn(accountRepository, 'unbind').mockRejectedValue(new ApiError('network', 'offline'));
     await expect(unbindTrainingCoach(STUDENT_ID, accepted.id, () => true)).rejects.toThrow('offline');
-    useBindingUpdates.setState({}, true);
   }
   await renderGate();
   expect(hasText('tabs')).toBe(true);
@@ -402,7 +452,7 @@ test.each(['no-workout', 'other-account', 'revoked', 'unauthorized', 'server-err
     jest.mocked(onboardingRepository.get).mockRejectedValue(new ApiError('network', 'offline'));
     await act(async () => {
       renderer = create(<BindGate studentId={scenario === 'other-account'
-        ? '20000000-0000-4000-8000-000000000000' : STUDENT_ID}><Text>tabs</Text></BindGate>);
+        ? '20000000-0000-4000-8000-000000000000' : STUDENT_ID}><TestTabs /></BindGate>);
     });
     expect(hasText('tabs')).toBe(false);
   },
@@ -415,4 +465,56 @@ test('unbound first-run with a stash keeps retry state when profile transport fa
   await renderGate();
   expect(hasText(t('student.bindGateView.copy002'))).toBe(true);
   expect(hasText('tabs')).toBe(false);
+});
+
+test.each(['training', 'chat', 'history', 'e1rm', 'intensity'] as const)('the %s preview renders from the local seed and returns from invite details', async page => {
+  await act(async () => { renderer = create(<BindGate studentId={STUDENT_ID}><ShellPreview page={page} /></BindGate>); });
+  expect(hasText(t('shell.example'))).toBe(true);
+  expect(hasText(t(`shell.${page}`))).toBe(true);
+  await act(async () => press(t('shell.code')));
+  expect(codeField()).toBeDefined();
+  await act(async () => renderer.root.findByType(Modal).props.onRequestClose());
+  expect(hasText(t('shell.code'))).toBe(true);
+  expect(renderer.root.findAllByType(TextInput)).toHaveLength(0);
+});
+
+test('a completed profile can submit, leave and reopen pending details, then cancel back to the shell', async () => {
+  jest.mocked(onboardingRepository.get).mockResolvedValue(completedProfile);
+  jest.spyOn(bindRepository, 'create').mockResolvedValue(pendingRequest);
+  const cancel = jest.spyOn(bindRepository, 'cancel').mockResolvedValue(undefined);
+  const confirm = jest.spyOn(Alert, 'alert');
+  await renderGate();
+  await openDetails();
+  act(() => {
+    codeField().props.onChangeText(stash.code);
+    renderer.root.findByProps({ placeholder: t('student.enterCodeView.copy002') }).props.onChangeText(stash.displayName);
+  });
+  await act(async () => press(t('student.bindEnterCodeSubviews.copy005')));
+  expect(hasText('waiting card')).toBe(true);
+  expect(renderer.root.findAllByType(Modal)).toHaveLength(0);
+  await openDetails('waiting card');
+  await act(async () => renderer.root.findByType(Modal).props.onRequestClose());
+  expect(hasText('waiting card')).toBe(true);
+  await openDetails('waiting card');
+  act(() => press(t('student.pendingBindView.copy004')));
+  await act(async () => confirm.mock.lastCall?.[2]?.[1]?.onPress?.());
+  expect(cancel).toHaveBeenCalledWith(pendingRequest.id);
+  expect(hasText('invite card')).toBe(true);
+  expect(renderer.root.findAllByType(Modal)).toHaveLength(0);
+});
+
+test('a live revocation immediately clears the offline grant and preserves the coach notice', async () => {
+  const client = new QueryClient();
+  const mine = jest.mocked(bindRepository.mine).mockResolvedValue({ bind_request: { ...pendingRequest, status: 'accepted' } });
+  await act(async () => { renderer = create(<BindGate client={client} studentId={STUDENT_ID}><TestTabs /></BindGate>); });
+  expect(hasText('tabs')).toBe(true);
+  mine.mockRejectedValue(new ApiError('network', 'offline'));
+  jest.mocked(onboardingRepository.get).mockRejectedValue(new ApiError('network', 'offline'));
+  await act(async () => { client.setQueryData(bindKeys.mine, { bind_request: { ...pendingRequest, status: 'cancelled', ended_at: '2026-12-06T10:00:00Z' } }); });
+  expect(hasText('invite card')).toBe(true);
+  expect(await AsyncStorage.getItem(`meetpr.bind.offline.v1.${STUDENT_ID}`)).toBeNull();
+  await openDetails();
+  expect(hasText('Alex has unlinked you\nYour training history is kept. Enter an invite code to link again.')).toBe(true);
+  expect(mine).toHaveBeenCalledTimes(1);
+  client.clear();
 });

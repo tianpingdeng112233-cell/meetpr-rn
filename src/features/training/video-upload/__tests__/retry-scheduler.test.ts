@@ -58,7 +58,7 @@ test('restart waits only the remaining delay', () => {
     }),
   ).toEqual({ kind: 'scheduled', retryAt: 2100000 });
 });
-test('unknown failures use network policy', () => {
+test('the first unknown failure backs off before retrying', () => {
   expect(UploadRetryScheduler({ ...base, failure: 'unknown' })).toEqual({
     kind: 'scheduled',
     retryAt: 60000,

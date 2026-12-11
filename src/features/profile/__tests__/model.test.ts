@@ -65,12 +65,11 @@ test.each<[ProfileSection, object]>([
 });
 
 
-test('profile rows preserve legacy meet text, separate the first note line, and pad weight', () => {
+test('profile rows separate the first note line and pad weight', () => {
   const profile = OnboardingProfileSchema.parse({ ...Object.fromEntries(Object.keys(OnboardingProfileSchema.shape).map(key => [key, null])), upload_attachment_ids: [], user_id: '10000000-0000-4000-8000-000000000000',
     created_at: '2026-09-01T00:00:00Z', updated_at: '2026-09-01T00:00:00Z', height_cm: '178', weight_kg: '83.5',
-    is_competing: true, competition_date: '2027-01-01', target_weight_class: '83kg', note_to_coach: 'First line\nSecond line' });
-  expect(profileRowValues(profile)).toMatchObject({ basics: '178 cm · 83.50 kg', competition: '2027-01-01 · 83kg', note: 'First line' });
-  expect(profileRowValues({ ...profile, competition_date: null }).competition).toBe(rowValue(null));
+    note_to_coach: 'First line\nSecond line' });
+  expect(profileRowValues(profile)).toMatchObject({ basics: '178 cm · 83.50 kg', note: 'First line' });
 });
 
 
@@ -95,8 +94,8 @@ test('coach identity requires an accepted binding and a nonblank name', () => {
 test('profile menu preserves filled legacy values and supplies every empty fallback', () => {
   setLocaleOverride('en');
   const profile = OnboardingProfileSchema.parse({ ...Object.fromEntries(Object.keys(OnboardingProfileSchema.shape).map(key => [key, null])), upload_attachment_ids: [], user_id: '10000000-0000-4000-8000-000000000000', created_at: '2026-09-01T00:00:00Z', updated_at: '2026-09-01T00:00:00Z' });
-  expect(profileMenuValues(profile)).toEqual({ about: '—', health: 'No injuries', competition: '—', note: '—', settings: '' });
-  expect(profileMenuValues({ ...profile, height_cm: '178', weight_kg: '83.5', injury_areas: ['knee'], is_competing: true, competition_date: '2026-11-01', target_weight_class: 'IPF · 83 kg', note_to_coach: ' Goal ' })).toEqual({ about: '178 cm · 83.50 kg', health: '1 injury', competition: '2026-11-01 · IPF · 83 kg', note: 'Added', settings: '' });
+  expect(profileMenuValues(profile)).toEqual({ about: '—', health: 'No injuries', note: '—', settings: '' });
+  expect(profileMenuValues({ ...profile, height_cm: '178', weight_kg: '83.5', injury_areas: ['knee'], is_competing: true, competition_date: '2026-11-01', target_weight_class: 'IPF · 83 kg', note_to_coach: ' Goal ' })).toEqual({ about: '178 cm · 83.50 kg', health: '1 injury', note: 'Added', settings: '' });
   expect(profileMenuValues({ ...profile, height_cm: '178', note_to_coach: '  ' }).about).toBe('178 cm');
   expect(profileMenuValues({ ...profile, weight_kg: '83.5' }).about).toBe('83.50 kg');
   expect(profileMenuValues({ ...profile, injury_areas: ['other'] }).health).toBe('Other injury');

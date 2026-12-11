@@ -4,7 +4,7 @@ import { t } from '@/i18n';
 import { useSessionStore } from '@/api/session';
 import { TabBar, type TabIconName } from '@/design';
 import { useOpenCoachChat } from '@/features/chat/open-coach-chat';
-import { BindGate } from '@/navigation/BindGate';
+import { useUnboundShell } from '@/navigation/unbound-shell';
 import { studentTabs } from '@/navigation/student-tabs';
 
 function StudentTabs({ unread = 0 }: { unread?: number }) {
@@ -33,7 +33,8 @@ function CoachedTabs({ studentId }: { studentId: string }) {
 }
 export default function StudentTabLayout() {
   const user = useSessionStore(state => state.user);
-  return user?.role === 'coached_student'
-    ? <BindGate><CoachedTabs key={user.id} studentId={user.id} /></BindGate>
+  const shell = useUnboundShell();
+  return user?.role === 'coached_student' && !shell
+    ? <CoachedTabs key={user.id} studentId={user.id} />
     : <StudentTabs key={user?.id} />;
 }

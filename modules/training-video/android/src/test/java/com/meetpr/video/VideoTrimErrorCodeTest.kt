@@ -47,6 +47,10 @@ class VideoTrimErrorCodeTest {
     assertEquals("ERR_VIDEO_TRIM_DURATION_MISMATCH", videoTrimErrorCode(IllegalArgumentException("Inaccurate trim duration requested 4000 ms from 1000 got 4300 ms")))
   }
 
+  @Test fun outOfMemoryCanRejectWithAFixedDiagnostic() {
+    assertEquals("ERR_VIDEO_TRIM_OUT_OF_MEMORY", videoTrimErrorCode(OutOfMemoryError("private path")))
+  }
+
   @Test fun arbitraryExceptionTextCannotEnterCodes() {
     assertEquals("ERR_VIDEO_TRIM_IO", videoTrimErrorCode(java.io.IOException("content://private.mp4?token=secret")))
     assertEquals("ERR_VIDEO_TRIM_PERMISSION", videoTrimErrorCode(SecurityException("private.mp4")))

@@ -457,14 +457,12 @@ export function StudentConversationScreen({ conversationId, coachId, coachName, 
   return <Screen edges={reporting ? ['top', 'bottom', 'left', 'right'] : ['top', 'left', 'right']}><KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
     {report.step === 'reason' ? <ReportReasons flow={report} submit={() => report.submit(selectedItems)} /> : null}
     <View style={{ flex: 1, display: report.step === 'reason' ? 'none' : 'flex' }}>
-    {reporting ? report.step === 'pick' && <ReportHeader flow={report} /> : <View style={{ paddingHorizontal: 18, paddingTop: 4, paddingBottom: 14, borderBottomWidth: 1, borderColor: colors.borderHairline, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-      <View style={{ width: 40, height: 40, borderRadius: 20, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}><GradientFill direction="diagonal" stops={[{ color: colors.gold400, offset: 0 }, { color: colors.gold500, offset: 1 }]} /><Text style={{ ...font.body(20, 'bold'), color: colors.inkOnGold }}>{resolvedName.slice(0, 1)}</Text></View>
-      <Text style={{ flex: 1, ...font.body(22, 'bold'), color: colors.textPrimary }}>{resolvedName}</Text>
+    {reporting ? report.step === 'pick' && <ReportHeader flow={report} /> : <StudentCoachHeader name={resolvedName} action={
       <Pressable accessibilityRole="button" accessibilityLabel={t('chat.more')} onPress={() => { setShowActions(false); report.setStep('menu'); }}
         style={{ width: spacing.minimumHitTarget, height: spacing.minimumHitTarget, alignItems: 'center', justifyContent: 'center' }}>
         <MaterialCommunityIcons name="dots-horizontal" size={22} color={colors.textPrimary} />
       </Pressable>
-    </View>}
+    } />}
     <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} scrollEventThrottle={16}
       style={!positioned ? { opacity: 0 } : undefined}
       importantForAccessibility={!positioned ? 'no-hide-descendants' : 'auto'}
@@ -578,7 +576,16 @@ export function StudentConversationScreen({ conversationId, coachId, coachName, 
   </KeyboardAvoidingView></Screen>;
 }
 
-function StudentChatMessageRow({ message, outgoing, read, openVideo, openImage }: { message: ChatMessage; outgoing: boolean; read: boolean; openImage: () => void; openVideo?: () => void }) {
+export function StudentCoachHeader({ name, badge, action }: { name: string; badge?: React.ReactNode; action?: React.ReactNode }) {
+  const colors = useColors();
+  return <View style={{ paddingHorizontal: 18, paddingTop: 4, paddingBottom: 14, borderBottomWidth: 1, borderColor: colors.borderHairline, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+      <View style={{ opacity: badge ? 0.5 : 1, width: 40, height: 40, borderRadius: 20, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}><GradientFill direction="diagonal" stops={[{ color: colors.gold400, offset: 0 }, { color: colors.gold500, offset: 1 }]} /><Text style={{ ...font.body(20, 'bold'), color: colors.inkOnGold }}>{name.slice(0, 1)}</Text></View>
+      <Text style={{ flex: 1, opacity: badge ? 0.5 : 1, ...font.body(22, 'bold'), color: colors.textPrimary }}>{name}</Text>
+      {badge}{action}
+    </View>;
+}
+
+export function StudentChatMessageRow({ message, outgoing, read, openVideo, openImage }: { message: ChatMessage; outgoing: boolean; read: boolean; openImage: () => void; openVideo?: () => void }) {
   const colors = useColors();
   if (isStandaloneChatVideo(message)) return <ChatStandaloneVideo message={message} outgoing={outgoing} read={read} onPress={openVideo} />;
   if (message.kind === 'image') return <View style={{ alignSelf: outgoing ? 'flex-end' : 'flex-start' }}><PhotoBubble uri={message.image_url} onPress={openImage} /></View>;
@@ -619,22 +626,31 @@ function StudentFeedbackChatCard({ feedback, videos, onPlay, picking }: { pickin
     }
     setPosterResult({ videoId, url: posterURL, size });
   }
-  return <View onLayout={({ nativeEvent: { layout } }) => setAvailableWidth(Math.max(0, layout.width - 26))}
-    style={{ width: picking ? '100%' : '88%', alignSelf: 'flex-start', backgroundColor: colors.surfaceCard, borderRadius: 16, overflow: 'hidden', paddingHorizontal: 13, paddingVertical: 12, gap: 9 }}>
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-      {feedback.read_at == null ? <View testID={`feedback-unread-${feedback.id}`} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.dangerFill }} /> : null}
-      <Text style={{ ...font.body(12), color: colors.textSecondary, flex: 1 }}>{[t('student.studentBlackGoldChatView.copy022'), date, video ? videoLabel(video) : null].filter(Boolean).join(' · ')}</Text>
-    </View>
-    <Text style={{ ...font.body(15), color: colors.textPrimary, lineHeight: 22 }}>{feedback.text}</Text>
+  return <StudentFeedbackCardBody feedback={feedback} date={date} videoTitle={video ? videoLabel(video) : null} picking={picking} onWidth={setAvailableWidth}>
     {explicitlyUnavailable ? <FeedbackVideoUnavailable /> : feedback.video_id ? <Pressable accessibilityRole="button" accessibilityLabel={t('chat.playVideo')} onPress={onPlay} style={{ height: coverSize.height, width: coverSize.width || '100%', alignSelf: 'flex-start', borderRadius: 10, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}>
       <GradientFill direction="diagonal" stops={[{ color: colors.borderStrong, offset: 0 }, { color: colors.surfaceCard, offset: 1 }]} />
       <ChatVideoCover posterURL={posterURL} durationSeconds={video?.duration_seconds} onPosterSize={onPosterSize} />
       {markers.data?.markers.length ? <Text style={{ position: 'absolute', right: 8, bottom: 8, ...font.body(12), color: colors.ctaTopHighlight, backgroundColor: colors.modalShadow, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 6 }}>{t('student.coachTab.annotations', [markers.data.markers.length])}</Text> : null}
     </Pressable> : null}
+  </StudentFeedbackCardBody>;
+}
+
+export function StudentFeedbackCardBody({ feedback, date, videoTitle, picking, onWidth, children }: {
+  feedback: FeedbackItem; date: string; videoTitle?: string | null; picking?: boolean; onWidth?: (width: number) => void; children?: React.ReactNode;
+}) {
+  const colors = useColors();
+  return <View onLayout={({ nativeEvent: { layout } }) => onWidth?.(Math.max(0, layout.width - 26))}
+    style={{ width: picking ? '100%' : '88%', alignSelf: 'flex-start', backgroundColor: colors.surfaceCard, borderRadius: 16, overflow: 'hidden', paddingHorizontal: 13, paddingVertical: 12, gap: 9 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+      {feedback.read_at == null ? <View testID={`feedback-unread-${feedback.id}`} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.dangerFill }} /> : null}
+      <Text style={{ ...font.body(12), color: colors.textSecondary, flex: 1 }}>{[t('student.studentBlackGoldChatView.copy022'), date, videoTitle].filter(Boolean).join(' · ')}</Text>
+    </View>
+    <Text style={{ ...font.body(15), color: colors.textPrimary, lineHeight: 22 }}>{feedback.text}</Text>
+    {children}
   </View>;
 }
 
-function StudentPlanChatCard({ notice, onPress }: { notice: StudentPlanNotice; onPress: () => void }) {
+export function StudentPlanChatCard({ notice, onPress }: { notice: StudentPlanNotice; onPress: () => void }) {
   const colors = useColors();
   return <Pressable accessibilityRole="button" accessibilityLabel={t('student.studentBlackGoldChatView.copy020')} onPress={onPress} style={{ alignSelf: 'center', maxWidth: '100%', paddingHorizontal: 14, paddingVertical: 13, backgroundColor: colors.surfaceCard, borderColor: colors.borderSubtle, borderWidth: 1, borderRadius: 14 }}>
     <Text style={{ ...font.body(13), color: colors.textSecondary, textAlign: 'center' }}>{t('student.coachTab.planPublished', [notice.weekIndex])}</Text>

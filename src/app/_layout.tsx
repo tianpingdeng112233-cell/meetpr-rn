@@ -1,3 +1,7 @@
+import { useQueryClient } from '@tanstack/react-query';
+import { BindGate } from '@/navigation/BindGate';
+import { useUnboundShell } from '@/navigation/unbound-shell';
+import { firstMeetRun } from '@/features/meet-results/reminder-storage';
 import { BadgeCaptureHost } from '@/features/video-player/BadgeCaptureHost';
 import { useChatVideoSession } from '@/features/chat/chat-videos';
 import { startExerciseNoteOutbox } from '@/features/chat/exercise-note-outbox';
@@ -18,7 +22,7 @@ import { IBMPlexMono_500Medium } from '@expo-google-fonts/ibm-plex-mono/500Mediu
 import { IBMPlexMono_600SemiBold } from '@expo-google-fonts/ibm-plex-mono/600SemiBold';
 import { IBMPlexMono_700Bold } from '@expo-google-fonts/ibm-plex-mono/700Bold';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type PropsWithChildren } from 'react';
 import { AppState } from 'react-native';
 
 import { t } from '@/i18n';
@@ -62,10 +66,10 @@ function RootNavigator() {
   const bootstrapped = useSessionStore((state) => state.bootstrapped);
 
   const isCoach = status === 'authenticated' && canUseCoachApp(user?.role);
-  const isStudent = status === 'authenticated' && isStudentRole(user?.role);
+  const isStudent = bootstrapped && status === 'authenticated' && isStudentRole(user?.role);
 
   return (
-    <Stack
+    <Stack layout={renderNavigationLayout}
       screenOptions={{
         contentStyle: { backgroundColor: colors.bgBase },
         headerShown: false,
@@ -88,7 +92,14 @@ function RootNavigator() {
         <Stack.Screen name="profile/about" />
         <Stack.Screen name="profile/health" />
         <Stack.Screen name="profile/settings" />
+        <Stack.Protected guard={user?.role === 'coached_student'}>
+          <Stack.Screen name="progress/calculator" />
+        </Stack.Protected>
+        <Stack.Screen name="progress/rpe-table" />
         <Stack.Screen name="progress/e1rm" />
+        <Stack.Screen name="progress/meets" />
+        <Stack.Screen name="progress/meet-entry" />
+        <Stack.Screen name="progress/meet" />
         <Stack.Screen name="progress/intensity" />
         <Stack.Screen name="progress/body-weight" />
       </Stack.Protected>
@@ -96,9 +107,52 @@ function RootNavigator() {
   );
 }
 
-function ThemedRoot() {
+function LiveSessions() {
+  const user = useSessionStore(state => state.user);
   useChatRealtimeLifecycle();
   useChatVideoSession();
+  useEffect(() => {
+    if (
+      user?.role !== 'coached_student' &&
+      user?.role !== 'self_train_student'
+    ) {
+      return;
+    }
+    const stopOutbox = startExerciseNoteOutbox(user.id);
+    let disposed = false;
+    let stopSets: (() => void) | undefined;
+    let stop: (() => void) | undefined;
+    void import('@/features/training/set-sync/runtime').then(({ accountSetSync }) => { if (!disposed) stopSets = accountSetSync(user.id).stop; }).catch(() => undefined);
+    void import('@/features/training/video-upload/manager')
+      .then(({ videoUploadManager }) => disposed ? undefined : videoUploadManager.start(user.id))
+      .then(cleanup => { if (disposed) cleanup?.(); else stop = cleanup; })
+      .catch(() => undefined);
+    return () => { disposed = true; stopOutbox(); stop?.(); stopSets?.(); };
+  }, [user?.id, user?.role]);
+
+  return <><PlanNotificationSession /><VideoUploadNotificationSession /></>;
+}
+
+function StudentNavigation({ children }: PropsWithChildren) {
+  const shell = useUnboundShell();
+  return <>{!shell && <LiveSessions />}{children}</>;
+}
+
+function NavigationLayout({ children }: PropsWithChildren) {
+  const client = useQueryClient();
+  const user = useSessionStore(state => state.user);
+  const authenticated = useSessionStore(state => state.bootstrapped && state.status === 'authenticated');
+  if (!authenticated || !user) return children;
+  const content = <StudentNavigation key={user.id}>{children}</StudentNavigation>;
+  return user.role === 'coached_student'
+    ? <BindGate key={user.id} studentId={user.id} client={client}>{content}</BindGate> : content;
+}
+
+function renderNavigationLayout({ children }: PropsWithChildren) {
+  return <NavigationLayout>{children}</NavigationLayout>;
+}
+
+function ThemedRoot() {
   const { colors, scheme } = useTheme();
   const baseTheme = scheme === 'dark' ? DarkTheme : DefaultTheme;
   const navigationTheme = {
@@ -113,7 +167,6 @@ function ThemedRoot() {
     },
   };
   const bootstrap = useSessionStore((state) => state.bootstrap);
-  const user = useSessionStore((state) => state.user);
   const [privacyNoticeVisible, setPrivacyNoticeVisible] = useState(false);
   const [privacyChecked, setPrivacyChecked] = useState(false);
   const [updateBlocked, setUpdateBlocked] = useState(true);
@@ -130,24 +183,6 @@ function ThemedRoot() {
     });
     return () => subscription.remove();
   }, [bootstrap]);
-
-  useEffect(() => {
-    if (
-      user?.role !== 'coached_student' &&
-      user?.role !== 'self_train_student'
-    ) {
-      return;
-    }
-    const stopOutbox = startExerciseNoteOutbox(user.id);
-    let disposed = false;
-    let stop: (() => void) | undefined;
-    void import('@/features/training/set-sync/runtime').then(({ accountSetSync }) => { if (!disposed) accountSetSync(user.id); }).catch(() => undefined);
-    void import('@/features/training/video-upload/manager')
-      .then(({ videoUploadManager }) => disposed ? undefined : videoUploadManager.start(user.id))
-      .then(cleanup => { if (disposed) cleanup?.(); else stop = cleanup; })
-      .catch(() => undefined);
-    return () => { disposed = true; stopOutbox(); stop?.(); };
-  }, [user?.id, user?.role]);
 
   useEffect(() => {
     let mounted = true;
@@ -180,8 +215,6 @@ function ThemedRoot() {
           <BadgeCaptureHost><RootNavigator /></BadgeCaptureHost>
         </StartupOverlayContext.Provider>
         <TrainingReminderSession />
-        <PlanNotificationSession />
-        <VideoUploadNotificationSession />
         <Toast />
         <PrivacyNoticeSheet
           onConfirmed={() => setPrivacyNoticeVisible(false)}
@@ -194,7 +227,10 @@ function ThemedRoot() {
 }
 
 export default function RootLayout() {
-  useEffect(() => { restTimerNotifications.hide(); }, []);
+  useEffect(() => {
+    restTimerNotifications.hide();
+    void firstMeetRun().catch(() => undefined);
+  }, []);
   const [loaded, error] = useFonts(fontAssets);
   useEffect(() => {
     if (loaded || error) void SplashScreen.hideAsync();

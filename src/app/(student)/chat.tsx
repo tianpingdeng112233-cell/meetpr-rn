@@ -1,3 +1,5 @@
+import { useUnboundShell } from '@/navigation/unbound-shell';
+import { ShellPreview } from '@/navigation/ShellPreview';
 import { useMineBindRequest } from '@/api/domains/bind';
 import { chatRepository } from '@/api/domains/chat';
 import { useSessionStore } from '@/api/session';
@@ -14,6 +16,10 @@ const reportOptions = { tabBarStyle: { display: 'none' as const } };
 const chatOptions = { tabBarStyle: undefined };
 
 export default function StudentChatRoute() {
+  return useUnboundShell() ? <ShellPreview page="chat" /> : <LiveChat />;
+}
+
+function LiveChat() {
   const [reporting, setReporting] = useState(false);
   const user = useSessionStore(state => state.user);
   const colors = useColors();

@@ -3,13 +3,13 @@ import bindingPreference from '@/demo/storage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { bindRepository, type BindRequest } from '@/api/domains/bind';
+import { bindKeys, bindRepository, type BindRequest } from '@/api/domains/bind';
 import * as session from '@/api/session';
 import { setsRepository } from '@/api/domains/sets';
 import { useSessionStore } from '@/api/session';
 import { accountSetSync } from '@/features/training/set-sync/runtime';
 import { AccountSecuritySection } from '../AccountSecuritySection';
-import { loadTrainingBinding, unbindTrainingCoach, useBindingUpdates } from '@/features/onboarding/offline-binding';
+import { loadTrainingBinding, unbindTrainingCoach } from '@/features/onboarding/offline-binding';
 
 jest.mock('@react-native-async-storage/async-storage', () => jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 jest.mock('@react-native-community/netinfo', () => ({ addEventListener: () => () => {} }));
@@ -42,7 +42,6 @@ test('a transient marker write failure still identifies a self-unbind after a co
   }
   expect(failed).toBe(true);
   expect(unbind).toHaveBeenCalledTimes(1);
-  useBindingUpdates.setState({}, true);
   mine.mockResolvedValue({ bind_request: { ...binding, status: 'cancelled', ended_at: '2026-11-30T11:00:00Z' } });
   expect((await loadTrainingBinding(studentId, () => true)).bind_request).toBeNull();
   mine.mockResolvedValue({ bind_request: { ...binding, id: 'rebound' } });
@@ -66,7 +65,7 @@ test('persistently unavailable storage keeps the binding intact and the operatio
   const write = jest.spyOn(bindingPreference, 'setItem').mockRejectedValue(new Error('disk unavailable'));
   await expect(unbindTrainingCoach('student-disk', 'binding', () => true)).rejects.toThrow('disk unavailable');
   expect(send).not.toHaveBeenCalled();
-  expect(useBindingUpdates.getState()['student-disk']).toBeUndefined();
+  expect(await bindingPreference.getItem('meetpr.bind.self-unbound.student-disk')).toBeFalsy();
   write.mockRestore();
   await unbindTrainingCoach('student-disk', 'binding', () => true);
   expect(send).toHaveBeenCalledTimes(1);
@@ -91,7 +90,8 @@ test('confirming unbind waits for pending sets and returns to the invite gate wi
   await act(async () => { finish({ id: 'log', logged_at: '2026-11-30T10:00:00Z' }); });
   expect(unbind).toHaveBeenCalledTimes(1);
   expect(unbind).toHaveBeenCalledWith('/student/unbind', { method: 'POST' });
-  expect(mockReplace).toHaveBeenCalledWith('/(student)/training');
+  expect(client.getQueryData(bindKeys.mine)).toEqual({ bind_request: null });
+  expect(mockReplace).not.toHaveBeenCalled();
   mine.mockResolvedValue({ bind_request: { ...binding, status: 'cancelled', ended_at: '2026-11-30T11:00:00Z' } });
   expect((await loadTrainingBinding(id, () => true)).bind_request).toBeNull();
 });

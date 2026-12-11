@@ -35,7 +35,8 @@ internal fun videoTrimFallbackCode(sourceHasAudio: Boolean, previous: VideoTrimA
 
 /** Only fixed tokens/numeric Media3 codes cross the diagnostics boundary. */
 @UnstableApi
-internal fun videoTrimErrorCode(error: Exception): String {
+internal fun videoTrimErrorCode(error: Throwable): String {
+  if (error is OutOfMemoryError) return "ERR_VIDEO_TRIM_OUT_OF_MEMORY"
   if (error is ExportException) return "ERR_VIDEO_TRIM_MEDIA3_${error.errorCode}"
   val reason = when (error.message) {
     "Invalid video source" -> "INVALID_SOURCE"

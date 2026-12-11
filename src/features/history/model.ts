@@ -174,6 +174,12 @@ export function growthRangeLabel(range: GrowthTimeRange): string {
   return t(range === '30' ? 'student.growthScreenPresentation.copy001' : range === '90' ? 'student.growthScreenPresentation.copy002' : 'student.growthScreenPresentation.copy003');
 }
 
+// The 30-day control uses the four-week rolling training window.
+function growthRangeStart(range: GrowthTimeRange, now: Date) {
+  const days = range === '30' ? E1RM_POLICY.rollingWindowDays : 90;
+  return range === 'all' ? -Infinity : now.getTime() - days * E1RM_MATH.millisecondsPerDay;
+}
+
 /** Pinned iOS uses daily best eligible samples; low-confidence days stay scatter-only. */
 export function growthSnapshot(curve: GrowthCurve, range: GrowthTimeRange, now = new Date()) {
   const daily = new Map<string, GrowthCurve['series']['rawEligible'][number]>();
@@ -188,9 +194,7 @@ export function growthSnapshot(curve: GrowthCurve, range: GrowthTimeRange, now =
     if (!previous || point.valueKg > previous.valueKg || winsTie) daily.set(day, point);
   }
   const all = [...daily.values()].sort((a, b) => a.date.getTime() - b.date.getTime());
-  // The iOS 30-day label maps to its four-week rolling window (28 days).
-  const days = range === '30' ? E1RM_POLICY.rollingWindowDays : 90;
-  const cutoff = range === 'all' ? -Infinity : now.getTime() - days * E1RM_MATH.millisecondsPerDay;
+  const cutoff = growthRangeStart(range, now);
   const rawEligiblePoints = all.filter(point => point.date.getTime() >= cutoff);
   const samples = rawEligiblePoints.filter(point => point.winnerConfidence === 'normal');
   const values = samples.map(point => point.valueKg);
@@ -451,8 +455,7 @@ export function buildTotalSeries(curves: Record<LiftFamily, GrowthCurve>, now = 
 export function totalSnapshot(curves: Record<LiftFamily, GrowthCurve>, range: GrowthTimeRange, now = new Date()) {
   const all = buildTotalSeries(curves, now);
   const missing = LIFT_FAMILIES.filter(family => growthSnapshot(curves[family], 'all', now).samples.length === 0);
-  const days = range === '30' ? E1RM_POLICY.rollingWindowDays : 90;
-  const cutoff = range === 'all' ? -Infinity : now.getTime() - days * E1RM_MATH.millisecondsPerDay;
+  const cutoff = growthRangeStart(range, now);
   const samples = all.filter(point => point.date.getTime() >= cutoff);
   const values = samples.map(point => point.valueKg);
   const state = missing.length ? 'missing' : samples.length < TREND_UNLOCK_THRESHOLD || Math.max(...values) === Math.min(...values) ? 'sparse' : 'chart';
@@ -476,4 +479,9 @@ export function progressRowValues({ stats, feedback, volumeIntensity }: {
     feedbackEmphasized: unread > 0,
     intensity: stats.unlocksTrends && rpe != null ? t('student.progressMenu.rpe', [rpe.toFixed(1)]) : '—',
   };
+}
+
+/** Only a confirmed empty personal training history opens the example pages. */
+export function growthRowsLocked(recordCount: number) {
+  return recordCount === 0;
 }

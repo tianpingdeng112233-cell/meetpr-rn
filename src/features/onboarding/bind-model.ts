@@ -7,9 +7,8 @@ import type { InviteStash } from './model';
 
 export type BindGateViewState =
   | 'loading'
-  | 'needsCode'
-  | 'needsOnboarding'
-  | 'pendingAcceptance'
+  | 'inviteShell'
+  | 'waitingShell'
   | 'bound'
   | 'welcome'
   | 'handoffSubmitting'
@@ -46,7 +45,7 @@ export function resolveBindGateState(
     notice: null,
     state: firstRun && !firstRun.welcomeSeen && firstRun.request.first_run?.has_settled_day === false ? 'welcome' : 'bound',
   };
-  if (status === 'pending') return { notice: null, state: 'pendingAcceptance' };
+  if (status === 'pending') return { notice: null, state: 'waitingShell' };
   const notice =
     status === 'rejected'
       ? BIND_NOTICES.rejected
@@ -55,8 +54,7 @@ export function resolveBindGateState(
         : status === 'cancelled' && request?.ended_at
           ? BIND_NOTICES.unlinked(request.coach_display_name)
           : null;
-  if (!hasStash) return { notice, state: 'needsCode' };
-  if (!onboardingComplete) return { notice, state: 'needsOnboarding' };
+  if (!hasStash || !onboardingComplete) return { notice, state: 'inviteShell' };
   return { notice, state: 'handoffSubmitting' };
 }
 

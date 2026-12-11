@@ -1,6 +1,5 @@
 import { chatVideoOutbox } from '@/features/chat/chat-videos';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useRouter } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { bindKeys, useMineBindRequest, type BindRequest } from '@/api/domains/bind';
 import { useSessionStore } from '@/api/session';
@@ -22,7 +21,6 @@ export function UnbindCoachRow({ studentId }: { studentId: string }) {
 
 function BoundCoachRow({ studentId, binding }: { studentId: string; binding: BindRequest }) {
   const client = useQueryClient();
-  const router = useRouter();
   const { queue, snapshot } = useSetSync(studentId);
   const count = pendingSetCount(snapshot.pending);
   const [step, setStep] = useState<'idle' | 'confirm' | 'pending' | 'syncing'>('idle');
@@ -44,11 +42,10 @@ function BoundCoachRow({ studentId, binding }: { studentId: string; binding: Bin
       await client.cancelQueries({ queryKey: bindKeys.mine });
       if (useSessionStore.getState().user?.id !== studentId) return;
       client.setQueryData(bindKeys.mine, response);
-      router.replace('/(student)/training');
     } catch {
       setStep('idle'); showToast(t('account.unbind.failed'), true);
     } finally { sending.current = false; setBusy(false); }
-  }, [binding.id, client, queue, router, studentId]);
+  }, [binding.id, client, queue, studentId]);
   useEffect(() => {
     if (step !== 'syncing') return;
     let waiting = true;

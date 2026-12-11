@@ -13,7 +13,8 @@ jest.mock('react-native-safe-area-context', () => (jest.requireActual('react-nat
 jest.mock('@react-native-async-storage/async-storage', () => jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 jest.mock('@/api/session', () => ({ useSessionStore: (selector: (state: { user: { id: string } }) => unknown) => selector({ user: { id: 'student' } }) }));
 export const mockNavigate = jest.fn();
-jest.mock('expo-router', () => ({ useRouter: () => ({ navigate: mockNavigate, push: mockNavigate, back: mockNavigate }), useFocusEffect: (callback: () => void) => { const React = jest.requireActual<typeof import('react')>('react'); React.useEffect(callback, [callback]); } }));
+export const mockParams = jest.fn<() => Record<string, string>>(() => ({}));
+jest.mock('expo-router', () => ({ useLocalSearchParams: () => mockParams(), useRouter: () => ({ navigate: mockNavigate, push: mockNavigate, replace: mockNavigate, back: mockNavigate, setParams: mockNavigate, dismissTo: mockNavigate }), useFocusEffect: (callback: () => void) => { const React = jest.requireActual<typeof import('react')>('react'); React.useEffect(callback, [callback]); } }));
 jest.mock('@/analytics', () => ({ AnalyticsScreen: {}, AnalyticsEvent: { ProgressViewed: 'ProgressViewed' }, screen: jest.fn(), track: jest.fn() }));
 
 export let renderer: ReactTestRenderer;
@@ -45,6 +46,7 @@ export function seedLogs() {
 beforeEach(() => {
   setLocaleOverride('en');
   mockNavigate.mockReset();
+  mockParams.mockReturnValue({});
   jest.spyOn(plansRepository, 'list').mockResolvedValue({ plans: [] });
   jest.spyOn(setsRepository, 'range').mockResolvedValue({ logs: [] });
   jest.spyOn(exercisesRepository, 'list').mockResolvedValue({ exercises: LIFT_FAMILIES.map(family => ({ id: family, name: family, name_en: family, exercise_type: 'strength', main_lift_family: family, is_competition_lift: true, competition_stance: null, muscle_groups: null, equipment: null, movement_pattern: null, created_by_coach_id: null, created_at: '2026-01-01' })) });

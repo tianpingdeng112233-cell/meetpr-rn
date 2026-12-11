@@ -1,7 +1,9 @@
 import { aliasRecordingSource, beginUploadPreparation, uploadPreparationFinished } from './recording-gallery';
+import { holdPickerVideo } from './picker-cache';
 import { cleanAbandoned } from './abandoned';
 import { debugTierFault, uploadNow } from './debug';
 import { selectUploadTier, WEAK_PART_BYTES } from './tier';
+import { ZodError } from 'zod';
 import { reportUploadCode, uploadErrorCode, reportVideoProcessingFailure } from './diagnostics';
 import { ensureVideoSet } from '../set-sync/runtime';
 import { t } from '@/i18n';
@@ -29,7 +31,7 @@ import {
   VideoNativeError,
 } from './native';
 import {
-  PartUploadError, SwitchToLowVideo,
+  MultipartDataError, PartUploadError, SwitchToLowVideo,
   UploadCancelledError,
   cleanInterruptedParts,
 } from './multipart';
@@ -72,20 +74,28 @@ function dispatch(
     .getState()
     .dispatch(id.studentId, id.stableSetId, event);
 }
+function isKnownNonNetworkFailure(error: unknown): boolean {
+  if (error instanceof MultipartDataError || error instanceof ZodError) return true;
+  const detail = error as { code?: unknown; message?: unknown } | null;
+  if (detail?.code === 'VIDEO_PROCESSING_TIMEOUT') return true;
+  // Android file APIs can supply an errno only in their message.
+  const fileError = /\b(?:ENOSPC|ERR_FILE_(?:READ|WRITE)|ERR_UNABLE_TO_(?:READ|WRITE)_HANDLE|no space left(?: on device)?)\b/i;
+  return (typeof detail?.code === 'string' && fileError.test(detail.code)) ||
+    (typeof detail?.message === 'string' && fileError.test(detail.message));
+}
 export function classifyUploadFailure(error: unknown): UploadFailure {
   if (error instanceof ApiError && error.status === 409 && error.envelope?.status === 'completing') return 'network';
   if (error instanceof ApiError && error.status === 400 && error.code === 'UPLOAD_INVALID_PARTS') return 'session';
   if ((error instanceof PartUploadError && [403, 404].includes(error.status)) || sessionCannotComplete(error)) return 'session';
-  if (
-    (error instanceof ApiError || error instanceof PartUploadError) &&
-    error.status &&
-    error.status >= 400 &&
-    error.status < 500 &&
-    ![408, 429].includes(error.status)
-  )
-    return 'deterministic';
-  if (error instanceof VideoNativeError && error.deterministic)
-    return 'deterministic';
+  if (error instanceof ApiError || error instanceof PartUploadError) {
+    const status = error.status ?? 0;
+    if (status === 408 || status === 429 || status >= 500) return 'network';
+    if (status >= 400 && status < 500) return 'deterministic';
+  }
+  const cause = error instanceof ApiError || error instanceof VideoNativeError ? error.cause : undefined;
+  if (isKnownNonNetworkFailure(error) || isKnownNonNetworkFailure(cause)) return 'unknown';
+  if (error instanceof VideoNativeError && error.deterministic) return 'deterministic';
+  // Transport rejections can contain arbitrary localized text. Keep retrying by default.
   return 'network';
 }
 function notify(studentId: string) {
@@ -398,15 +408,16 @@ async function run(
     const record = recordFor(id);
     if (!record) return;
     const now = uploadNow();
+    const failure = job.networkChanged ? 'network' : classifyUploadFailure(error);
     const retry = {
       firstFailureAt: record.retry?.firstFailureAt ?? now,
       lastFailureAt: now,
       failureCount: error instanceof ApiError && error.status === 400 && error.code === 'UPLOAD_INVALID_PARTS'
-        ? record.invalidPartsCount ?? 1 : (record.retry?.failure === 'network' ? record.retry.failureCount : 0) + 1,
-      failure: classifyUploadFailure(error),
+        ? record.invalidPartsCount ?? 1 : (record.retry?.failure === failure ? record.retry.failureCount : 0) + 1,
+      failure,
     };
     if (
-      retry.failure === 'network' &&
+      (failure === 'network' || failure === 'unknown') &&
       error instanceof Error &&
       !(error instanceof ApiError) &&
       !(error instanceof PartUploadError) &&
@@ -556,11 +567,12 @@ export const videoUploadManager = {
     const releaseEdit = preserveVideoAttachment(id.studentId, id.stableSetId, buildLogRequest?.());
     const selectedAt = uploadNow();
     const finishPreparation = beginUploadPreparation(source.uri);
+    const releasePicker = holdPickerVideo(source.uri);
     const done = (async () => {
       const retainedUri = await mutate(id, async () => {
         await useVideoUploadStore.getState().hydrate();
         const logRequest = buildLogRequest?.();
-        const retained = await retainVideoSource(source);
+        const retained = await retainVideoSource(source, () => releasePicker(false));
         aliasRecordingSource(source.uri, retained.uri);
         await stop(id);
         const previous = recordFor(id);
@@ -595,6 +607,7 @@ export const videoUploadManager = {
       )
         await execute(id, ensure);
     })().finally(() => {
+      releasePicker(false);
       finishPreparation();
       if (attachments.get(key)?.done === done) attachments.delete(key);
       releaseEdit();
@@ -667,9 +680,8 @@ export const videoUploadManager = {
       if (jobs.size === 0 && attachments.size === 0) {
         cleanInterruptedParts();
         cleanOrphanVideos(
-          Object.values(useVideoUploadStore.getState().records).flatMap(
-            removedVideoUris,
-          ),
+          [...useVideoUploadStore.getState().protectedUris,
+            ...Object.values(useVideoUploadStore.getState().records).flatMap(removedVideoUris)],
         );
       }
       await sweep();

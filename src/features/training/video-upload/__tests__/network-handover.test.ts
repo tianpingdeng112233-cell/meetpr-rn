@@ -1,4 +1,6 @@
 // Diagnostic boundary simulation, NOT a recording of the Xiaomi native transport.
+import { z } from 'zod';
+import { ApiError } from '@/api/client';
 import { videosRepository } from '@/api/domains/videos';
 import { redirectSystemPath } from '@/app/+native-intent';
 import { PartUploadError } from "../multipart";
@@ -8,6 +10,8 @@ import { classifyUploadFailure, videoUploadManager } from '../manager';
 import { flushVideoUploads, hydrateRemoteVideoAttachments, resetVideoUploadStoreForTests, useVideoUploadStore } from '../store';
 
 let mockNetwork: (state: { type: string; isConnected: boolean; isInternetReachable: boolean }) => void;
+let mockPartUrl: string;
+const mockReadBytes = jest.fn<() => Uint8Array>();
 let mockCancelHangs = false;
 let mockUploadHangs = true;
 let releaseUpload: () => void;
@@ -26,14 +30,14 @@ jest.mock('../native', () => ({
   localVideoSize: () => 1, cleanOrphanVideos: () => {}, deleteLocalVideo: () => {}, cancelVideoCompression: () => {},
 }));
 jest.mock('@/api/domains/uploads', () => ({ uploadsRepository: {
-  initiate: async () => ({ attachment_id: 'attachment', upload_id: 'upload', part_urls: [{ part_number: 1, url: 'https://example.invalid/part' }] }),
+  initiate: async () => ({ attachment_id: 'attachment', upload_id: 'upload', part_urls: [{ part_number: 1, url: mockPartUrl }] }),
   complete: async () => ({ id: 'attachment' }), abort: async () => {}, remove: (id: string) => mockRemove(id),
 } }));
 jest.mock('expo-file-system/legacy', () => ({ FileSystemUploadType: { BINARY_CONTENT: 0 }, createUploadTask: () => ({ uploadAsync: mockUpload, cancelAsync: mockCancel }) }));
 jest.mock('expo-file-system', () => ({
   File: class {
     uri = 'file:///diagnose.mp4'; size = 1; exists = true;
-    open() { return { offset: 0, readBytes: () => new Uint8Array(1), close() {} }; }
+    open() { return { offset: 0, readBytes: mockReadBytes, close() {} }; }
     write() {} delete() {}
   },
   Directory: class { exists = false; create() {} delete() {} }, Paths: { cache: 'file:///cache' },
@@ -42,6 +46,8 @@ let dispose: (() => void) | undefined;
 let attaching: Promise<void> | undefined;
 const flush = async () => { for (let i = 0; i < 60; i++) await Promise.resolve(); };
 beforeEach(async () => {
+  mockPartUrl = 'https://example.invalid/part';
+  mockReadBytes.mockReset().mockReturnValue(new Uint8Array(1));
   mockRemove.mockReset().mockResolvedValue();
   jest.useFakeTimers({ now: new Date('2026-10-02T12:00:00Z') });
   await AsyncStorage.clear(); resetVideoUploadStoreForTests();
@@ -222,4 +228,72 @@ test('logcat marks injected PUTs separately from native requests', async () => {
     expect(log).toHaveBeenCalledWith('[122] PUT set part=1 injected=503');
     expect(mockUpload).not.toHaveBeenCalled();
   } finally { log.mockRestore(); }
+});
+
+test.each(['stream was reset: CANCEL', '某厂商的本地化网络错误'])(
+  'an unrecognized transport rejection keeps waiting after ten failures: %s', async message => {
+    mockUpload.mockRejectedValue(new Error(message));
+    dispose = videoUploadManager.start('student'); await flush();
+    await attachOnePart();
+    await jest.advanceTimersByTimeAsync(5_580_000);
+    expect(useVideoUploadStore.getState().records['student:set']).toMatchObject({
+      status: 'waiting', retry: { failure: 'network', failureCount: 10 },
+    });
+    expect(mockUpload).toHaveBeenCalledTimes(10);
+    mockUpload.mockResolvedValue({ status: 200, headers: { ETag: 'ok' }, body: '' });
+    await jest.advanceTimersByTimeAsync(900_000);
+    expect(useVideoUploadStore.getState().records['student:set'].status).toBe('uploaded');
+  },
+);
+
+test.each([
+  ['missing ETag', undefined], ['blank multipart URL', ' '], ['relative multipart URL', '/part/1'],
+  ['non-HTTP multipart URL', 'ftp://example.invalid/part'], ['disk full', undefined], ['localized file read failure', undefined],
+])(
+  '%s leaves the local video available after the sixth consecutive failure', async (failure, partUrl) => {
+    mockUpload.mockResolvedValue({ status: 200, headers: { ETag: 'ok' }, body: '' });
+    if (partUrl !== undefined) mockPartUrl = partUrl;
+    if (failure === 'missing ETag') mockUpload.mockResolvedValue({ status: 200, headers: { ETag: '' }, body: '' });
+    if (failure === 'localized file read failure') mockReadBytes.mockImplementation(() => { throw new Error('读取失败'); });
+    if (failure === 'disk full') mockReadBytes.mockImplementation(() => { throw new Error('ENOSPC'); });
+    dispose = videoUploadManager.start('student'); await flush();
+    await attachOnePart();
+    await jest.advanceTimersByTimeAsync(1_080_000);
+    expect(useVideoUploadStore.getState().records['student:set']).toMatchObject({
+      status: 'waiting', retry: { failure: 'unknown', failureCount: 5 },
+    });
+    await jest.advanceTimersByTimeAsync(900_000);
+    expect(useVideoUploadStore.getState().records['student:set']).toMatchObject({
+      status: 'failed', localUri: 'file:///diagnose.mp4', retry: { failure: 'unknown', failureCount: 6 },
+    });
+  },
+);
+
+test('a missing ETag can be corrected with a manual retry', async () => {
+  mockUpload.mockResolvedValue({ status: 200, headers: { ETag: '' }, body: '' });
+  dispose = videoUploadManager.start('student'); await flush();
+  await attachOnePart();
+  await jest.advanceTimersByTimeAsync(2 * 3600_000);
+  mockUpload.mockResolvedValue({ status: 200, headers: { ETag: 'ok' }, body: '' });
+  await videoUploadManager.retry({ studentId: 'student', stableSetId: 'set' });
+  expect(useVideoUploadStore.getState().records['student:set'].status).toBe('uploaded');
+});
+
+test.each(['ENOSPC', 'ERR_FILE_READ', 'ERR_FILE_WRITE', 'VIDEO_PROCESSING_TIMEOUT'])(
+  '%s identifies a non-network failure even inside a native processing error', code => {
+    const { VideoNativeError } = jest.requireActual<typeof import('../native-error')>('../native-error');
+    const cause = Object.assign(new Error('操作失败'), { code });
+    expect(classifyUploadFailure(cause)).toBe('unknown');
+    expect(classifyUploadFailure(new VideoNativeError('Could not prepare video', { cause, deterministic: true }))).toBe('unknown');
+  },
+);
+
+test('message-only disk exhaustion is a non-network failure', () => {
+  expect(classifyUploadFailure(new Error('write failed: No space left on device'))).toBe('unknown');
+});
+
+test('schema validation identifies malformed responses even inside the API client wrapper', () => {
+  const cause = z.string().safeParse(null).error!;
+  expect(classifyUploadFailure(cause)).toBe('unknown');
+  expect(classifyUploadFailure(new ApiError('network', '响应格式错误', { status: 200, cause }))).toBe('unknown');
 });

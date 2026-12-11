@@ -1,9 +1,12 @@
+import { meetRepository } from '@/api/domains/meet-results';
+import { localDateText } from '@/domain/plan/workout-date-policy';
 import { expect, test, jest } from '@jest/globals';
 import { act } from 'react-test-renderer';
 import { render, renderer, texts, buttons, button, seedPoints, mockNavigate, textOf } from '../test-support/progress-screen';
 import { onboardingRepository, type OnboardingProfile } from '@/api/domains';
 import { t } from '@/i18n';
 import { Text } from 'react-native';
+import { Text as SvgText } from 'react-native-svg';
 import { StatTile } from '@/design';
 import { trainingE1RMRepository } from '@/features/training/storage';
 import { formatKg } from '@/features/history/summary-model';
@@ -128,4 +131,28 @@ test('Total headline and comparison both show a dash when lift headlines are inc
   await render(<E1RMScreen />);
   expect(renderer.root.findByType(GrowthTotalCard).findAllByType(Text).map(textOf)).toContain('—');
   expect(renderer.root.findAllByType(StatTile).find(tile => tile.props.label === t('student.trainingHistoryView.copy015'))!.props.value).toBe('—');
+});
+
+test('all four training charts exclude meets and end on the last training date', async () => {
+  const points = seedPoints();
+  const lastTraining = points[points.length - 1].computedAt;
+  const date = localDateText(new Date());
+  jest.spyOn(meetRepository, 'list').mockResolvedValue({ target: null, items: [{
+    id: 'meet', name: 'December Open', meet_date: date, weight_class: '76', federation: 'IPF', equipment: 'raw',
+    place: null, entry_mode: 'best', squat_best_kg: '192.50', bench_best_kg: '100', deadlift_best_kg: '220',
+    total_kg: '512.50', gl_points: '101.42', is_total_pr: true,
+  }] });
+  await render(<E1RMScreen />);
+  for (const [tab, values] of [
+    ['Total', [450, 465, 480]], ['Squat', [100, 105, 110]],
+    ['Bench', [150, 155, 160]], ['Deadlift', [200, 205, 210]],
+  ] as const) {
+    act(() => button(tab).props.onPress());
+    expect(buttons().some(node => node.props.testID?.startsWith('meet-point-'))).toBe(false);
+    const chart = renderer.root.findByType(GrowthE1RMChart);
+    expect(chart.props.samples.map((s: { valueKg: number }) => s.valueKg)).toEqual(values);
+    const endLabel = chart.findAllByType(SvgText).find(node => node.props.textAnchor === 'end');
+    expect(endLabel?.props.children).toBe(`${lastTraining.getMonth() + 1}/${lastTraining.getDate()}`);
+  }
+  expect(meetRepository.list).not.toHaveBeenCalled();
 });

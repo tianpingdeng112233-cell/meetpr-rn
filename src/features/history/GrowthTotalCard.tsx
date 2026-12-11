@@ -6,14 +6,14 @@ import { growthRangeLabel, LIFT_PRESENTATION, totalSnapshot, type GrowthTimeRang
 import { GrowthRangeControl } from './GrowthRangeControl';
 import { GrowthE1RMChart } from './GrowthE1RMChart';
 
-export function GrowthTotalCard({ curves, headlineKg, range, onRangeChange }: { curves: GrowthLoaded['curves']; headlineKg: number | null; range: GrowthTimeRange; onRangeChange: (range: GrowthTimeRange) => void }) {
+export function GrowthTotalCard({ curves, headlineKg, range, onRangeChange }: { curves: GrowthLoaded['curves']; headlineKg: number | null; range: GrowthTimeRange; onRangeChange?: (range: GrowthTimeRange) => void }) {
   const colors = useColors();
   const snapshot = totalSnapshot(curves, range);
   const delta = snapshot.deltaKg;
   return <Card style={{ padding: spacing.space4, gap: spacing.space2, elevation: 0, shadowOpacity: 0 }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.space2 }}>
       <Text style={{ ...font.mono(12, 'semibold'), color: colors.textSecondary, flexShrink: 1 }}>{t('student.progressMenu.totalTitle')}</Text>
-      <GrowthRangeControl name={t('student.progressMenu.total')} range={range} onChange={onRangeChange} />
+      {onRangeChange && <GrowthRangeControl name={t('student.progressMenu.total')} range={range} onChange={onRangeChange} />}
     </View>
     <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: spacing.space1 }}>
       <Text style={{ ...font.mono(38, 'bold'), color: colors.textPrimary, flexShrink: 1 }}>{headlineKg?.toFixed(1) ?? '—'}</Text>

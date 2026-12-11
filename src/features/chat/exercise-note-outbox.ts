@@ -44,19 +44,22 @@ export async function blockedExerciseDraft(studentId: string, coachId: string, r
   const note = notes.filter(item => item.blocked && sameExercise(item, coachId, reference)).at(-1);
   return note ? note.body.slice(note.body.indexOf('\n') + 1) : null;
 }
+const sessions = new Map<string, AbortController>();
+
 export async function enqueueExerciseNote(studentId: string, coachId: string, exerciseRef: ExerciseRef, text: string) {
+  const session = sessions.get(studentId);
   const note: PendingExerciseNote = { studentId, coachId, exerciseRef, body: exerciseNoteBody(exerciseRef, text), clientID: createUUID(), createdAt: new Date().toISOString() };
   if (!text.trim() || note.body.length > 4000) throw new Error('Invalid exercise note');
   await updateNotes(studentId, notes => [...notes.filter(item => !item.blocked || !sameExercise(item, coachId, exerciseRef)), note]);
-  await deliver(note);
+  await deliver(note, session?.signal);
 }
 
 const flights = new Map<string, Promise<boolean>>();
-function deliver(note: PendingExerciseNote): Promise<boolean> {
+function deliver(note: PendingExerciseNote, signal?: AbortSignal): Promise<boolean> {
   const existing = flights.get(note.clientID);
   if (existing) return existing;
   const { studentId } = note;
-  const active = () => useSessionStore.getState().user?.id === studentId;
+  const active = () => !signal?.aborted && useSessionStore.getState().user?.id === studentId;
   const flight = (async () => {
     if (!active()) return false;
     try {
@@ -80,20 +83,27 @@ function deliver(note: PendingExerciseNote): Promise<boolean> {
 }
 
 export async function flushExerciseNotes(studentId: string) {
+  const signal = sessions.get(studentId)?.signal;
   const pending = await updateNotes(studentId);
   for (const note of pending) {
-    if (useSessionStore.getState().user?.id !== studentId) break;
+    if (signal?.aborted || note.studentId !== studentId || useSessionStore.getState().user?.id !== studentId) break;
     // Another flush may have settled this entry while an earlier one was sending.
     if (!useExerciseNoteOutbox.getState().notes.some(item => item.clientID === note.clientID)) continue;
-    try { if (!await deliver(note)) break; }
+    try { if (!await deliver(note, signal)) break; }
     catch (error) { if (!isContentBlocked(error)) throw error; }
   }
 }
 export function startExerciseNoteOutbox(studentId: string) {
-  const retry = () => { void flushExerciseNotes(studentId).catch(() => {}); };
+  const session = new AbortController();
+  sessions.set(studentId, session);
+  const retry = () => { if (!session.signal.aborted) void flushExerciseNotes(studentId).catch(() => {}); };
   retry();
   const network = NetInfo.addEventListener(state => { if (state.isConnected && state.isInternetReachable !== false) retry(); });
   const app = AppState.addEventListener('change', state => { if (state === 'active') retry(); });
   const timer = setInterval(retry, 30_000);
-  return () => { network(); app.remove(); clearInterval(timer); };
+  return () => {
+    session.abort();
+    if (sessions.get(studentId) === session) sessions.delete(studentId);
+    network(); app.remove(); clearInterval(timer);
+  };
 }
