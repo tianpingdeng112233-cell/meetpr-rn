@@ -15,13 +15,16 @@ import { AppButton, Screen, font, spacing, useColors } from '@/design';
 import { t } from '@/i18n';
 import { GrowthScreenHeader } from './GrowthScreenHeader';
 import { ProgressMenuRow } from './ProgressMenuRow';
-import { progressRowValues } from './model';
+import { useUnboundShell } from '@/navigation/unbound-shell';
+import { growthRowsLocked, progressRowValues } from './model';
 import { useHistoryViewModel } from './use-history';
 
 export function GrowthScreen() {
+  const shell = useUnboundShell();
   const colors = useColors();
+  const user = useSessionStore(state => state.user);
+  const studentId = user?.id ?? '';
   const [today, setToday] = useState(() => localDateText(new Date()));
-  const studentId = useSessionStore(state => state.user?.id ?? '');
   const router = useRouter();
   const client = useQueryClient();
   const vm = useHistoryViewModel(studentId);
@@ -34,7 +37,7 @@ export function GrowthScreen() {
     void screen(AnalyticsScreen.ProgressHistory);
     if (studentId) {
       void client.invalidateQueries({ queryKey: meetListKey(studentId) });
-      void client.invalidateQueries({ queryKey: feedbackKeys.list(studentId) });
+      if (!shell) void client.invalidateQueries({ queryKey: feedbackKeys.list(studentId) });
       void client.invalidateQueries({ queryKey: bodyWeightKeys.list(studentId) });
     }
     let timer: ReturnType<typeof setTimeout>;
@@ -48,15 +51,19 @@ export function GrowthScreen() {
     updateDay();
     const listener = AppState.addEventListener('change', state => { if (state === 'active') updateDay(); });
     return () => { clearTimeout(timer); listener.remove(); };
-  }, [client, studentId]));
+  }, [client, studentId, shell]));
   const values = vm.state.status === 'loaded' ? progressRowValues(vm.state) : null;
-  const rows = [
-    { id: 'e1rm', title: t('student.progressMenu.e1rm'), value: values?.e1rm ?? '', icon: 'chart-line', onPress: () => router.push('/progress/e1rm') },
-    { id: 'history', title: t('student.e1rmSourceHistory'), value: values?.history ?? '', icon: 'clock-outline', onPress: () => router.push('/training-history') },
-    { id: 'body-weight', title: t('student.dashboardProfileMetricsView.copy001'), value: weightValue, icon: 'scale-bathroom', onPress: () => router.navigate('/(student)/body-weight') },
-    { id: 'intensity', title: t('student.progressMenu.intensity'), value: values?.intensity ?? '', icon: 'chart-bar', onPress: () => router.push('/progress/intensity') },
-    { id: 'rpe-table', title: t('rpeTable.title'), value: '', icon: 'table', onPress: () => router.push('/progress/rpe-table') },
+  const locked = Boolean(shell && vm.recordCount != null && growthRowsLocked(vm.recordCount));
+  const historyRows = [
+    { id: 'e1rm', title: t('student.progressMenu.e1rm'), locked, value: locked ? '' : values?.e1rm ?? '', icon: 'chart-line', onPress: () => router.push('/progress/e1rm') },
+    { id: 'history', title: t('student.e1rmSourceHistory'), locked, value: locked ? '' : values?.history ?? '', icon: 'clock-outline', onPress: () => router.push('/training-history') },
+    { id: 'intensity', title: t('student.progressMenu.intensity'), locked, value: locked ? '' : values?.intensity ?? '', icon: 'chart-bar', onPress: () => router.push('/progress/intensity') },
   ] as const;
+  const weightRow = { id: 'body-weight', title: t('student.dashboardProfileMetricsView.copy001'), value: weightValue, icon: 'scale-bathroom', onPress: () => router.navigate('/(student)/body-weight') } as const;
+  const rpeRow = { id: 'rpe-table', title: t('rpeTable.title'), value: '', icon: 'table', onPress: () => router.push('/progress/rpe-table') } as const;
+  const calculator = { id: 'calculator', title: t('shell.calculator'), value: '', icon: 'calculator', onPress: () => router.push('/progress/calculator') } as const;
+  const rows = shell ? [weightRow, rpeRow, calculator, ...historyRows]
+    : [historyRows[0], historyRows[1], weightRow, historyRows[2], rpeRow, ...(user?.role === 'coached_student' ? [calculator] : [])];
   return <Screen edges={['top', 'left', 'right']}>
     <ScrollView contentContainerStyle={{ gap: spacing.space3, paddingHorizontal: spacing.pageHorizontal, paddingTop: spacing.space2, paddingBottom: spacing.point28 }} showsVerticalScrollIndicator={false}
       refreshControl={<RefreshControl refreshing={vm.isRefreshing || weights.isRefetching} onRefresh={() => void refresh()} tintColor={colors.gold500} />}>

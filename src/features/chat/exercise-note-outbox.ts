@@ -16,7 +16,10 @@ export function exerciseNoteBody(reference: ExerciseRef, note: string, locale = 
   const [, month, day] = reference.day_date.split('-').map(Number);
   return `${locale.startsWith('zh') ? '[\u52a8\u4f5c\u7559\u8a00]' : '[Exercise note]'} ${reference.exercise_name} · ${month}/${day}\n${note}`;
 }
+const sessions = new Map<string, AbortController>();
+
 export async function enqueueExerciseNote(studentId: string, coachId: string, exerciseRef: ExerciseRef, text: string) {
+  const session = sessions.get(studentId);
   const note: PendingExerciseNote = { studentId, coachId, exerciseRef, body: exerciseNoteBody(exerciseRef, text), clientID: createUUID(), createdAt: new Date().toISOString() };
   if (!text.trim() || note.body.length > 4000) throw new Error('Invalid exercise note');
   await storage.enqueue(async () => {
@@ -25,12 +28,14 @@ export async function enqueueExerciseNote(studentId: string, coachId: string, ex
     await AsyncStorage.setItem(key(studentId), JSON.stringify(notes));
     if (useSessionStore.getState().user?.id === studentId) useExerciseNoteOutbox.setState({ notes });
   });
-  void flushExerciseNotes(studentId).catch(() => {});
+  if (!session?.signal.aborted) void flushExerciseNotes(studentId).catch(() => {});
 }
 const flights = new Map<string, Promise<void>>();
 export function flushExerciseNotes(studentId: string): Promise<void> {
   const active = flights.get(studentId);
   if (active) return active;
+  const signal = sessions.get(studentId)?.signal;
+  const canSend = () => !signal?.aborted && useSessionStore.getState().user?.id === studentId;
   const flight = (async () => {
     const pending = await storage.enqueue(async () => {
       const notes: PendingExerciseNote[] = JSON.parse(await AsyncStorage.getItem(key(studentId)) ?? '[]');
@@ -38,10 +43,10 @@ export function flushExerciseNotes(studentId: string): Promise<void> {
       return notes;
     });
     for (const note of pending) {
-      if (note.studentId !== studentId || useSessionStore.getState().user?.id !== studentId) break;
+      if (note.studentId !== studentId || !canSend()) break;
       try {
         const { conversation } = await chatRepository.open(note.coachId);
-        if (useSessionStore.getState().user?.id !== studentId) break;
+        if (!canSend()) break;
         await chatRepository.sendExerciseNote(conversation.id, note);
         await storage.enqueue(async () => {
           const remaining: PendingExerciseNote[] = JSON.parse(await AsyncStorage.getItem(key(studentId)) ?? '[]');
@@ -64,10 +69,16 @@ export function flushExerciseNotes(studentId: string): Promise<void> {
   return flight;
 }
 export function startExerciseNoteOutbox(studentId: string) {
-  const retry = () => { void flushExerciseNotes(studentId).catch(() => {}); };
+  const session = new AbortController();
+  sessions.set(studentId, session);
+  const retry = () => { if (!session.signal.aborted) void flushExerciseNotes(studentId).catch(() => {}); };
   retry();
   const network = NetInfo.addEventListener(state => { if (state.isConnected && state.isInternetReachable !== false) retry(); });
   const app = AppState.addEventListener('change', state => { if (state === 'active') retry(); });
   const timer = setInterval(retry, 30_000);
-  return () => { network(); app.remove(); clearInterval(timer); };
+  return () => {
+    session.abort();
+    if (sessions.get(studentId) === session) sessions.delete(studentId);
+    network(); app.remove(); clearInterval(timer);
+  };
 }

@@ -1,3 +1,4 @@
+import { useUnboundShell } from '@/navigation/unbound-shell';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -31,6 +32,7 @@ import type { GrowthState } from './types';
 import { loadGrowthHistory } from './history-points';
 
 export type HistoryViewModel = {
+  recordCount?: number;
   state: GrowthState;
   isRefreshing: boolean;
   refresh: () => Promise<void>;
@@ -64,7 +66,8 @@ export function useHistoryViewModel(studentId: string): HistoryViewModel {
   );
   const exerciseQuery = useExerciseCatalog(Boolean(studentId));
   const profileQuery = useOnboardingProfile(studentId);
-  const feedback = useFeedbackInboxViewModel(studentId);
+  const shell = Boolean(useUnboundShell());
+  const feedback = useFeedbackInboxViewModel(shell ? '' : studentId);
   const [prEvents, setPREvents] = useState<PRBreakthroughEvent[]>([]);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -112,7 +115,7 @@ export function useHistoryViewModel(studentId: string): HistoryViewModel {
         exerciseQuery.refetch(),
         profileQuery.refetch(),
         plansQuery.refetch(),
-        feedback.reload(),
+        shell ? undefined : feedback.reload(),
         ...detailQueries.map((query) => query.refetch()),
       ]);
       const freshExerciseIndex = buildExerciseIndex(
@@ -140,6 +143,7 @@ export function useHistoryViewModel(studentId: string): HistoryViewModel {
     detailQueries,
     exerciseQuery,
     feedback,
+    shell,
     loadPRs,
     logsQuery,
     plansQuery,
@@ -165,7 +169,7 @@ export function useHistoryViewModel(studentId: string): HistoryViewModel {
       logsQuery.isPending ||
       exerciseQuery.isPending ||
       profileQuery.isPending ||
-      feedback.isLoading ||
+      (!shell && feedback.isLoading) ||
       detailQueries.some((query) => query.isPending);
     const errorQuery = detailQueries.find((query) => query.isError);
     if (
@@ -174,7 +178,7 @@ export function useHistoryViewModel(studentId: string): HistoryViewModel {
       logsQuery.isError ||
       exerciseQuery.isError ||
       profileQuery.isError ||
-      feedback.isError ||
+      (!shell && feedback.isError) ||
       errorQuery
     ) {
       return {
@@ -227,6 +231,7 @@ export function useHistoryViewModel(studentId: string): HistoryViewModel {
     familyByExerciseId,
     feedback.isError,
     feedback.isLoading,
+    shell,
     feedback.items,
     logsQuery.data?.logs,
     logsQuery.error,
@@ -252,6 +257,7 @@ export function useHistoryViewModel(studentId: string): HistoryViewModel {
 
   return {
     state,
+    recordCount: logsQuery.data?.logs.length,
     isRefreshing,
     refresh,
     reload,

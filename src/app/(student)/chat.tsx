@@ -1,3 +1,5 @@
+import { useUnboundShell } from '@/navigation/unbound-shell';
+import { ShellPreview } from '@/navigation/ShellPreview';
 import { useMineBindRequest } from '@/api/domains/bind';
 import { chatRepository } from '@/api/domains/chat';
 import { useSessionStore } from '@/api/session';
@@ -11,6 +13,10 @@ import { Redirect } from 'expo-router';
 import { ActivityIndicator, Text, View } from 'react-native';
 
 export default function StudentChatRoute() {
+  return useUnboundShell() ? <ShellPreview page="chat" /> : <LiveChat />;
+}
+
+function LiveChat() {
   const user = useSessionStore(state => state.user);
   const colors = useColors();
   const binding = useMineBindRequest();
