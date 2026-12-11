@@ -2204,7 +2204,6 @@
   "loadTypes.complete": "完成",
   "loadTypes.failure": "力竭",
   "loadTypes.target": "目標 %@",
-  "settings.version": "版本 %@ (%@)",
   "training.coachReviewed": "教練已點評",
   "androidUpdate.title": "發現新版本 %@",
   "androidUpdate.installHint": "下載後按手機提示安裝即可，無需解除安裝當前 App。",

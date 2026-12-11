@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { Text, View } from 'react-native';
-import { nativeApplicationVersion } from 'expo-application';
 import { useRouter } from 'expo-router';
 import { openBrowserAsync } from 'expo-web-browser';
 import { PRIVACY_POLICY_URL, TERMS_URL } from '@/analytics/legal';
@@ -15,6 +14,7 @@ import { AccountSecuritySection } from '@/features/account/AccountSecuritySectio
 import { TrainingReminderSettingsScreen } from '@/features/settings/TrainingReminderSettingsScreen';
 import { useReminderPreference } from '@/features/settings/storage';
 import { reminderSummary } from '@/features/settings/training-reminder';
+import { getMarketingVersion } from './marketing-version';
 import { MyProfileAppearanceRow } from './MyProfileAppearanceRow';
 import { MyProfileDivider, MyProfileGroupCard } from './components';
 import { ProfilePage, ProfilePageRow, ProfilePageStatus } from './ProfilePage';
@@ -62,7 +62,7 @@ export function ProfileSettingsScreen() {
       <MyProfileDivider inset />
       <ProfilePageRow singleLine title={t('compliance.permissions')} onPress={() => router.push('/profile/permissions')} />
       <MyProfileDivider inset />
-      <ProfilePageRow singleLine title={t('compliance.about')} value={nativeApplicationVersion ?? undefined} onPress={() => router.push('/profile/about-meetpr')} />
+      <ProfilePageRow singleLine title={t('compliance.about')} value={getMarketingVersion()} onPress={() => router.push('/profile/about-meetpr')} />
     </MyProfileGroupCard>
     <PendingSetsSignOut />
   </ProfilePage>;

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
+import AboutMeetPRPage from '@/app/profile/about-meetpr';
 import { bodyWeightsRepository } from '@/api/domains/body-weights';
 import { bindRepository } from '@/api/domains/bind';
 import { OnboardingProfileSchema, onboardingRepository, type OnboardingProfile } from '@/api/domains/onboarding';
@@ -23,7 +24,7 @@ import { ProfileEditor } from '../ProfileEditor';
 import { ProfileHealthScreen } from '../ProfileHealthScreen';
 import { ProfileSettingsScreen } from '../ProfileSettingsScreen';
 
-jest.mock('expo-application', () => ({ nativeApplicationVersion: '0.1.0', nativeBuildVersion: '4' }));
+jest.mock('expo-application', () => ({ __esModule: true, nativeApplicationVersion: '1.0.0', nativeBuildVersion: '4' }));
 jest.mock('@react-native-async-storage/async-storage', () => jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 jest.mock('@react-native-community/netinfo', () => jest.requireActual('@react-native-community/netinfo/jest/netinfo-mock'));
 const mockPush = jest.fn();
@@ -121,11 +122,21 @@ test('settings shows help and about in order while the profile is unavailable, w
   jest.replaceProperty(Platform, 'OS', 'android');
   jest.mocked(onboardingRepository.get).mockRejectedValue(new Error('offline'));
   await mount(<ProfileSettingsScreen />);
-  const labels = ['Help and about', 'Help and feedback', 'Terms of Service', 'Privacy Policy', 'System permissions', 'About MeetPR', '0.1.0'];
+  const labels = ['Help and about', 'Help and feedback', 'Terms of Service', 'Privacy Policy', 'System permissions', 'About MeetPR', '1.0'];
   expect(texts().filter(text => labels.includes(text))).toEqual(labels);
-  expect(texts()).not.toContain('Version 0.1.0 (4)');
+  expect(texts()).not.toContain('Version 1.0.0 (4)');
   await press('About MeetPR');
   expect(mockPush).toHaveBeenCalledWith('/profile/about-meetpr');
+});
+test('About MeetPR shows the marketing version below the wordmark', async () => {
+  setLocaleOverride('zh');
+  await mount(<AboutMeetPRPage />);
+  expect(texts()).toContain('版本 1.0');
+});
+test('About MeetPR retains a nonzero patch version', async () => {
+  jest.replaceProperty(Application, 'nativeApplicationVersion', '1.0.2');
+  await mount(<AboutMeetPRPage />);
+  expect(texts()).toContain('Version 1.0.2');
 });
 test.each(['nativeBuildVersion', 'nativeApplicationVersion'] as const)('main settings hide the version when %s is missing', async field => {
   jest.replaceProperty(Platform, 'OS', 'android');
@@ -136,7 +147,7 @@ test.each(['nativeBuildVersion', 'nativeApplicationVersion'] as const)('main set
 test('iOS main settings do not show an Android version row', async () => {
   jest.replaceProperty(Platform, 'OS', 'ios');
   await mount(<ProfileSettingsScreen />);
-  expect(texts()).not.toContain('Version 0.1.0 (4)');
+  expect(texts()).not.toContain('Version 1.0.0 (4)');
 });
 test('reminders subpage does not show the app version', async () => {
   jest.replaceProperty(Platform, 'OS', 'android');
@@ -144,7 +155,7 @@ test('reminders subpage does not show the app version', async () => {
   await press('Training reminders');
   const subpage = renderer.root.findByType(Modal);
   expect(subpage.findAllByType(Text).map(node => node.props.children)).toContain('Training reminders');
-  expect(subpage.findAllByType(Text).map(node => node.props.children)).not.toContain('Version 0.1.0 (4)');
+  expect(subpage.findAllByType(Text).map(node => node.props.children)).not.toContain('Version 1.0.0 (4)');
 });
 test.each(['Change password', 'Export training data', 'Delete account'])('Settings opens the unchanged %s modal', async label => {
   await mount(<ProfileSettingsScreen />); await press(label);

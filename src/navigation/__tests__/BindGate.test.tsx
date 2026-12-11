@@ -33,8 +33,7 @@ jest.mock('@/config/build-track', () => ({
 }));
 
 const mockReplace = jest.fn();
-const mockPush = jest.fn();
-jest.mock('expo-router', () => ({ useRouter: () => ({ replace: mockReplace, push: mockPush }) }));
+jest.mock('expo-router', () => ({ useRouter: () => ({ replace: mockReplace }) }));
 
 const STUDENT_ID = '10000000-0000-4000-8000-000000000000';
 const completedProfile: OnboardingProfile = {
@@ -84,16 +83,18 @@ test('needsOnboarding opens immediately and save-and-exit allows continuing from
   await inviteStashStorage.write(STUDENT_ID, stash);
   await renderGate();
   expect(renderer.root.findByType(Modal).props.visible).toBe(true);
+  expect(hasText(t('student.rn.profile.settings'))).toBe(false);
   await act(async () => press(t('student.onboardingWizardView.copy011')));
   expect(renderer.root.findByType(Modal).props.visible).toBe(false);
+  expect(hasText(t('student.rn.profile.settings'))).toBe(false);
   await act(async () => press(t('student.onboardingWizardView.copy003')));
   expect(renderer.root.findByType(Modal).props.visible).toBe(true);
 });
 
-test('an unbound student can open settings before entering an invite code', async () => {
+test('the invite code page shows sign out without a settings entry', async () => {
   await renderGate();
-  act(() => press(t('student.rn.profile.settings')));
-  expect(mockPush).toHaveBeenCalledWith('/profile/settings');
+  expect(hasText(t('student.bindGateView.copy006'))).toBe(true);
+  expect(hasText(t('student.rn.profile.settings'))).toBe(false);
 });
 
 test('submitting a code for an incomplete profile opens onboarding immediately', async () => {
@@ -319,6 +320,7 @@ test.each<[Locale, string | null, string, string]>([
   await renderGate();
   expect(hasText(subtitle)).toBe(true);
   expect(hasText(basicProfile)).toBe(true);
+  expect(hasText(t('student.rn.profile.settings'))).toBe(false);
   expect(hasText('Complete onboarding profile')).toBe(false);
   const scroll = renderer.root.findByType(ScrollView);
   expect(scroll.findAllByType(Text).some(node => node.props.children === t('student.pendingBindView.copy001'))).toBe(true);
