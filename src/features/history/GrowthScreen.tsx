@@ -1,7 +1,10 @@
+import { localDateText } from '@/domain/plan/workout-date-policy';
+import { MeetGrowthRow } from '@/features/meet-results/MeetEntries';
+import { meetListKey } from '@/api/domains/meet-results';
 import { useQueryClient } from '@tanstack/react-query';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback } from 'react';
-import { RefreshControl, ScrollView, Text, View } from 'react-native';
+import { useCallback, useState } from 'react';
+import { AppState, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { ApiError } from '@/api/client';
 import { bodyWeightKeys, useBodyWeights } from '@/api/domains/body-weights';
 import { bodyWeightRowValue } from './body-weight-model';
@@ -21,20 +24,33 @@ export function GrowthScreen() {
   const colors = useColors();
   const user = useSessionStore(state => state.user);
   const studentId = user?.id ?? '';
+  const [today, setToday] = useState(() => localDateText(new Date()));
   const router = useRouter();
   const client = useQueryClient();
   const vm = useHistoryViewModel(studentId);
   const weights = useBodyWeights(studentId);
   const missingWeights = weights.error instanceof ApiError && weights.error.status === 404;
   const weightValue = missingWeights ? '—' : weights.isPending || weights.isError ? '' : bodyWeightRowValue(weights.data.records);
-  const refresh = () => Promise.all([vm.refresh(), weights.refetch()]);
-  const reload = () => Promise.all([vm.reload(), weights.refetch()]);
+  const refresh = () => Promise.all([vm.refresh(), weights.refetch(), client.invalidateQueries({ queryKey: meetListKey(studentId) })]);
+  const reload = () => Promise.all([vm.reload(), weights.refetch(), client.invalidateQueries({ queryKey: meetListKey(studentId) })]);
   useFocusEffect(useCallback(() => {
     void screen(AnalyticsScreen.ProgressHistory);
     if (studentId) {
+      void client.invalidateQueries({ queryKey: meetListKey(studentId) });
       if (!shell) void client.invalidateQueries({ queryKey: feedbackKeys.list(studentId) });
       void client.invalidateQueries({ queryKey: bodyWeightKeys.list(studentId) });
     }
+    let timer: ReturnType<typeof setTimeout>;
+    const updateDay = () => {
+      clearTimeout(timer);
+      const now = new Date();
+      setToday(localDateText(now));
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      timer = setTimeout(updateDay, midnight.getTime() - now.getTime());
+    };
+    updateDay();
+    const listener = AppState.addEventListener('change', state => { if (state === 'active') updateDay(); });
+    return () => { clearTimeout(timer); listener.remove(); };
   }, [client, studentId, shell]));
   const values = vm.state.status === 'loaded' ? progressRowValues(vm.state) : null;
   const locked = Boolean(shell && vm.recordCount != null && growthRowsLocked(vm.recordCount));
@@ -52,6 +68,7 @@ export function GrowthScreen() {
     <ScrollView contentContainerStyle={{ gap: spacing.space3, paddingHorizontal: spacing.pageHorizontal, paddingTop: spacing.space2, paddingBottom: spacing.point28 }} showsVerticalScrollIndicator={false}
       refreshControl={<RefreshControl refreshing={vm.isRefreshing || weights.isRefetching} onRefresh={() => void refresh()} tintColor={colors.gold500} />}>
       <GrowthScreenHeader />
+      <MeetGrowthRow studentId={studentId} today={today} />
       {rows.map(({ id, ...row }) => <ProgressMenuRow key={id} {...row} />)}
       {vm.state.status === 'error' || weights.isError ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.space2 }}>
         <Text style={{ ...font.body(14), color: colors.textSecondary }}>{t('student.trainingHistoryView.copy022')}</Text>

@@ -1,6 +1,8 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Alert, Text } from 'react-native';
-import { useUpsertOnboarding, type OnboardingProfile } from '@/api/domains/onboarding';
+import { meetListKey } from '@/api/domains/meet-results';
+import { useOnboardingProfile, useUpsertOnboarding, type OnboardingProfile, type OnboardingUpsertInput } from '@/api/domains/onboarding';
 import { useSaveBodyWeight } from '@/api/domains/body-weights';
 import { useSessionStore } from '@/api/session';
 import { ApiError } from '@/api/client';
@@ -11,6 +13,7 @@ import { formFromServer, invalidFieldsForStep, type OnboardingErrorField } from 
 import { removeMeetPatch } from '@/features/onboarding/meet';
 import { t, type TranslationKey } from '@/i18n';
 import { ProfileModal, ProfileText } from './components';
+import { ProfilePageStatus } from './ProfilePage';
 import { profilePatch, profileSteps, type ProfileSection } from './model';
 export const profileTitles: Record<ProfileSection, TranslationKey> = { weight: 'student.dashboardProfileMetricsView.copy001', note: 'student.rn.profile.note', basics: 'student.myProfileView.copy009', background: 'student.myProfileView.copy011', injuries: 'student.myProfileView.copy005', competition: 'student.rn.meet.title' };
 const profileEditorTitles: Record<ProfileSection, TranslationKey> = {
@@ -22,6 +25,15 @@ const profileEditorTitles: Record<ProfileSection, TranslationKey> = {
   injuries: 'student.profileCardsSection.copy008',
 };
 const sections = { weight: WeightSection, note: NoteSection, basics: BasicStep, background: BackgroundStep, injuries: InjuriesSection, competition: CompetitionSection };
+export function TargetMeetEditor({ onClose }: { onClose: () => void }) {
+  const studentId = useSessionStore(state => state.user?.id ?? '');
+  const profile = useOnboardingProfile(studentId);
+  if (profile.data === undefined) return <ProfileModal title={t(profileEditorTitles.competition)} onClose={onClose}>
+    <ProfilePageStatus pending={profile.isPending} failed={profile.isError} retry={() => void profile.refetch()} />
+  </ProfileModal>;
+  return <ProfileEditor key={studentId} section="competition" profile={profile.data} onClose={onClose} />;
+}
+
 export function ProfileEditor({ section, profile, onClose }: { section: ProfileSection; profile: OnboardingProfile | null; onClose: () => void }) {
   const colors = useColors();
   const [form, setForm] = useState(() => {
@@ -32,11 +44,16 @@ export function ProfileEditor({ section, profile, onClose }: { section: ProfileS
   const [weightEdited, setWeightEdited] = useState(false);
   const [errorFields, setErrorFields] = useState<Set<OnboardingErrorField>>(new Set());
   const [error, setError] = useState('');
+  const client = useQueryClient();
   const save = useUpsertOnboarding();
   const studentId = useSessionStore(state => state.user?.id ?? profile?.user_id ?? '');
   const saveWeight = useSaveBodyWeight(studentId);
   const busy = save.isPending || saveWeight.isPending;
   const Content = sections[section];
+  const saveTargetMeet = async (patch: OnboardingUpsertInput) => {
+    await save.mutateAsync(patch);
+    void client.invalidateQueries({ queryKey: meetListKey(studentId) });
+  };
   const submit = async () => {
     let invalid = invalidFieldsForStep(form, profileSteps[section]);
     if (section === 'injuries' || section === 'note') invalid = [];
@@ -57,7 +74,8 @@ export function ProfileEditor({ section, profile, onClose }: { section: ProfileS
         const { weight_kg: weightKg, ...basics } = patch;
         await save.mutateAsync(basics);
         if (weightChanged && weightKg) await saveWeight.mutateAsync(weightKg);
-      } else await save.mutateAsync(patch);
+      } else if (section === 'competition') await saveTargetMeet(patch);
+      else await save.mutateAsync(patch);
       onClose();
     }
     catch (failure) { setError(t(failure instanceof ApiError && failure.code === 'ONE_RM_LOCKED' ? 'student.myProfileViewModel.copy001' : 'student.myProfileViewModel.copy002')); }
@@ -65,7 +83,7 @@ export function ProfileEditor({ section, profile, onClose }: { section: ProfileS
   const removeMeet = () => Alert.alert(t('student.rn.meet.confirmRemove'), undefined, [
     { text: t('student.accountSecuritySheets.copy013'), style: 'cancel' },
     { text: t('student.rn.meet.removeAction'), style: 'destructive', onPress: async () => {
-      try { await save.mutateAsync(removeMeetPatch()); onClose(); }
+      try { await saveTargetMeet(removeMeetPatch()); onClose(); }
       catch { setError(t('student.myProfileViewModel.copy002')); }
     } },
   ]);

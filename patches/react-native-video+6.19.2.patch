@@ -1,8 +1,8 @@
 diff --git a/node_modules/react-native-video/android/src/main/java/com/brentvatne/exoplayer/ReactExoplayerView.java b/node_modules/react-native-video/android/src/main/java/com/brentvatne/exoplayer/ReactExoplayerView.java
-index e16ac96..e9baa29 100644
+index e16ac96..28e3e3f 100644
 --- a/node_modules/react-native-video/android/src/main/java/com/brentvatne/exoplayer/ReactExoplayerView.java
 +++ b/node_modules/react-native-video/android/src/main/java/com/brentvatne/exoplayer/ReactExoplayerView.java
-@@ -561,70 +561,7 @@ public class ReactExoplayerView extends FrameLayout implements
+@@ -561,70 +561,8 @@ public class ReactExoplayerView extends FrameLayout implements
          exoPlayerView.updateSurfaceView(viewType);
      }
  
@@ -70,11 +70,12 @@ index e16ac96..e9baa29 100644
 -            return super.shouldContinueLoading(playbackPositionUs, bufferedDurationUs, playbackSpeed);
 -        }
 -    }
-+    // meetpr patch: RNVLoadControl removed (see initializePlayerCore).
++    // Bound even paused high-bitrate previews on devices with a small Java heap.
++    private static final int TARGET_BUFFER_BYTES = 16 * 1024 * 1024;
  
      private void initializePlayer() {
          disableCache = ReactNativeVideoManager.Companion.getInstance().shouldDisableCache(source);
-@@ -719,10 +656,25 @@ public class ReactExoplayerView extends FrameLayout implements
+@@ -719,10 +657,25 @@ public class ReactExoplayerView extends FrameLayout implements
                  .setMaxVideoBitrate(maxBitRate == 0 ? Integer.MAX_VALUE : maxBitRate));
  
          DefaultAllocator allocator = new DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE);
@@ -95,8 +96,8 @@ index e16ac96..e9baa29 100644
 +                        bufferConfig.getMaxBufferMs() != unsetInt ? bufferConfig.getMaxBufferMs() : DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
 +                        bufferConfig.getBufferForPlaybackMs() != unsetInt ? bufferConfig.getBufferForPlaybackMs() : DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS,
 +                        bufferConfig.getBufferForPlaybackAfterRebufferMs() != unsetInt ? bufferConfig.getBufferForPlaybackAfterRebufferMs() : DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS)
-+                .setTargetBufferBytes(-1)
-+                .setPrioritizeTimeOverSizeThresholds(true)
++                .setTargetBufferBytes(TARGET_BUFFER_BYTES)
++                .setPrioritizeTimeOverSizeThresholds(false)
 +                .setBackBuffer(
 +                        bufferConfig.getBackBufferDurationMs() != unsetInt ? bufferConfig.getBackBufferDurationMs() : DefaultLoadControl.DEFAULT_BACK_BUFFER_DURATION_MS,
 +                        DefaultLoadControl.DEFAULT_RETAIN_BACK_BUFFER_FROM_KEYFRAME)

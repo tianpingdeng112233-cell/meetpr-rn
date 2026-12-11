@@ -1,6 +1,7 @@
 import { reportVideoProcessingFailure } from './diagnostics';
 import { useEffect, useRef, useState } from 'react';
 import { deleteLocalVideo } from './native';
+import { holdPickerVideo, isPickerVideo } from './picker-cache';
 import { copyTrimSource, trainingVideoTrim } from './trim-native';
 import { TrimSession, type TrimOutcome } from './trim-session';
 import { useTrimPlayback } from './useTrimPlayback';
@@ -13,7 +14,7 @@ export function warnTrimPreparation(step: keyof typeof trimStages, error: unknow
   reportVideoProcessingFailure(trimStages[step], error);
 }
 
-/** Owns only trim work files; the caller retains ownership of the original video. */
+/** Album selection owns its picker file until the outcome. Camera review borrows the recording. */
 export function useTrimSource(uri: string | null, onOutcome: (outcome: TrimOutcome) => void, mode: 'standalone' | 'review' = 'standalone') {
   const session = useRef<TrimSession | null>(null);
   const callback = useRef(onOutcome);
@@ -36,6 +37,7 @@ export function useTrimSource(uri: string | null, onOutcome: (outcome: TrimOutco
       onOutcome: outcome => callback.current(outcome),
     });
     session.current = current;
+    const releaseReader = holdPickerVideo(uri);
     void (async () => {
       await Promise.resolve();
       if (!current.active) return;
@@ -43,8 +45,12 @@ export function useTrimSource(uri: string | null, onOutcome: (outcome: TrimOutco
       setWorkingUri(null);
       setThumbnails([]);
       setStatus('preparing');
-      source = await copyTrimSource(uri);
-      current.own(source);
+      if (mode === 'standalone' && isPickerVideo(uri)) {
+        source = uri;
+      } else {
+        source = await copyTrimSource(uri);
+        current.own(source);
+      }
       if (!current.active) return;
       step = 'trimInfo';
       const info = await trainingVideoTrim().trimInfo(source);
@@ -74,7 +80,7 @@ export function useTrimSource(uri: string | null, onOutcome: (outcome: TrimOutco
       warnTrimPreparation(step, error);
       setStatus('failed');
       current.failed();
-    });
+    }).finally(() => releaseReader(false));
     return () => current.dispose();
   }, [uri, initialize, reset, mode]);
 

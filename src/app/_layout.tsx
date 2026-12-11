@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { BindGate } from '@/navigation/BindGate';
 import { useUnboundShell } from '@/navigation/unbound-shell';
+import { firstMeetRun } from '@/features/meet-results/reminder-storage';
 import { BadgeCaptureHost } from '@/features/video-player/BadgeCaptureHost';
 import { useChatVideoSession } from '@/features/chat/chat-videos';
 import { startExerciseNoteOutbox } from '@/features/chat/exercise-note-outbox';
@@ -96,6 +97,9 @@ function RootNavigator() {
         </Stack.Protected>
         <Stack.Screen name="progress/rpe-table" />
         <Stack.Screen name="progress/e1rm" />
+        <Stack.Screen name="progress/meets" />
+        <Stack.Screen name="progress/meet-entry" />
+        <Stack.Screen name="progress/meet" />
         <Stack.Screen name="progress/intensity" />
         <Stack.Screen name="progress/body-weight" />
       </Stack.Protected>
@@ -223,7 +227,10 @@ function ThemedRoot() {
 }
 
 export default function RootLayout() {
-  useEffect(() => { restTimerNotifications.hide(); }, []);
+  useEffect(() => {
+    restTimerNotifications.hide();
+    void firstMeetRun().catch(() => undefined);
+  }, []);
   const [loaded, error] = useFonts(fontAssets);
   useEffect(() => {
     if (loaded || error) void SplashScreen.hideAsync();

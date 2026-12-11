@@ -12,6 +12,7 @@ export const API_BASE_URL = (
 
 const ErrorEnvelopeSchema = z.object({
   error: z.string(),
+  fields: z.array(z.string()).optional(),
   missing_fields: z.array(z.string()).optional(),
   status: z.string().optional(),
   issues: z
@@ -45,6 +46,7 @@ export const KNOWN_BACKEND_ERROR_CODES = [
   'RATE_LIMITED',
   'AUTH_REFRESH_EXPIRED',
   'VALIDATION_ERROR',
+  'VALIDATION_FAILED',
   'PLAN_NOT_FOUND',
   'PLAN_NOT_ACTIVE',
   'NOT_PLAN_STUDENT',

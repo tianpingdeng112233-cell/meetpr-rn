@@ -41,9 +41,10 @@ async function press(label: string) {
   expect(node).toBeDefined();
   await act(async () => { node!.props.onPress(); });
 }
-test('home shows identity and exactly four ordered entries without old groups or sign out', async () => {
+test('home shows identity and exactly three ordered entries without old groups or sign out', async () => {
   await mount();
-  const titles = ['About me', 'Injury history', 'Meet', 'Settings'];
+  const titles = ['About me', 'Injury history', 'Settings'];
+  expect(texts()).not.toContain('Meet');
   expect(texts().filter(text => titles.includes(text))).toEqual(titles);
   expect(texts()).toEqual(expect.arrayContaining(['student@example.test', 'S', '302.5', '115', '225', '642.5', '178 cm · 83.50 kg', '1 injury']));
   for (const key of ['copy003', 'copy006', 'copy010', 'copy014', 'copy017', 'copy018', 'copy021', 'copy022', 'copy023', 'copy013'] as const) expect(texts()).not.toContain(t(`student.myProfileView.${key}`));
@@ -51,10 +52,7 @@ test('home shows identity and exactly four ordered entries without old groups or
 test.each([['About me', '/profile/about'], ['Injury history', '/profile/health'], ['Settings', '/profile/settings']])('%s opens its full-screen route', async (label, path) => {
   await mount(); await press(label); expect(mockPush).toHaveBeenCalledWith(path);
 });
-test.each([['Meet', 'competition']])('%s opens the existing editor', async (label, section) => {
-  await mount(); await press(label); expect(renderer.root.findByType(ProfileEditor).props.section).toBe(section);
-});
-test.each(['basics', 'competition', 'weight', 'note'] as const)('direct editSection %s opens and closes without a secondary page', async section => {
+test.each(['basics', 'weight', 'note'] as const)('direct editSection %s opens and closes without a secondary page', async section => {
   const close = jest.fn(); await mount({ editSection: section, onEditClose: close });
   expect(renderer.root.findByType(ProfileEditor).props.section).toBe(section);
   await press(t('student.accountSecuritySheets.copy013')); expect(close).toHaveBeenCalled(); expect(mockPush).not.toHaveBeenCalled();
@@ -88,7 +86,8 @@ test('a failed refresh retains cached values and shows retry with every destinat
   await act(async () => { await client.refetchQueries(); });
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
   expect(texts()).toContain('student@example.test'); expect(texts()).toContain('302.5'); expect(texts()).toContain('178 cm · 83.50 kg'); expect(texts()).toContain(t('student.myProfileView.copy002'));
-  await press('Meet'); expect(renderer.root.findByType(ProfileEditor).props.section).toBe('competition');
+  expect(texts()).not.toContain('Meet');
+  await press('About me'); expect(mockPush).toHaveBeenCalledWith('/profile/about');
 });
 
 test.each(['+0 000 000 0000', ''])('phone or empty identity %s uses a noninteractive account icon', async phone => {

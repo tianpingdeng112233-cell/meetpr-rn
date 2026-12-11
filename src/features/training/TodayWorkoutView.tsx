@@ -1,3 +1,5 @@
+import { meetListKey } from '@/api/domains/meet-results';
+import { MeetReminder } from '@/features/meet-results/MeetEntries';
 import { CycleOutlookSheet } from './CycleOutlookSheet';
 import { useEffortChoices, historicalEffortChoices } from './effort-preferences';
 import { decodePrescription } from '@/domain/plan/prescription';
@@ -398,6 +400,7 @@ export function TodayWorkoutView() {
     useCallback(() => {
       void trackTrainingTabVisit();
       if (!studentId) return undefined;
+      void queryClient.invalidateQueries({ queryKey: meetListKey(studentId) });
       let active = true;
       const timer = setTimeout(() => {
         void trainingE1RMRepository
@@ -413,7 +416,7 @@ export function TodayWorkoutView() {
         active = false;
         clearTimeout(timer);
       };
-    }, [studentId]),
+    }, [studentId, queryClient]),
   );
 
   useEffect(() => {
@@ -999,6 +1002,7 @@ export function TodayWorkoutView() {
         onContentSizeChange={revealAccessoryRow}
         onLayout={revealAccessoryRow}
         contentContainerStyle={[styles.content, { paddingBottom: editor.editing ? spacing.lg : contentBottomPadding }]}>
+        <MeetReminder studentId={studentId} today={localDateText(clockNow)} />
         <MeetWeightStrip onEditingChange={onWeightEditing} studentId={studentId} profile={profileQuery.data} today={localDateText(clockNow)} />
         {state.kind !== 'loading' && !showEmpty && plan ? (
           <View style={{ marginHorizontal: -spacing.base }} onLayout={event => setRestTop(event.nativeEvent.layout.y + event.nativeEvent.layout.height + 12)}><TrainingWeekStrip plan={plan} strip={weekStrip} onSelect={selectDay}

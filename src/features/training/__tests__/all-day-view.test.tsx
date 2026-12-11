@@ -1,7 +1,7 @@
 import { writeEffortChoice } from '../effort-preferences';
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import { resetDemoBackend, demoResponse } from '@/demo/backend';
-import { buildDemoSeed } from '@/demo/seed';
+import { buildDemoSeed, offsetDate } from '@/demo/seed';
 import { writeDailyWeight } from '@/features/settings/daily-weight';
 import { bodyWeightsRepository } from '@/api/domains/body-weights';
 import { gymDayToday } from '@/domain/plan/workout-date-policy';
@@ -26,6 +26,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFocusEffect } from 'expo-router';
 import { AccessibilityInfo, Alert, AppState, Text, TextInput, Modal, ScrollView, StyleSheet, View } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { MeetWeightStrip } from '../MeetWeightStrip';
 import { TrainingWeekStrip } from '../TrainingWeekStrip';
 import * as trainingConstants from '../constants';
 import { AllDayBody } from '../AllDayBody';
@@ -547,9 +548,48 @@ test.each<[Locale, number, string]>([
   await mount();
   expect(copy()).toContain(expected);
   await press(expected);
-  expect(mockNavigate).toHaveBeenCalledWith({ pathname: '/(student)/profile', params: { edit: 'competition' } });
+  expect(copy()).toContain(t('student.rn.meet.remove'));
+  expect(mockNavigate).not.toHaveBeenCalled();
 });
 
+
+test('an open countdown editor stays dismissible after the meet day ends', async () => {
+  const today = localDay(new Date());
+  const profile = { ...buildDemoSeed(today).profile, competition_date: today };
+  const editingChanged = jest.fn();
+  const strip = (day: string) => <QueryClientProvider client={client}>
+    <MeetWeightStrip studentId={studentId} today={day} profile={profile} onEditingChange={editingChanged} />
+  </QueryClientProvider>;
+  await act(async () => { renderer = create(strip(today)); });
+  await press(t('student.weightStrip.meetToday'));
+  expect(editingChanged).toHaveBeenLastCalledWith(true);
+  await act(async () => renderer.update(strip(offsetDate(today, 1))));
+  expect(copy()).not.toContain(t('student.weightStrip.meetToday'));
+  expect(copy()).toContain(t('student.rn.meet.federation'));
+  await act(async () => renderer.root.findByType(Modal).props.onRequestClose());
+  expect(editingChanged).toHaveBeenLastCalledWith(false);
+  expect(copy()).not.toContain(t('student.rn.meet.federation'));
+});
+
+test('the unbound empty state opens and cancels the meet editor in place', async () => {
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => path.endsWith('/plans')
+    ? { plans: [] } as never : original(path, options));
+  await mount();
+  const tapText = async (label: string) => {
+    const button = renderer.root.findAll(node => typeof node.props.onPress === 'function'
+      && node.findAllByType(Text).some(text => text.props.children === label))[0];
+    await act(async () => button.props.onPress());
+  };
+  await tapText(t('student.firstRun.waiting.meet'));
+  expect(copy()).toContain(t('student.rn.meet.federation'));
+  await tapText(t('student.accountSecuritySheets.copy013'));
+  expect(copy()).not.toContain(t('student.rn.meet.federation'));
+  expect(copy()).toContain(t('student.firstRun.waiting.meet'));
+  expect(mockNavigate).not.toHaveBeenCalled();
+  await tapText(t('student.firstRun.waiting.profile'));
+  expect(mockNavigate).toHaveBeenCalledWith({ pathname: '/(student)/profile', params: { edit: 'basics' } });
+});
 
 test('empty switched effort returns to coach type, but entered RPE keeps its actual unit', async () => {
   const exercise = plan.days[0].exercises[0];
