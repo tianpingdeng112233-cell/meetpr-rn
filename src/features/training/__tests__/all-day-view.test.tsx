@@ -1,11 +1,12 @@
 import { writeEffortChoice } from '../effort-preferences';
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import { resetDemoBackend, demoResponse } from '@/demo/backend';
-import { buildDemoSeed } from '@/demo/seed';
+import { buildDemoSeed, offsetDate } from '@/demo/seed';
 import { writeDailyWeight } from '@/features/settings/daily-weight';
 import { bodyWeightsRepository } from '@/api/domains/body-weights';
 import { gymDayToday } from '@/domain/plan/workout-date-policy';
 import { localDay } from '@/domain/coach/detail-week';
+import * as noteOutbox from '@/features/chat/exercise-note-outbox';
 import { useExerciseNoteOutbox, flushExerciseNotes } from '@/features/chat/exercise-note-outbox';
 import { chatRepository, ChatMessageSchema, ExerciseRefSchema } from '@/api/domains/chat';
 import contract from '../__fixtures__/107-contract-provisional.json';
@@ -26,6 +27,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFocusEffect } from 'expo-router';
 import { AccessibilityInfo, Alert, AppState, Text, TextInput, Modal, ScrollView, StyleSheet, View } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { MeetWeightStrip } from '../MeetWeightStrip';
 import { TrainingWeekStrip } from '../TrainingWeekStrip';
 import * as trainingConstants from '../constants';
 import { AllDayBody } from '../AllDayBody';
@@ -309,6 +311,27 @@ test('107 row fields remain reachable while the keypad is open and only the edit
   expect(writes.some(([, options]) => (options?.body as { set_index: number }).set_index === 1)).toBe(false);
 });
 
+test.each(['cancel', 'unmount', 'switch'])('late note delivery after %s does not close the current editor', async mode => {
+  let finish!: () => void;
+  jest.spyOn(noteOutbox, 'enqueueExerciseNote').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  const reference = ExerciseRefSchema.parse(contract.exerciseRef);
+  const close = jest.fn();
+  const sheet = (exerciseId: string) => <ExerciseNoteSheet studentId={studentId} coachId="coach" reference={{ ...reference, exercise_id: exerciseId }} onClose={close} />;
+  await act(async () => { renderer = create(sheet('a')); });
+  await act(async () => renderer.root.findByType(TextInput).props.onChangeText('First draft'));
+  await act(async () => renderer.root.findAll(node => node.props.label === t('training.allDay.send') && node.props.onPress)[0].props.onPress());
+  if (mode === 'cancel') await act(async () => renderer.root.findByType(Modal).props.onRequestClose());
+  if (mode === 'unmount') await act(async () => renderer.update(<></>));
+  if (mode === 'switch') {
+    await act(async () => renderer.update(sheet('b')));
+    expect(renderer.root.findByType(TextInput).props.editable).toBe(true);
+    await act(async () => renderer.root.findByType(TextInput).props.onChangeText('New draft'));
+  }
+  await act(async () => finish());
+  expect(close).toHaveBeenCalledTimes(mode === 'cancel' ? 1 : 0);
+  if (mode === 'switch') expect(renderer.root.findByType(TextInput).props.value).toBe('New draft');
+});
+
 test('107 exercise note queues offline and retries canonical text plus exercise_ref without set_ref or video', async () => {
   const coachId = '80000000-0000-4000-8000-000000000000';
   const conversationId = '20000000-0000-4000-8000-000000000000';
@@ -547,9 +570,48 @@ test.each<[Locale, number, string]>([
   await mount();
   expect(copy()).toContain(expected);
   await press(expected);
-  expect(mockNavigate).toHaveBeenCalledWith({ pathname: '/(student)/profile', params: { edit: 'competition' } });
+  expect(copy()).toContain(t('student.rn.meet.remove'));
+  expect(mockNavigate).not.toHaveBeenCalled();
 });
 
+
+test('an open countdown editor stays dismissible after the meet day ends', async () => {
+  const today = localDay(new Date());
+  const profile = { ...buildDemoSeed(today).profile, competition_date: today };
+  const editingChanged = jest.fn();
+  const strip = (day: string) => <QueryClientProvider client={client}>
+    <MeetWeightStrip studentId={studentId} today={day} profile={profile} onEditingChange={editingChanged} />
+  </QueryClientProvider>;
+  await act(async () => { renderer = create(strip(today)); });
+  await press(t('student.weightStrip.meetToday'));
+  expect(editingChanged).toHaveBeenLastCalledWith(true);
+  await act(async () => renderer.update(strip(offsetDate(today, 1))));
+  expect(copy()).not.toContain(t('student.weightStrip.meetToday'));
+  expect(copy()).toContain(t('student.rn.meet.federation'));
+  await act(async () => renderer.root.findByType(Modal).props.onRequestClose());
+  expect(editingChanged).toHaveBeenLastCalledWith(false);
+  expect(copy()).not.toContain(t('student.rn.meet.federation'));
+});
+
+test('the unbound empty state opens and cancels the meet editor in place', async () => {
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => path.endsWith('/plans')
+    ? { plans: [] } as never : original(path, options));
+  await mount();
+  const tapText = async (label: string) => {
+    const button = renderer.root.findAll(node => typeof node.props.onPress === 'function'
+      && node.findAllByType(Text).some(text => text.props.children === label))[0];
+    await act(async () => button.props.onPress());
+  };
+  await tapText(t('student.firstRun.waiting.meet'));
+  expect(copy()).toContain(t('student.rn.meet.federation'));
+  await tapText(t('student.accountSecuritySheets.copy013'));
+  expect(copy()).not.toContain(t('student.rn.meet.federation'));
+  expect(copy()).toContain(t('student.firstRun.waiting.meet'));
+  expect(mockNavigate).not.toHaveBeenCalled();
+  await tapText(t('student.firstRun.waiting.profile'));
+  expect(mockNavigate).toHaveBeenCalledWith({ pathname: '/(student)/profile', params: { edit: 'basics' } });
+});
 
 test('empty switched effort returns to coach type, but entered RPE keeps its actual unit', async () => {
   const exercise = plan.days[0].exercises[0];

@@ -30,6 +30,21 @@ export function storageQueue(storage: SyncStorage, key: string) {
 const empty = (): SetSyncSnapshot => ({ pending: [], confirmed: {} });
 export const isLocalSetId = (id: string) => id.startsWith('local:');
 
+const setSyncKey = (userId: string) => `training.set-sync.v1.${userId}`;
+
+async function readSnapshot(storage: SyncStorage, key: string): Promise<SetSyncSnapshot> {
+  const raw = await storage.getItem(key);
+  if (!raw) return empty();
+  const stored = JSON.parse(raw) as SetSyncSnapshot;
+  if (!Array.isArray(stored.pending) || !stored.confirmed) throw new Error('Invalid set sync storage');
+  return stored;
+}
+
+export function readPendingSets(storage: SyncStorage, userId: string) {
+  const key = setSyncKey(userId);
+  return storageQueue(storage, key).enqueue(async () => (await readSnapshot(storage, key)).pending);
+}
+
 /** One durable outbox per account. The existing serial queue owns all sends. */
 export class SetSyncQueue {
   readonly ready: Promise<void>;
@@ -48,18 +63,12 @@ export class SetSyncQueue {
   private unsubscribe: () => void;
   private key: string;
   constructor(readonly userId: string, private deps: QueueDependencies) {
-    this.key = `training.set-sync.v1.${userId}`;
+    this.key = setSyncKey(userId);
     this.clock = deps.clock ?? systemClock;
     this.writes = storageQueue(deps.storage, this.key);
     this.ready = this.writes.enqueue(async () => {
-      const raw = await deps.storage.getItem(this.key);
-      if (raw) {
-        const stored = JSON.parse(raw) as SetSyncSnapshot;
-        // Reject unknown/corrupt storage rather than replacing the user's outbox.
-        if (!Array.isArray(stored.pending) || !stored.confirmed) throw new Error('Invalid set sync storage');
-        this.state = stored;
-        this.sequence = Math.max(0, ...stored.pending.map(entry => entry.id), ...Object.values(stored.confirmed).map(entry => entry.id));
-      }
+      this.state = await readSnapshot(deps.storage, this.key);
+      this.sequence = Math.max(0, ...this.state.pending.map(entry => entry.id), ...Object.values(this.state.confirmed).map(entry => entry.id));
       const retiredDrafts = this.pruneRecordedDrafts();
       if (this.pruneReceipts() || retiredDrafts) await deps.storage.setItem(this.key, JSON.stringify(this.state));
       this.emit(); this.kick();

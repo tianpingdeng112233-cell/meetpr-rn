@@ -1,3 +1,4 @@
+import { isContentBlocked } from '@/api/client';
 import type { ChatMessage } from '@/api/domains/chat';
 
 export type ChatVideoDraft = {
@@ -11,6 +12,7 @@ export type ChatVideoItem = {
 };
 type Dependencies = {
   send: (draft: ChatVideoDraft, signal: AbortSignal, progress: (value: number) => void) => Promise<ChatMessage>;
+  onContentBlocked?: () => void;
   removeFile: (uri: string) => void;
 };
 
@@ -41,9 +43,13 @@ export function createChatVideoOutbox(deps: Dependencies) {
         if (capturedGeneration !== generation || controller.signal.aborted) return;
         update(draft.clientId, { state: 'confirmed', progress: 1, message });
         deps.removeFile(draft.uri);
-      } catch {
-        if (capturedGeneration === generation && !controller.signal.aborted)
-          update(draft.clientId, { state: 'failed' });
+      } catch (error) {
+        if (capturedGeneration !== generation || controller.signal.aborted) return;
+        if (isContentBlocked(error)) {
+          publish(items.filter(item => item.draft.clientId !== draft.clientId));
+          deps.removeFile(draft.uri);
+          deps.onContentBlocked?.();
+        } else update(draft.clientId, { state: 'failed' });
       } finally {
         flights.delete(draft.clientId);
         if (capturedGeneration !== generation || controller.signal.aborted) deps.removeFile(draft.uri);

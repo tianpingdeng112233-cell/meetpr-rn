@@ -6,7 +6,7 @@ import { ColorSchemeProvider, resolveColors } from '@/design/theme';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import Video from 'react-native-video';
 import * as Compressor from 'react-native-compressor';
-import { File } from 'expo-file-system';
+import { Directory, File } from 'expo-file-system';
 import { videosRepository } from '@/api/domains/videos';
 import { prepareTrainingVideo, retainVideoSource, cleanOrphanVideos } from '../native';
 import { Alert, Image, Modal, StatusBar, StyleSheet, Text, View } from 'react-native';
@@ -71,7 +71,8 @@ jest.mock('expo-file-system', () => ({
   },
   Directory: class {
     uri: string;
-    constructor(base: { uri: string }) { this.uri = base.uri; }
+    get exists() { return true; }
+    constructor(base: { uri: string }, child?: string) { this.uri = child ? base.uri.replace(/\/$/, '') + '/' + child + '/' : base.uri; }
     create() {}
     list() { return Array.from(mockFiles).filter(uri => uri.startsWith(this.uri) && !mockDeleted.includes(uri)).map(uri => new (jest.requireMock<typeof import('expo-file-system')>('expo-file-system').File)(uri)); }
   },
@@ -234,7 +235,7 @@ test.each(['close', 'back', 'read failure', 'export failure'])('%s never attache
   expect(videoUploadManager.remove).not.toHaveBeenCalled();
   expect(useVideoUploadStore.getState().records['trim-student:trim-set'].localUri).toBe('file:///documents/existing.mp4');
   expect(mockDeleted).not.toContain('file:///documents/existing.mp4');
-  expect(mockDeleted).toContain('file:///cache/picked.mp4');
+  expect(mockDeleted).not.toContain('file:///cache/picked.mp4');
   expect(renderer.root.findAllByType(Text).map(n => n.props.children)).not.toContain(t('student.videoTrimView.copy002'));
   if (action.includes('failure')) expect(renderer.root.findAllByType(Text).map(n => n.props.children)).toContain(t('student.videoAttachmentViewModel.copy001'));
 });
@@ -763,4 +764,97 @@ test('a truncated album replacement explains how to recover and preserves the up
   expect(await diagnostics()).toEqual([expect.objectContaining({ props: expect.objectContaining({
     code: 'video.picker.ERR_INCOMPLETE_VIDEO',
   }) })]);
+});
+
+test.each([false, true])('album edits the picker copy in place and respects an undelivered reference (%s)', async referenced => {
+  const uri = 'file:///cache/ImagePicker/long.mp4';
+  useVideoUploadStore.setState({ hydrated: true, records: referenced ? {
+    'other:pending': { ...EMPTY_VIDEO_UPLOAD, status: 'waiting', localUri: uri },
+  } : {} });
+  jest.mocked(ImagePicker.launchImageLibraryAsync).mockResolvedValueOnce({ canceled: false, assets: [
+    { uri, width: 1280, height: 720, duration: 180000, type: 'video' },
+  ] });
+  mockMedia.trimInfo.mockResolvedValueOnce({ durationMs: 180000, videoTrackCount: 1 });
+  await mount();
+  expect(mockMedia.trimInfo).toHaveBeenCalledWith(uri);
+  expect(mockCopy).not.toHaveBeenCalled();
+  await press(t('student.cameraRecorderView.copy005'));
+  expect(mockDeleted.includes(uri)).toBe(!referenced);
+});
+
+test('cold cleanup preserves active trim, pending upload, and non-video picker files', async () => {
+  const prefix = 'file:///cache/ImagePicker/';
+  const active = prefix + 'active.mp4', pending = prefix + 'upload.mp4';
+  useVideoUploadStore.setState({ hydrated: true, records: {
+    'other:pending': { ...EMPTY_VIDEO_UPLOAD, status: 'waiting', localUri: pending },
+  } });
+  jest.mocked(ImagePicker.launchImageLibraryAsync).mockResolvedValueOnce({ canceled: false,
+    assets: [{ uri: active, width: 720, height: 1280, type: 'video' }] });
+  await mount();
+  const files = [active, pending, prefix + 'orphan.mp4', prefix + 'photo.jpg'];
+  files.forEach(uri => new File(uri));
+  cleanOrphanVideos([pending]);
+  expect(mockDeleted).toEqual([prefix + 'orphan.mp4']);
+});
+
+test('a stalled trim is cancelled at its deadline and a late export is discarded', async () => {
+  jest.useFakeTimers();
+  try {
+    let finish!: (video: { uri: string; durationMs: number }) => void;
+    mockMedia.trim.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await mount();
+    await press(t('student.videoTrimView.copy003'));
+    await act(async () => { await jest.advanceTimersByTimeAsync(120_000); });
+    expect(mockMedia.cancelTrim).toHaveBeenCalled();
+    expect(renderer.root.findAllByType(Modal).filter(n => n.props.visible)).toHaveLength(0);
+    await act(async () => { finish({ uri: 'file:///cache/late.mp4', durationMs: 3000 }); });
+    expect(mockDeleted).toContain('file:///cache/late.mp4');
+    expect(videoUploadManager.attach).not.toHaveBeenCalled();
+  } finally { jest.useRealTimers(); }
+});
+
+test('a stalled compression cancels the native job without deleting the retained source', async () => {
+  jest.useFakeTimers();
+  const uri = 'file:///documents/retained.mp4';
+  try {
+    jest.mocked(Compressor.Video.compress).mockImplementationOnce((_uri, opts) => {
+      opts?.getCancellationId?.('stalled');
+      return new Promise(() => {});
+    });
+    const result = prepareTrainingVideo({ uri, width: 1920, height: 1080, durationMs: 8000,
+      mimeType: 'video/mp4', fileName: null, codec: null, rotationDegrees: 0 },
+      { signal: new AbortController().signal, setCompressionCancellationId: () => {} }).catch(error => error);
+    await jest.advanceTimersByTimeAsync(120_001);
+    expect(Compressor.Video.cancelCompression).toHaveBeenCalledWith('stalled');
+    expect(await result).toBeInstanceOf(Error);
+    expect(mockDeleted).not.toContain(uri);
+  } finally { jest.useRealTimers(); }
+});
+
+test('closing trim waits for an outstanding native thumbnail reader before retiring the picker copy', async () => {
+  const uri = 'file:///cache/ImagePicker/active.mp4';
+  useVideoUploadStore.setState({ hydrated: true });
+  let finish!: (images: string[]) => void;
+  mockMedia.thumbnails.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  jest.mocked(ImagePicker.launchImageLibraryAsync).mockResolvedValueOnce({ canceled: false,
+    assets: [{ uri, width: 720, height: 1280, type: 'video' }] });
+  await mount();
+  await press(t('student.cameraRecorderView.copy005'));
+  cleanOrphanVideos([]);
+  expect(mockDeleted).not.toContain(uri);
+  await act(async () => finish([]));
+  expect(mockDeleted).toContain(uri);
+});
+
+test('an unreadable picker directory cannot block the rest of startup maintenance', () => {
+  const list = Directory.prototype.list;
+  const stub = jest.spyOn(Directory.prototype, 'list').mockImplementation(function(this: Directory) {
+    if (this.uri.endsWith('/ImagePicker/')) throw new Error('unreadable directory');
+    return list.call(this);
+  });
+  try {
+    new File('file:///cache/training-trim-orphan.mp4');
+    cleanOrphanVideos([]);
+    expect(mockDeleted).toContain('file:///cache/training-trim-orphan.mp4');
+  } finally { stub.mockRestore(); }
 });

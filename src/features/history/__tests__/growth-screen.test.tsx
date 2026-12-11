@@ -15,7 +15,8 @@ import { GrowthScreen } from '../GrowthScreen';
 
 jest.mock('react-native-safe-area-context', () => (jest.requireActual('react-native-safe-area-context/jest/mock') as { default: unknown }).default);
 jest.mock('@react-native-async-storage/async-storage', () => jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
-jest.mock('@/api/session', () => ({ useSessionStore: (selector: (state: { user: { id: string } }) => unknown) => selector({ user: { id: 'student' } }) }));
+let mockRole = 'coached_student';
+jest.mock('@/api/session', () => ({ useSessionStore: (selector: (state: { user: { id: string; role: string } }) => unknown) => selector({ user: { id: 'student', role: mockRole } }) }));
 const mockNavigate = jest.fn();
 const mockOpenCoachChat = jest.fn();
 let mockChatUnread = 0;
@@ -37,6 +38,7 @@ async function render() {
 }
 beforeEach(() => {
   setLocaleOverride('en');
+  mockRole = 'coached_student';
   mockChatUnread = 0;
   mockNavigate.mockReset();
   mockOpenCoachChat.mockReset();
@@ -55,7 +57,7 @@ afterEach(() => {
 });
 
 
-const rowLabels = () => [t('student.progressMenu.e1rm'), t('student.e1rmSourceHistory'), t('student.dashboardProfileMetricsView.copy001'), t('student.progressMenu.intensity'), t('rpeTable.title')];
+const rowLabels = () => [t('student.progressMenu.e1rm'), t('student.e1rmSourceHistory'), t('student.dashboardProfileMetricsView.copy001'), t('student.progressMenu.intensity'), t('rpeTable.title'), t('shell.calculator')];
 function expectRows() {
   const rows = buttons().filter(node => rowLabels().some(label => node.props.accessibilityLabel?.startsWith(label)));
   expect(rows.map(node => node.props.accessibilityLabel)).toEqual(rowLabels());
@@ -65,15 +67,21 @@ function expectRows() {
   return rows;
 }
 
-test('five ordered rows remain tappable without charts or tiles in both languages', async () => {
+test('six ordered rows remain tappable without charts or tiles in both languages', async () => {
   await render();
   const rows = expectRows();
-  const routes = ['/progress/e1rm', '/training-history', '/(student)/body-weight', '/progress/intensity', '/progress/rpe-table'];
+  const routes = ['/progress/e1rm', '/training-history', '/(student)/body-weight', '/progress/intensity', '/progress/rpe-table', '/progress/calculator'];
   rows.forEach((row, index) => { act(() => row.props.onPress()); expect(mockNavigate).toHaveBeenLastCalledWith(routes[index]); });
   expect(texts().filter(text => text === '—')).toHaveLength(4);
   setLocaleOverride('zh');
   act(() => renderer.update(<QueryClientProvider client={client}><GrowthScreen /></QueryClientProvider>));
   expectRows();
+});
+
+test('self-training students retain their five existing growth rows', async () => {
+  mockRole = 'self_train_student';
+  await render();
+  expect(buttons().map(node => node.props.accessibilityLabel)).toEqual(rowLabels().slice(0, 5));
 });
 
 test('header retains wordmark and title without a second chat entry or unread badge', async () => {

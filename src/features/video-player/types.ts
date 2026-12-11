@@ -18,6 +18,7 @@ export type VideoBadgeInfo = {
 
 export type FeedbackVideoPlaybackItem = {
   id: string;
+  feedbackId: string;
   url: string;
   markers: FeedbackVideoMarker[] | null;
   markersFailed: boolean;

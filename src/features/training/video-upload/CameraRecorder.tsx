@@ -17,12 +17,12 @@ import { useTheme } from '@/design/theme';
 import { TrimPlayButton } from './TrimPlayButton';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { t } from '@/i18n';
-import { deleteLocalVideo } from './native';
+import { deleteLocalVideo, localVideoSize } from './native';
 import { VIDEO_MAX_DURATION_SECONDS } from './model';
 import { TrimTimeline } from './TrimTimeline';
 import { useTrimSource, warnTrimPreparation } from './useTrimSource';
 import { videoTranscodes } from './recording-gallery';
-import { trainingVideoTrim } from './trim-native';
+import { trimVideo } from './trim-native';
 const SAVE_TO_PHOTOS_KEY = 'training.video.saveToPhotos.v1';
 const TRIM_HINT_DISMISSED_KEY = 'training.video.trimHintDismissed.v1';
 const clockText = (seconds: number) =>
@@ -77,6 +77,7 @@ export function CameraRecorder({
   const [error, setError] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [foreground, setForeground] = useState(AppState.currentState !== 'background');
+  const backgrounded = useRef(!foreground);
   const keepAwake = foreground && permission !== 'denied' && !review && !error && !dismissed;
   const keepAwakeId = useId();
   const keepAwakeSequence = useRef(0);
@@ -146,23 +147,13 @@ export function CameraRecorder({
       .then(value => { if (live) setTrimHintVisible(value !== 'true'); })
       .catch(() => { if (live) setTrimHintVisible(true); });
     const subscription = AppState.addEventListener('change', (state) => {
-      setForeground(state !== 'background');
+      backgrounded.current = state === 'background';
+      setForeground(!backgrounded.current);
       // Only interrupt an in-flight recording; completed reviews still own their local video.
       // Android also reports a transient 'background' while the camera / permission activity attaches,
       // so closing the recorder here would dismiss it before the user ever sees it.
-      if (state === 'background' && recordingActive.current) {
-        generation.current++;
-        cameraRefStop();
-        deleteLocalVideo(ownedUri.current);
-        ownedUri.current = null;
-        recordingActive.current = false;
-        if (live) {
-          setRecording(false);
-          setReview(null);
-          setError(false);
-          setElapsed(0);
-        }
-      }
+      if (backgrounded.current && recordingActive.current) cameraRefStop();
+      if (state === 'active' && ownedUri.current && !closed.current) setReview(ownedUri.current);
     });
     const cameraRefStop = () => cameraRef.current?.stopRecording();
     const cameraRef = camera;
@@ -222,11 +213,11 @@ export function CameraRecorder({
         deleteLocalVideo(video?.uri ?? null);
         return;
       }
-      if (!video?.uri) throw new Error('Recording incomplete');
+      if (!video?.uri || localVideoSize(video.uri) <= 0) throw new Error('Recording incomplete');
       ownedUri.current = video.uri;
       setHintClosed(false);
       trimTouched.current = false;
-      setReview(video.uri);
+      if (!backgrounded.current) setReview(video.uri);
     } catch {
       if (current === generation.current && !closed.current) setError(true);
     } finally {
@@ -250,7 +241,7 @@ export function CameraRecorder({
         // The user is waiting on this trim: it never queues behind another video's background work.
         result = await videoTranscodes.runUserTask(async () => {
           if (!current.active) throw new Error('Trim cancelled');
-          return trainingVideoTrim().trim(workingUri, Math.round(selection.startSeconds * 1000), Math.round(selection.endSeconds * 1000));
+          return trimVideo(workingUri, Math.round(selection.startSeconds * 1000), Math.round(selection.endSeconds * 1000));
         });
         // The trim session owns a late result until handoff.
         current.own(result.uri);

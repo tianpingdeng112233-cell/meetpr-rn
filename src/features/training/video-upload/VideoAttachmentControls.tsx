@@ -23,7 +23,7 @@ import { useColors, radius, spacing, font, fontMetrics } from '@/design';
 
 import { requestVideoUploadConsent } from './consent';
 import { videoUploadManager } from './manager';
-import { deleteLocalVideo, pickTrainingVideo, VideoNativeError, type VideoSource } from './native';
+import { pickTrainingVideo, VideoNativeError, type VideoSource } from './native';
 import { preserveVideoAttachment, selectVideoUpload, useVideoUploadStore } from './store';
 
 const cameraLabels = {
@@ -100,12 +100,12 @@ export function VideoAttachmentControls({
   const [choosing, setChoosing] = useState(false);
   const [cameraPresented, setCameraPresented] = useState(false);
   const [videoToTrim, setVideoToTrim] = useState<SelectedVideo | null>(null);
-  const pickedUri = useRef<string | null>(null);
+  const releasePicker = useRef<(() => void) | null>(null);
   const releaseOriginal = useRef<(() => void) | null>(null);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; releaseOriginal.current?.(); deleteLocalVideo(pickedUri.current); };
+    return () => { mounted.current = false; releaseOriginal.current?.(); releasePicker.current?.(); };
   }, []);
   const [isPreparing, setIsPreparing] = useState(false);
   const interactionActive = choosing || cameraPresented || Boolean(videoToTrim) || isPreparing || detailVisible;
@@ -171,11 +171,12 @@ export function VideoAttachmentControls({
         return;
       }
       releaseOriginal.current = preserveVideoAttachment(studentId, stableSetId);
-      const video = await pickTrainingVideo();
-      if (video) {
-        if (!mounted.current) { deleteLocalVideo(video.uri); return; }
+      const selection = await pickTrainingVideo();
+      if (selection) {
+        const { video, release } = selection;
+        if (!mounted.current) { release(); return; }
         trimming = true;
-        pickedUri.current = video.uri;
+        releasePicker.current = release;
         setVideoToTrim(video);
       }
     } catch (error) {
@@ -272,7 +273,7 @@ export function VideoAttachmentControls({
     </View></Modal> : null}
     {recovery}
     {videoToTrim ? <VideoTrimView uri={videoToTrim.uri} onOutcome={outcome => {
-      releaseOriginal.current?.(); releaseOriginal.current = null; deleteLocalVideo(pickedUri.current); pickedUri.current = null; setVideoToTrim(null);
+      releaseOriginal.current?.(); releaseOriginal.current = null; releasePicker.current?.(); releasePicker.current = null; setVideoToTrim(null);
       if (outcome.type === 'saved') attach({ ...videoToTrim, ...outcome.video, mimeType: 'video/mp4', fileName: null });
       else if (outcome.type === 'failed') showActionError(new Error('Trim failed'));
     }} /> : null}
@@ -287,8 +288,8 @@ export function VideoAttachmentControls({
       {videoToTrim ? <VideoTrimView uri={videoToTrim.uri} onOutcome={outcome => {
         releaseOriginal.current?.();
         releaseOriginal.current = null;
-        deleteLocalVideo(pickedUri.current);
-        pickedUri.current = null;
+        releasePicker.current?.();
+        releasePicker.current = null;
         setVideoToTrim(null);
         if (outcome.type === 'saved') attach({ ...videoToTrim, ...outcome.video, mimeType: 'video/mp4', fileName: null });
         else if (outcome.type === 'failed') showActionError(new Error('Trim failed'));

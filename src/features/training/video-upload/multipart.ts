@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { debugBandwidth, debugStatus, uploadNow } from './debug';
 import { SAMPLE_INTERVAL_MS, selectUploadTier } from './tier';
 import { isDemoMode } from '@/demo/mode';
@@ -19,6 +20,17 @@ export class UploadCancelledError extends Error {
   }
 }
 export class SwitchToLowVideo extends Error {}
+/** A local file operation or multipart response proved the data unusable. */
+export class MultipartDataError extends Error {}
+
+function withPartFileIO<T>(operation: () => T): T {
+  try {
+    return operation();
+  } catch (cause) {
+    throw new MultipartDataError(cause instanceof Error ? cause.message : VIDEO_UPLOAD_ERRORS.processing, { cause });
+  }
+}
+
 export class PartUploadError extends Error {
   constructor(readonly status: number, readonly reason?: 'timeout' | 'no_progress') {
     super(`Part upload returned ${status}`);
@@ -36,6 +48,7 @@ export type MultipartOptions = {
   trainingUpload?: boolean;
   videoId?: string;
 };
+const PartUrlSchema = z.url({ protocol: /^https?$/ });
 const partDirectory = () => new Directory(Paths.cache, 'video-parts');
 /** Called at cold startup, before any workers exist. */
 export function cleanInterruptedParts(): void {
@@ -58,17 +71,17 @@ export async function uploadFileParts(
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     return (require('@/demo/backend') as typeof import('@/demo/backend')).uploadDemoParts(fileUri, partUrls, options);
   }
-  const file = new File(fileUri);
-  const totalBytes = file.size;
-  if (totalBytes <= 0) throw new Error('Video file is empty');
+  const file = withPartFileIO(() => new File(fileUri));
+  const totalBytes = withPartFileIO(() => file.size);
+  if (totalBytes <= 0) throw new MultipartDataError('Video file is empty');
   const chunk = options.partBytes ?? VIDEO_PART_SIZE_BYTES;
   const count = Math.ceil(totalBytes / chunk);
   const urls = [...partUrls].sort((a, b) => a.part_number - b.part_number);
   if (
     urls.length !== count ||
-    urls.some((part, index) => part.part_number !== index + 1)
+    urls.some((part, index) => part.part_number !== index + 1 || !PartUrlSchema.safeParse(part.url).success)
   )
-    throw new Error('Invalid multipart URLs');
+    throw new MultipartDataError('Invalid multipart URLs');
   const results = [...(options.completedParts ?? [])];
   const partSize = (partNumber: number) =>
     Math.min(chunk, totalBytes - (partNumber - 1) * chunk);
@@ -77,8 +90,11 @@ export async function uploadFileParts(
     [...sentByPart.values()].reduce((sum, bytes) => sum + bytes, 0) / totalBytes,
   );
   reportProgress();
-  const directory = partDirectory();
-  directory.create({ intermediates: true, idempotent: true });
+  const directory = withPartFileIO(() => {
+    const parts = partDirectory();
+    parts.create({ intermediates: true, idempotent: true });
+    return parts;
+  });
   const batch = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const controller = new AbortController();
   const abort = () => controller.abort();
@@ -132,23 +148,22 @@ export async function uploadFileParts(
         }
         const start = (part.part_number - 1) * chunk;
         const size = Math.min(chunk, totalBytes - start);
-        const temporary = new File(
-          directory,
-          `${batch}-${part.part_number}.part`,
-        );
+        const temporary = withPartFileIO(() => new File(directory, `${batch}-${part.part_number}.part`));
         let absoluteTimeout: ReturnType<typeof setTimeout> | undefined;
         let timedOut = false;
         let bytesSent = 0;
         let acceptingProgress = true;
         let cancelUpload: (() => void) | undefined;
         try {
-          const handle = file.open();
-          try {
-            handle.offset = start;
-            temporary.write(handle.readBytes(size));
-          } finally {
-            handle.close();
-          }
+          withPartFileIO(() => {
+            const handle = file.open();
+            try {
+              handle.offset = start;
+              temporary.write(handle.readBytes(size));
+            } finally {
+              handle.close();
+            }
+          });
           const injected = __DEV__ && options.trainingUpload ? debugStatus('part', part.part_number) : undefined;
           if (__DEV__ && options.videoId) console.log(`[122] PUT ${options.videoId} part=${part.part_number}${injected ? ' injected=' + injected : ''}`);
           if (injected) throw new PartUploadError(injected);
@@ -191,10 +206,10 @@ export async function uploadFileParts(
           if (!response) throw new Error('Part upload returned no response');
           if (response.status < 200 || response.status >= 300)
             throw new PartUploadError(response.status);
-          const etag = Object.entries(response.headers).find(
+          const etag = Object.entries(response.headers ?? {}).find(
             ([name]) => name.toLowerCase() === 'etag',
           )?.[1];
-          if (!etag) throw new Error('Part response omitted ETag');
+          if (!etag) throw new MultipartDataError('Part response omitted ETag');
           activeUploads.delete(cancelUpload!);
           controller.signal.removeEventListener('abort', cancelUpload!);
           resetIdleTimeout();

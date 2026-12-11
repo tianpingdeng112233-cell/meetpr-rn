@@ -1,13 +1,13 @@
+import { showToast } from '@/design/Toast';
 import { createUUID } from '@/analytics/uuid';
-import { apiRequest } from '@/api/client';
 import { CHAT_VIDEO_FALLBACK_BODY, ChatMessageSchema } from '@/api/domains/chat';
 import { AttachmentSchema, UploadInitiateRequestSchema, UploadInitiateResponseSchema } from '@/api/domains/uploads';
-import { getAccessToken, useSessionStore } from '@/api/session';
+import { captureSessionRequest, useSessionStore } from '@/api/session';
 import { uploadFileParts } from '@/features/training/video-upload/multipart';
 import { VIDEO_PART_SIZE_BYTES } from '@/features/training/video-upload/model';
 import { t } from '@/i18n';
 import { Directory, File, Paths } from 'expo-file-system';
-import * as ImagePicker from 'expo-image-picker';
+import { launchVideoPicker } from '@/features/training/video-upload/picker-cache';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import { createChatVideoOutbox, type ChatVideoDraft } from './chat-video-outbox';
@@ -17,25 +17,26 @@ function removeFile(uri: string) {
   try { const file = new File(uri); if (file.exists) file.delete(); } catch { /* best-effort cache removal */ }
 }
 export const chatVideoOutbox = createChatVideoOutbox({
+  onContentBlocked: () => showToast(t('chat.contentBlocked'), 'notice'),
   removeFile,
   send: async (draft, signal, progress) => {
-    const accessToken = await getAccessToken();
+    const request = await captureSessionRequest();
     if (signal.aborted || useSessionStore.getState().user?.id !== draft.ownerId) throw new Error('Chat video cancelled');
     // Capture this account's credential once. Cleanup after a logout must never
     // issue an old attachment request with the next account's credentials.
     const transfer = createChatVideoTransfer({
-      initiate: video => apiRequest('/uploads/initiate', { accessToken, method: 'POST', schema: UploadInitiateResponseSchema,
+      initiate: video => request('/uploads/initiate', { method: 'POST', schema: UploadInitiateResponseSchema,
         body: UploadInitiateRequestSchema.parse({ kind: 'chat_video', content_type: video.contentType, size_bytes: video.sizeBytes,
           part_count: Math.ceil(video.sizeBytes / VIDEO_PART_SIZE_BYTES), filename: video.contentType === 'video/mp4' ? 'video.mp4' : 'video.mov' }) }),
       upload: (video, parts, uploadSignal, onProgress) => uploadFileParts(video.uri, parts, { signal: uploadSignal, onProgress }),
       complete: async (id, parts) => {
-        const attachment = await apiRequest(`/uploads/${id}/complete`, { accessToken, method: 'POST', body: { parts }, schema: AttachmentSchema });
+        const attachment = await request(`/uploads/${id}/complete`, { method: 'POST', body: { parts }, schema: AttachmentSchema });
         if (attachment.id !== id || attachment.kind !== 'chat_video') throw new Error('Invalid video attachment');
       },
-      post: async (video, id) => (await apiRequest(`/conversations/${video.conversationId}/messages`, { accessToken, method: 'POST',
+      post: async (video, id) => (await request(`/conversations/${video.conversationId}/messages`, { method: 'POST',
         body: { kind: 'text', body: CHAT_VIDEO_FALLBACK_BODY, video_id: id, client_id: video.clientId }, schema: z.object({ message: ChatMessageSchema }) })).message,
-      abort: id => apiRequest<void>(`/uploads/${id}/abort`, { accessToken, method: 'POST', body: {} }),
-      remove: id => apiRequest<void>(`/uploads/${id}`, { accessToken, method: 'DELETE' }),
+      abort: id => request<void>(`/uploads/${id}/abort`, { method: 'POST', body: {} }),
+      remove: id => request<void>(`/uploads/${id}`, { method: 'DELETE' }),
     });
     return transfer(draft, signal, progress);
   },
@@ -81,10 +82,13 @@ export function useChatVideos(ownerId: string, coachId: string, conversationId: 
     busy.current = true; setPreparing(true); setError(null);
     const version = generation.current;
     let copied: File | undefined;
+    let releasePicker: (() => void) | undefined;
     try {
-      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['videos'], allowsEditing: false, allowsMultipleSelection: false, selectionLimit: 1, quality: 1 });
-      if (!owned(version) || result.canceled || !result.assets[0]) return;
-      const asset = result.assets[0];
+      const result = await launchVideoPicker({ mediaTypes: ['videos'], allowsEditing: false, allowsMultipleSelection: false, selectionLimit: 1, quality: 1 });
+      if (!result) return;
+      const { asset } = result;
+      releasePicker = result.release;
+      if (!owned(version)) return;
       const extension = asset.fileName ?? asset.uri;
       const type = asset.mimeType ?? (/\.mov(?:$|\?)/i.test(extension) ? 'video/quicktime' : /\.mp4(?:$|\?)/i.test(extension) ? 'video/mp4' : null);
       if (type !== 'video/mp4' && type !== 'video/quicktime') throw new Error(t('chat.videoUnsupported'));
@@ -96,6 +100,8 @@ export function useChatVideos(ownerId: string, coachId: string, conversationId: 
       const clientId = createUUID();
       copied = new File(folder, `${clientId}.${type === 'video/mp4' ? 'mp4' : 'mov'}`);
       await original.copy(copied);
+      releasePicker();
+      releasePicker = undefined;
       if (!owned(version)) return;
       // Use the existing native decoder to reject non-video/invalid sources.
       // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -108,7 +114,7 @@ export function useChatVideos(ownerId: string, coachId: string, conversationId: 
       discardPreview();
       retained.current = video; setPreview(video); copied = undefined;
     } catch (cause) { if (owned(version)) setError(cause instanceof Error && (['chat.videoUnsupported', 'chat.videoTooLarge', 'chat.standaloneVideoUnavailable'] as const).some(key => t(key) === cause.message) ? cause.message : t('chat.videoPreparationFailed')); }
-    finally { if (copied) removeFile(copied.uri); busy.current = false; if (owned(version)) setPreparing(false); }
+    finally { releasePicker?.(); if (copied) removeFile(copied.uri); busy.current = false; if (owned(version)) setPreparing(false); }
   }
   function sendPreview() {
     const video = retained.current;

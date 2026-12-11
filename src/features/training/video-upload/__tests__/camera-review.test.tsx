@@ -78,10 +78,11 @@ const mockMedia = {
   cancelBadge: jest.fn(async () => {}),
   cancelTrim: jest.fn(async () => {}),
 };
+let mockRecordingSize = 100;
 const mockUnlink = jest.fn();
 jest.mock('expo-file-system', () => ({
   File: class {
-    uri: string; exists = true; size = 100;
+    uri: string; get exists() { return mockRecordingSize >= 0; } get size() { return mockRecordingSize; }
     constructor(...parts: (string | { uri: string })[]) { this.uri = parts.map(p => typeof p === 'string' ? p : p.uri).join('/'); }
     copy() {} delete() { mockUnlink(this.uri); }
   },
@@ -100,6 +101,7 @@ beforeAll(async () => {
 }, 30_000);
 beforeEach(async () => {
   jest.clearAllMocks();
+  mockRecordingSize = 100;
   await AsyncStorage.clear();
   jest.spyOn(jest.requireMock<typeof import('expo-modules-core')>('expo-modules-core'), 'requireNativeModule').mockReturnValue(mockMedia);
   jest.spyOn(ExpoModules.uuid, 'v4').mockReturnValue('camera-working');
@@ -269,9 +271,8 @@ test.each(['Close camera', 'system back', 'camera error'])('%s releases keep-awa
   expect(activateKeepAwakeAsync).toHaveBeenCalledTimes(1);
 });
 
-test.each([false, true])('background releases keep-awake and returning to capture acquires a new tag (recording: %s)', async recording => {
+test('background releases keep-awake and returning to idle capture acquires a new tag', async () => {
   await mountCamera();
-  if (recording) await startRecording();
   const tag = jest.mocked(activateKeepAwakeAsync).mock.calls[0][0];
   await changeAppState('background');
   expect(deactivateKeepAwake).toHaveBeenCalledWith(tag);
@@ -387,19 +388,20 @@ test.each<[string, AppStateStatus[]]>([
   expect(deleteLocalVideo).not.toHaveBeenCalledWith(uri);
 });
 
-test.each([false, true])('background interrupts an active recording and deletes its file (late completion: %s)', async (lateCompletion) => {
+test.each([false, true])('background stops recording and returns the retained clip to review (late completion: %s)', async (lateCompletion) => {
   const { onUse } = await mountCamera();
   await startRecording();
   if (lateCompletion) mockStopRecording.mockImplementationOnce(() => undefined);
   await changeAppState('background');
   expect(mockStopRecording).toHaveBeenCalledTimes(1);
+  expect(renderer.root.findAllByType(Video)).toHaveLength(0);
   await changeAppState('active');
   if (lateCompletion) await act(async () => { mockFinishRecording?.({ uri }); });
-  expect(deleteLocalVideo).toHaveBeenCalledWith(uri);
-  expect(renderer.root.findAllByType(Video)).toHaveLength(0);
-  expect(renderer.root.findAllByType(Text).some(node => node.props.children === '00:00')).toBe(true);
+  expect(deleteLocalVideo).not.toHaveBeenCalledWith(uri);
+  expect(renderer.root.findByType(Video).props.source.uri).toBe(uri);
   expect(onUse).not.toHaveBeenCalled();
-  await completeRecording();
+  await press(t('student.cameraRecorderComponents.copy010'));
+  expect(onUse.mock.calls[0][0]).toBe(uri);
 });
 
 test('Retry after returning from background deletes the old file and allows a new recording', async () => {
@@ -851,4 +853,13 @@ test('manual replay also waits for an upload when the recording Photos switch wa
   finish();
   await replay;
   expect(mockMedia.burnBadge).toHaveBeenCalledTimes(1);
+});
+
+test.each([0, -1])('interrupted recording with empty or missing output (%i) takes the recording failure path', async size => {
+  await mountCamera();
+  await startRecording();
+  mockRecordingSize = size;
+  await changeAppState('background', 'active');
+  expect(renderer.root.findAllByType(Video)).toHaveLength(0);
+  expect(renderer.root.findAllByType(Text).map(node => node.props.children)).toContain(t('student.cameraRecorderView.copy008'));
 });

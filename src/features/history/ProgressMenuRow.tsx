@@ -4,10 +4,11 @@ import { Text, View } from 'react-native';
 import { Card, font, radius, spacing, useColors } from '@/design';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 
-export function ProgressMenuRow({ title, value, emphasized, icon, onPress }: {
+export function ProgressMenuRow({ title, value, emphasized, icon, locked, onPress }: {
   title: string;
   value: string;
   emphasized?: boolean;
+  locked?: boolean;
   icon: ComponentProps<typeof MaterialCommunityIcons>['name'];
   onPress: () => void;
 }) {
@@ -21,7 +22,7 @@ export function ProgressMenuRow({ title, value, emphasized, icon, onPress }: {
         <Text numberOfLines={1} style={{ flexShrink: 0, ...font.body(15, 'bold'), color: colors.textPrimary }}>{title}</Text>
         {value ? <Text textBreakStrategy="simple" android_hyphenationFrequency="none" style={{ flexShrink: 0, maxWidth: '100%', ...font.mono(13, emphasized ? 'semibold' : 'regular'), color: emphasized ? colors.goldText : colors.textMuted }}>{value}</Text> : null}
       </View>
-      <MaterialCommunityIcons name="chevron-right" size={14} color={colors.textDim} />
+      <MaterialCommunityIcons name={locked ? "lock-outline" : "chevron-right"} size={14} color={colors.textDim} />
     </Card>
   </Pressable>;
 }

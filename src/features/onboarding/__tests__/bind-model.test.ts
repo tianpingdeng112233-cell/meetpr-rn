@@ -45,7 +45,7 @@ test.each<[Locale, string, string]>([
 
 test.each([undefined, null, ''])('cancelled with ended_at %j shows no notice', ended_at => {
   const cancelled = BindRequestSchema.parse({ ...request, status: 'cancelled', ended_at });
-  expect(resolveBindGateState(cancelled, false, true)).toEqual({ state: 'needsCode', notice: null });
+  expect(resolveBindGateState(cancelled, false, true)).toEqual({ state: 'inviteShell', notice: null });
 });
 
 test('a coach-ended cancelled request shows the coach name and retained-history notice', () => {
@@ -53,7 +53,7 @@ test('a coach-ended cancelled request shows the coach name and retained-history 
   expect(resolveBindGateState({
     ...request, status: 'cancelled', ended_at: '2026-11-02T10:00:00Z', coach_display_name: 'Alex',
   }, false, true)).toEqual({
-    state: 'needsCode',
+    state: 'inviteShell',
     notice: 'Alex has unlinked you\nYour training history is kept. Enter an invite code to link again.',
   });
 });
@@ -64,7 +64,7 @@ describe('BindGate state machine', () => {
     expect(resolveBindGateState({
       ...request, status: 'cancelled', ended_at: '2026-11-02T10:00:00Z', coach_display_name,
     }, false, true)).toEqual({
-      state: 'needsCode',
+      state: 'inviteShell',
       notice: 'Your coach has unlinked you\nYour training history is kept. Enter an invite code to link again.',
     });
   });
@@ -77,12 +77,12 @@ describe('BindGate state machine', () => {
     string | null,
   ][] = [
     ['accepted', false, false, 'bound', null],
-    ['pending', false, false, 'pendingAcceptance', null],
-    ['none', false, false, 'needsCode', null],
-    ['cancelled', false, false, 'needsCode', null],
-    ['rejected', false, false, 'needsCode', BIND_NOTICES.rejected],
-    ['expired', false, false, 'needsCode', BIND_NOTICES.expired],
-    ['none', true, false, 'needsOnboarding', null],
+    ['pending', false, false, 'waitingShell', null],
+    ['none', false, false, 'inviteShell', null],
+    ['cancelled', false, false, 'inviteShell', null],
+    ['rejected', false, false, 'inviteShell', BIND_NOTICES.rejected],
+    ['expired', false, false, 'inviteShell', BIND_NOTICES.expired],
+    ['none', true, false, 'inviteShell', null],
     ['none', true, true, 'handoffSubmitting', null],
   ];
   test.each(cases)(

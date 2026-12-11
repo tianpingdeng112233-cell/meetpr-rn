@@ -8,7 +8,7 @@ type ProfileParams = { edit?: string };
 export default function ProfileRoute() {
   const { edit } = useLocalSearchParams<ProfileParams>();
   const navigation = useNavigation<NavigationProp<{ profile: ProfileParams }, 'profile'>>();
-  const section = edit === 'basics' || edit === 'competition' || edit === 'weight' || edit === 'note' ? edit : undefined;
+  const section = edit === 'basics' || edit === 'weight' || edit === 'note' ? edit : undefined;
   useFocusEffect(useCallback(() => () => {
     if (section) navigation.setParams({ edit: undefined });
   }, [navigation, section]));

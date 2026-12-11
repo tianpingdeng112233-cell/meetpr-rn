@@ -26,7 +26,9 @@ async function deleteAccount(): Promise<void> {
   await authenticatedRequest('/me', { method: 'DELETE' });
 }
 
-export const accountRepository = { changePassword, deleteAccount };
+export const accountRepository = { changePassword, deleteAccount,
+  unbind: () => authenticatedRequest<void>('/student/unbind', { method: 'POST' }),
+};
 
 export function useChangePassword() {
   const queryClient = useQueryClient();

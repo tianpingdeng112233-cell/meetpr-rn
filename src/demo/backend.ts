@@ -78,7 +78,14 @@ export async function demoResponse(path: string, options: ApiRequestOptions<unkn
   else if (method === 'POST' && route === '/students/me/onboarding/complete') {
     state.profile.completed_at = now; payload = state.profile;
   } else if (method === 'POST' && route === '/bind-requests') {
-    state.binding.status = 'accepted'; payload = state.binding;
+    state.binding = { ...state.binding, id: demoId(serial++), status: 'accepted', ended_at: null };
+    payload = state.binding;
+  } else if (method === 'POST' && route === '/student/unbind') {
+    if (state.binding.status !== 'accepted') { status = 409; payload = { error: 'NO_ACTIVE_BINDING' }; }
+    else { state.binding.status = 'cancelled'; state.binding.ended_at = now; payload = {}; }
+  } else if (method === 'POST' && route === `/conversations/${state.conversation.id}/reports`) {
+    status = state.binding.status === 'accepted' ? 201 : 403;
+    payload = {};
   } else if (method === 'DELETE' && route === `/bind-requests/${state.binding.id}`) {
     state.binding.status = 'cancelled'; payload = {};
   }
