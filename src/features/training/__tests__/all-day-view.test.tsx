@@ -6,6 +6,7 @@ import { writeDailyWeight } from '@/features/settings/daily-weight';
 import { bodyWeightsRepository } from '@/api/domains/body-weights';
 import { gymDayToday } from '@/domain/plan/workout-date-policy';
 import { localDay } from '@/domain/coach/detail-week';
+import * as noteOutbox from '@/features/chat/exercise-note-outbox';
 import { useExerciseNoteOutbox, flushExerciseNotes } from '@/features/chat/exercise-note-outbox';
 import { chatRepository, ChatMessageSchema, ExerciseRefSchema } from '@/api/domains/chat';
 import contract from '../__fixtures__/107-contract-provisional.json';
@@ -308,6 +309,27 @@ test('107 row fields remain reachable while the keypad is open and only the edit
   const writes = jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path === '/sets/log');
   expect(writes.at(-1)?.[1]?.body).toMatchObject({ set_index: 0, weight_kg: '80', reps: 4, rpe: null });
   expect(writes.some(([, options]) => (options?.body as { set_index: number }).set_index === 1)).toBe(false);
+});
+
+test.each(['cancel', 'unmount', 'switch'])('late note delivery after %s does not close the current editor', async mode => {
+  let finish!: () => void;
+  jest.spyOn(noteOutbox, 'enqueueExerciseNote').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  const reference = ExerciseRefSchema.parse(contract.exerciseRef);
+  const close = jest.fn();
+  const sheet = (exerciseId: string) => <ExerciseNoteSheet studentId={studentId} coachId="coach" reference={{ ...reference, exercise_id: exerciseId }} onClose={close} />;
+  await act(async () => { renderer = create(sheet('a')); });
+  await act(async () => renderer.root.findByType(TextInput).props.onChangeText('First draft'));
+  await act(async () => renderer.root.findAll(node => node.props.label === t('training.allDay.send') && node.props.onPress)[0].props.onPress());
+  if (mode === 'cancel') await act(async () => renderer.root.findByType(Modal).props.onRequestClose());
+  if (mode === 'unmount') await act(async () => renderer.update(<></>));
+  if (mode === 'switch') {
+    await act(async () => renderer.update(sheet('b')));
+    expect(renderer.root.findByType(TextInput).props.editable).toBe(true);
+    await act(async () => renderer.root.findByType(TextInput).props.onChangeText('New draft'));
+  }
+  await act(async () => finish());
+  expect(close).toHaveBeenCalledTimes(mode === 'cancel' ? 1 : 0);
+  if (mode === 'switch') expect(renderer.root.findByType(TextInput).props.value).toBe('New draft');
 });
 
 test('107 exercise note queues offline and retries canonical text plus exercise_ref without set_ref or video', async () => {

@@ -1,8 +1,8 @@
+import { showToast } from '@/design/Toast';
 import { createUUID } from '@/analytics/uuid';
-import { apiRequest } from '@/api/client';
 import { CHAT_VIDEO_FALLBACK_BODY, ChatMessageSchema } from '@/api/domains/chat';
 import { AttachmentSchema, UploadInitiateRequestSchema, UploadInitiateResponseSchema } from '@/api/domains/uploads';
-import { getAccessToken, useSessionStore } from '@/api/session';
+import { captureSessionRequest, useSessionStore } from '@/api/session';
 import { uploadFileParts } from '@/features/training/video-upload/multipart';
 import { VIDEO_PART_SIZE_BYTES } from '@/features/training/video-upload/model';
 import { t } from '@/i18n';
@@ -17,25 +17,26 @@ function removeFile(uri: string) {
   try { const file = new File(uri); if (file.exists) file.delete(); } catch { /* best-effort cache removal */ }
 }
 export const chatVideoOutbox = createChatVideoOutbox({
+  onContentBlocked: () => showToast(t('chat.contentBlocked'), 'notice'),
   removeFile,
   send: async (draft, signal, progress) => {
-    const accessToken = await getAccessToken();
+    const request = await captureSessionRequest();
     if (signal.aborted || useSessionStore.getState().user?.id !== draft.ownerId) throw new Error('Chat video cancelled');
     // Capture this account's credential once. Cleanup after a logout must never
     // issue an old attachment request with the next account's credentials.
     const transfer = createChatVideoTransfer({
-      initiate: video => apiRequest('/uploads/initiate', { accessToken, method: 'POST', schema: UploadInitiateResponseSchema,
+      initiate: video => request('/uploads/initiate', { method: 'POST', schema: UploadInitiateResponseSchema,
         body: UploadInitiateRequestSchema.parse({ kind: 'chat_video', content_type: video.contentType, size_bytes: video.sizeBytes,
           part_count: Math.ceil(video.sizeBytes / VIDEO_PART_SIZE_BYTES), filename: video.contentType === 'video/mp4' ? 'video.mp4' : 'video.mov' }) }),
       upload: (video, parts, uploadSignal, onProgress) => uploadFileParts(video.uri, parts, { signal: uploadSignal, onProgress }),
       complete: async (id, parts) => {
-        const attachment = await apiRequest(`/uploads/${id}/complete`, { accessToken, method: 'POST', body: { parts }, schema: AttachmentSchema });
+        const attachment = await request(`/uploads/${id}/complete`, { method: 'POST', body: { parts }, schema: AttachmentSchema });
         if (attachment.id !== id || attachment.kind !== 'chat_video') throw new Error('Invalid video attachment');
       },
-      post: async (video, id) => (await apiRequest(`/conversations/${video.conversationId}/messages`, { accessToken, method: 'POST',
+      post: async (video, id) => (await request(`/conversations/${video.conversationId}/messages`, { method: 'POST',
         body: { kind: 'text', body: CHAT_VIDEO_FALLBACK_BODY, video_id: id, client_id: video.clientId }, schema: z.object({ message: ChatMessageSchema }) })).message,
-      abort: id => apiRequest<void>(`/uploads/${id}/abort`, { accessToken, method: 'POST', body: {} }),
-      remove: id => apiRequest<void>(`/uploads/${id}`, { accessToken, method: 'DELETE' }),
+      abort: id => request<void>(`/uploads/${id}/abort`, { method: 'POST', body: {} }),
+      remove: id => request<void>(`/uploads/${id}`, { method: 'DELETE' }),
     });
     return transfer(draft, signal, progress);
   },

@@ -5,10 +5,12 @@ import { create } from 'zustand';
 import { chatRepository, type ExerciseRef } from '@/api/domains/chat';
 import { useSessionStore } from '@/api/session';
 import { createUUID } from '@/analytics/uuid';
-import { getLocale } from '@/i18n';
+import { isContentBlocked } from '@/api/client';
+import { showToast } from '@/design/Toast';
+import { getLocale, t } from '@/i18n';
 import { SerialTaskQueue } from '@/features/training/serial-task-queue';
 
-export type PendingExerciseNote = { studentId: string; coachId: string; clientID: string; body: string; exerciseRef: ExerciseRef; createdAt: string; failed?: boolean };
+export type PendingExerciseNote = { studentId: string; coachId: string; clientID: string; body: string; exerciseRef: ExerciseRef; createdAt: string; failed?: boolean; blocked?: boolean };
 export const useExerciseNoteOutbox = create<{ notes: PendingExerciseNote[] }>(() => ({ notes: [] }));
 const storage = new SerialTaskQueue();
 const key = (id: string) => `chat.exercise-notes.v1.${id}`;
@@ -16,57 +18,80 @@ export function exerciseNoteBody(reference: ExerciseRef, note: string, locale = 
   const [, month, day] = reference.day_date.split('-').map(Number);
   return `${locale.startsWith('zh') ? '[\u52a8\u4f5c\u7559\u8a00]' : '[Exercise note]'} ${reference.exercise_name} · ${month}/${day}\n${note}`;
 }
+function readNotes(studentId: string): Promise<PendingExerciseNote[]> {
+  return AsyncStorage.getItem(key(studentId)).then(raw => JSON.parse(raw ?? '[]'));
+}
+function updateNotes(studentId: string, update?: (notes: PendingExerciseNote[]) => PendingExerciseNote[]) {
+  return storage.enqueue(async () => {
+    let notes = await readNotes(studentId);
+    if (update) {
+      notes = update(notes);
+      await AsyncStorage.setItem(key(studentId), JSON.stringify(notes));
+    }
+    const pending = notes.filter(item => !item.blocked);
+    if (useSessionStore.getState().user?.id === studentId) useExerciseNoteOutbox.setState({ notes: pending });
+    return pending;
+  });
+}
+
+function sameExercise(note: PendingExerciseNote, coachId: string, reference: ExerciseRef) {
+  return note.coachId === coachId && note.exerciseRef.exercise_id === reference.exercise_id &&
+    note.exerciseRef.day_date === reference.day_date && note.exerciseRef.plan_day_id === reference.plan_day_id &&
+    note.exerciseRef.plan_exercise_id === reference.plan_exercise_id;
+}
+export async function blockedExerciseDraft(studentId: string, coachId: string, reference: ExerciseRef) {
+  const notes = await storage.enqueue(() => readNotes(studentId));
+  const note = notes.filter(item => item.blocked && sameExercise(item, coachId, reference)).at(-1);
+  return note ? note.body.slice(note.body.indexOf('\n') + 1) : null;
+}
 const sessions = new Map<string, AbortController>();
 
 export async function enqueueExerciseNote(studentId: string, coachId: string, exerciseRef: ExerciseRef, text: string) {
   const session = sessions.get(studentId);
   const note: PendingExerciseNote = { studentId, coachId, exerciseRef, body: exerciseNoteBody(exerciseRef, text), clientID: createUUID(), createdAt: new Date().toISOString() };
   if (!text.trim() || note.body.length > 4000) throw new Error('Invalid exercise note');
-  await storage.enqueue(async () => {
-    const prior: PendingExerciseNote[] = JSON.parse(await AsyncStorage.getItem(key(studentId)) ?? '[]');
-    const notes = [...prior.filter(item => item.clientID !== note.clientID), note];
-    await AsyncStorage.setItem(key(studentId), JSON.stringify(notes));
-    if (useSessionStore.getState().user?.id === studentId) useExerciseNoteOutbox.setState({ notes });
-  });
-  if (!session?.signal.aborted) void flushExerciseNotes(studentId).catch(() => {});
+  await updateNotes(studentId, notes => [...notes.filter(item => !item.blocked || !sameExercise(item, coachId, exerciseRef)), note]);
+  await deliver(note, session?.signal);
 }
-const flights = new Map<string, Promise<void>>();
-export function flushExerciseNotes(studentId: string): Promise<void> {
-  const active = flights.get(studentId);
-  if (active) return active;
-  const signal = sessions.get(studentId)?.signal;
-  const canSend = () => !signal?.aborted && useSessionStore.getState().user?.id === studentId;
+
+const flights = new Map<string, Promise<boolean>>();
+function deliver(note: PendingExerciseNote, signal?: AbortSignal): Promise<boolean> {
+  const existing = flights.get(note.clientID);
+  if (existing) return existing;
+  const { studentId } = note;
+  const active = () => !signal?.aborted && useSessionStore.getState().user?.id === studentId;
   const flight = (async () => {
-    const pending = await storage.enqueue(async () => {
-      const notes: PendingExerciseNote[] = JSON.parse(await AsyncStorage.getItem(key(studentId)) ?? '[]');
-      if (useSessionStore.getState().user?.id === studentId) useExerciseNoteOutbox.setState({ notes });
-      return notes;
-    });
-    for (const note of pending) {
-      if (note.studentId !== studentId || !canSend()) break;
-      try {
-        const { conversation } = await chatRepository.open(note.coachId);
-        if (!canSend()) break;
-        await chatRepository.sendExerciseNote(conversation.id, note);
-        await storage.enqueue(async () => {
-          const remaining: PendingExerciseNote[] = JSON.parse(await AsyncStorage.getItem(key(studentId)) ?? '[]');
-          const notes = remaining.filter(item => item.clientID !== note.clientID);
-          await AsyncStorage.setItem(key(studentId), JSON.stringify(notes));
-          if (useSessionStore.getState().user?.id === studentId) useExerciseNoteOutbox.setState({ notes });
-        });
-      } catch {
-        if (useSessionStore.getState().user?.id === studentId) await storage.enqueue(async () => {
-          const stored: PendingExerciseNote[] = JSON.parse(await AsyncStorage.getItem(key(studentId)) ?? '[]');
-          const notes = stored.map(item => item.clientID === note.clientID ? { ...item, failed: true } : item);
-          await AsyncStorage.setItem(key(studentId), JSON.stringify(notes));
-          if (useSessionStore.getState().user?.id === studentId) useExerciseNoteOutbox.setState({ notes });
-        });
-        break;
+    if (!active()) return false;
+    try {
+      const { conversation } = await chatRepository.open(note.coachId);
+      if (!active()) return false;
+      await chatRepository.sendExerciseNote(conversation.id, note);
+    } catch (error) {
+      const blocked = isContentBlocked(error);
+      await updateNotes(studentId, notes => notes.map(item => item.clientID === note.clientID ? { ...item, failed: !blocked, blocked } : item));
+      if (blocked) {
+        if (active()) showToast(t('chat.contentBlocked'), 'notice');
+        throw error;
       }
+      return false;
     }
-  })().finally(() => { flights.delete(studentId); });
-  flights.set(studentId, flight);
+    await updateNotes(studentId, notes => notes.filter(item => item.clientID !== note.clientID));
+    return true;
+  })().finally(() => flights.delete(note.clientID));
+  flights.set(note.clientID, flight);
   return flight;
+}
+
+export async function flushExerciseNotes(studentId: string) {
+  const signal = sessions.get(studentId)?.signal;
+  const pending = await updateNotes(studentId);
+  for (const note of pending) {
+    if (signal?.aborted || note.studentId !== studentId || useSessionStore.getState().user?.id !== studentId) break;
+    // Another flush may have settled this entry while an earlier one was sending.
+    if (!useExerciseNoteOutbox.getState().notes.some(item => item.clientID === note.clientID)) continue;
+    try { if (!await deliver(note, signal)) break; }
+    catch (error) { if (!isContentBlocked(error)) throw error; }
+  }
 }
 export function startExerciseNoteOutbox(studentId: string) {
   const session = new AbortController();

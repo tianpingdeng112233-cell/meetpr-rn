@@ -24,6 +24,7 @@ import {
   ApiError,
   apiRequest,
   isUnauthorizedError,
+  isAccountSuspended,
   type ApiRequestOptions,
 } from './client';
 import * as tokenStore from './token-store';
@@ -143,7 +144,10 @@ export function refreshAccessToken(): Promise<string> {
     promise: Promise.resolve(''),
   };
 
-  flight.promise = performRefresh(capturedGeneration, controller).finally(() => {
+  flight.promise = performRefresh(capturedGeneration, controller).catch(async error => {
+    if (capturedGeneration === generation && isAccountSuspended(error)) await endSession(error);
+    throw error;
+  }).finally(() => {
     if (refreshFlight === flight) {
       refreshFlight = null;
     }
@@ -330,16 +334,18 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   loginWithGoogle: (input) => authenticateWithTimezone((timezone) => googleSignIn({ ...input, timezone })),
   reportTimezone: () => reportSessionTimezone(),
 
-  logout: async () => {
-    ++generation;
-    cancelRefresh();
-    set({ status: 'anonymous', user: null, authenticationError: null });
-    await Promise.all([
-      queueCredentialMutation(tokenStore.clearSession),
-      clearTrainingReminders().catch(() => undefined),
-    ]);
-  },
+  logout: () => endSession(null),
 }));
+
+async function endSession(authenticationError: unknown) {
+  ++generation;
+  cancelRefresh();
+  useSessionStore.setState({ status: 'anonymous', user: null, authenticationError });
+  await Promise.all([
+    queueCredentialMutation(tokenStore.clearSession),
+    clearTrainingReminders().catch(() => undefined),
+  ]);
+}
 
 async function runBootstrap(
   set: (partial: Partial<SessionStore>) => void,
@@ -413,6 +419,21 @@ async function runBootstrap(
   }
 }
 
+/** Upload cleanup can outlive logout. Keep every request on the original account. */
+export async function captureSessionRequest() {
+  const capturedGeneration = generation;
+  const accessToken = await getAccessToken();
+  if (generation !== capturedGeneration) throw new StaleSessionError();
+  return async <T = unknown>(path: string, options: Omit<ApiRequestOptions<T>, 'accessToken'> = {}) => {
+    try {
+      return await apiRequest(path, { ...options, accessToken });
+    } catch (error) {
+      if (capturedGeneration === generation && isAccountSuspended(error)) await endSession(error);
+      throw error;
+    }
+  };
+}
+
 export async function authenticatedRequest<T = unknown>(
   path: string,
   options: Omit<ApiRequestOptions<T>, 'accessToken'> = {},
@@ -432,6 +453,10 @@ export async function authenticatedRequest<T = unknown>(
     }
     return result;
   } catch (error) {
+    if (requestGeneration === generation && isAccountSuspended(error)) {
+      await endSession(error);
+      throw error;
+    }
     if (!isUnauthorizedError(error)) {
       throw error;
     }
@@ -467,7 +492,7 @@ export async function authenticatedRequest<T = unknown>(
     return result;
   } catch (error) {
     if (requestGeneration === generation && isUnauthorizedError(error)) {
-      await useSessionStore.getState().logout();
+      await endSession(isAccountSuspended(error) ? error : null);
     }
     throw error;
   }

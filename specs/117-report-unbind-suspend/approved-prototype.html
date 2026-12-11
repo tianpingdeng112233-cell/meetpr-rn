@@ -260,8 +260,8 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
   <div class="scrim" id="stopDlg" hidden>
     <div class="alert" role="alertdialog" aria-labelledby="sp-t" aria-describedby="sp-d">
       <h2 id="sp-t">账号已停用</h2>
-      <p id="sp-d">如有疑问，请联系 support@meetpr.cn</p>
-      <div class="btns"><button class="pr" id="stopOk">知道了</button></div>
+      <p id="sp-d">如有疑问，请到 meetpr.cn/support/ 留言</p>
+      <div class="btns"><button id="stopOk">知道了</button><button class="pr" id="stopSupport">去留言</button></div>
     </div>
   </div>
   <div class="scrim low" id="demoSheet" hidden>
@@ -371,6 +371,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
   $('unbindYes').onclick = function(){ $('unbindDlg').hidden = true; S.screen = 'invite'; render(); };
   $('loginBtn').onclick = function(){ $('stopDlg').hidden = false; };
   $('stopOk').onclick = function(){ $('stopDlg').hidden = true; };
+  $('stopSupport').onclick = function(){ $('stopDlg').hidden = true; window.open('https://meetpr.cn/support/', '_blank', 'noopener'); };
   $('demoBtn').onclick = function(){ $('demoSheet').hidden = false; };
   $('demoSheet').addEventListener('click', function(e){ if (e.target === this) this.hidden = true; });
   $('dmRemove').onclick = function(){

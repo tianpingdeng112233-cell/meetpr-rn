@@ -1,3 +1,4 @@
+import { StyleSheet } from 'react-native';
 import { Tabs } from 'expo-router';
 import { t } from '@/i18n';
 import { useSessionStore } from '@/api/session';
@@ -12,7 +13,11 @@ function StudentTabs({ unread = 0 }: { unread?: number }) {
   const tabIcons = { training: 'training', chat: 'message', growth: 'growth', profile: 'profile' } as const;
   for (const name of studentTabs(role)) icons[name] = tabIcons[name];
   return <Tabs initialRouteName="training" backBehavior="history" detachInactiveScreens={false}
-    tabBar={props => <TabBar {...props} variant="student" icons={icons} selectedRouteName={props.state.routes[props.state.index]?.name === 'body-weight' ? 'growth' : undefined} hideSelectedBadge />}
+    tabBar={props => {
+      const activeStyle = StyleSheet.flatten(props.descriptors[props.state.routes[props.state.index].key]?.options.tabBarStyle);
+      if (activeStyle && 'display' in activeStyle && activeStyle.display === 'none') return null;
+      return <TabBar {...props} variant="student" icons={icons} selectedRouteName={props.state.routes[props.state.index]?.name === 'body-weight' ? 'growth' : undefined} hideSelectedBadge />;
+    }}
     screenOptions={{ headerShown: false, tabBarHideOnKeyboard: true }}>
     <Tabs.Screen name="training" options={{ title: t('student.studentRootView.copy002') }} />
     <Tabs.Screen name="chat" options={{ title: t('student.coachTab.title'), tabBarBadge: unread || undefined, href: role === 'self_train_student' ? null : undefined }} />

@@ -1,3 +1,4 @@
+import { isAccountSuspended } from '@/api/client';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Linking, Text, View } from 'react-native';
@@ -40,7 +41,7 @@ export default function GlobalLoginScreen() {
     clearCoachNotice();
     submitting.current = true; setBusy(true); setMessage(null); setPasswordResetNotice(false);
     try { await operation(); } catch (error) {
-      if (!(error instanceof CoachAppBlockedError)) setMessage(globalAuthErrorMessage(error));
+      if (!(error instanceof CoachAppBlockedError) && !isAccountSuspended(error)) setMessage(globalAuthErrorMessage(error));
     }
     finally { submitting.current = false; setBusy(false); }
   };

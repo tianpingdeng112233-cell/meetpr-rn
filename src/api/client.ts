@@ -12,6 +12,7 @@ export const API_BASE_URL = (
 
 const ErrorEnvelopeSchema = z.object({
   error: z.string(),
+  reason: z.unknown().optional(),
   fields: z.array(z.string()).optional(),
   missing_fields: z.array(z.string()).optional(),
   status: z.string().optional(),
@@ -29,6 +30,8 @@ export type ErrorEnvelope = z.infer<typeof ErrorEnvelopeSchema>;
 export type ApiErrorKind = 'backend' | 'server' | 'network';
 
 export const KNOWN_BACKEND_ERROR_CODES = [
+  'ACCOUNT_SUSPENDED',
+  'CONTENT_BLOCKED',
   'AUTH_INVALID_CREDENTIALS',
   'INVALID_TIMEZONE',
   'AUTH_INVALID_IDENTITY_TOKEN',
@@ -77,6 +80,7 @@ export const KNOWN_BACKEND_ERROR_CODES = [
   'INVITE_CODE_INVALID',
   'BIND_REQUEST_ALREADY_PENDING',
   'BIND_ALREADY_BOUND',
+  'NO_ACTIVE_BINDING',
   'CHAT_BIND_REQUIRED',
   'BIND_REQUEST_EXPIRED',
   'BIND_REQUEST_NOT_FOUND',
@@ -223,4 +227,15 @@ export async function apiRequest<T = unknown>(
 
 export function isUnauthorizedError(error: unknown): error is ApiError {
   return error instanceof ApiError && error.status === 401;
+}
+
+export function isAccountSuspended(error: unknown): boolean {
+  return error instanceof ApiError && (
+    error.code === 'ACCOUNT_SUSPENDED' ||
+    (error.status === 401 && error.code === 'AUTH_INVALID_REFRESH' && error.envelope?.reason === 'ACCOUNT_SUSPENDED')
+  );
+}
+
+export function isContentBlocked(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'CONTENT_BLOCKED';
 }

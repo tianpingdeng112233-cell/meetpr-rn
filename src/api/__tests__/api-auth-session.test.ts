@@ -1,13 +1,19 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 import * as SecureStore from 'expo-secure-store';
 import * as coachApp from '@/config/coach-app';
+import { openBrowserAsync } from 'expo-web-browser';
+import { createElement, useEffect, useState } from 'react';
+import { Modal, StyleSheet, Text, TextInput } from 'react-native';
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { z } from 'zod';
 
+import LoginRoute from '@/app/login';
 import { loginRequest, normalizeWirePhone, refreshRequest, registerRequest, UserSchema } from '../auth';
 import { setLocaleOverride, type Locale } from '@/i18n';
-import { ApiError, apiRequest } from '../client';
+import { ApiError, apiRequest, isAccountSuspended } from '../client';
 import {
   authenticatedRequest,
+  captureSessionRequest,
   getAccessToken,
   refreshAccessToken,
   resetSessionForTests,
@@ -16,6 +22,18 @@ import {
 } from '../session';
 
 jest.mock('expo-secure-store');
+jest.mock('@react-native-async-storage/async-storage', () =>
+  jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'),
+);
+jest.mock('expo-web-browser', () => ({ openBrowserAsync: jest.fn(async () => ({ type: 'opened' })) }));
+jest.mock('@/features/auth/GlobalLoginScreen', () => MockLoginScreen);
+
+const mockLoginMount = jest.fn<() => void>();
+function MockLoginScreen() {
+  const [email, setEmail] = useState('');
+  useEffect(() => { mockLoginMount(); }, []);
+  return createElement(TextInput, { value: email, onChangeText: setEmail });
+}
 
 const secureValues = new Map<string, string>();
 const mockedGetItem = jest.mocked(SecureStore.getItemAsync);
@@ -488,6 +506,7 @@ test.each([400, 401])(
     expect(useSessionStore.getState()).toMatchObject({
       status: 'anonymous',
       user: null,
+      authenticationError: null,
     });
     expect(secureValues.size).toBe(0);
   },
@@ -734,4 +753,85 @@ describe('student-only app', () => {
     await useSessionStore.getState().bootstrap();
     expect(useSessionStore.getState()).toMatchObject({ status: 'anonymous', authenticationError: null });
   });
+});
+
+function renderedText(node: ReactTestInstance | string): string {
+  return typeof node === 'string' ? node : node.children.map(renderedText).join('');
+}
+
+test('the login screen stays mounted with its entered email when the suspension dialog opens and closes', () => {
+  let screen!: ReactTestRenderer;
+  act(() => { screen = create(createElement(LoginRoute)); });
+  try {
+    const email = () => screen.root.findByType(TextInput);
+    act(() => email().props.onChangeText('student@example.test'));
+    expect(screen.root.findAllByType(Modal)).toHaveLength(0);
+    const error = new ApiError('backend', 'suspended', { status: 403, code: 'ACCOUNT_SUSPENDED' });
+    act(() => useSessionStore.setState({ authenticationError: error }));
+    const dialog = screen.root.findByType(Modal);
+    expect(mockLoginMount).toHaveBeenCalledTimes(1);
+    expect(email().props.value).toBe('student@example.test');
+    act(() => dialog.props.onRequestClose());
+    expect(screen.root.findAllByType(Modal)).toHaveLength(0);
+    expect(mockLoginMount).toHaveBeenCalledTimes(1);
+    expect(email().props.value).toBe('student@example.test');
+  } finally {
+    act(() => screen.unmount());
+  }
+});
+
+test.each<['login' | 'access' | 'refresh', Locale, string, string, string]>([
+  ['login', 'en', 'If you have questions, leave us a message at meetpr.cn/support/', 'Leave a message', 'Got it'],
+  ['access', 'zh', '如有疑问，请到 meetpr.cn/support/ 留言', '去留言', '知道了'],
+  ['refresh', 'zh-Hant', '如有疑問，請到 meetpr.cn/support/ 留言', '去留言', '知道了'],
+])('suspension at %s returns to login with the support dialog', async (path, locale, message, leave, ok) => {
+  setLocaleOverride(locale);
+  secureValues.set('accessToken', 'active-token');
+  secureValues.set('refreshToken', 'refresh-token');
+  useSessionStore.setState({ status: 'authenticated', user: studentUser });
+  if (path === 'refresh') jest.mocked(fetch).mockResolvedValueOnce(mockResponse(401, { error: 'AUTH_INVALID_TOKEN' }));
+  const body = path === 'refresh'
+    ? { error: 'AUTH_INVALID_REFRESH', reason: 'ACCOUNT_SUSPENDED' }
+    : { error: 'ACCOUNT_SUSPENDED' };
+  jest.mocked(fetch).mockResolvedValueOnce(mockResponse(path === 'login' ? 403 : 401, body));
+  const request = path === 'login' ? useSessionStore.getState().loginWithEmail({ email: 'student@example.test', password: 'test' }) : authenticatedRequest('/me');
+  await expect(request).rejects.toMatchObject({ code: body.error });
+  expect(useSessionStore.getState()).toMatchObject({ status: 'anonymous', user: null });
+  expect(isAccountSuspended(useSessionStore.getState().authenticationError)).toBe(true);
+  expect(secureValues.size).toBe(0);
+  expect(fetch).toHaveBeenCalledTimes(path === 'refresh' ? 2 : 1);
+  let screen!: ReactTestRenderer;
+  act(() => { screen = create(createElement(LoginRoute)); });
+  try {
+    const dialog = screen.root.findByType(Modal);
+    const bodyText = dialog.findAllByType(Text).find(node => renderedText(node) === message);
+    expect(bodyText).toBeDefined();
+    expect(renderedText(dialog)).not.toContain('@');
+    const link = bodyText!.findByProps({ accessibilityRole: 'link' });
+    expect(renderedText(link)).toBe('meetpr.cn/support/');
+    expect(StyleSheet.flatten(link.props.style)).toMatchObject({ textDecorationLine: 'underline' });
+    expect(link.props.onPress).toEqual(expect.any(Function));
+    const button = (label: string) => dialog.findAllByProps({ accessibilityRole: 'button', accessibilityLabel: label })[0];
+    expect(button(leave)).toBeDefined();
+    expect(button(ok)).toBeDefined();
+    const action = { login: button(leave), access: link, refresh: button(ok) }[path];
+    act(() => action.props.onPress());
+    if (path === 'refresh') expect(openBrowserAsync).not.toHaveBeenCalled();
+    else expect(openBrowserAsync).toHaveBeenCalledWith('https://meetpr.cn/support/');
+    expect(screen.root.findAllByType(Modal)).toHaveLength(0);
+  } finally {
+    act(() => screen.unmount());
+  }
+});
+
+test('a suspension during a token-bound video transfer ends only the captured session', async () => {
+  secureValues.set('accessToken', 'video-token');
+  useSessionStore.setState({ status: 'authenticated', user: studentUser });
+  const request = await captureSessionRequest();
+  jest.mocked(fetch).mockResolvedValue(mockResponse(401, { error: 'ACCOUNT_SUSPENDED' }));
+  await expect(request('/uploads/initiate')).rejects.toMatchObject({ code: 'ACCOUNT_SUSPENDED' });
+  expect(useSessionStore.getState()).toMatchObject({ status: 'anonymous', authenticationError: { code: 'ACCOUNT_SUSPENDED' } });
+  useSessionStore.setState({ status: 'authenticated', user: coachUser, authenticationError: null });
+  await expect(request('/uploads/old/abort')).rejects.toMatchObject({ code: 'ACCOUNT_SUSPENDED' });
+  expect(useSessionStore.getState().user).toEqual(coachUser);
 });

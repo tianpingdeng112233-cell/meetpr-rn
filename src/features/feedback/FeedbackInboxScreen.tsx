@@ -1,3 +1,4 @@
+import { RemovedContent } from '@/features/chat/RemovedContent';
 import { useRouter } from 'expo-router';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
@@ -39,10 +40,10 @@ export function FeedbackInboxScreen() {
                 <Text style={{ ...font.body(14, 'bold'), color: colors.textPrimary, flex: 1 }}>{association.kind === 'available' ? feedbackVideoName(association.video) || t('student.feedbackInboxView.copy003') : t('student.feedbackInboxView.copy003')}</Text>
                 <Text style={{ ...font.mono(11), color: colors.textFaint }}>{relativeFeedbackTime(item.posted_at, new Date())}</Text>
               </View>
-              <Text style={{ ...font.body(14), lineHeight: 21, color: colors.textPrimary }}>{item.text}</Text>
+              {item.removed ? <RemovedContent /> : <Text style={{ ...font.body(14), lineHeight: 21, color: colors.textPrimary }}>{item.text}</Text>}
             </Pressable>
             {association.kind === 'available' ? <FeedbackVideoCard video={association.video} resolving={playback.resolvingFeedbackId === item.id}
-              disabled={playback.resolvingFeedbackId !== null} play={() => void playback.session.open(item.id, association.video.id)} />
+              disabled={playback.resolvingFeedbackId !== null} play={() => void playback.session.open(item.id, association.video.id, { hideMarkers: item.removed })} />
               : item.video_id && videos.isPending ? <FeedbackLoading /> : null}
             {playback.errorFeedbackId === item.id ? <PlaybackLinkError /> : null}
           </View>;
