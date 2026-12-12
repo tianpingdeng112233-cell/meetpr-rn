@@ -46,7 +46,6 @@ export default function GlobalLoginScreen() {
     submitting.current = true;
     setBusy(true);
     try { await operation(); } catch (error) {
-      consent.reset();
       if (!(error instanceof CoachAppBlockedError) && !isAccountSuspended(error)) setMessage(globalAuthErrorMessage(error));
     }
     finally { submitting.current = false; setBusy(false); }

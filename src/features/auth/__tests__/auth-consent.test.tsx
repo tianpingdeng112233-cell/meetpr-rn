@@ -86,10 +86,11 @@ describe.each(['Sign in', 'Create account', 'Continue with Google'])('%s', actio
       expect(control('checkbox').props.accessibilityState.checked).toBe(false);
     } else {
       expect(gate).not.toHaveBeenCalled();
-      if (action === 'Sign in') {
+      if (action !== 'Create account') {
+        expect(control('checkbox').props.accessibilityState.checked).toBe(true);
         await act(async () => control('button', action).props.onPress());
-        expect(request).toHaveBeenCalledTimes(1);
-        expect(showsHint()).toBe(true);
+        expect(request).toHaveBeenCalledTimes(2);
+        expect(await accepted()).toBeNull();
       }
     }
   });

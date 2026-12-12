@@ -12,6 +12,7 @@ import * as coachApp from '@/config/coach-app';
 import { Redirect, Stack } from 'expo-router';
 import Index from '@/app/index';
 import { Alert, AppState, Platform, Text } from 'react-native';
+import { AndroidUpdateSession } from '@/features/updates/AndroidUpdateSession';
 import * as updates from '@/features/updates/android-update';
 import * as minimum from '@/features/updates/minimum-version';
 import RootLayout from '@/app/_layout';
@@ -186,6 +187,17 @@ test.each([
   try {
     await act(async () => { renderer = create(<RootLayout />); });
     expect(renderer.root.findByProps({ testID: 'privacy-notice-sheet' }).props.visible).toBe(visible);
+  } finally { act(() => renderer?.unmount()); }
+});
+
+test.each(['authenticated', 'anonymous'] as const)('%s startup treats a failed policy read as unconfirmed', async status => {
+  useSessionStore.getState().status = status;
+  mockedIsPrivacyNoticeConfirmed.mockRejectedValueOnce(new Error('Storage unavailable'));
+  let renderer!: ReactTestRenderer;
+  try {
+    await act(async () => { renderer = create(<RootLayout />); });
+    expect(renderer.root.findByProps({ testID: 'privacy-notice-sheet' }).props.visible).toBe(status === 'authenticated');
+    expect(renderer.root.findByType(AndroidUpdateSession).props.enabled).toBe(status === 'anonymous');
   } finally { act(() => renderer?.unmount()); }
 });
 

@@ -200,7 +200,7 @@ function ThemedRoot() {
   useEffect(() => {
     if (!bootstrapped) return;
     let mounted = true;
-    void isPrivacyNoticeConfirmed().then(acceptedCurrentVersion => {
+    void isPrivacyNoticeConfirmed().catch(() => false).then(acceptedCurrentVersion => {
       if (mounted) {
         setNoticeRequired(shouldShowPrivacyNotice({
           authenticated, acceptedCurrentVersion, demo: isDemoMode(),
