@@ -769,3 +769,49 @@ test('a resumed normal session keeps its original part boundaries after a networ
   expect(initiate).not.toHaveBeenCalled();
   expect(put).toHaveBeenCalledWith('file:///video',session.part_urls,expect.objectContaining({partBytes:5242880, concurrency:3}));
 });
+
+test.each([
+  { file: 'normal', resume: false, changed: true },
+  { file: 'low', resume: true, changed: true },
+  { file: 'clean', resume: true, changed: false },
+  { file: 'unsupported', resume: true, changed: null },
+  { file: 'error', resume: false, changed: 'error' },
+])('awaits location removal before uploading $file video', async ({ file, resume, changed }) => {
+  const uri = `file:///files/training-videos/${file}.mp4`;
+  const events: string[] = [];
+  const stripVideoLocation = jest.fn(async (path: string, inspectOnly: boolean) => {
+    await Promise.resolve();
+    events.push(inspectOnly ? 'inspect ' + path : 'strip ' + path);
+    if (changed === 'error') throw new Error('private file information');
+    return changed;
+  });
+  const native = jest.spyOn(jest.requireMock<typeof import('expo-modules-core')>('expo-modules-core'), 'requireNativeModule')
+    .mockReturnValue({ stripVideoLocation });
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  const saved = [{ part_number: 1, etag: 'old' }];
+  const current = { ...session, part_urls: [...session.part_urls, { part_number: 2, url: 'https://part/2' }] };
+  const persist = jest.fn(async () => { events.push('session'); });
+  try {
+    const result = await runPreparedVideoUpload({
+      localUri: uri, setLogId: 'set', sizeBytes: 6 * 1024 * 1024, signal: new AbortController().signal,
+      session: resume ? current : null, parts: resume ? saved : [],
+      onSession: persist, onInitiated: () => {}, onProgress: () => {},
+    }, {
+      repository: { initiate: async () => current, complete: async () => ({ id: 'video' }) } as never,
+      uploadParts: async (source, _, options) => {
+        events.push('upload ' + source);
+        expect(options.completedParts).toEqual(resume && changed !== true ? saved : []);
+        return [{ part_number: 1, etag: 'new' }, { part_number: 2, etag: 'second' }];
+      },
+    });
+    expect(result).toBe('video');
+    const beforeUpload = !resume ? ['strip ' + uri, 'session']
+      : changed === true ? ['inspect ' + uri, 'session', 'strip ' + uri]
+      : ['inspect ' + uri];
+    expect(events).toEqual([...beforeUpload, 'upload ' + uri]);
+    if (changed === 'error' || changed === null) expect(warn).toHaveBeenCalledWith('[pv22] Video location removal skipped');
+  } finally {
+    native.mockRestore();
+    warn.mockRestore();
+  }
+});

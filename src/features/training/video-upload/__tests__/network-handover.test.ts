@@ -20,6 +20,7 @@ const mockUpload = jest.fn<() => Promise<{ status: number; headers: { ETag: stri
 const mockCancel = jest.fn<() => Promise<void>>();
 const mockRemove = jest.fn<(id: string) => Promise<void>>();
 jest.mock('@react-native-async-storage/async-storage', () => jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
+jest.mock('../training-video-module', () => ({ stripUploadLocation: async () => false }));
 jest.mock('@react-native-community/netinfo', () => ({ addEventListener: (listener: typeof mockNetwork) => { mockNetwork = listener; return () => {}; } }));
 jest.mock('@/analytics', () => ({ AnalyticsEvent: { MediaUpload: 'media_upload' }, track: async () => {} }));
 jest.mock('../failure-notifier', () => ({ notifyUploadFailures: () => {} }));
