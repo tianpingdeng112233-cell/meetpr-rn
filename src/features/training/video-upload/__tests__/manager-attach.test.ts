@@ -26,6 +26,7 @@ let mockCopyFailure: Error | null = null;
 let mockDeleteFailure: string | null = null;
 let mockOnCopied: (() => void) | undefined;
 let mockNeedsTranscode = false;
+const mockStripLocation = jest.fn(async (_uri: string, _inspectOnly: boolean) => false);
 const mockReadTracks = jest.fn(async (): Promise<TrackMetadata> => ({ codec: mockNeedsTranscode ? 'hevc' : 'h264', width: 1280, height: 720, bitrate: 700000, audio: null }));
 const mockSampleRate = jest.fn<(uri: string) => Promise<number>>();
 const mockLowExport = jest.fn(async (_uri: string, target: string, _fps: number, _videoRate: number, _audioRate: number, _channels: number) => {
@@ -47,7 +48,7 @@ jest.mock('expo-modules-core', () => ({
   ...jest.requireActual<typeof import('expo-modules-core')>('expo-modules-core'),
   uuid: { v4: () => `retained-${++mockSequence}` },
   requireNativeModule: (name: string) => name === 'TrainingVideo'
-    ? { readTracks: mockReadTracks, sampleFrameRate:mockSampleRate, exportLowVideo:mockLowExport, cancelLowVideo:async()=>{},
+    ? { stripVideoLocation: mockStripLocation, readTracks: mockReadTracks, sampleFrameRate:mockSampleRate, exportLowVideo:mockLowExport, cancelLowVideo:async()=>{},
       trimInfo:async()=>({displayWidth:720,displayHeight:1280,durationMs:4000}) }
     : jest.requireActual<typeof import('expo-modules-core')>('expo-modules-core').requireNativeModule(name),
 }));
@@ -146,6 +147,7 @@ beforeEach(async () => {
   mockDeleteFailure = null;
   mockOnCopied = undefined;
   mockNeedsTranscode = false;
+  mockStripLocation.mockClear();
   mockReadMetadata.mockClear();
   mockReadTracks.mockClear();
   jest.mocked(Compressor.Video.compress).mockClear();
@@ -173,6 +175,8 @@ test('one attach retains the picker source through the immediate sweep and prepa
     releaseLog('set-log');
     await attaching;
   }
+  expect(mockStripLocation).toHaveBeenCalledTimes(1);
+  expect(mockStripLocation).toHaveBeenCalledWith(record.source!.uri, false);
   expect(mockOperations).toContain(`prepare:${record.source!.uri}:350000`);
   expect(mockCopyErrors).toEqual([]);
   expect(mockFiles.get(record.source!.uri)).toBe(350000);
@@ -777,6 +781,8 @@ test.each(['low', 'failed', 'unavailable'] as const)(
     await videoUploadManager.attach(id, source, async () => 'log');
     const record = useVideoUploadStore.getState().records['student:set'];
     expect(record.status).toBe('uploaded');
+    expect(mockStripLocation).toHaveBeenCalledTimes(1);
+    expect(mockStripLocation).toHaveBeenCalledWith(outcome === 'low' ? record.lowFile!.uri : record.localUri, false);
     expect(mockLowExport).toHaveBeenCalledWith(
       record.localUri,
       expect.any(String),

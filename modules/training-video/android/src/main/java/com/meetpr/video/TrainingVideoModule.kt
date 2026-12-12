@@ -18,6 +18,7 @@ import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.functions.Queues
 import android.os.Handler
 import android.os.Looper
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -121,6 +122,17 @@ class TrainingVideoModule : Module() {
       }
     }.runOnQueue(Queues.MAIN)
     AsyncFunction("cancelLowVideo") { destination: String -> lowExporter.cancel(destination) }.runOnQueue(Queues.MAIN)
+    AsyncFunction("stripVideoLocation") Coroutine { uri: String, inspectOnly: Boolean ->
+      withContext(Dispatchers.IO) {
+        val context = requireNotNull(appContext.reactContext)
+        val source = Uri.parse(uri)
+        require(source.scheme == "file" && source.authority.isNullOrEmpty())
+        val file = File(requireNotNull(source.path)).canonicalFile
+        require(file.parentFile == File(context.filesDir.canonicalFile, "training-videos") ||
+          file.parentFile == File(context.cacheDir.canonicalFile, "chat-videos"))
+        stripVideoLocation(file, inspectOnly)?.isNotEmpty()
+      }
+    }
     AsyncFunction("sampleFrameRate") { uri: String ->
       val extractor = MediaExtractor()
       try {

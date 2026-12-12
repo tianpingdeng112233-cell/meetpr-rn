@@ -17,6 +17,7 @@ import { flushVideoUploads, resetVideoUploadStoreForTests, useVideoUploadStore }
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
+jest.mock('../training-video-module', () => ({ stripUploadLocation: async () => false }));
 jest.mock('@react-native-community/netinfo', () => jest.requireActual('@react-native-community/netinfo/jest/netinfo-mock'));
 jest.mock('expo-media-library', () => ({}));
 jest.mock('expo-camera', () => ({

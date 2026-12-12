@@ -6,6 +6,7 @@ import {
 } from '@/api/domains/uploads';
 import { WEAK_PART_BYTES } from './tier';
 import { debugStatus } from './debug';
+import { stripUploadLocation } from './training-video-module';
 import type { UploadStage } from './diagnostics';
 import { VIDEO_PART_SIZE_BYTES, videoPartCount } from './model';
 import {
@@ -77,6 +78,19 @@ export async function runPreparedVideoUpload(
   let session = input.session;
   let parts = input.parts ?? [];
   let partBytes = (session ? input.sessionPartBytes : input.newPartBytes) ?? VIDEO_PART_SIZE_BYTES;
+  if (input.signal.aborted) throw new UploadCancelledError();
+  if (session && parts.length) {
+    // A pre-upgrade PUT may contain the old metadata. Invalidate its ETags
+    // before editing the file so even a cold restart will resend clean parts.
+    if (await stripUploadLocation(input.localUri, 'inspect')) {
+      if (input.signal.aborted) throw new UploadCancelledError();
+      parts = [];
+      await input.onSession?.(session, partBytes);
+      await stripUploadLocation(input.localUri);
+    }
+  } else {
+    await stripUploadLocation(input.localUri);
+  }
   let restarts = 0;
   for (;;) {
     if (input.signal.aborted) throw new UploadCancelledError();
