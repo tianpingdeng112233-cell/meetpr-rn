@@ -4,6 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { bindKeys, bindRepository, type BindRequest } from '@/api/domains/bind';
+import { apiRequest } from '@/api/client';
 import * as session from '@/api/session';
 import { setsRepository } from '@/api/domains/sets';
 import { useSessionStore } from '@/api/session';
@@ -78,7 +79,7 @@ test('confirming unbind waits for pending sets and returns to the invite gate wi
   let finish!: (result: { id: string; logged_at: string }) => void;
   jest.spyOn(setsRepository, 'upsert').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
   const { queue } = accountSetSync(id);
-  await queue.enqueue({ stableSetId: 'set', exerciseId: 'squat', dayId: 'day', loggedDate: '2026-11-30', request: { plan_exercise_id: 'squat', set_index: 0, weight_kg: '80', reps: 5, completed: true } });
+  await queue.enqueue({ stableSetId: 'set', exerciseId: 'squat', dayId: 'day', loggedDate: '2026-11-30', request: { plan_exercise_id: '50000000-0000-4000-8000-000000000000', set_index: 0, weight_kg: '80', reps: 5, completed: true } });
   const unbind = jest.spyOn(session, 'authenticatedRequest').mockResolvedValue(undefined);
   await act(async () => { renderer = create(<QueryClientProvider client={client}><AccountSecuritySection studentId={id} /></QueryClientProvider>); });
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
@@ -89,9 +90,38 @@ test('confirming unbind waits for pending sets and returns to the invite gate wi
   expect(unbind).not.toHaveBeenCalled();
   await act(async () => { finish({ id: 'log', logged_at: '2026-11-30T10:00:00Z' }); });
   expect(unbind).toHaveBeenCalledTimes(1);
-  expect(unbind).toHaveBeenCalledWith('/student/unbind', { method: 'POST' });
+  expect(unbind).toHaveBeenCalledWith('/student/unbind', { method: 'POST', body: { expected_binding_id: binding.id } });
   expect(client.getQueryData(bindKeys.mine)).toEqual({ bind_request: null });
   expect(mockReplace).not.toHaveBeenCalled();
   mine.mockResolvedValue({ bind_request: { ...binding, status: 'cancelled', ended_at: '2026-11-30T11:00:00Z' } });
   expect((await loadTrainingBinding(id, () => true)).bind_request).toBeNull();
+});
+
+test.each(['Alex', 'Taylor'])('an old confirmation cannot unbind a new relationship with %s', async coach => {
+  const studentId = 'student-' + coach;
+  const binding = { id: 'old', student_id: studentId, status: 'accepted', coach_id: 'coach', coach_display_name: 'Alex' } as BindRequest;
+  const current = { ...binding, id: 'rebound', coach_id: coach === 'Alex' ? binding.coach_id : 'new-coach', coach_display_name: coach };
+  const mine = jest.spyOn(bindRepository, 'mine').mockResolvedValue({ bind_request: binding });
+  useSessionStore.setState({ user: { id: studentId, role: 'coached_student', phone: null, created_at: '' } });
+  const post = jest.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce({ ok: false, status: 409, text: async () => JSON.stringify({ error: 'BINDING_CHANGED' }) } as Response)
+    .mockResolvedValue({ ok: true, status: 200, text: async () => '{}' } as Response);
+  jest.spyOn(session, 'authenticatedRequest').mockImplementation(apiRequest);
+  await act(async () => { renderer = create(<QueryClientProvider client={client}><AccountSecuritySection studentId={studentId} /></QueryClientProvider>); });
+  const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+  const press = async (label: string) => act(async () => { await renderer.root.findAll(node => node.props.accessibilityLabel === label && node.props.onPress)[0].props.onPress(); });
+  await settle();
+  await press('Unbind coach, Alex');
+  mine.mockResolvedValue({ bind_request: current });
+  await press('Unbind');
+  await settle();
+  expect(client.getQueryData(bindKeys.mine)).toEqual({ bind_request: current });
+  expect(renderer.root.findAll(node => node.props.accessibilityLabel === 'Unbind' && node.props.onPress)).toHaveLength(0);
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(post.mock.calls[0][1]?.body).toBe(JSON.stringify({ expected_binding_id: 'old' }));
+  await press('Unbind coach, ' + coach);
+  await press('Unbind');
+  expect(post).toHaveBeenCalledTimes(2);
+  expect(post.mock.calls[1][1]?.body).toBe(JSON.stringify({ expected_binding_id: 'rebound' }));
+  expect(client.getQueryData(bindKeys.mine)).toEqual({ bind_request: null });
 });
