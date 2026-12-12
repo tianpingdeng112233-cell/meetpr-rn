@@ -110,16 +110,12 @@ async function finishSplash() {
   expect(splash()).toHaveLength(0);
 }
 
-test('confirming the first privacy notice keeps the cached coach block on the login page', async () => {
+test('blocked coach returns to login without a privacy sheet or analytics upload', async () => {
   await finishSplash();
   expect(await isPrivacyNoticeConfirmed()).toBe(false);
-  expect(Alert.alert).not.toHaveBeenCalled();
-  expect(agree().length).toBeGreaterThan(0);
-  await act(async () => { agree()[0].props.onPress(); });
-  expect(await isPrivacyNoticeConfirmed()).toBe(true);
   expect(agree()).toHaveLength(0);
   expect(Alert.alert).not.toHaveBeenCalled();
-  expect(globalThis.fetch).toHaveBeenCalledWith(expect.stringMatching(/\/events$/), expect.objectContaining({ method: 'POST' }));
+  expect(globalThis.fetch).not.toHaveBeenCalledWith(expect.stringMatching(/\/events$/), expect.objectContaining({ method: 'POST' }));
   expectBlockedLogin();
 });
 

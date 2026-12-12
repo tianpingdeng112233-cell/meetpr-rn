@@ -13,3 +13,13 @@ export const { privacy: PRIVACY_POLICY_URL, terms: TERMS_URL } = legalDocuments(
 export function openLegalDocument(url: string) {
   return BUILD_TRACK === 'china' ? openBrowserAsync(url) : Linking.openURL(url);
 }
+
+export function shouldShowPrivacyNotice({
+  authenticated, acceptedCurrentVersion, demo,
+}: {
+  authenticated: boolean;
+  acceptedCurrentVersion: boolean;
+  demo: boolean;
+}): boolean {
+  return authenticated && !demo && !acceptedCurrentVersion;
+}
