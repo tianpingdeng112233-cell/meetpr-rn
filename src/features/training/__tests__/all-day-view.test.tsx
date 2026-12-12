@@ -1633,3 +1633,47 @@ test('121 a held day remains editable: changing a filled set to failed preserves
   expect(row().sourceLog).toMatchObject({ failed: true, assumed: false });
   expect(body().sheet.exercises[0].rows[1].sourceLog).toBeNull();
 });
+
+test('all-day weight correction saves the last valid edit without queuing an out-of-range value', async () => {
+  await mount(); await expandFirst(); await press('Edit set 1');
+  for (const digit of '10000') await press(digit);
+  await press(t('designSystem.numberPad.backspace')); await press(t('designSystem.numberPad.backspace'));
+  const writes = jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path === '/sets/log');
+  expect(writes.map(([, options]) => (options?.body as { weight_kg: string }).weight_kg)).toEqual(['1', '10', '100', '1000', '1000', '100']);
+  expect(sheetRows()[0].sourceLog?.weight_kg).toBe('100');
+});
+
+async function seedUnreleasedHold() {
+  const day = plan.days[0];
+  await AsyncStorage.setItem('training.completion-gate.v1.' + studentId, JSON.stringify({
+    [day.id]: { released: false, completed: false, startedAt: new Date().toISOString(), body: {
+      fill_remaining: true, fill: [{ plan_exercise_id: day.exercises[0].id, set_index: 0, weight_kg: '80', reps: 5 }],
+    } },
+  }));
+}
+
+test('an unreleased hold never replaces a fresh edit on the next hold', async () => {
+  await seedUnreleasedHold();
+  await mount(); await expandFirst();
+  await press('Edit set 1'); await press('9'); await press('0'); await press('Hide keyboard');
+  await act(async () => renderer.root.findAllByProps({ accessibilityLabel: t('student.todayWorkoutScreen.copy022') })[0].props.onAccessibilityAction());
+  const posts = jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path.endsWith('/complete'));
+  expect(posts).toHaveLength(1);
+  expect(posts[0][1]?.body).toMatchObject({ fill_remaining: true, fill: [{ weight_kg: '90' }] });
+});
+
+test('an unreleased hold cannot block automatic completion when the last set is recorded', async () => {
+  await seedUnreleasedHold();
+  await mount();
+  await press('Complete exercise');
+  const posts = jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path.endsWith('/complete'));
+  expect(posts).toHaveLength(1);
+  expect(posts[0][1]?.body).toBeUndefined();
+});
+
+test('an unreleased hold cannot disable undo after completion on another device', async () => {
+  await seedUnreleasedHold();
+  servedPlan = { ...plan, days: [{ ...plan.days[0], completed_at: new Date().toISOString() }] };
+  await mount();
+  expect(copy()).toContain(t('student.todayWorkoutScreen.copy023'));
+});

@@ -236,3 +236,14 @@ test('110 demo exposes an upcoming cycle, hands off after completion, and revers
   expect((await plansRepository.handoff(studentId)).current_plan_id).toBe(current.id);
   expect(global.fetch).not.toHaveBeenCalled();
 });
+
+test('student unbind protects the currently accepted relationship and rejects stale confirmations', async () => {
+  await useSessionStore.getState().loginWithEmail({ email: 'any@example.test', password: '' });
+  const binding = (await bindRepository.mine()).bind_request!;
+  const conflict = { status: 409, code: 'BINDING_CHANGED' };
+  await expect(accountRepository.unbind('outdated')).rejects.toMatchObject(conflict);
+  expect((await bindRepository.mine()).bind_request).toEqual(binding);
+  await accountRepository.unbind(binding.id);
+  expect((await bindRepository.mine()).bind_request?.status).toBe('cancelled');
+  await expect(accountRepository.unbind(binding.id)).rejects.toMatchObject(conflict);
+});

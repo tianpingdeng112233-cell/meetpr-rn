@@ -5,6 +5,7 @@ import { expect, test } from '@jest/globals';
 import { day, set } from '@/domain/plan/test-fixtures';
 import type { SetLog } from '@/api/domains/sets';
 import { addExtraDraft, addStudentExercise } from '../drafts';
+import { indexAccessoryWeights } from '../accessory-history-weight';
 import { buildAllDaySheet, completionWrites } from '../all-day-sheet';
 
 const exercise = { id: 'exercise', plan_day_id: 'day', exercise_id: 'squat', sort_order: 0, is_main_lift: true, notes: null,
@@ -111,8 +112,8 @@ test('empty effort follows coach then remembered exercise type, while actual val
   expect(buildAllDaySheet(coachRPE, [log], [], options).exercises[0].rows[0].effortKind).toBe('rpe');
 });
 
-const accessoryHistory = (logs: SetLog[]) => ({
-  logs, studentId: 'student', throughDate: '2026-11-13',
+const accessoryHistory = (logs: SetLog[], planDay = accessoryDay) => ({
+  weights: indexAccessoryWeights(planDay, logs, 'student', '2026-11-13'),
   isAccessory: (id: string) => id === 'row',
 });
 const accessoryDay = day('current-day', { exercises: [{ ...exercise, id: 'current-exercise',
@@ -189,8 +190,22 @@ test('109 excludes every current-day exercise slot even when planned logs omit p
     const siblingLog = { ...previousLog(0, '99'), plan_exercise_id: 'current-sibling', plan_day_id,
       logged_date: '2026-11-13', logged_at: '2026-11-13T12:00:00Z' };
     const sheet = buildAllDaySheet(sameExerciseTwice, [], [], {
-      accessoryHistory: accessoryHistory([previousLog(0, '20'), siblingLog]),
+      accessoryHistory: accessoryHistory([previousLog(0, '20'), siblingLog], sameExerciseTwice),
     });
     expect(sheet.exercises.map(block => block.rows[0].weightText)).toEqual(['20', '20']);
   }
+});
+
+test.each([1000, 10000, 50000])('109 twelve accessory rows read %i historical logs at most once for the day', count => {
+  let reads = 0;
+  const history = Array.from({ length: count }, (_, i) => Object.defineProperty({
+    ...previousLog(i % 3, '55'), exercise_id: i % 30 < 3 ? 'row' : 'unrelated',
+  }, 'student_id', { get() { reads++; return 'student'; } }));
+  const slot = accessoryDay.exercises[0];
+  const training = { ...accessoryDay, exercises: [slot, { ...slot, id: 'second' }, { ...slot, id: 'third' }] };
+  const sheet = buildAllDaySheet(training, [], [], { accessoryHistory: accessoryHistory(history, training) });
+  expect(sheet.exercises.map(block => block.rows.map(row => row.weightText))).toEqual([
+    ['55', '55', '55', ''], ['55', '55', '55', ''], ['55', '55', '55', ''],
+  ]);
+  expect(reads).toBeLessThanOrEqual(count);
 });
