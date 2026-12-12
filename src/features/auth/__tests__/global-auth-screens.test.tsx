@@ -3,6 +3,7 @@ import * as i18n from '@/i18n';
 import * as React from 'react';
 import * as ReactNative from 'react-native';
 import * as design from '@/design';
+import { ColorSchemeProvider } from '@/design/theme';
 import * as feedback from '@/design/FeedbackPressable';
 import * as apiClient from '@/api/client';
 import * as expoRouter from 'expo-router';
@@ -69,6 +70,16 @@ function copy() {
 function button(label: string) {
   return renderer.root.findAll(node => node.props.accessibilityRole === 'button' && node.props.accessibilityLabel === label)[0];
 }
+function expectButtonColors(label: string, backgroundColor: string, foreground: string) {
+  const control = button(label);
+  const style = StyleSheet.flatten(control.findByType(ReactNative.View).props.style);
+  expect(style.backgroundColor).toBe(backgroundColor);
+  expect(style.opacity ?? 1).toBe(1);
+  const color = control.props.accessibilityState.busy
+    ? control.findByType(ReactNative.ActivityIndicator).props.color
+    : StyleSheet.flatten(control.findByType(Text).props.style).color;
+  expect(color).toBe(foreground);
+}
 function checkbox() {
   return renderer.root.findAll(node => node.props.accessibilityRole === 'checkbox')[0];
 }
@@ -91,6 +102,26 @@ test('login presents the Global actions and lets the user reveal their password'
   expect(input('PASSWORD').props.secureTextEntry).toBe(false);
   act(() => button('Hide password').props.onPress());
   expect(input('PASSWORD').props.secureTextEntry).toBe(true);
+});
+
+test.each([
+  { scheme: 'light', disabledFill: '#EFD9BD', disabledInk: '#A08667', fill: '#E3B57C', ink: '#4A2E0C' },
+  { scheme: 'dark', disabledFill: '#4A3018', disabledInk: '#8F7458', fill: '#8A5A22', ink: '#FFF4E6' },
+] as const)('$scheme login uses soft gold for incomplete, ready and loading states', async ({ scheme, disabledFill, disabledInk, fill, ink }) => {
+  act(() => { renderer = create(<ColorSchemeProvider scheme={scheme}><GlobalLoginScreen /></ColorSchemeProvider>); });
+  expectButtonColors('Sign in', disabledFill, disabledInk);
+  act(() => { input('EMAIL').props.onChangeText('student@example.com'); input('PASSWORD').props.onChangeText('password8'); });
+  expectButtonColors('Sign in', fill, ink);
+  agree();
+  let finish!: () => void;
+  mockLogin.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  act(() => button('Sign in').props.onPress());
+  try {
+    expect(button('Sign in').props.accessibilityState).toMatchObject({ disabled: true, busy: true });
+    expectButtonColors('Sign in', fill, ink);
+  } finally {
+    await act(async () => finish());
+  }
 });
 
 test('login places consent before Google and registration at the bottom', () => {
@@ -132,6 +163,7 @@ test('registration presents its subtitle, password guidance and account failure 
   act(() => input('PASSWORD').props.onChangeText('short'));
   expect(copy()).toContain('Use 8–72 characters');
   act(() => { input('EMAIL').props.onChangeText('student@example.com'); input('PASSWORD').props.onChangeText('password8'); });
+  expectButtonColors('Create account', design.colors.gold500, design.colors.inkOnGold);
   agree();
   await act(async () => { button('Create account').props.onPress(); });
   expect(copy()).toContain('An account already exists for this email');
@@ -145,6 +177,7 @@ test('recovery advances from Send code to an unlabelled six-digit code field and
   expect(copy()).toContain('Enter the email address linked to your account.');
   expect(button('Send code').props.disabled).toBe(true);
   act(() => input('EMAIL').props.onChangeText('student@example.com'));
+  expectButtonColors('Send code', design.colors.gold500, design.colors.inkOnGold);
   await act(async () => { button('Send code').props.onPress(); });
   expect(copy()).toContain("If an account exists, we've sent a code.");
   expect(copy()).not.toContain('6-digit code');
