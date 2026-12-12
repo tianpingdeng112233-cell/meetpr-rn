@@ -125,8 +125,8 @@
 | 项 | 状态 | 备注 |
 |---|---|---|
 | 设计 tokens 主题包 | 🔨 | G0-a:按 design-tokens-v3 / iOS 202e95db 重移植浅色默认、品牌金、三族十字面、主题/基础组件/自绘 tab;lint+tsc+177 Jest 通过,Android bundle 导出通过;ADB sandbox 权限阻断,待模拟器截图走查(旧 W0-A 走查不代表 v3 已对齐);2026-09-04 模拟器亲验 v3 登录页/BindGate 占位页(浅色底、白卡、金杠、Archivo 字标);逐屏视觉对齐随各功能卡走查 |
-| Global 登录 / 注册 / 找回密码 | 🔨 | G0-c:邮箱 + Google PKCE、Global/China 构建切轨、按用户时区上报已实装;W3-v 三屏视觉对齐 iOS GlobalAuth*;SiwA 省略。32 suites / 234 tests、lint、tsc 通过;本卡沙箱无 ADB,视觉走查/截图待补;Google client 配置与 backend 多 audience 仍需外部前置验收 |
-| CN 登录 / 注册 / 找回密码(spec 091,无 iOS 对照,David 批准的新口径) | ✅ | 邮箱登录、一页式注册(邮箱 + 验证码小按钮 + 密码 + 确认密码)、两步找回;无手机号、无 Google;登录页英文口号;三屏文案进 i18n,中文用轻字重排版。模拟器证据 `docs/evidence/spec091-20261010/`(连本机模拟后端)。真邮箱收码与注册成功待 backend #290 部署后验 |
+| Global 登录 / 注册 / 找回密码 | 🔨 | [124](docs/journal/2026-12-12-124-rn.md) 登录和注册须主动勾选，Google 位于勾选行下方，未勾不启动授权。保留邮箱校验与两步找回。G0-c:邮箱 + Google PKCE、Global/China 构建切轨、按用户时区上报已实装;W3-v 三屏视觉对齐 iOS GlobalAuth*;SiwA 省略。32 suites / 234 tests、lint、tsc 通过;本卡沙箱无 ADB,视觉走查/截图待补;Google client 配置与 backend 多 audience 仍需外部前置验收 |
+| CN 登录 / 注册 / 找回密码（091、124） | 🔨 | [124](docs/journal/2026-12-12-124-rn.md) 三屏共用竖向渐变，登录居中字标，账号占位「手机号 / 邮箱」，仍只支持邮箱。登录和注册须勾选协议，获取验证码不限。无 Google。保留一页式注册和两步找回。124 装机待验。091 模拟器证据 `docs/evidence/spec091-20261010/`(连本机模拟后端)。真邮箱收码与注册成功待 backend #290 部署后验 |
 | i18n 字符串层 + 全仓英文化 | 🔨 | W3-i18n:剩余 15 missing/0 drift 清零；取消 login/onboarding 屏幕豁免并替换 login 10 处中文；新增全 src 标记守卫与 9 个带来源 RN key；补 CoachKit 3 个复数索引；lint/tsc/58 suites·379 Jest 通过。正典不改；已知 Sun 误译、历史 CoachKit runtime 差异和 Apple 格式限制见 JOURNAL。ADB socket 被 sandbox 拒绝，待模拟器截图验收 |
 | API client + auth 全链 | ✅ | 117-C：双轨已接停用回登录提示，换账号隔离查询缓存，mock 验证同账号恢复后续传。[117-C 实装与验证](docs/journal/2026-11-30-117-C.md)。 W0-B;staging 真登录/登出冒烟通过;⚠️后端响应 camelCase 已勘误进参照包 |
 | 导航骨架 + BindGate(评估封存照抄) | ✅ | W0-C;当前教练/学员均 4 tab(教练后续按 W2-a 收口)/登出模拟器实测 |
@@ -138,7 +138,7 @@
 |---|---|---|
 | 学员域 API 层 | 🔨 | W1-a;全域 snake_case zod/repository/Query hooks + 显式 null fixtures;互审 10 BLOCKER 已修收敛 |
 | e1RM 领域引擎(W1-b,无 UI) | 🔨 | RTS/Epley/建议重量/PR/Series/主项 resolver/本地存储接口;30 项 Jest 黄金测试(含精确边界) |
-| Analytics 客户端 + 隐私告知 | 🔨 | W1-c;队列/采样同构/session 轮换/413 两振隔离/隐私门根接线;互审 14 BLOCKER 已修收敛 |
+| Analytics 客户端 + 隐私告知 | 🔨 | [124](docs/journal/2026-12-12-124-rn.md) 恢复会话后仅对未同意当前版本的已登录用户弹更新窗，演示模式跳过。勾选后认证成功写入版本并打开上报闸门。W1-c;队列/采样同构/session 轮换/413 两振隔离/隐私门根接线;互审 14 BLOCKER 已修收敛 |
 | Onboarding | 🔨 | 已纳入 W3 集成基线；按 Global 轨实装，完整模拟器验收仍待补。 |
 | Bind | 🔨 | 已纳入 W3 集成基线；按 Global 轨实装，完整模拟器验收仍待补。 |
 | Dashboard(含 e1RM 图) | ✅ | W1-f v2(#20):推进制游标日 W#D# 大字 + 周进度条/周历格(序数身份)+ 已完成/撤销/下一节/周期完成 action + 吸底 Start training 交棒 dayID;模拟器已走查完成→撤销闭环;旧注:定向返修收敛:e1RM 自 1970 且沿用 plan 默认 scope/catalog×profile 仅降级主项解析,不连坐周计划与资料区独立重试;Growth 入口已接入;build 22 修复 Dashboard 旧路由；W3-v(Dashboard/训练)：展示层按 202e95db 修正，视觉对照 pass 待 AVD 截图验收（ADB listener 被 sandbox 拒绝）；lint/tsc/65 suites·400 tests 通过 |

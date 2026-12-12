@@ -59,17 +59,13 @@
 "en": "Demo Student",
 "zh": "演示学员"
 },
-"appShell.login.consent": {
-"en": "By continuing, you agree to the",
-"zh": "继续即表示同意"
-},
 "appShell.login.signIn": {
 "en": "Sign in",
 "zh": "登录"
 },
 "appShell.privacy.title": {
-"en": "Welcome to MeetPR",
-"zh": "欢迎使用 MeetPR"
+"en": "Privacy Policy updated",
+"zh": "隐私政策已更新"
 },
 "appShell.privacy.intro": {
 "en": "Please read and agree to our ",

@@ -262,6 +262,7 @@ async function persistAuthenticatedResponse(
 
 async function authenticate(
   operation: () => Promise<AuthResponse>,
+  consent: 'explicit' | 'none' = 'none',
 ): Promise<User> {
   cancelRefresh();
   const capturedGeneration = ++generation;
@@ -284,6 +285,14 @@ async function authenticate(
       throw await discardBlockedSession(capturedGeneration);
     }
     const user = await persistAuthenticatedResponse(response, capturedGeneration);
+    if (consent === 'explicit' && !isDemoMode()) {
+      // Persist before publishing the session so startup never sees a stale version.
+      // A failed write leaves analytics gated and the policy sheet available.
+      // Keep native storage out of modules that only import the session API.
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { confirmPrivacyNotice } = require('@/analytics/client') as typeof import('@/analytics/client');
+      await confirmPrivacyNotice().catch(() => undefined);
+    }
     if (capturedGeneration === generation) {
       useSessionStore.setState({
         status: 'authenticated',
@@ -326,7 +335,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   register: (input) => authenticate(() => registerRequest(input)),
 
   loginWithEmail: async (input) => {
-    const user = await authenticate(() => emailLogin(input));
+    const user = await authenticate(() => emailLogin(input), 'explicit');
     await get().reportTimezone();
     return user;
   },
@@ -521,7 +530,7 @@ async function authenticateWithTimezone(operation: (timezone: string) => Promise
       await timezoneStore.setLastReported(response.user.id, timezone).catch(() => undefined);
     }
     return response;
-  });
+  }, 'explicit');
 }
 
 export async function patchTimezone(timezone: string): Promise<void> {
