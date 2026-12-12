@@ -18,6 +18,7 @@ import {
   PlansResponseSchema,
 } from '../plans';
 import {
+  MuscleFatigueSchema,
   ReadinessCheckinSchema,
   ReadinessResponseSchema,
 } from '../readiness';
@@ -164,6 +165,12 @@ describe('sets snake_case schemas', () => {
 });
 
 describe('readiness snake_case schemas', () => {
+  test('muscle fatigue accepts quad and rejects the old plural wire value', () => {
+    expect(() => MuscleFatigueSchema.parse({ muscle_group: 'quads', severity: 1 })).toThrow();
+    expect(MuscleFatigueSchema.parse({ muscle_group: 'quad', severity: 1 }))
+      .toEqual({ muscle_group: 'quad', severity: 1 });
+  });
+
   test('parses a checkin and the checkin:null empty state', () => {
     expect(ReadinessResponseSchema.parse({ checkin: null })).toEqual({
       checkin: null,

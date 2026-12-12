@@ -132,6 +132,20 @@ afterEach(async () => {
   resetVideoUploadStoreForTests();
 });
 
+test('the loaded workout has no readiness check-in label or sheet copy', async () => {
+  // Show sheet keys verbatim so shared translations such as “Done” stay distinguishable.
+  const i18n = jest.requireActual<typeof import('@/i18n')>('@/i18n');
+  const translate = i18n.t;
+  jest.spyOn(i18n, 't').mockImplementation((key, ...args) =>
+    key.startsWith('student.readinessCheckinSheet.') ? key : translate(key, ...args));
+
+  await mount();
+  renderer.root.findByType(AllDayBody);
+  const labels = renderer.root.findAll(node => typeof node.props.accessibilityLabel === 'string')
+    .map(node => node.props.accessibilityLabel);
+  expect([...labels, ...copy()].join('\n')).not.toMatch(/readiness/i);
+});
+
 test('107 tapping a row edits in place and checking an exercise collapses its rows', async () => {
   await mount();
   await expandFirst();
