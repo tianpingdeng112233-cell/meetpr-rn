@@ -18,9 +18,8 @@ export type AllDaySheet = { exercises: AllDayExercise[] };
 
 export function buildAllDaySheet(planDay: PlanDay, logs: readonly SetLog[], suggestions: readonly AllDayWeightSuggestion[],
   options: { accessoryHistory?: AccessoryWeightHistory; effortPreferences?: Readonly<Record<string, EffortKind>>; drafts?: readonly WorkoutSetDraft[]; exerciseChecks?: Readonly<Record<string, boolean>>; expandedExerciseId?: string | null } = {}): AllDaySheet {
-  const currentExerciseIds = new Set(planDay.exercises.map(exercise => exercise.id));
   const rows = (options.drafts ?? [...synthesizeDrafts(planDay, logs), ...studentAddedDrafts(planDay.id, logs)]).map(row => {
-    row = withAccessoryWeightHistory(row, options.accessoryHistory, currentExerciseIds);
+    row = withAccessoryWeightHistory(row, options.accessoryHistory);
     const kind = row.rpeText ? row.effortKind : row.kind === 'warmup' ? row.effortKind : emptyEffortKind(row.planSet, options.effortPreferences?.[row.exercise.exercise_id]);
     row = { ...row, effortKind: kind, status: row.sourceLog?.assumed && !row.sourceLog.filled_by ? 'pending' : row.status };
     if (row.sourceLog || row.kind) return row;

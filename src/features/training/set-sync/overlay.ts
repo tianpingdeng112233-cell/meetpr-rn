@@ -18,6 +18,7 @@ export function overlaySetLogs(server: readonly SetLog[], snapshot: SetSyncSnaps
     if (!entry.remove) logs.push(entry.log);
   }
   for (const entry of snapshot.pending) {
+    if (entry.remove && entry.awaitingCorrection) continue;
     logs = logs.filter(log => !sameSet(log, entry));
     if (!entry.remove) logs.push(entry.log);
   }

@@ -1,4 +1,5 @@
-import type { SetLog, SetLogUpsertRequest, SetLogUpsertResponse } from '@/api/domains/sets';
+import { ApiError } from '@/api/client';
+import { SetLogUpsertRequestSchema, type SetLog, type SetLogUpsertRequest, type SetLogUpsertResponse } from '@/api/domains/sets';
 import { localDateText } from '@/domain/plan/workout-date-policy';
 import type { WorkoutSetDraft } from '../model';
 import { SerialTaskQueue } from '../serial-task-queue';
@@ -10,6 +11,7 @@ export const systemClock: SyncClock = { now: () => Date.now(), setTimeout: (fn, 
 export type SetWrite = { stableSetId: string; dayId: string; exerciseId: string; loggedDate: string; request: SetLogUpsertRequest };
 export type PendingSet = Omit<SetWrite, 'request'> & {
   id: number; request?: SetLogUpsertRequest; log: SetLog; remove: boolean;
+  awaitingCorrection?: true;
   status: 'pending' | 'failed'; attempts: number; retryAt: number;
 };
 export type SetSyncSnapshot = { originalWeights?: Readonly<Record<string, { weightText: string; loggedDate: string }>>; drafts?: Readonly<Record<string, WorkoutSetDraft>>; pending: readonly PendingSet[]; confirmed: Readonly<Record<string, PendingSet>> };
@@ -18,6 +20,8 @@ export type QueueDependencies = {
   storage: SyncStorage; send: SetSender; clock?: SyncClock;
   network: { isOnline(): boolean; subscribe(listener: () => void): () => void };
   isActive?: () => boolean;
+  onRemovalRejected?: (error: ApiError) => void;
+  onRemoved?: (entry: PendingSet) => void;
 };
 const storageQueues = new WeakMap<SyncStorage, Map<string, SerialTaskQueue>>();
 export function storageQueue(storage: SyncStorage, key: string) {
@@ -49,6 +53,7 @@ export function readPendingSets(storage: SyncStorage, userId: string) {
 export class SetSyncQueue {
   readonly ready: Promise<void>;
   private state = empty();
+  private lastWrite?: { snapshot: SetSyncSnapshot; done: Promise<void> };
   private listeners = new Set<() => void>();
   private writes: SerialTaskQueue;
   private waiters = new Set<() => void>();
@@ -59,6 +64,7 @@ export class SetSyncQueue {
   private timer?: ReturnType<typeof setTimeout>;
   private priorityDay?: string;
   private sequence = 0;
+  private invalidSetIds = new Set<string>();
   private clock: SyncClock;
   private unsubscribe: () => void;
   private key: string;
@@ -69,11 +75,42 @@ export class SetSyncQueue {
     this.ready = this.writes.enqueue(async () => {
       this.state = await readSnapshot(deps.storage, this.key);
       this.sequence = Math.max(0, ...this.state.pending.map(entry => entry.id), ...Object.values(this.state.confirmed).map(entry => entry.id));
+      const repaired = this.validateStoredRequests();
       const retiredDrafts = this.pruneRecordedDrafts();
-      if (this.pruneReceipts() || retiredDrafts) await deps.storage.setItem(this.key, JSON.stringify(this.state));
+      if (this.pruneReceipts() || retiredDrafts || repaired) await deps.storage.setItem(this.key, JSON.stringify(this.state));
+      this.lastWrite = { snapshot: this.state, done: Promise.resolve() };
       this.emit(); this.kick();
     });
     this.unsubscribe = deps.network.subscribe(() => { if (deps.network.isOnline()) this.sendNow(); });
+  }
+  // Older versions could queue a value the transport cannot encode. A DELETE
+  // stuck behind that value never ran. Retain both until a legal edit of this
+  // same slot supersedes them, without deleting the server row in between.
+  private validateStoredRequests() {
+    const blocked = new Map<string, number[]>();
+    const superseded = new Set<number>();
+    let changed = false;
+    const pending = this.state.pending.map((entry): PendingSet => {
+      const ids = blocked.get(entry.stableSetId);
+      if (entry.remove) {
+        if (!ids || entry.attempts !== 0) return entry;
+      } else if (SetLogUpsertRequestSchema.safeParse(entry.request).success) {
+        if (ids) {
+          ids.forEach(id => superseded.add(id));
+          blocked.delete(entry.stableSetId);
+        }
+        return entry;
+      }
+      if (ids) ids.push(entry.id);
+      else blocked.set(entry.stableSetId, [entry.id]);
+      if (entry.awaitingCorrection) return entry;
+      changed = true;
+      return { ...entry, status: 'failed', awaitingCorrection: true };
+    });
+    this.invalidSetIds = new Set(blocked.keys());
+    if (!changed && !superseded.size) return false;
+    this.state = { ...this.state, pending: pending.filter(item => !superseded.has(item.id)) };
+    return true;
   }
   isOnline = () => this.deps.network.isOnline();
   snapshot = () => this.state;
@@ -104,10 +141,11 @@ export class SetSyncQueue {
     const cutoff = new Date(this.clock.now());
     cutoff.setDate(cutoff.getDate() - 14);
     const oldestDate = localDateText(cutoff);
+    const pendingIds = new Set(this.state.pending.map(item => item.stableSetId));
     const confirmed = Object.fromEntries(Object.entries(this.state.confirmed).filter(([stableSetId, entry]) => {
       if (stableSetId === this.confirmingSetId) return true;
       if (entry.log.logged_date < oldestDate) return false;
-      if (entry.remove || this.state.pending.some(pending => pending.stableSetId === stableSetId)) return true;
+      if (entry.remove || pendingIds.has(stableSetId)) return true;
       return !server.some(log => sameSet(log, entry) && Date.parse(log.logged_at) >= Date.parse(entry.log.logged_at));
     }));
     if (Object.keys(confirmed).length === Object.keys(this.state.confirmed).length) return false;
@@ -116,8 +154,15 @@ export class SetSyncQueue {
   }
   private emit() { this.listeners.forEach(listener => listener()); }
   private persist() {
-    const value = JSON.stringify(this.state);
-    return this.writes.enqueue(() => this.deps.storage.setItem(this.key, value));
+    // Every edit replaces the snapshot. A send waits on that exact write,
+    // including when it is still in flight, without serializing it again.
+    const snapshot = this.state;
+    if (this.lastWrite?.snapshot === snapshot) return this.lastWrite.done;
+    const value = JSON.stringify(snapshot);
+    const done = this.writes.enqueue(() => this.deps.storage.setItem(this.key, value));
+    this.lastWrite = { snapshot, done };
+    void done.catch(() => { if (this.lastWrite?.done === done) this.lastWrite = undefined; });
+    return done;
   }
   private update(entry: PendingSet) {
     this.state = { ...this.state, pending: this.state.pending.map(item => item.id === entry.id ? entry : item) };
@@ -135,6 +180,7 @@ export class SetSyncQueue {
     const previous = this.state.confirmed[input.stableSetId];
     // Once a removed prescription was converted, later edits retain its new identity.
     const request = this.retarget(input.request, previous);
+    SetLogUpsertRequestSchema.parse(request);
     const log: SetLog = {
       id: previous && !previous.remove ? previous.log.id : `local:${input.stableSetId}`, student_id: this.userId,
       plan_exercise_id: 'plan_exercise_id' in request ? request.plan_exercise_id : null,
@@ -144,7 +190,9 @@ export class SetSyncQueue {
       logged_date: input.loggedDate, logged_at: new Date(this.clock.now()).toISOString(),
     };
     const entry: PendingSet = { ...input, request, id: ++this.sequence, log, remove: false, status: 'pending', attempts: 0, retryAt: 0 };
-    this.state = { ...this.state, pending: [...this.state.pending, entry] };
+    const pending = this.invalidSetIds.delete(entry.stableSetId) ? this.state.pending.filter(item =>
+      item.stableSetId !== entry.stableSetId || !item.awaitingCorrection) : this.state.pending;
+    this.state = { ...this.state, pending: [...pending, entry] };
     this.pruneRecordedDrafts(); this.emit();
     await this.persist(); this.kick();
     return { id: log.id, logged_at: log.logged_at };
@@ -172,6 +220,7 @@ export class SetSyncQueue {
   async remove(input: { stableSetId: string; dayId: string; log: SetLog }, mode: 'queued' | 'afterConfirmation' = 'queued') {
     await this.ready;
     if (this.disposed) throw new Error('Set sync stopped');
+    if (this.invalidSetIds.has(input.stableSetId)) return 'syncing' as const;
     const entry: PendingSet = { ...input, exerciseId: input.log.exercise_id, loggedDate: input.log.logged_date,
       id: ++this.sequence, remove: true, status: 'pending', attempts: 0, retryAt: 0 };
     if (mode === 'afterConfirmation') {
@@ -193,8 +242,14 @@ export class SetSyncQueue {
     if (this.disposed) return;
     this.pruneReceipts();
     this.priorityDay = dayId;
-    this.state = { ...this.state, pending: this.state.pending.map(entry => (!dayId || entry.dayId === dayId) && (retryFailed || entry.status !== 'failed')
-      ? { ...entry, retryAt: 0, status: 'pending' } : entry) };
+    let reset = false;
+    const pending = this.state.pending.map(entry => {
+      if ((dayId && entry.dayId !== dayId) || entry.awaitingCorrection) return entry;
+      if (entry.status === 'failed' ? !retryFailed : !entry.retryAt) return entry;
+      reset = true;
+      return { ...entry, retryAt: 0, status: 'pending' as const };
+    });
+    if (reset) this.state = { ...this.state, pending };
     this.emit();
     void this.persist().then(() => this.kick()).catch(() => { /* Keep the outbox in memory; never send before a durable write. */ });
   }
@@ -221,12 +276,22 @@ export class SetSyncQueue {
       // Disk errors retain pending data and can be retried on the next wakeup.
     }).finally(() => { this.scheduled = false; });
   }
+  private nextEntry() {
+    const seen = new Set<string>();
+    let first: PendingSet | undefined;
+    for (const entry of this.state.pending) {
+      if (seen.has(entry.stableSetId)) continue;
+      seen.add(entry.stableSetId);
+      if (entry.status === 'failed') continue;
+      if (!this.priorityDay || entry.dayId === this.priorityDay) return entry;
+      first ??= entry;
+    }
+    return first;
+  }
   private async drain() {
     await this.ready;
     while (!this.disposed && this.deps.network.isOnline() && this.deps.isActive?.() !== false) {
-      const candidates = this.state.pending.filter((entry, index, entries) => entry.status !== 'failed' &&
-        !entries.slice(0, index).some(older => older.stableSetId === entry.stableSetId));
-      const entry = candidates.find(item => item.dayId === this.priorityDay) ?? candidates[0];
+      const entry = this.nextEntry();
       if (!entry) return;
       const delay = entry.retryAt - this.clock.now();
       if (delay > 0) { this.timer = this.clock.setTimeout(() => this.kick(), delay); return; }
@@ -254,10 +319,26 @@ export class SetSyncQueue {
         this.confirmingSetId = entry.stableSetId;
         this.state = { ...this.state, pending: this.state.pending.filter(item => item.id !== entry.id), confirmed: { ...this.state.confirmed, [entry.stableSetId]: saved } };
         // Keep the receipt until its durable success has reached video waiters.
-        try { await this.persist(); this.emit(); }
+        try {
+          await this.persist();
+          if (saved.remove) this.deps.onRemoved?.(saved);
+          this.emit();
+        }
         finally { this.confirmingSetId = undefined; }
       } catch (error) {
         if (this.disposed || this.deps.isActive?.() === false) return;
+        if (sending.remove && error instanceof ApiError && error.kind === 'backend' && error.status === 409 &&
+          (error.code === 'SET_HAS_COACH_FEEDBACK' || error.code === 'SET_HAS_ATTACHMENT' || error.code === 'SET_NOT_STUDENT_ADDED')) {
+          // A refused DELETE proves the row survived. Preserve newer edits and bridge stale GETs.
+          const restored = confirmed ?? { ...sending, remove: false };
+          this.state = { ...this.state, pending: this.state.pending.filter(item => item.id !== entry.id),
+            confirmed: { ...this.state.confirmed, [entry.stableSetId]: restored } };
+          await this.persist();
+          if (this.disposed || this.deps.isActive?.() === false) return;
+          this.emit();
+          this.deps.onRemovalRejected?.(error);
+          continue;
+        }
         const status = typeof error === 'object' && error !== null && 'status' in error ? Number(error.status) : 0;
         const failed = status >= 400 && status < 500 && status !== 408 && status !== 429;
         const attempts = entry.attempts + 1;
