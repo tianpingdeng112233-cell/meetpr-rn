@@ -1,4 +1,5 @@
 import { currentPlanSummary } from '@/api/domains/plans';
+import { localDateText } from '@/domain/plan/workout-date-policy';
 import { exerciseDisplayName, getLocale, t } from '@/i18n';
 import type { Exercise, FeedbackItem, OnboardingProfile, PlanDay, PlanDetail, SetLog, SetLogRange } from '@/api/domains';
 import { cursorDay, progressSegments, recommendedDate, selectCurrentPlan } from '@/domain/plan/sequence';
@@ -34,6 +35,11 @@ export function dashboardE1RMRange(today: string): SetLogRange {
   // the backend's plan-scoped default; `all` would admit ad-hoc DTOs iOS rejects.
   // iOS converts its closed date range to an exclusive end day on the wire.
   return { from: DASHBOARD_E1RM_HISTORY_FROM, to: addUtcDays(today, 1) };
+}
+
+/** Fetch through the local calendar day. Gym-day cut-off applies to workout grouping, not the network range. */
+export function historySetRange(now: Date): SetLogRange {
+  return { ...dashboardE1RMRange(localDateText(now)), scope: 'all' };
 }
 
 export function parseDateTextUTC(value: string): Date {

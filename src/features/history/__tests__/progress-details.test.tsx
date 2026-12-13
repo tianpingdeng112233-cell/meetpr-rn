@@ -14,24 +14,21 @@ import { IntensityScreen } from '../IntensityScreen';
 import { VolumeIntensityChart } from '../VolumeIntensityChart';
 
 const statKeys = ['student.trainingHistoryView.copy018', 'student.trainingHistoryView.copy019', 'student.trainingHistoryView.copy020'] as const;
-test('history stack shows three empty stat tiles above the unchanged empty list', async () => {
+test('empty calendar retains a way back, with no filter or placeholder totals', async () => {
   await render(<TrainingHistoryScreen />);
-  for (const key of statKeys) {
-    const label = renderer.root.findAllByType(Text).find(node => textOf(node) === t(key))!;
-    expect(label).toBeDefined();
-    expect(textOf(label.parent!)).toContain('—');
-  }
-  expect(texts()).toContain(t('student.e1rmSourceHistoryEmpty'));
-  expect(texts().indexOf(t(statKeys[0]))).toBeLessThan(texts().indexOf(t('student.e1rmSourceHistoryEmpty')));
+  expect(texts()).toContain(t('student.calendar.noTraining'));
+  expect(texts()).not.toContain(t('student.filter.title'));
+  for (const key of statKeys) expect(texts()).not.toContain(t(key));
+  act(() => button(t('student.feedbackInboxView.copy005')).props.onPress());
+  expect(mockNavigate).toHaveBeenCalled();
 });
 
-test('history stack moves session/week/volume totals unchanged', async () => {
+test('history calendar places session volume on the stats page', async () => {
   seedLogs();
   await render(<TrainingHistoryScreen />);
-  for (const [index, value] of ['3', '2', '1,500'].entries()) {
-    const label = renderer.root.findAllByType(Text).find(node => textOf(node) === t(statKeys[index]))!;
-    expect(textOf(label.parent!)).toContain(value);
-  }
+  await act(async () => button(t('student.calendar.stats')).props.onPress());
+  expect(texts()).toContain(t('student.calendar.statsHeading'));
+  expect(texts().some(value => value.startsWith('1,500'))).toBe(true);
 });
 
 test('modal history presentation does not gain stat tiles', async () => {
@@ -73,7 +70,7 @@ test.each([TrainingHistoryScreen, IntensityScreen, E1RMScreen])('%p retains back
 });
 
 
-test.each([TrainingHistoryScreen, IntensityScreen, E1RMScreen])('%p places its title directly after the accessible back button', async Component => {
+test.each([IntensityScreen, E1RMScreen])('%p places its title directly after the accessible back button', async Component => {
   await render(<Component />);
   const header = renderer.root.findByType(ProgressPageHeader);
   const title = header.findAllByType(Text).find(node => textOf(node) === header.props.title)!;

@@ -22,6 +22,7 @@ export const palette = {
   videoStageBorder: { light: '#2A3646', dark: '#2A3646' },
   // Workbench chrome retains its original dark fill behind fixed white controls.
   videoWorkbenchFill: { light: '#111827', dark: '#111827' },
+  trainingStatGain: { light: '#896400', dark: '#FFDA47' },
   goldCTA: { light: '#B45309', dark: '#FFB800' },
   gold500: { light: '#D97706', dark: '#F5A623' },
   failure: { light: '#C2410C', dark: '#F0954A' },
