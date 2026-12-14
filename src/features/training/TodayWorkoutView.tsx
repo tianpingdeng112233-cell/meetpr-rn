@@ -1,6 +1,7 @@
 import { meetListKey } from '@/api/domains/meet-results';
 import { MeetReminder } from '@/features/meet-results/MeetEntries';
 import { CycleOutlookSheet } from './CycleOutlookSheet';
+import { indexAccessoryWeights } from './accessory-history-weight';
 import { useEffortChoices, historicalEffortChoices } from './effort-preferences';
 import { decodePrescription } from '@/domain/plan/prescription';
 import { weightSuggestionOutcome } from './suggestion-gating';
@@ -51,7 +52,7 @@ import { hydrateRemoteVideoAttachments, hydrateVideoUploads, useVideoUploadStore
 import { VideoCompletionControl } from './video-upload/VideoCompletionControl';
 
 import { AnalyticsEvent, AnalyticsScreen, track } from '@/analytics';
-import { plansRepository, planKeys, useDayCompletion, usePlan, usePlanHandoff, currentPlanSummary, type CompletionBody, type PlanHandoff, type PlanSummary, type PlanDetail, type PlanExercise } from '@/api/domains/plans';
+import { plansRepository, planKeys, useDayCompletion, usePlan, usePlanHandoff, currentPlanSummary, type CompletionBody, type PlanHandoff, type PlanSummary, type PlanDetail, type PlanDay, type PlanExercise } from '@/api/domains/plans';
 import { setKeys, useSetLogs, useUpsertSetLog, useWeightSuggestions } from '@/api/domains/sets';
 import { useSessionStore } from '@/api/session';
 import { Card, Screen, font, radius, spacing, typography, useColors, type Colors } from '@/design';
@@ -77,6 +78,12 @@ import { readReview, trainingE1RMRepository, writeReview } from './storage';
 import { trackTrainingTabVisit } from './training-analytics';
 
 const EMPTY_E1RM_BY_EXERCISE: Record<string, number | null> = {};
+
+function useWorkoutHistory(day: PlanDay | null, logs: readonly SetLog[] | undefined, studentId: string, today: string) {
+  const efforts = useMemo(() => historicalEffortChoices(logs ?? [], studentId, today), [logs, studentId, today]);
+  const weights = useMemo(() => day && indexAccessoryWeights(day, logs ?? [], studentId, today), [day, logs, studentId, today]);
+  return { efforts, weights };
+}
 
 export function TodayWorkoutView() {
   const colors = useColors();
@@ -154,11 +161,10 @@ export function TodayWorkoutView() {
   >({});
   const pinnedDates = useRef(new Map<string, string>());
   const [heldDay, setHeldDay] = useState<{ owner: string; dayId: string; at: string; body: CompletionBody } | null>(null);
-  const [removedLogs, setRemovedLogs] = useState<ReadonlySet<string>>(new Set());
   const [pickerVisible, setPickerVisible] = useState(false);
   const [draftOwner, setDraftOwner] = useState(studentId);
   if (draftOwner !== studentId) {
-    setDraftOwner(studentId); setRequestedDayID(null); setDraftOverrides({}); setRemovedLogs(new Set()); setPickerVisible(false);
+    setDraftOwner(studentId); setRequestedDayID(null); setDraftOverrides({}); setPickerVisible(false);
   }
   useEffect(() => { pinnedDates.current.clear(); }, [studentId]);
   const [editingPlan, setEditingPlan] = useState<PlanDetail | null>(handoff?.plan.trainee_id === studentId ? handoff.plan : null);
@@ -305,6 +311,7 @@ export function TodayWorkoutView() {
     { from: '1970-01-01', to: localDateText(dayRange(today).end), scope: 'all' },
     Boolean(plan),
   );
+  const history = useWorkoutHistory(editable ? planDay : null, historyQuery.data?.logs, studentId, today);
   const upsert = useUpsertSetLog();
   const completion = useDayCompletion(plan?.id ?? '');
   const submitCompletion = completion.mutateAsync;
@@ -317,7 +324,9 @@ export function TodayWorkoutView() {
   const e1rmKey = `${studentId}:${planDay?.id ?? ''}`;
   const e1rmByExercise =
     e1rmState.key === e1rmKey ? e1rmState.values : EMPTY_E1RM_BY_EXERCISE;
-  const availableLogs = logs.filter(log => !removedLogs.has(log.id));
+  // The queue owns optimistic removals and can restore a rejected DELETE.
+  const availableLogs = logs;
+  const removalRevision = Object.values(syncSnapshot.confirmed).filter(item => item.remove).map(item => item.id).join(',');
   const synthesizedDrafts = planDay ? [...synthesizeDrafts(planDay, availableLogs), ...studentAddedDrafts(planDay.id, availableLogs)] : [];
   const synthesizedIDs = new Set(synthesizedDrafts.map(draft => draft.stableSetId));
   synthesizedDrafts.push(...Object.values({ ...syncSnapshot.drafts, ...draftOverrides }).filter(draft => draft.kind && draft.exercise.plan_day_id === selectedDayID && !synthesizedIDs.has(draft.stableSetId) && (syncSnapshot.drafts?.[draft.stableSetId] || (!syncSnapshot.pending.some(entry => entry.stableSetId === draft.stableSetId && entry.remove) && !syncSnapshot.confirmed[draft.stableSetId]?.remove)) &&
@@ -347,7 +356,7 @@ export function TodayWorkoutView() {
   });
   const gateIntent = selectedDayID ? completionIntents[selectedDayID] : undefined;
   const localHold = planDay?.completed_at && heldDay?.owner === studentId && heldDay.dayId === selectedDayID ? heldDay : undefined;
-  const heldAt = gateIntent?.startedAt ?? localHold?.at;
+  const heldAt = gateIntent?.released ? gateIntent.startedAt : localHold?.at;
   const heldBody = gateIntent?.body ?? localHold?.body;
   const visibleDrafts = prefilledDrafts.map(row => {
     if (!heldAt || !heldBody?.fill_remaining || row.kind || row.sourceLog?.completed || row.sourceLog?.failed ||
@@ -361,8 +370,8 @@ export function TodayWorkoutView() {
     return { ...row, weightText: sourceLog.weight_kg ?? '', repsText: String(sourceLog.reps), status: 'complete' as const, sourceLog };
   });
   const sheet = planDay ? buildAllDaySheet(planDay, availableLogs, HISTORY_WEIGHT_PREFILL_ENABLED ? suggestionsQuery.data?.suggestions ?? [] : [], {
-    effortPreferences: { ...historicalEffortChoices(historyQuery.data?.logs ?? [], studentId, today), ...effortChoices.choices },
-    accessoryHistory: editable ? { logs: historyQuery.data?.logs ?? [], studentId, throughDate: today,
+    effortPreferences: { ...history.efforts, ...effortChoices.choices },
+    accessoryHistory: history.weights ? { weights: history.weights,
       isAccessory: id => resolveExerciseMetadata(id)?.exerciseType === 'accessory' } : undefined,
     drafts: visibleDrafts, exerciseChecks: checkedExercises[reviewKey], expandedExerciseId: expandedExercises[reviewKey],
   }) : { exercises: [] };
@@ -449,7 +458,7 @@ export function TodayWorkoutView() {
         });
         setE1rmState({ key, values: next });
       });
-  }, [planDay, resolveExerciseMetadata, studentId]);
+  }, [planDay, resolveExerciseMetadata, studentId, removalRevision]);
 
   const refresh = useCallback(
     async (mode: 'full' | 'volatileOnly' = 'full') => {
@@ -930,10 +939,10 @@ export function TodayWorkoutView() {
                 !wholeExercise && draft.kind === 'added' ? 'afterConfirmation' : 'queued');
               if (useSessionStore.getState().user?.id !== studentId) return;
               if (result === 'syncing') { showToast(t('training.swipeHint.waitForSync')); return; }
-              await removeRecordedE1RM(draft, draft.sourceLog.id);
-              await removeRecordedE1RM(draft, `local:${draft.stableSetId}`);
-              setRemovedLogs(current => new Set([...current, draft.sourceLog!.id]));
-              queryClient.setQueriesData<{ logs: SetLog[] }>({ queryKey: setKeys.all }, previous => previous ? { ...previous, logs: previous.logs.filter(log => log.id !== draft.sourceLog!.id) } : previous);
+              if (!wholeExercise && draft.kind === 'added') {
+                await removeRecordedE1RM(draft, draft.sourceLog.id);
+                await removeRecordedE1RM(draft, `local:${draft.stableSetId}`);
+              }
             }
             await setSyncQueue.discardDraft(draft.stableSetId);
             accessoryDraftsRef.current = accessoryDraftsRef.current.filter(row => row.stableSetId !== draft.stableSetId);

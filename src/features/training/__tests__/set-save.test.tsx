@@ -353,7 +353,7 @@ test('opening defaults to the cursor despite recent logs; explicit selection sur
   expect(renderer.root.findByType(TrainingWeekStrip).props.strip.selectedDay.id).toBe(plan.days[0].id);
 });
 
-test('removing a student-added card keeps a rejected delete queued without restoring its rows', async () => {
+test('removing a student-added card restores only the rated set and explains why', async () => {
   const base: SetLog = { id: '80000000-0000-4000-8000-000000000000', student_id: studentId, plan_exercise_id: null, plan_day_id: plan.days[0].id, exercise_id: '60000000-0000-4000-8000-000000000002', set_index: 0, weight_kg: '10', reps: 12, rpe: null, completed: true, failed: false, assumed: false, adhoc: true, logged_date: '2026-10-14', logged_at: '2026-10-14T11:00:00Z' };
   storedLogs = [base, { ...base, id: '80000000-0000-4000-8000-000000000001', set_index: 1 }, { ...base, id: '80000000-0000-4000-8000-000000000002', set_index: 2 }];
   const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
@@ -373,9 +373,9 @@ test('removing a student-added card keeps a rejected delete queued without resto
   await act(async () => body().props.onRemoveExercise(added.exercise));
   await act(async () => { jest.mocked(Alert.alert).mock.calls.at(-1)?.[2]?.find(button => button.style === 'destructive')?.onPress?.(); });
   expect(deleted).toEqual(['/sets/80000000-0000-4000-8000-000000000000', '/sets/80000000-0000-4000-8000-000000000001', '/sets/80000000-0000-4000-8000-000000000002']);
-  expect(body().props.sheet.exercises.flatMap((block: { rows: WorkoutSetDraft[] }) => block.rows).filter((draft: { kind?: string }) => draft.kind === 'added').map((draft: { setIndex: number }) => draft.setIndex)).toEqual([]);
-  expect(accountSetSync(studentId).queue.pending()).toMatchObject([{ status: 'failed', remove: true }]);
-  expect(Alert.alert).toHaveBeenCalledTimes(1);
+  expect(body().props.sheet.exercises.flatMap((block: { rows: WorkoutSetDraft[] }) => block.rows).filter((draft: { kind?: string }) => draft.kind === 'added').map((draft: { setIndex: number }) => draft.setIndex)).toEqual([1]);
+  expect(accountSetSync(studentId).queue.pending()).toEqual([]);
+  expect(jest.mocked(Alert.alert).mock.lastCall?.[1]).toBe(t('student.added.rated'));
 });
 
 

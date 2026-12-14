@@ -9,6 +9,7 @@ import * as buildTrack from '@/config/build-track';
 import AppShell from '@/i18n/catalog/AppShell.json';
 import { colors } from '@/design/tokens';
 
+import { LEGAL_VERSION } from '../legal';
 import { PrivacyNoticeSheet, PRIVACY_POLICY_URL, TERMS_URL } from '../PrivacyNoticeSheet';
 import { AnalyticsEvent, configure, flushNow, isPrivacyNoticeConfirmed, resetAnalyticsForTests, track } from '..';
 
@@ -37,7 +38,10 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
-test.each(['en', 'zh'] as const)('China notice uses the China body in %s', async (locale) => {
+test.each([
+  ['en', 'linked to your account', 'while your account exists', 'anonymous records that can no longer identify you'],
+  ['zh', '与你的账号关联', '账号存续期间', '无法识别你的匿名记录'],
+] satisfies [Locale, string, string, string][])('China notice explains account linkage and retention in %s', async (locale, linked, retained, anonymized) => {
   jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'china');
   setLocaleOverride(locale);
   let renderer!: ReactTestRenderer;
@@ -46,7 +50,10 @@ test.each(['en', 'zh'] as const)('China notice uses the China body in %s', async
       renderer = create(<PrivacyNoticeSheet visible />);
     });
     const body = renderer.root.findByType(ScrollView).findAllByType(Text).find(node => node.props.children === t(buildTrack.BUILD_TRACK === 'china' ? 'appShell.privacy.analytics.bodyChina' : 'appShell.privacy.analytics.body'))?.props.children;
-    expect(body).not.toMatch(/DigitalOcean|\u7f8e\u56fd/);
+    expect(body).not.toMatch(/DigitalOcean|美国|anonymous device identifier|feedback text|匿名设备标识|反馈文本/i);
+    expect(body).toContain(linked);
+    expect(body).toContain(retained);
+    expect(body).toContain(anonymized);
     expect(body).toBe(t('appShell.privacy.analytics.bodyChina'));
     expect(body).not.toBe('appShell.privacy.analytics.bodyChina');
   } finally {
@@ -170,7 +177,7 @@ test('agree persists the current version before opening the analytics gate', asy
     await act(async () => { renderer = create(<PrivacyNoticeSheet visible onConfirmed={onConfirmed} />); });
     await act(async () => { button(renderer, 'Agree and continue').props.onPress(); });
     await flushNow();
-    expect(await AsyncStorage.getItem('meetpr.legal.accepted_version')).toBe('2026-12-01');
+    expect(await AsyncStorage.getItem('meetpr.legal.accepted_version')).toBe(LEGAL_VERSION);
     expect(posts()).toHaveLength(1);
     expect(onConfirmed).toHaveBeenCalledTimes(1);
   } finally { act(() => renderer?.unmount()); }

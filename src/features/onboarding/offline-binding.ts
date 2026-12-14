@@ -25,13 +25,13 @@ export function unbindTrainingCoach(studentId: string, bindingId: string, isCurr
 
     let response: MineBindRequestResponse = { bind_request: null };
     try {
-      await accountRepository.unbind();
+      await accountRepository.unbind(bindingId);
     } catch (error) {
       if (!(error instanceof ApiError) || error.kind !== 'backend') throw error;
       // A rejected POST cannot have ended the binding. Only an earlier attempt
       // can explain a lost receipt for this same binding.
       await persistMarker(key, previous ?? '');
-      if (error.status !== 409 || error.code !== 'NO_ACTIVE_BINDING' || !isCurrent()) throw error;
+      if (error.status !== 409 || (error.code !== 'NO_ACTIVE_BINDING' && error.code !== 'BINDING_CHANGED') || !isCurrent()) throw error;
       response = await readBinding(studentId, isCurrent, previous, await bindRepository.mine());
       return response;
     }

@@ -38,7 +38,12 @@ function BoundCoachRow({ studentId, binding }: { studentId: string; binding: Bin
       setStep('confirm');
       const response = await unbindTrainingCoach(studentId, binding.id, () => useSessionStore.getState().user?.id === studentId);
       if (!response || useSessionStore.getState().user?.id !== studentId) return;
-      if (response.bind_request?.status !== 'accepted') chatVideoOutbox.setContext(studentId, null);
+      setStep('idle');
+      if (response.bind_request?.status === 'accepted' && !response.bind_request.ended_at) {
+        showToast(t('account.unbind.failed'), true);
+      } else {
+        chatVideoOutbox.setContext(studentId, null);
+      }
       await client.cancelQueries({ queryKey: bindKeys.mine });
       if (useSessionStore.getState().user?.id !== studentId) return;
       client.setQueryData(bindKeys.mine, response);

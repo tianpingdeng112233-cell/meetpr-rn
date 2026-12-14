@@ -12,7 +12,7 @@ function setup() {
   const gate = new CompletionGate('alice', storage, complete);
   let videos = true;
   const flow = new SetCompletionCoordinator(queue, gate, { reward, videosDelivered: () => videos });
-  const enqueue = () => queue.enqueue({ stableSetId: 'one', dayId: 'day', exerciseId: 'squat', loggedDate: '2026-11-05', request: { plan_exercise_id: 'exercise', set_index: 0, weight_kg: '80', reps: 5, completed: true } });
+  const enqueue = () => queue.enqueue({ stableSetId: 'one', dayId: 'day', exerciseId: 'squat', loggedDate: '2026-11-05', request: { plan_exercise_id: '50000000-0000-4000-8000-000000000000', set_index: 0, weight_kg: '80', reps: 5, completed: true } });
   return { storage, queue, gate, flow, complete, reward, enqueue, send: (fn: typeof send) => { send = fn; }, videos: (value: boolean) => { videos = value; }, stop: () => { flow.reset(); queue.dispose(); } };
 }
 beforeEach(() => { jest.useFakeTimers(); });
@@ -62,11 +62,18 @@ test('pending sets finish before reward and completion', async () => {
 
 test('20 seconds fails without reward or completion; late success does not celebrate', async () => {
   const s = setup(); let finish!: (value: { id: string; logged_at: string }) => void;
-  s.send(() => new Promise(resolve => { finish = resolve; })); await s.enqueue(); void s.flow.begin('day'); await flush();
+  s.send(() => new Promise(resolve => { finish = resolve; })); await s.enqueue(); void s.flow.begin('day', false, undefined, { fill_remaining: true }); await flush();
   await jest.advanceTimersByTimeAsync(19_999); expect(s.flow.snapshot()).toBe('syncing');
   await jest.advanceTimersByTimeAsync(1); expect(s.flow.snapshot()).toBe('failed');
   finish({ id: 'server', logged_at: '2026-11-05T12:00:00Z' }); await flush();
-  expect(s.reward).not.toHaveBeenCalled(); expect(s.complete).not.toHaveBeenCalled(); s.stop();
+  expect(s.reward).not.toHaveBeenCalled(); expect(s.complete).not.toHaveBeenCalled(); s.stop(); s.gate.dispose();
+  const restored = new CompletionGate('alice', s.storage, s.complete);
+  await restored.updateConditions('day', { setsSynchronized: true, videosDelivered: true });
+  expect(s.complete).not.toHaveBeenCalled();
+  await restored.release('day');
+  await restored.updateConditions('day', { setsSynchronized: true, videosDelivered: true });
+  expect(s.complete).toHaveBeenCalledWith('day', { fill_remaining: true });
+  restored.dispose();
 });
 
 test('4xx fails immediately and retry starts a new 20-second interval', async () => {
@@ -178,4 +185,20 @@ test('offline fill survives restart and waits for the queued group before sendin
   expect(s.complete).toHaveBeenCalledWith('day', body);
   expect(reopened.pendingDays()).toEqual([]);
   reopened.dispose(); s.stop();
+});
+
+test('an explicit offline retry releases the previously unconfirmed hold and survives restart', async () => {
+  const s = setup();
+  const body = { fill_remaining: true } as const;
+  await s.gate.arm('day', undefined, body);
+  jest.spyOn(s.queue, 'isOnline').mockReturnValue(false);
+  s.videos(false);
+  await s.flow.begin('day', true, undefined, body);
+  expect(s.reward).toHaveBeenCalledTimes(1);
+  expect(s.complete).not.toHaveBeenCalled();
+  s.stop(); s.gate.dispose();
+  const restored = new CompletionGate('alice', s.storage, s.complete);
+  await restored.updateConditions('day', { setsSynchronized: true, videosDelivered: true });
+  expect(s.complete).toHaveBeenCalledWith('day', body);
+  restored.dispose();
 });

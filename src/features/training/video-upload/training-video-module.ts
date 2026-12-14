@@ -4,6 +4,7 @@ import type { TrimmedVideo } from './trim-session';
 export type BadgeBitmap = { release(): void };
 export type GalleryReservation = { finish(replacement: string | null): Promise<boolean>; release(): void };
 type TrimNativeModule = {
+  stripVideoLocation(uri: string, inspectOnly: boolean): Promise<boolean | null>;
   cancelBadge(uri: string, jobId: string): Promise<void>;
   reserveGalleryOriginal(uri: string, timeoutMs: number, jobId: string): Promise<GalleryReservation>;
   burnBadge(uri: string, bitmap: BadgeBitmap, left: number, bottom: number, scale: number, jobId: string): Promise<TrimmedVideo>;
@@ -15,3 +16,15 @@ type TrimNativeModule = {
 };
 
 export const trainingVideoTrim = () => requireNativeModule<TrimNativeModule>('TrainingVideo');
+
+/** Returns true if location edits were found. Inspection leaves the file intact. */
+export async function stripUploadLocation(uri: string, mode: 'inspect' | 'strip' = 'strip'): Promise<boolean> {
+  try {
+    const found = await trainingVideoTrim().stripVideoLocation(uri, mode === 'inspect');
+    if (found != null) return found;
+  } catch {
+    // Native errors can include the source path. Never forward them to logs.
+  }
+  console.warn('[pv22] Video location removal skipped');
+  return false;
+}

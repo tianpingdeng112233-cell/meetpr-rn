@@ -5,7 +5,6 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
 import { configure, resetAnalyticsForTests } from '@/analytics/client';
 import { EventFlusher } from '@/analytics/flusher';
-import { LEGAL_VERSION } from '@/analytics/legal';
 import { resetSessionForTests, useSessionStore } from '@/api/session';
 import { setLocaleOverride } from '@/i18n';
 import GlobalLoginScreen from '../GlobalLoginScreen';
@@ -25,12 +24,14 @@ let tree: ReactTestRenderer;
 const control = (role: string, label?: string) => tree.root.findAll(node =>
   node.props.accessibilityRole === role && (!label || node.props.accessibilityLabel === label))[0];
 const showsHint = () => tree.root.findAllByType(Text).some(node => node.props.children === hint);
-const accepted = () => AsyncStorage.getItem('meetpr.legal.accepted_version');
+const acceptedVersionKey = 'meetpr.legal.accepted_version';
+const accepted = () => AsyncStorage.getItem(acceptedVersionKey);
 
 beforeEach(async () => {
   setLocaleOverride('en');
   resetSessionForTests();
   await AsyncStorage.clear();
+  jest.mocked(AsyncStorage.setItem).mockClear();
   await configure({ fetch: async () => ({ status: 200, json: async () => ({ enabled: true, sample_rate: 1 }) }) as Response });
   mockGoogle.mockReset().mockResolvedValue('google-token');
 });
@@ -76,11 +77,13 @@ describe.each(['Sign in', 'Create account', 'Continue with Google'])('%s', actio
     await act(async () => control('button', action).props.onPress());
     expect(request).toHaveBeenCalled();
     expect(useSessionStore.getState().status).toBe(success ? 'authenticated' : 'anonymous');
-    expect(await accepted()).toBe(success ? LEGAL_VERSION : null);
+    const writes = jest.mocked(AsyncStorage.setItem).mock.calls.filter(([key]) => key === acceptedVersionKey);
+    expect(writes).toHaveLength(success ? 1 : 0);
+    expect(await accepted()).toBe(success ? '2026-12-12' : null);
     if (success) {
       expect(gate).toHaveBeenCalledWith(true);
       await act(async () => useSessionStore.getState().logout());
-      expect(await accepted()).toBe(LEGAL_VERSION);
+      expect(await accepted()).toBe('2026-12-12');
       act(() => tree.unmount());
       openForm('Sign in');
       expect(control('checkbox').props.accessibilityState.checked).toBe(false);

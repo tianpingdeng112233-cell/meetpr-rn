@@ -26,6 +26,8 @@ import {
   EventFlusher,
   fnv1a64,
   getOrCreateAnonId,
+  isPrivacyNoticeConfirmed,
+  persistPrivacyNoticeConfirmation,
   isSampledIn,
   resetAnalyticsForTests,
   samplingBucket,
@@ -120,6 +122,15 @@ afterEach(() => {
   jest.useRealTimers();
   jest.restoreAllMocks();
   jest.clearAllMocks();
+});
+
+test('upgrading from the December 1 policy requires consent again', async () => {
+  storedValues.set(LEGAL_ACCEPTED_VERSION_KEY, '2026-12-01');
+  expect(await isPrivacyNoticeConfirmed()).toBe(false);
+
+  await persistPrivacyNoticeConfirmation();
+  expect(storedValues.get(LEGAL_ACCEPTED_VERSION_KEY)).toBe(LEGAL_VERSION);
+  expect(await isPrivacyNoticeConfirmed()).toBe(true);
 });
 
 test('batch envelope has the exact wire shape and an explicit android platform', () => {

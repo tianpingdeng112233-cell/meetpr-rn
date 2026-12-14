@@ -1,8 +1,9 @@
+import { ApiError } from '@/api/client';
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import { SetSyncQueue, type PendingSet, type SyncStorage } from '../queue';
 import { overlaySetLogs } from '../overlay';
 
-const request = { plan_exercise_id: 'exercise', set_index: 0, weight_kg: '80', reps: 5, rpe: '8', completed: true };
+const request = { plan_exercise_id: '50000000-0000-4000-8000-000000000000', set_index: 0, weight_kg: '80', reps: 5, rpe: '8', completed: true };
 const input = (stableSetId = 'one', dayId = 'day') => ({ stableSetId, dayId, exerciseId: 'squat', request, loggedDate: '2026-11-05' });
 const flush = async () => { for (let i = 0; i < 60; i++) await Promise.resolve(); };
 function setup() {
@@ -199,7 +200,7 @@ test('a new unfilled row reusing a deleted slot survives restart and stale serve
   const log = q.snapshot().confirmed.extra.log;
   await q.remove({ stableSetId: 'extra', dayId: 'day', log }); await flush();
   await q.discardDraft('extra');
-  const draft = { stableSetId: 'extra', kind: 'extra', setIndex: 0, exercise: { id: 'exercise', plan_day_id: 'day' } } as import('../../model').WorkoutSetDraft;
+  const draft = { stableSetId: 'extra', kind: 'extra', setIndex: 0, exercise: { id: request.plan_exercise_id, plan_day_id: 'day' } } as import('../../model').WorkoutSetDraft;
   await q.saveDraft(draft);
   q.dispose(); const restored = s.create(); await restored.ready;
   expect(restored.snapshot().drafts?.extra).toEqual(draft);
@@ -270,5 +271,135 @@ test('112 repair 1: original weights remain account/date scoped and deletion cle
   await restored.discardDraft('one');
   const afterDelete = s.create(); await afterDelete.ready;
   expect(afterDelete.snapshot().originalWeights?.one).toBeUndefined();
+  s.stop();
+});
+
+test.each(['SET_HAS_COACH_FEEDBACK', 'SET_HAS_ATTACHMENT', 'SET_NOT_STUDENT_ADDED'] as const)('a queued extra rejected with %s survives restart and accepts later edits', async code => {
+  const s = setup(); const q = s.create();
+  await q.enqueue(input('extra')); await flush();
+  const log = q.snapshot().confirmed.extra.log;
+  await q.reconcileServerLogs([log]);
+  s.send.mockRejectedValueOnce(new ApiError('backend', code, { status: 409, code }));
+  await q.remove({ stableSetId: 'extra', dayId: 'day', log }); await flush();
+  expect(q.pending()).toEqual([]);
+  q.dispose(); const restored = s.create(); await restored.ready;
+  expect(overlaySetLogs([], restored.snapshot())).toEqual([log]);
+  await restored.enqueue({ ...input('extra'), request: { ...request, weight_kg: '91' } }); await flush();
+  expect(overlaySetLogs([log], restored.snapshot())).toMatchObject([{ weight_kg: '91' }]);
+  s.stop();
+});
+
+test('an unknown failed delete stays queued until retry confirms the outcome', async () => {
+  const s = setup(); const q = s.create();
+  await q.enqueue(input('extra')); await flush();
+  const log = q.snapshot().confirmed.extra.log;
+  s.send.mockRejectedValueOnce({ status: 409 });
+  await q.remove({ stableSetId: 'extra', dayId: 'day', log }); await flush(); q.dispose();
+  const restored = s.create(); await restored.ready;
+  expect(restored.pending()).toMatchObject([{ status: 'failed', remove: true }]);
+  await restored.sendNow('day', true); await flush();
+  expect(restored.pending()).toEqual([]);
+  expect(overlaySetLogs([log], restored.snapshot())).toEqual([]); s.stop();
+});
+
+test('a newly mistyped weight cannot enter the outbox or displace the last valid edit', async () => {
+  const s = setup(); s.offline(); const queue = s.create();
+  await queue.enqueue(input());
+  await expect(queue.enqueue({ ...input(), request: { ...request, weight_kg: '10000' } })).rejects.toThrow();
+  expect(queue.pending().map(row => row.log.weight_kg)).toEqual(['80']);
+  s.stop();
+});
+
+test.each([true, false])('upgrade isolates an invalid weight until corrected (edited before upgrade: %s)', async corrected => {
+  const s = setup(); s.offline(); const old = s.create();
+  await old.enqueue(input());
+  if (corrected) await old.enqueue({ ...input(), request: { ...request, weight_kg: '100' } });
+  await old.enqueue({ ...input('other'), request: { ...request, set_index: 1, weight_kg: '55' } });
+  const [first, ...rest] = old.pending();
+  old.dispose();
+  const invalid = { ...first, request: { ...first.request, weight_kg: '10000' }, log: { ...first.log, weight_kg: '10000' } };
+  await s.storage.setItem('training.set-sync.v1.alice', JSON.stringify({ pending: [invalid, ...rest], confirmed: {} }));
+  const queue = s.create(); await queue.ready; s.reconnect(); await flush();
+  await queue.sendNow('day', true); await flush();
+  if (!corrected) {
+    expect(s.send.mock.calls.map(([item]) => item.log.weight_kg)).toEqual(['55']);
+    expect(queue.pending()).toMatchObject([{ status: 'failed', log: { weight_kg: '10000' } }]);
+    await queue.enqueue({ ...input(), request: { ...request, weight_kg: '100' } }); await flush();
+  }
+  expect(s.send.mock.calls.map(([item]) => item.log.weight_kg)).toEqual(corrected ? ['100', '55'] : ['55', '100']);
+  queue.dispose(); const reopened = s.create(); await reopened.ready;
+  expect(reopened.pending()).toEqual([]);
+  expect(reopened.snapshot().confirmed.one.log.weight_kg).toBe('100');
+  s.stop();
+});
+
+test('500 offline edits each persist once, then each receipt persists once without rewriting the same snapshot', async () => {
+  const s = setup(); s.offline(); const queue = s.create();
+  let writes = 0;
+  const write = s.storage.setItem;
+  s.storage.setItem = async (key, value) => { writes++; await write(key, value); };
+  for (let index = 0; index < 500; index++) {
+    await queue.enqueue({ ...input('row-' + index), request: { ...request, set_index: index } });
+  }
+  expect(writes).toEqual(500);
+  queue.dispose();
+  const restored = s.create(); await restored.ready;
+  expect(restored.pending()).toHaveLength(500);
+  s.reconnect();
+  for (let i = 0; i < 500 && restored.pending().length; i++) await flush();
+  expect(restored.pending()).toEqual([]);
+  expect(s.send.mock.calls[499][0].stableSetId).toBe('row-499');
+  expect(writes).toEqual(1000);
+  s.stop();
+});
+
+test.each([true, false])('a wake waits for the in-flight edit and retries a failed disk write (success: %s)', async success => {
+  const s = setup(); const queue = s.create();
+  const write = s.storage.setItem;
+  let finish!: () => void;
+  s.storage.setItem = (key, value) => new Promise<void>((resolve, reject) => {
+    finish = () => success ? resolve(write(key, value)) : reject(new Error('write failed'));
+  });
+  const edit = queue.enqueue(input());
+  await flush();
+  await queue.sendNow(); await flush();
+  expect(s.send).not.toHaveBeenCalled();
+  s.storage.setItem = write; finish();
+  if (!success) {
+    await expect(edit).rejects.toThrow('write failed');
+    await flush();
+    expect(s.send).not.toHaveBeenCalled();
+    await queue.sendNow();
+  } else await edit;
+  await flush();
+  expect(s.send).toHaveBeenCalledTimes(1);
+  expect(queue.pending()).toEqual([]);
+  s.stop();
+});
+
+test.each(['new', 'old', 'corrected'])('a delete behind an invalid extra cannot hide it or destroy server attachments (%s)', async scenario => {
+  const olderDelete = scenario !== 'new';
+  const s = setup(); s.offline(); const old = s.create();
+  await old.enqueue(input('extra'));
+  const [first] = old.pending();
+  const removal = { stableSetId: 'extra', dayId: 'day', log: { ...first.log, id: 'server-extra' } };
+  if (olderDelete) await old.remove(removal);
+  const corrected = { ...input('extra'), request: { ...request, weight_kg: '100' } };
+  if (scenario === 'corrected') await old.enqueue(corrected);
+  const invalid = { ...first, request: { ...first.request, weight_kg: '10000' }, log: { ...first.log, weight_kg: '10000' } };
+  await s.storage.setItem('training.set-sync.v1.alice', JSON.stringify({ pending: [invalid, ...old.pending().slice(1)], confirmed: {} }));
+  old.dispose();
+  const migrated = s.create(); await migrated.ready; migrated.dispose();
+  const queue = s.create(); await queue.ready;
+  if (!olderDelete) expect(await queue.remove(removal)).toBe('syncing');
+  if (scenario !== 'corrected') {
+    expect(overlaySetLogs([], queue.snapshot())).toMatchObject([{ weight_kg: '10000' }]);
+    expect(queue.pending().filter(row => row.remove)).toHaveLength(olderDelete ? 1 : 0);
+    await queue.enqueue(corrected);
+  }
+  s.reconnect(); await flush();
+  expect(s.send.mock.calls.map(([entry]) => entry.remove)).toEqual([false]);
+  expect(queue.pending()).toEqual([]);
+  expect(overlaySetLogs([], queue.snapshot())).toMatchObject([{ weight_kg: '100' }]);
   s.stop();
 });

@@ -1,4 +1,5 @@
 import { useUnboundShell } from '@/navigation/unbound-shell';
+import { gymDayToday } from '@/domain/plan/workout-date-policy';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -14,8 +15,7 @@ import {
 import type { LiftFamily, PRBreakthroughEvent } from '@/domain/e1rm';
 import {
   buildResolvedExerciseFamilies,
-  dashboardE1RMRange,
-  utcDateText,
+  historySetRange,
 } from '@/features/history/summary-model';
 import { useFeedbackInboxViewModel } from '@/features/feedback/feedback-inbox';
 import { exerciseDisplayName, t } from '@/i18n';
@@ -40,17 +40,22 @@ export type HistoryViewModel = {
   acknowledgePR: (eventId: string) => Promise<void>;
 };
 
-export function useHistoryViewModel(studentId: string): HistoryViewModel {
+export function useHistoryViewModel(
+  studentId: string,
+  { includeWeeks = true }: { includeWeeks?: boolean } = {},
+): HistoryViewModel {
   const queryClient = useQueryClient();
   const now = useMemo(() => new Date(), []);
-  const today = utcDateText(now);
+  const today = gymDayToday(now);
   const importedHistoryRefreshToken = useStudentTabsStore(
     (state) => state.importedHistoryRefreshToken,
   );
-  const plansQuery = usePlans(studentId, { includeAll: true });
+  const shell = Boolean(useUnboundShell());
+  // A disabled query can still contain pre-unbind data. Never subscribe to the previous coach's plan keys.
+  const plansQuery = usePlans(shell ? '' : studentId, { includeAll: true });
   const planIds = useMemo(
-    () => (plansQuery.data?.plans ?? []).map((plan) => plan.id),
-    [plansQuery.data?.plans],
+    () => shell ? [] : (plansQuery.data?.plans ?? []).filter(plan => plan.trainee_id === studentId && plan.status !== 'draft').map(plan => plan.id),
+    [plansQuery.data?.plans, shell, studentId],
   );
   const detailQueries = useQueries({
     queries: planIds.map((planId) => ({
@@ -61,19 +66,20 @@ export function useHistoryViewModel(studentId: string): HistoryViewModel {
   });
   const logsQuery = useSetLogs(
     studentId,
-    { ...dashboardE1RMRange(today), scope: 'all' },
+    historySetRange(now),
     Boolean(studentId),
   );
   const exerciseQuery = useExerciseCatalog(Boolean(studentId));
   const profileQuery = useOnboardingProfile(studentId);
-  const shell = Boolean(useUnboundShell());
+  const logs = useMemo(() => logsQuery.data?.logs.filter(log => log.student_id === studentId) ?? [],
+    [logsQuery.data?.logs, studentId]);
   const feedback = useFeedbackInboxViewModel(shell ? '' : studentId);
   const [prEvents, setPREvents] = useState<PRBreakthroughEvent[]>([]);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const planDetails = useMemo(
-    () => detailQueries.flatMap((query) => (query.data ? [query.data] : [])),
-    [detailQueries],
+    () => detailQueries.flatMap(query => query.data?.trainee_id === studentId ? [query.data] : []),
+    [detailQueries, studentId],
   );
   const exerciseIndex = useMemo(
     () => buildExerciseIndex(exerciseQuery.data?.exercises ?? []),
@@ -87,7 +93,7 @@ export function useHistoryViewModel(studentId: string): HistoryViewModel {
 
   const pointsQuery = useQuery({
     queryKey: ['growth-source-points', studentId, logsQuery.dataUpdatedAt, exerciseQuery.dataUpdatedAt, profileQuery.dataUpdatedAt],
-    queryFn: () => loadGrowthHistory(trainingE1RMRepository, studentId, logsQuery.data?.logs ?? [], familyByExerciseId),
+    queryFn: () => loadGrowthHistory(trainingE1RMRepository, studentId, logs, familyByExerciseId),
     enabled: Boolean(studentId) && logsQuery.isSuccess && exerciseQuery.isSuccess && profileQuery.isSuccess,
   });
 
@@ -114,7 +120,7 @@ export function useHistoryViewModel(studentId: string): HistoryViewModel {
         logsQuery.refetch(),
         exerciseQuery.refetch(),
         profileQuery.refetch(),
-        plansQuery.refetch(),
+        shell ? undefined : plansQuery.refetch(),
         shell ? undefined : feedback.reload(),
         ...detailQueries.map((query) => query.refetch()),
       ]);
@@ -165,7 +171,7 @@ export function useHistoryViewModel(studentId: string): HistoryViewModel {
     if (!studentId) return { status: 'idle' };
     const loading =
       pointsQuery.isPending ||
-      plansQuery.isPending ||
+      (!shell && plansQuery.isPending) ||
       logsQuery.isPending ||
       exerciseQuery.isPending ||
       profileQuery.isPending ||
@@ -174,7 +180,7 @@ export function useHistoryViewModel(studentId: string): HistoryViewModel {
     const errorQuery = detailQueries.find((query) => query.isError);
     if (
       pointsQuery.isError ||
-      plansQuery.isError ||
+      (!shell && plansQuery.isError) ||
       logsQuery.isError ||
       exerciseQuery.isError ||
       profileQuery.isError ||
@@ -194,7 +200,6 @@ export function useHistoryViewModel(studentId: string): HistoryViewModel {
       };
     }
     if (loading) return { status: 'loading' };
-    const logs = logsQuery.data?.logs ?? [];
     const curves = buildGrowthCurves(logs, familyByExerciseId, now, pointsQuery.data);
     const familyByPlanExerciseId = new Map<string, LiftFamily>();
     for (const plan of planDetails) {
@@ -208,9 +213,9 @@ export function useHistoryViewModel(studentId: string): HistoryViewModel {
     return {
       status: 'loaded',
       plans: planDetails,
-      weeks: buildHistoryWeeks(planDetails, logs, exerciseIndex, today),
+      weeks: includeWeeks ? buildHistoryWeeks(planDetails, logs, exerciseIndex, today) : [],
       logs,
-      feedback: feedback.items,
+      feedback: shell ? [] : feedback.items,
       curves,
       sourcePoints: new Map((pointsQuery.data ?? []).map(point => [point.id, point])),
       stats: buildGrowthStats(logs, curves, profileQuery.data ?? null),
@@ -229,11 +234,10 @@ export function useHistoryViewModel(studentId: string): HistoryViewModel {
     exerciseQuery.isError,
     exerciseQuery.isPending,
     familyByExerciseId,
-    feedback.isError,
-    feedback.isLoading,
+    includeWeeks,
+    feedback,
     shell,
-    feedback.items,
-    logsQuery.data?.logs,
+    logs,
     logsQuery.error,
     logsQuery.isError,
     logsQuery.isPending,
@@ -257,7 +261,7 @@ export function useHistoryViewModel(studentId: string): HistoryViewModel {
 
   return {
     state,
-    recordCount: logsQuery.data?.logs.length,
+    recordCount: logsQuery.data && logs.length,
     isRefreshing,
     refresh,
     reload,

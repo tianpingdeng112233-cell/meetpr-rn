@@ -383,7 +383,10 @@ test('self-unbind returns to the training shell once and preserves the local mar
   client.clear();
 });
 
-test.each([false, true])('unbind conflict reconciles the gate and cold start (previous lost receipt: %s)', async lostReceipt => {
+test.each<[string, boolean]>([
+  ['NO_ACTIVE_BINDING', false], ['NO_ACTIVE_BINDING', true],
+  ['BINDING_CHANGED', false], ['BINDING_CHANGED', true],
+])('unbind conflict %s reconciles the gate and cold start (previous lost receipt: %s)', async (code, lostReceipt) => {
   const accepted = { ...pendingRequest, status: 'accepted' as const, coach_display_name: 'Alex' };
   jest.mocked(bindRepository.mine).mockResolvedValue({ bind_request: accepted });
   const client = new QueryClient();
@@ -395,9 +398,9 @@ test.each([false, true])('unbind conflict reconciles the gate and cold start (pr
     await expect(unbindTrainingCoach(STUDENT_ID, accepted.id, () => true)).rejects.toThrow('receipt lost');
   }
   jest.spyOn(globalThis, 'fetch').mockResolvedValue({
-    ok: false, status: 409, text: async () => JSON.stringify({ error: 'NO_ACTIVE_BINDING' }),
+    ok: false, status: 409, text: async () => JSON.stringify({ error: code }),
   } as Response);
-  post.mockImplementation(() => apiRequest('/student/unbind', { method: 'POST' }));
+  post.mockImplementation(bindingId => apiRequest('/student/unbind', { method: 'POST', body: { expected_binding_id: bindingId } }));
   jest.mocked(bindRepository.mine).mockResolvedValue({ bind_request: {
     ...accepted, status: 'cancelled', ended_at: '2026-11-30T11:00:00Z',
   } });

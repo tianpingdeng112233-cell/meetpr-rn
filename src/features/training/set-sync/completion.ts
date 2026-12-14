@@ -36,7 +36,11 @@ export class CompletionGate {
   private rejections = new Map<string, unknown>();
   snapshot = () => this.publishedDays;
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; };
-  private emit() { this.publishedDays = { ...this.days }; this.listeners.forEach(fn => fn()); }
+  private emit() {
+    // A prepared hold must not suppress automatic completion or undo.
+    this.publishedDays = Object.fromEntries(Object.entries(this.days).filter(([, day]) => day.released));
+    this.listeners.forEach(fn => fn());
+  }
   videoIntent(dayId: string) { return this.days[dayId]?.released ? this.days[dayId].video : undefined; }
   constructor(userId: string, private storage: SyncStorage, private complete: (dayId: string, body?: CompletionBody) => Promise<unknown>, private videos?: CompletionVideos, private clock: SyncClock = systemClock) {
     this.key = `training.completion-gate.v1.${userId}`;
@@ -45,7 +49,8 @@ export class CompletionGate {
       const raw = await storage.getItem(this.key);
       if (!raw) return;
       const stored: Record<string, GateDay> = JSON.parse(raw);
-      this.days = Object.fromEntries(Object.entries(stored).filter(([, day]) => !day.completed).map(([id, day]) => [id, day.body ? { ...day, released: true } : day]));
+      // The fill body is prepared before online sync. Only release authorizes completion.
+      this.days = Object.fromEntries(Object.entries(stored).filter(([, day]) => !day.completed));
       this.emit();
       if (Object.keys(this.days).length !== Object.keys(stored).length) {
         await storage.setItem(this.key, JSON.stringify(this.days));
@@ -62,7 +67,7 @@ export class CompletionGate {
       this.days[dayId] = { ...this.days[dayId], heldOffline: true }; await this.persist();
     });
   }
-  intent(dayId: string) { return this.days[dayId]; }
+  intent(dayId: string) { return this.publishedDays[dayId]; }
   pendingDays() { return Object.keys(this.days).filter(day => this.days[day].released && !this.days[day].completed); }
   async arm(dayId: string, video?: VideoCompletionIntent, body?: CompletionBody, immediate = false) {
     await this.ready;
@@ -70,7 +75,7 @@ export class CompletionGate {
       if (this.disposed) return;
       this.rejections.delete(dayId);
       const day = this.days[dayId];
-      if (!day) {
+      if (!day?.released) {
         this.days[dayId] = {
           completed: false, released: immediate, body, video,
           startedAt: body || immediate ? new Date(this.clock.now()).toISOString() : undefined,

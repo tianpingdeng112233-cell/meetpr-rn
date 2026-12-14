@@ -1,6 +1,7 @@
 import type { ChatMessage } from '@/api/domains/chat';
 import type { UploadCompleteRequest, UploadInitiateResponse } from '@/api/domains/uploads';
 import type { ChatVideoDraft } from './chat-video-outbox';
+import { stripUploadLocation } from '@/features/training/video-upload/training-video-module';
 
 type Parts = UploadCompleteRequest['parts'];
 type TransferDependencies = {
@@ -27,6 +28,8 @@ export function createChatVideoTransfer(deps: TransferDependencies) {
       try { await deps.remove(attachmentId); } catch { /* remote reclamation remains best effort */ }
     };
     try {
+      check();
+      await stripUploadLocation(draft.uri);
       check();
       const upload = await deps.initiate(draft);
       attachmentId = upload.attachment_id;
