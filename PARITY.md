@@ -1,5 +1,7 @@
 # PARITY — 1:1 复刻台账
 
+> **2026-12-14 · spec 124 Android，P1，T2 已放行，下一版国内包 CN25**　学员新登录页：竖向金色渐变、字标居中、账号占位「手机号 / 邮箱」（仍只认邮箱）、链接行只留「忘记密码？」、登录按钮柔金（David 12/12 拍板）、协议勾选默认不勾，未勾不发登录/注册请求；取消首启隐私弹窗，未登录永不弹，登录/注册成功时记同意。合入 main@0518d94e（#290）。CN release 并排包已在 meetpr16 验登录页、未勾提示、勾选、注册页勾选行与返回重置。**待验（候选包 CN25 上由 David 真机验）：真账号勾选后登录成功；带历史的老学员升级后第一屏正常；已登录老用户弹一次「隐私政策已更新」。**[JOURNAL](docs/journal/2026-12-12-124-rn.md)　[PR #290](https://github.com/tianpingdeng112233-cell/meetpr-rn/pull/290)
+
 > **2026-12-14 · Android 127 / iOS 127 / backend 085，T2 / P1，待审未发布**　聊天「＋」改为「分享训练组」。有视频随组附带，明确点发送后发出，附件异常需重试。训练、计时器、视频、点评与留言事件须先有当前版本的隐私同意。合并 124 后未登录不弹首启隐私窗。登录、注册和 Google 登录勾选协议且成功后记下官网 v2.3（2026-12-14），恢复会话缺少本版同意时先停采、提示政策更新，同意后不追记。[旧会话截图](docs/journal/evidence/127-android/policy-v23.png)。支持旧端、离线及原版本补发。选组仍限原计划游标。见[规格](specs/127-student-telemetry/SPEC.md)与[实现、截图和门禁](docs/journal/2026-12-14-127-android.md)。
 
 > **2026-12-14 · [124 合并 #289](docs/journal/2026-12-12-124-rn.md)**　未登录时不弹隐私窗。下方 #289 的未登录重弹记录仅适用于合并 124 前的包。恢复登录后，旧版或缺失的同意记录仍需确认 v2.2，读取失败按未同意处理。
@@ -140,7 +142,7 @@
 |---|---|---|
 | 设计 tokens 主题包 | 🔨 | G0-a:按 design-tokens-v3 / iOS 202e95db 重移植浅色默认、品牌金、三族十字面、主题/基础组件/自绘 tab;lint+tsc+177 Jest 通过,Android bundle 导出通过;ADB sandbox 权限阻断,待模拟器截图走查(旧 W0-A 走查不代表 v3 已对齐);2026-09-04 模拟器亲验 v3 登录页/BindGate 占位页(浅色底、白卡、金杠、Archivo 字标);逐屏视觉对齐随各功能卡走查 |
 | Global 登录 / 注册 / 找回密码 | 🔨 | [124](docs/journal/2026-12-12-124-rn.md) 登录和注册须主动勾选，Google 位于勾选行下方，未勾不启动授权。保留邮箱校验与两步找回。G0-c:邮箱 + Google PKCE、Global/China 构建切轨、按用户时区上报已实装;W3-v 三屏视觉对齐 iOS GlobalAuth*;SiwA 省略。32 suites / 234 tests、lint、tsc 通过;本卡沙箱无 ADB,视觉走查/截图待补;Google client 配置与 backend 多 audience 仍需外部前置验收 |
-| CN 登录 / 注册 / 找回密码（091、124） | 🔨 | [124](docs/journal/2026-12-12-124-rn.md) 三屏共用竖向渐变，登录居中字标，账号占位「手机号 / 邮箱」，仍只支持邮箱。登录和注册须勾选协议，获取验证码不限。无 Google。保留一页式注册和两步找回。124 装机待验。091 模拟器证据 `docs/evidence/spec091-20261010/`(连本机模拟后端)。真邮箱收码与注册成功待 backend #290 部署后验 |
+| CN 登录 / 注册 / 找回密码（091、124） | 🔨 | [124](docs/journal/2026-12-12-124-rn.md) 三屏共用竖向渐变，登录居中字标，账号占位「手机号 / 邮箱」，仍只支持邮箱。登录和注册须勾选协议，获取验证码不限。无 Google。保留一页式注册和两步找回。124 已在 meetpr16 装机验收（截图 docs/journal/evidence/124-rn/），真账号登录待 CN25 验。091 模拟器证据 `docs/evidence/spec091-20261010/`(连本机模拟后端)。真邮箱收码与注册成功待 backend #290 部署后验 |
 | i18n 字符串层 + 全仓英文化 | 🔨 | W3-i18n:剩余 15 missing/0 drift 清零；取消 login/onboarding 屏幕豁免并替换 login 10 处中文；新增全 src 标记守卫与 9 个带来源 RN key；补 CoachKit 3 个复数索引；lint/tsc/58 suites·379 Jest 通过。正典不改；已知 Sun 误译、历史 CoachKit runtime 差异和 Apple 格式限制见 JOURNAL。ADB socket 被 sandbox 拒绝，待模拟器截图验收 |
 | API client + auth 全链 | ✅ | 117-C：双轨已接停用回登录提示，换账号隔离查询缓存，mock 验证同账号恢复后续传。[117-C 实装与验证](docs/journal/2026-11-30-117-C.md)。 W0-B;staging 真登录/登出冒烟通过;⚠️后端响应 camelCase 已勘误进参照包 |
 | 导航骨架 + BindGate(评估封存照抄) | ✅ | W0-C;当前教练/学员均 4 tab(教练后续按 W2-a 收口)/登出模拟器实测 |
