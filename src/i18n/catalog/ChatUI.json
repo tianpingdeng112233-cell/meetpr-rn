@@ -89,8 +89,8 @@
 "zh": "图片暂不可用"
 },
 "chat.includeVideo": {
-"en": "Include this set's video",
-"zh": "一并发送这组视频"
+"en": "This set’s video will be included",
+"zh": "将一并发送这组视频"
 },
 "chat.invalidSetRecord": {
 "en": "This set cannot be shared right now",
@@ -384,9 +384,12 @@
 "en": "Saved to Photos",
 "zh": "已存入相册"
 },
+"chat.checkVideoAgain": {"en":"Could not verify whether this set has a video. Refresh before sending.","zh":"暂时无法确认这组是否有视频，请刷新后再发送"},
+"chat.retryVideoUpload": {"en":"Retry video upload","zh":"重试上传视频"},
+"chat.videoMissing": {"en":"Video file unavailable. Select it again from the training screen.","zh":"视频文件已不在本机，请到训练页重新选择"},
 "chat.videoFailed": {
-"en": "Video upload failed. Retry from the training screen first.",
-"zh": "视频上传失败，请先在训练页重试"
+"en": "Video upload failed. Retry to include it in your message.",
+"zh": "视频上传失败，请重试后再发送"
 },
 "chat.videoMarker": {
 "en": "Video marker",
@@ -409,12 +412,12 @@
 "zh": "视频已就绪"
 },
 "chat.videoUnavailable": {
-"en": "This video is no longer available. Deselect it to continue.",
-"zh": "这段视频已不可用，请取消勾选后继续"
+"en": "This video is no longer available. Reopen the picker to refresh.",
+"zh": "这段视频已不可用，请重新打开选组页面"
 },
 "chat.videoUploading": {
-"en": "Video is uploading. You can still send the message.",
-"zh": "视频上传中，仍可继续发送"
+"en": "Your message will wait for the video to finish uploading.",
+"zh": "视频上传中，消息会等视频上传完成后发出"
 },
 "chat.weightRepsMetric": {
 "en": "WEIGHT × REPS",

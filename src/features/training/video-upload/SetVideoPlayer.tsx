@@ -18,7 +18,7 @@ import { useSetVideoPlayerHost } from './SetVideoPlayerHost';
 import { initialSetPlayback, setPlaybackRates, setPlaybackReducer } from './set-playback';
 
 /** The host keeps the native surface mounted across inline/full-screen layout changes. */
-export function SetVideoPlayer({ uri, videoId, refreshURL, badge, allowGalleryExport = false, readOnly = false, onClose, onReview }: { uri: string; videoId?: string; refreshURL: () => Promise<string>; badge?: VideoBadgeInfo | null; allowGalleryExport?: boolean; readOnly?: boolean; onClose?: () => void; onReview?: () => void }) {
+export function SetVideoPlayer({ uri, videoId, refreshURL, badge, allowGalleryExport = false, readOnly = false, onClose, onReviewShown, onReview }: { uri: string; videoId?: string; refreshURL: () => Promise<string>; badge?: VideoBadgeInfo | null; allowGalleryExport?: boolean; readOnly?: boolean; onClose?: () => void; onReviewShown?: () => void; onReview?: () => void }) {
   const availableHost = useSetVideoPlayerHost();
   const host = readOnly ? null : availableHost;
   const anchor = useRef<View>(null);
@@ -127,7 +127,7 @@ export function SetVideoPlayer({ uri, videoId, refreshURL, badge, allowGalleryEx
         <View style={{ paddingTop: insets.top + spacing.sm, paddingHorizontal: spacing.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
           <PlayerIconButton name="close" label={t('chat.closePlayback')} onPress={() => onClose?.()} />
           {allowGalleryExport && badge ? <GalleryExportButton uri={source} videoId={videoId} badge={badge} refreshURL={refreshURL} /> : null}
-          {onReview ? <Pressable accessibilityRole="button" accessibilityLabel={t('training.coachReviewed')} onPress={onReview}
+          {onReview ? <Pressable accessibilityRole="button" accessibilityLabel={t('training.coachReviewed')} onPress={onReview} onLayout={onReviewShown}
             style={{ minHeight: spacing.minimumHitTarget, justifyContent: 'center' }}>
             <View style={{ height: 30, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.videoReviewedFill, borderWidth: 1, borderColor: colors.videoReviewedBorder, flexDirection: 'row', alignItems: 'center', gap: spacing.xs }}>
               <Text style={{ ...font.body(12, 'semibold'), color: colors.videoReviewedText }}>{t('training.coachReviewed')}</Text>

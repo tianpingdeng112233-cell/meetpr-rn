@@ -1,3 +1,5 @@
+import { studentAction, operationId, studentScope, type StudentContext } from '@/analytics/student-action';
+import { TrimMetrics } from './telemetry';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CameraView, Camera, type CameraType } from 'expo-camera';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
@@ -30,6 +32,9 @@ const clockText = (seconds: number) =>
     .toString()
     .padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`;
 type CameraRecorderProps = {
+  context?: StudentContext;
+  onConfirm?:()=>void;
+  onProcessingError?:()=>void;
   badge?: VideoBadgeInfo | null;
   getBadge?: () => VideoBadgeInfo | null | undefined;
   onLibrary?: () => void;
@@ -39,7 +44,7 @@ type CameraRecorderProps = {
 };
 
 export function CameraRecorder({
-  badge, getBadge, onLibrary,
+  badge, getBadge, onLibrary, context, onConfirm, onProcessingError,
   onClose,
   onUse,
   maxDurationSeconds = VIDEO_MAX_DURATION_SECONDS,
@@ -57,9 +62,18 @@ export function CameraRecorder({
   const { scheme } = useTheme();
   const [dragging, setDragging] = useState(false);
   const camera = useRef<CameraView>(null);
+  const [captureSession] = useState(()=>({owner:studentScope(),context:{...context,operation_id:operationId()},opened:Date.now()}));
+  const cameraReadyAt = useRef(0);
+  const [trimMetrics,setTrimMetrics]=useState(()=>new TrimMetrics('camera',context));
+  useEffect(()=>{
+    if (captureSession.owner) studentAction('camera',{...captureSession.context,stage:'open'},captureSession.owner);
+  },[captureSession]);
   const [permission, setPermission] = useState<
     'loading' | 'granted' | 'denied'
   >('loading');
+  useEffect(()=>{
+    if (permission==='denied') studentAction('camera',{...captureSession.context,stage:'permission'},captureSession.owner);
+  },[permission,captureSession]);
   const [facing, setFacing] = useState<CameraType>('back');
   const [canFlip, setCanFlip] = useState(true);
   const switchingFrom = useRef<CameraType | null>(null);
@@ -98,7 +112,7 @@ export function CameraRecorder({
     }).catch(release);
     return release;
   }, [keepAwakeId, keepAwake]);
-  const { session, workingUri, thumbnails, status, playback } = useTrimSource(review, () => {}, 'review');
+  const { session, workingUri, thumbnails, status, playback } = useTrimSource(review, (outcome,current) => { if (outcome.type === 'failed') trimMetrics.report('failed', current); }, 'review');
   const { player, selection, ready: trimReady, playing, setPlaying, move, toggle, onLoad, onSeek, onProgress, onEnd } = playback;
   const generation = useRef(0);
   const ownedUri = useRef<string | null>(null);
@@ -152,7 +166,10 @@ export function CameraRecorder({
       // Only interrupt an in-flight recording; completed reviews still own their local video.
       // Android also reports a transient 'background' while the camera / permission activity attaches,
       // so closing the recorder here would dismiss it before the user ever sees it.
-      if (backgrounded.current && recordingActive.current) cameraRefStop();
+      if (backgrounded.current && recordingActive.current) {
+        studentAction('camera',{...captureSession.context,stage:'interrupted'},captureSession.owner);
+        cameraRefStop();
+      }
       if (state === 'active' && ownedUri.current && !closed.current) setReview(ownedUri.current);
     });
     const cameraRefStop = () => cameraRef.current?.stopRecording();
@@ -167,7 +184,7 @@ export function CameraRecorder({
       deleteLocalVideo(ownedUri.current);
       subscription.remove();
     };
-  }, []);
+  }, [captureSession]);
   useEffect(() => {
     if (review && preferenceLoaded && saveToPhotos) void requestPhotos();
   }, [review, preferenceLoaded, saveToPhotos]);
@@ -204,7 +221,10 @@ export function CameraRecorder({
     setError(false);
     setRecording(true);
     setElapsed(0);
-    startedAt.current = Date.now();
+    const started = Date.now();
+    startedAt.current = started;
+    const readyAt = cameraReadyAt.current;
+    const offset = -new Date(started).getTimezoneOffset();
     try {
       const video = await camera.current?.recordAsync({
         maxDuration: maxDurationSeconds,
@@ -214,12 +234,21 @@ export function CameraRecorder({
         return;
       }
       if (!video?.uri || localVideoSize(video.uri) <= 0) throw new Error('Recording incomplete');
+      // Expo resolves recordAsync on completion and exposes no recording-start callback.
+      // Use a nonempty native recording as evidence, retaining the original attempt time.
+      if (captureSession.owner) studentAction('camera',{
+        ...captureSession.context,stage:'start',lens:facing,offset_min:offset,
+        duration_ms:readyAt?Math.max(0,started-readyAt):undefined,
+      },captureSession.owner,started);
       ownedUri.current = video.uri;
       setHintClosed(false);
       trimTouched.current = false;
       if (!backgrounded.current) setReview(video.uri);
     } catch {
-      if (current === generation.current && !closed.current) setError(true);
+      if (current === generation.current && !closed.current) {
+        if (!backgrounded.current) studentAction('camera',{...captureSession.context,stage:'failed',lens:facing},captureSession.owner);
+        setError(true);
+      }
     } finally {
       recordingActive.current = false;
       if (current === generation.current && !closed.current)
@@ -229,6 +258,7 @@ export function CameraRecorder({
   const use = async () => {
     if (!review || usingRef.current || closed.current) return;
     const badgeAtUse = getBadge ? getBadge() : badge;
+    trimMetrics.report('confirm',selection); onConfirm?.();
     usingRef.current = true;
     setUsing(true);
     const current = session.current;
@@ -248,6 +278,7 @@ export function CameraRecorder({
         if (!current.active || closed.current) return;
       } catch (error) {
         if (!closed.current && current.active) {
+          trimMetrics.report('failed',selection); onProcessingError?.();
           warnTrimPreparation('export', error);
           ToastAndroid.show(t('student.cameraRecorderView.copy011'), ToastAndroid.LONG);
           usingRef.current = false;
@@ -257,8 +288,12 @@ export function CameraRecorder({
       }
     }
     const output = result?.uri ?? review;
-    const photoSave = saveToPhotos
-      ? saveRecordingVideo(output, badgeAtUse, capture, requestPhotos(), result?.durationMs ?? (selection.sourceDurationSeconds || elapsed) * 1000).then(() => true, () => {
+    const photoPermission = saveToPhotos ? requestPhotos() : undefined;
+    const photoSave = photoPermission
+      ? saveRecordingVideo(output, badgeAtUse, capture, photoPermission, result?.durationMs ?? (selection.sourceDurationSeconds || elapsed) * 1000).then(() => {
+        studentAction('album',{stage:'saved'},captureSession.owner); return true;
+      }, () => {
+        void photoPermission.then(allowed=>studentAction('album',{stage:allowed?'failed':'denied'},captureSession.owner));
         ToastAndroid.show(t('student.cameraRecorderView.copy013'), ToastAndroid.LONG);
         return false;
       })
@@ -275,6 +310,8 @@ export function CameraRecorder({
   };
   const close = () => {
     if (usingRef.current) return;
+    if (review) trimMetrics.report('exit',selection);
+    else studentAction('camera',{...captureSession.context,stage:'exit'},captureSession.owner);
     releaseKeepAwake.current();
     setDismissed(true);
     closed.current = true;
@@ -302,6 +339,7 @@ export function CameraRecorder({
             {review ? <AppButton variant="link" disabled={using} label={t('student.cameraRecorderView.copy009')} onPress={() => {
               if (usingRef.current) return;
               session.current?.dispose();
+              setTrimMetrics(new TrimMetrics('camera',context));
               deleteLocalVideo(review);
               ownedUri.current = null;
               setReview(null);
@@ -356,11 +394,17 @@ export function CameraRecorder({
               videoQuality="720p"
               videoBitrate={2_750_000}
               onCameraReady={() => {
+                if (switchingFrom.current) studentAction('camera',{...captureSession.context,stage:'flip',lens:facing},captureSession.owner);
+                if (!cameraReadyAt.current) {
+                  cameraReadyAt.current=Date.now();
+                  studentAction('camera',{...captureSession.context,stage:'ready',lens:facing,duration_ms:Math.max(0,cameraReadyAt.current-captureSession.opened)},captureSession.owner);
+                }
                 switchingFrom.current = null;
                 setReady(true);
               }}
               onMountError={() => {
                 const previous = switchingFrom.current;
+                studentAction('camera',{...captureSession.context,stage:previous?'flip_failed':'failed',lens:facing},captureSession.owner);
                 if (previous) {
                   switchingFrom.current = null;
                   ToastAndroid.show(t('student.camera.switchFailed'), ToastAndroid.SHORT);
@@ -440,7 +484,7 @@ export function CameraRecorder({
         </View>
         {permission === 'granted' && review ? (
           <View style={{ padding: spacing.base, gap: spacing.md }}>
-            {status !== 'failed' ? <TrimTimeline selection={selection} thumbnails={thumbnails} enabled={status === 'ready' && trimReady && !using} position={playback.position} onDraggingChange={setDragging}
+            {status !== 'failed' ? <TrimTimeline metrics={trimMetrics} selection={selection} thumbnails={thumbnails} enabled={status === 'ready' && trimReady && !using} position={playback.position} onDraggingChange={setDragging}
               onScrub={(seconds, exact) => { if (status === 'ready' && trimReady && !usingRef.current) playback.scrub(seconds, exact); }}
               onMove={(edge, seconds) => {
               if (status === 'ready' && trimReady && !usingRef.current) { trimTouched.current = true; move(edge, seconds); }

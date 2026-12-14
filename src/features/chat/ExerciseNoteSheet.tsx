@@ -1,13 +1,14 @@
+import { operationId, studentScope } from '@/analytics/student-action';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Modal, Text, TextInput, View } from 'react-native';
 import { AppButton, font, useColors } from '@/design';
 import { t } from '@/i18n';
 import type { ExerciseRef } from '@/api/domains/chat';
 import { isContentBlocked } from '@/api/client';
-import { blockedExerciseDraft, enqueueExerciseNote, exerciseNoteBody } from './exercise-note-outbox';
+import { blockedExerciseDraft, enqueueExerciseNote, exerciseNoteBody, reportNote, type NoteVisit } from './exercise-note-outbox';
 import { showToast } from '@/design/Toast';
 
-type EditorProps = { studentId: string; coachId: string; reference: ExerciseRef; onClose: () => void };
+type EditorProps = { phase?:NoteVisit['phase']; studentId: string; coachId: string; reference: ExerciseRef; onClose: () => void };
 
 export function ExerciseNoteSheet(props: EditorProps) {
   const { exercise_id, plan_exercise_id, plan_day_id, day_date } = props.reference;
@@ -15,11 +16,21 @@ export function ExerciseNoteSheet(props: EditorProps) {
   return <ExerciseNoteEditor key={key} {...props} />;
 }
 
-function ExerciseNoteEditor({ studentId, coachId, reference, onClose }: EditorProps) {
+function ExerciseNoteEditor({ studentId, coachId, reference, onClose, phase = 'unknown' }: EditorProps) {
   const colors = useColors();
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
+  const [impression] = useState(() => {
+    const owner = studentScope();
+    const visit_id = operationId();
+    return {reference, visit: owner && visit_id ? { owner, visit_id, phase } : undefined};
+  });
+  const confirmed = useRef(false);
+  useEffect(() => {
+    reportNote(impression.reference, impression.visit, 'open');
+    return () => { if (!confirmed.current) reportNote(impression.reference, impression.visit, 'exit'); };
+  }, [impression]);
   const edited = useRef(false);
   const active = useRef(true);
   useLayoutEffect(() => {
@@ -35,7 +46,9 @@ function ExerciseNoteEditor({ studentId, coachId, reference, onClose }: EditorPr
     setSending(true);
     setError('');
     try {
-      await enqueueExerciseNote(studentId, coachId, reference, text);
+      confirmed.current = true;
+      if (impression.visit) await enqueueExerciseNote(studentId, coachId, reference, text, impression.visit);
+      else await enqueueExerciseNote(studentId, coachId, reference, text);
       if (active.current) {
         close();
         showToast(t('training.allDay.noteSent'), true);

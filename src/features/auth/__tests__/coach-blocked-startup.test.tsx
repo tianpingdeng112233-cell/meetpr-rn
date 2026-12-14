@@ -119,7 +119,7 @@ test('confirming the first privacy notice keeps the cached coach block on the lo
   expect(await isPrivacyNoticeConfirmed()).toBe(true);
   expect(agree()).toHaveLength(0);
   expect(Alert.alert).not.toHaveBeenCalled();
-  expect(globalThis.fetch).toHaveBeenCalledWith(expect.stringMatching(/\/events$/), expect.objectContaining({ method: 'POST' }));
+  expect(globalThis.fetch).not.toHaveBeenCalledWith(expect.stringMatching(/\/events$/), expect.objectContaining({ method: 'POST' }));
   expectBlockedLogin();
 });
 

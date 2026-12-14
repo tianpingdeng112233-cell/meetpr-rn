@@ -6,6 +6,8 @@ import { useSessionStore } from '@/api/session';
 import { plansRepository, type PlanDetail, type CompletionBody, type DayCompletion } from '@/api/domains/plans';
 import { setsRepository, type SetLogUpsertRequest } from '@/api/domains/sets';
 import { trainingE1RMRepository } from '../storage';
+import { track } from '@/analytics/client';
+import { AnalyticsEvent } from '@/analytics/types';
 import { t } from '@/i18n';
 import { saveErrorCopy } from '../save-errors';
 import { gymDayText } from '../policy';
@@ -48,6 +50,12 @@ export function accountSetSync(studentId: string): AccountSync {
     },
   });
   const queue = new SetSyncQueue(studentId, { storage: AsyncStorage, isActive: active, send,
+    onSaved: entry => {
+      if (!active() || entry.log.is_warmup) return;
+      const video = useVideoUploadStore.getState().records[studentId + ':' + entry.stableSetId];
+      void track(AnalyticsEvent.SetLogged, {exercise_id:entry.exerciseId, set_index:entry.log.set_index,
+        has_video:Boolean(video && video.status !== 'none'), outcome:entry.log.failed?'failed':'completed'});
+    },
     onRemovalRejected: error => Alert.alert(t('student.setEntrySheet.copy010'), saveErrorCopy(error)),
     onRemoved: entry => {
       void trainingE1RMRepository.removeSetLog(studentId, entry.log.id).catch(() => {});

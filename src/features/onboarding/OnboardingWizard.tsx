@@ -19,7 +19,7 @@ import {
   createEmptyOnboardingForm,
   fullOnboardingPatch,
   invalidFieldsForStep,
-  mergeServerAndDraft,
+  mergeServerAndDraft, usesOnboardingDraft,
   ONBOARDING_STEP_COUNT,
   getOnboardingStepTitles,
   onboardingPatchForStep,
@@ -32,10 +32,10 @@ import { OnboardingStepContent } from './OnboardingSteps';
 import { onboardingDraftStorage } from './storage';
 
 const STEP_ANALYTICS_NAMES = [
-  'goal',
-  'experience',
+  'basics',
+  'background',
   'lifts',
-  'review',
+  'supplement',
 ] as const;
 
 type Props = {
@@ -56,6 +56,7 @@ export function OnboardingWizard({
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [form, setForm] = useState<OnboardingForm>(() => createEmptyOnboardingForm());
+  const [usedDraft, setUsedDraft] = useState(false);
   const [step, setStep] = useState<OnboardingStep>(1);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
@@ -77,6 +78,7 @@ export function OnboardingWizard({
       .read(studentId)
       .then((draft) => {
         if (!active) return;
+        setUsedDraft(usesOnboardingDraft(profile, draft));
         const merged = mergeServerAndDraft(profile, draft);
         setForm(merged);
         setStep(resumeStep(merged));
@@ -87,6 +89,7 @@ export function OnboardingWizard({
       })
       .catch(() => {
         if (!active) return;
+        setUsedDraft(false);
         const merged = mergeServerAndDraft(profile, null);
         setForm(merged);
         setStep(resumeStep(merged));
@@ -102,8 +105,8 @@ export function OnboardingWizard({
   useEffect(() => {
     if (!visible || loading) return;
     void track(AnalyticsEvent.OnboardingStep, {
-      name: STEP_ANALYTICS_NAMES[step - 1],
-      step,
+      step_name: STEP_ANALYTICS_NAMES[step - 1],
+      step_index: step,
     });
   }, [loading, step, visible]);
 
@@ -139,7 +142,7 @@ export function OnboardingWizard({
     try {
       await persistDraft();
       await bestEffortPatch(step);
-      await track(AnalyticsEvent.FlowCancel, { flow: 'onboarding', step });
+      void track(AnalyticsEvent.FlowCancel, { flow: 'onboarding', from_screen: AnalyticsScreen.OnboardingWizard });
       onExit();
     } finally {
       setEditing(false);
@@ -162,7 +165,7 @@ export function OnboardingWizard({
     try {
       const completed = await onboardingRepository.complete();
       await onboardingDraftStorage.clear(studentId);
-      await track(AnalyticsEvent.OnboardingComplete, { steps: ONBOARDING_STEP_COUNT });
+      void track(AnalyticsEvent.OnboardingComplete, { n_steps_filled: ONBOARDING_STEP_COUNT, used_draft_resume: usedDraft });
       onCompleted(completed);
     } catch (error) {
       const validation = completionValidationResult(error);

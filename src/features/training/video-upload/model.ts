@@ -45,6 +45,7 @@ export type VideoUploadStatus =
   | 'waiting';
 
 export type VideoUploadRecord = {
+  delivery?: import('./telemetry').Delivery;
   lowFile?: { uri: string; sizeBytes: number };
   tierDecision?: 'requested' | 'low' | 'fallback';
   hadNetworkFailure?: boolean;
@@ -84,6 +85,7 @@ export type VideoUploadEvent =
   | { type: 'localCleared' }
   | {
       type: 'attach';
+      delivery?: import('./telemetry').Delivery;
       source: SelectedVideo;
       logRequest?: SetLogUpsertRequest;
       startLow?: boolean;
@@ -179,6 +181,7 @@ export function videoUploadReducer(
       return {
         ...EMPTY_VIDEO_UPLOAD,
         status: 'pending',
+        delivery: event.delivery,
         tierDecision: event.startLow ? 'requested' : undefined,
         createdAt: Date.now(),
         source: event.source,

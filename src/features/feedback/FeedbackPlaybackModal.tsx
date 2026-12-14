@@ -16,7 +16,7 @@ export function FeedbackPlaybackModal({ item, session }: { item: FeedbackVideoPl
   const entry = feedback.data?.items.find(feedbackItem => feedbackItem.id === item.feedbackId);
   const association = feedbackVideoAssociation(item.id, videos.data?.videos ?? [], entry?.video);
   return <Modal visible animationType="slide" statusBarTranslucent navigationBarTranslucent onRequestClose={session.close}>
-    <FeedbackVideoPlayer getExportBadge={association.kind === 'available' ? async () => {
+    <FeedbackVideoPlayer visit={session.visit} getExportBadge={association.kind === 'available' ? async () => {
       let video = videos.data?.videos.find(row => row.id === item.id);
       if (!video?.set_log_id) video = (await videos.refetch()).data?.videos.find(row => row.id === item.id);
       return currentFeedbackExportBadge(studentId, video, entry?.day_date, association.video);

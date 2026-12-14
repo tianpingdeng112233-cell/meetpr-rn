@@ -1,3 +1,4 @@
+import { studentScope } from '@/analytics/student-action';
 import { ApiError } from '@/api/client';
 import { uploadsRepository } from '@/api/domains/uploads';
 import { flushVideoUploads, updateUploadMaintenance, useVideoUploadStore } from './store';
@@ -45,7 +46,7 @@ export function cleanAbandoned(studentId: string, active: () => boolean): Promis
               old.createdAt === item.createdAt,
           );
           if (
-            !siblings.some(([, old]) => old.reportedCodes.includes(code)) &&
+            studentScope() && !siblings.some(([, old]) => old.reportedCodes.includes(code)) &&
             !(same && record.reportedCodes?.includes(code))
           ) {
             if (same) state.dispatch(studentId, item.stableSetId, { type: 'diagnostic', code });

@@ -13,7 +13,7 @@ export function TrainingHistoryScreen() {
   const router = useRouter();
   const studentId = useSessionStore(state => state.user?.id ?? '');
   const vm = useHistoryViewModel(studentId, { includeWeeks: false });
-  useFocusEffect(useCallback(() => { void track(AnalyticsEvent.ProgressViewed, { tab: 'history' }); }, []));
+  useFocusEffect(useCallback(() => { if (vm.state.status === 'loaded') void track(AnalyticsEvent.ProgressViewed, { tab: 'history' }); }, [vm.state.status]));
   if (vm.state.status === 'loaded') return <TrainingCalendar key={studentId} data={vm.state} studentId={studentId} onBack={() => router.back()} />;
   return <Screen edges={['top', 'left', 'right']}>
     <ProgressPageHeader title={t('student.e1rmSourceHistory')} onBack={() => router.back()} />

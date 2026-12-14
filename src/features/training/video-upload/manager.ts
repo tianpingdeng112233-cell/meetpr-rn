@@ -1,3 +1,5 @@
+import { beginDelivery, deliveryEvent } from './telemetry';
+import { studentScope, type StudentContext } from '@/analytics/student-action';
 import { aliasRecordingSource, beginUploadPreparation, uploadPreparationFinished } from './recording-gallery';
 import { holdPickerVideo } from './picker-cache';
 import { cleanAbandoned } from './abandoned';
@@ -192,7 +194,7 @@ function missingVideoError(): VideoNativeError {
 }
 
 function diagnostic(id: UploadIdentity, code: string) {
-  if (recordFor(id)?.reportedCodes?.includes(code)) return;
+  if (!studentScope() || recordFor(id)?.reportedCodes?.includes(code)) return;
   dispatch(id, { type: 'diagnostic', code });
   reportUploadCode(code, id.stableSetId);
 }
@@ -559,12 +561,22 @@ export const videoUploadManager = {
     selection: SelectedVideo & { photoSave?: Promise<boolean> },
     ensure: EnsureSetLog,
     buildLogRequest?: () => SetLogUpsertRequest | undefined,
+    confirmed?: ReturnType<typeof beginDelivery> | null,
   ): Promise<void> {
     const key = keyFor(id);
     const { photoSave, ...source } = selection;
     const pending = attachments.get(key);
     if (pending?.sourceUri === source.uri) return pending.done;
-    const releaseEdit = preserveVideoAttachment(id.studentId, id.stableSetId, buildLogRequest?.());
+    const target = buildLogRequest?.();
+    const context: StudentContext = {
+      set_id:id.stableSetId,offset_min:-new Date().getTimezoneOffset(),set_index:target?.set_index,
+      plan_exercise_id:target && 'plan_exercise_id' in target ? target.plan_exercise_id : undefined,
+      exercise_id:target && 'exercise_id' in target ? target.exercise_id : undefined,
+      plan_day_id:target && 'plan_day_id' in target ? target.plan_day_id : undefined,
+      set_log_id:recordFor(id)?.setLogId ?? undefined,
+    };
+    const delivery = confirmed === null ? undefined : confirmed ?? beginDelivery(context);
+    const releaseEdit = preserveVideoAttachment(id.studentId, id.stableSetId, target);
     const selectedAt = uploadNow();
     const finishPreparation = beginUploadPreparation(source.uri);
     const releasePicker = holdPickerVideo(source.uri);
@@ -581,7 +593,7 @@ export const videoUploadManager = {
         const startLow = selectUploadTier({ newVideo: true, now: selectedAt,
           lastWeakAt: useVideoUploadStore.getState().lastWeakAt[id.studentId],
           sentBytes: 0, elapsedMs: 0, remainingBytes: 0 }) === 'low';
-        dispatch(id, { type: 'attach', source: retained, logRequest, startLow, previousAttachmentId: previous?.session ? null : previous?.attachmentId });
+        dispatch(id, { type: 'attach', delivery, source: retained, logRequest, startLow, previousAttachmentId: previous?.session ? null : previous?.attachmentId });
         pendingPhotoSaves.delete(key);
         if (photoSave) {
           pendingPhotoSaves.set(key, photoSave);
@@ -606,7 +618,10 @@ export const videoUploadManager = {
         recordFor(id)?.status !== 'failed'
       )
         await execute(id, ensure);
-    })().finally(() => {
+    })().catch(error => {
+      if (recordFor(id)?.delivery?.id !== delivery?.id) deliveryEvent({delivery,setLogId:null,attachmentId:null},'failed');
+      throw error;
+    }).finally(() => {
       releasePicker(false);
       finishPreparation();
       if (attachments.get(key)?.done === done) attachments.delete(key);
@@ -615,7 +630,7 @@ export const videoUploadManager = {
     attachments.set(key, { sourceUri: source.uri, done });
     return done;
   },
-  async retry(id: UploadIdentity, ensure?: EnsureSetLog, buildLogRequest?: () => SetLogUpsertRequest): Promise<void> {
+  async retry(id: UploadIdentity, ensure?: EnsureSetLog, buildLogRequest?: () => SetLogUpsertRequest, manual = true): Promise<void> {
     const record = recordFor(id);
     if (!record || (record.status !== 'waiting' && !hasVideoDeliveryFailure(record))) return;
     // Do not restart an active retry; waiting jobs can jump their backoff timer.
@@ -626,6 +641,7 @@ export const videoUploadManager = {
     await attachments.get(keyFor(id))?.done;
     await jobs.get(keyFor(id))?.done;
     if (recordFor(id) !== record) return;
+    if (manual) deliveryEvent(record,'retry');
     const logRequest = buildLogRequest?.();
     if (record.status === 'failed') dispatch(id, { type: 'retry', logRequest });
     else if (record.retry?.failure === 'session') { resume(id); return; }

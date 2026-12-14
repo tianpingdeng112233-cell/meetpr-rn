@@ -1,3 +1,4 @@
+import { deliveryEvent } from './telemetry';
 import { SetLogUpsertRequestSchema, type SetLogUpsertRequest } from '@/api/domains/sets';
 import { videosRepository, type StudentVideo } from '@/api/domains/videos';
 import AsyncStorage from '@/demo/storage';
@@ -28,6 +29,7 @@ const SelectedVideoSchema = z.object({
 });
 
 const VideoUploadRecordSchema = z.object({
+  delivery: z.object({ id:z.uuid(), owner:z.string() }).optional().catch(undefined),
   lowFile: z.object({ uri: z.string(), sizeBytes: z.number().positive() }).optional(),
   tierDecision: z.enum(['requested', 'low', 'fallback']).optional(),
   hadNetworkFailure: z.boolean().optional(),
@@ -214,6 +216,10 @@ export const useVideoUploadStore = create<VideoUploadStore>((set, get) => ({
     remoteRequests.delete(key);
     const current = get().records[key] ?? EMPTY_VIDEO_UPLOAD;
     const next = videoUploadReducer(current, event);
+    if (event.type === 'remove') deliveryEvent(current,'removed');
+    else if (event.type === 'attach') deliveryEvent(current,'replaced');
+    else if (next.status === 'failed' && current.status !== 'failed') deliveryEvent(next,'failed');
+    else if (next.status === 'uploaded' && current.status !== 'uploaded') deliveryEvent(next,'linked');
     const records = { ...get().records };
     if (next.status === 'none') delete records[key];
     else records[key] = next;

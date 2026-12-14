@@ -1,3 +1,4 @@
+import { registerStudentTelemetry } from '@/analytics/student-action';
 import { expect, jest, test } from '@jest/globals';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ApiError } from '@/api/client';
@@ -24,6 +25,26 @@ test('a blocked exercise note remains an editable draft and is skipped by later 
     expect(useExerciseNoteOutbox.getState().notes).toEqual([]);
     expect(send).toHaveBeenCalledTimes(1);
     expect(await blockedExerciseDraft(studentId, 'coach', reference)).toBe('draft');
+  } finally {
+    jest.restoreAllMocks(); useSessionStore.setState({ user: null }); await AsyncStorage.clear();
+  }
+});
+
+test('note confirms once, retries after transport failure and reports a server receipt without user content', async () => {
+  const events: Record<string,unknown>[] = [];
+  registerStudentTelemetry({ scope: () => 'session', emit: props => events.push(props) });
+  const studentId = 'student';
+  const reference = { v: 1 as const, exercise_name: 'Private', day_date: '2026-11-30', plan_day_id: null, plan_exercise_id: null, exercise_id: 'squat' };
+  useSessionStore.setState({ user: { id: studentId, role: 'coached_student', phone: null, created_at: '' } });
+  jest.spyOn(chatRepository, 'open').mockResolvedValue({ conversation: { id: 'conversation' } as Conversation });
+  const id = '4b872a32-b5b0-4a87-a437-71779b175464';
+  jest.spyOn(chatRepository, 'sendExerciseNote').mockRejectedValueOnce(new Error('offline')).mockResolvedValue({message:{id}} as Awaited<ReturnType<typeof chatRepository.sendExerciseNote>>);
+  try {
+    await enqueueExerciseNote(studentId, 'coach', reference, 'Secret question', {owner:'session', visit_id:id, phase:'during'});
+    await flushExerciseNotes(studentId);
+    expect(events.map(event => event.stage)).toEqual(['confirm','failed','retry','accepted']);
+    expect(events.at(-1)).toMatchObject({kind:'note',phase:'during',message_id:id,client_id:events[0].client_id});
+    expect(JSON.stringify(events)).not.toMatch(/Private|Secret|squat/);
   } finally {
     jest.restoreAllMocks(); useSessionStore.setState({ user: null }); await AsyncStorage.clear();
   }

@@ -1,3 +1,4 @@
+import type { FeedbackVisit } from '@/features/feedback/feedback-visit';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
@@ -24,6 +25,7 @@ import { seekTime } from './time';
 import type { FeedbackVideoMarker, VideoBadgeInfo } from './types';
 
 export type FeedbackVideoPlayerProps = {
+  visit?: FeedbackVisit;
   layout?: 'fullScreen' | 'workbench';
   videoId: string;
   url: string;
@@ -53,7 +55,7 @@ export function FeedbackVideoPlayer(props: FeedbackVideoPlayerProps) {
   </BadgeCaptureHost>;
 }
 
-function PlayerSession({ layout = 'fullScreen', videoId, url, markers = null, markersFailed = false, badge = null, allowGalleryExport = false, getExportBadge, allowsExpansion = true, onProgress, onSeek, refreshURL, onMarkersRefresh, onAddMarker, selectedAnnotationMarker, onAnnotationClose, onClose }: FeedbackVideoPlayerProps) {
+function PlayerSession({ visit, layout = 'fullScreen', videoId, url, markers = null, markersFailed = false, badge = null, allowGalleryExport = false, getExportBadge, allowsExpansion = true, onProgress, onSeek, refreshURL, onMarkersRefresh, onAddMarker, selectedAnnotationMarker, onAnnotationClose, onClose }: FeedbackVideoPlayerProps) {
   const colors = useColors();
   const player = useRef<VideoRef>(null);
   const live = useRef(true);
@@ -185,6 +187,7 @@ function PlayerSession({ layout = 'fullScreen', videoId, url, markers = null, ma
       playInBackground={false} playWhenInactive={false} progressUpdateInterval={250}
       style={StyleSheet.absoluteFill} pointerEvents={layout === 'workbench' ? 'none' : undefined}
       onLoad={event => {
+        visit?.event('video','opened');
         durationRef.current = Number.isFinite(event.duration) ? Math.max(0, event.duration) : 0;
         setDuration(durationRef.current);
       }}
@@ -192,7 +195,7 @@ function PlayerSession({ layout = 'fullScreen', videoId, url, markers = null, ma
         if (pendingSeek.current !== null && Math.abs(event.seekTime - pendingSeek.current.seconds) < 0.3) pendingSeek.current = null;
       }}
       onEnd={() => { scrub.cancel(); setDragSeconds(null); pendingSeek.current = null; setSeconds(durationRef.current); callbacks.current.onProgress?.(durationRef.current); setPaused(true); }}
-      onError={() => { scrub.cancel(); setDragSeconds(null); setFailed(true); }}
+      onError={() => { visit?.event('video','failed'); scrub.cancel(); setDragSeconds(null); setFailed(true); }}
     />;
   const playbackControl = failed ? <FeedbackVideoFailureCard retrying={retrying} retry={() => void retry()} workbench={layout === 'workbench'} /> : <Pressable accessibilityRole="button" testID="feedback.video.playbackToggle"
           accessibilityLabel={t(paused ? 'chat.playPlayback' : 'chat.pausePlayback')}
@@ -209,6 +212,7 @@ function PlayerSession({ layout = 'fullScreen', videoId, url, markers = null, ma
   const decorated = layout === 'fullScreen' && Boolean(hasBadge || markers?.length || markersFailed);
   const s = geometry.scale;
   const selectMarker = (marker: FeedbackVideoMarker) => {
+    visit?.event(marker.annotationURL ? 'annotation' : 'marker','marker',marker.id);
     if (!marker.annotationURL && annotation) closeAnnotation();
     setSelectedCueID(marker.id);
     selection.select(marker);
@@ -222,10 +226,11 @@ function PlayerSession({ layout = 'fullScreen', videoId, url, markers = null, ma
   const annotationMarker = selectedAnnotationMarker === undefined ? annotation : selectedAnnotationMarker;
   const annotationOverlay = annotationMarker?.annotationURL ? <FeedbackVideoAnnotationOverlay
     key={`${annotation?.generation ?? 0}:${annotationMarker.annotationURL}`}
-    url={annotationMarker.annotationURL} close={closeAnnotation} loadFailed={() => {
+    visit={visit} markerId={annotationMarker.id} url={annotationMarker.annotationURL} close={closeAnnotation} loadFailed={() => {
       // A refreshed signed URL may outlive the old Image's queued failure event.
       if (selectedAnnotationMarker !== undefined && externalSelection.current !== selectedAnnotationMarker) return;
       if (!live.current || !annotation || activeAnnotation.current !== annotation) return;
+      visit?.event('annotation','display_failed',annotation.id);
       selection.loadFailed(annotation);
       onAnnotationClose?.();
     }} /> : null;

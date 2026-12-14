@@ -1,3 +1,4 @@
+import { registerStudentTelemetry } from '@/analytics/student-action';
 import { afterEach, beforeAll, beforeEach, expect, jest, test } from '@jest/globals';
 import { ColorSchemeProvider, resolveColors } from '@/design/theme';
 import { StatusBar, StyleSheet } from 'react-native';
@@ -862,4 +863,21 @@ test.each([0, -1])('interrupted recording with empty or missing output (%i) take
   await changeAppState('background', 'active');
   expect(renderer.root.findAllByType(Video)).toHaveLength(0);
   expect(renderer.root.findAllByType(Text).map(node => node.props.children)).toContain(t('student.cameraRecorderView.copy008'));
+});
+
+test('a rejected native recording never counts as a start and a usable clip keeps the original start time',async()=>{
+  const events:{stage:unknown;at?:number}[]=[];
+  registerStudentTelemetry({scope:()=> 'owner',emit:(event,at?:number)=> {
+    if (event.action==='camera') events.push({stage:event.stage,at});
+  }});
+  try {
+    await mountCamera();
+    await act(async()=> {renderer.root.findByType(CameraView).props.onCameraReady();});
+    await press(t('student.cameraRecorderComponents.copy004'));
+    await act(async()=> {mockFailRecording?.(Error('rejected'));});
+    expect(events.map(e=>e.stage)).toEqual(['open','ready','failed']);
+    const start = Date.now();
+    await completeRecording();
+    expect(events.filter(e=>e.stage==='start')).toEqual([{stage:'start',at:start}]);
+  } finally { registerStudentTelemetry({scope:()=>undefined,emit:()=>{}}); }
 });

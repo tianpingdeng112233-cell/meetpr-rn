@@ -216,7 +216,7 @@ test('Photos presents trim first and only Save attaches the exported file', asyn
   expect(videoUploadManager.attach).toHaveBeenCalledWith(
     { studentId: 'trim-student', stableSetId: 'trim-set' },
     expect.objectContaining({ uri: 'file:///cache/export.mp4', durationMs: 4000 }),
-    expect.any(Function), expect.any(Function),
+    expect.any(Function), expect.any(Function), null,
   );
 });
 
@@ -337,7 +337,7 @@ test('a player failure during Save leaves export active and attaches its output'
   await act(async () => { renderer.root.findByType(Video).props.onError(new Error('decoder failed')); });
   expect(mockMedia.cancelTrim).not.toHaveBeenCalled();
   await act(async () => { finish({ uri: 'file:///cache/late.mp4', durationMs: 4000 }); });
-  expect(videoUploadManager.attach).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ uri: 'file:///cache/late.mp4' }), expect.any(Function), expect.any(Function));
+  expect(videoUploadManager.attach).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ uri: 'file:///cache/late.mp4' }), expect.any(Function), expect.any(Function), null);
   expect(mockDeleted).not.toContain('file:///cache/late.mp4');
 });
 
@@ -652,7 +652,7 @@ test('diagnostics respect the existing privacy gate', async () => {
   await mount();
   expect(await diagnostics()).toEqual([]);
   await confirmPrivacyNotice({ waitForFlush: true });
-  expect(await diagnostics()).toHaveLength(1);
+  expect(await diagnostics()).toEqual([]);
 });
 
 test.each(['cancel picker', 'close trim', 'late failure'])('%s does not report a processing failure', async action => {

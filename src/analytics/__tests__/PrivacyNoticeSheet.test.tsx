@@ -178,6 +178,9 @@ test('agree persists the current version before opening the analytics gate', asy
     await act(async () => { button(renderer, 'Agree and continue').props.onPress(); });
     await flushNow();
     expect(await AsyncStorage.getItem('meetpr.legal.accepted_version')).toBe(LEGAL_VERSION);
+    expect(posts()).toHaveLength(0);
+    await track(AnalyticsEvent.AppOpen, { cold:true });
+    await flushNow();
     expect(posts()).toHaveLength(1);
     expect(onConfirmed).toHaveBeenCalledTimes(1);
   } finally { act(() => renderer?.unmount()); }

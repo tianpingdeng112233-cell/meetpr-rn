@@ -3,6 +3,7 @@ import { z } from 'zod';
 /** The iOS registry has 22 names; its "21 events" release count excludes the
  * deferred eval_summary_action instrumentation point, not the wire value. */
 export enum AnalyticsEvent {
+  StudentAction = 'student_action',
   AppOpen = 'app_open',
   ScreenView = 'screen_view',
   WorkoutLogStart = 'workout_log_start',
@@ -52,7 +53,7 @@ export type AnalyticsEventEnvelope = {
   seq: number;
   name: AnalyticsEvent;
   props: AnalyticsProperties;
-  schema_version: 1;
+  schema_version: 1 | 2;
   ts_client: string;
 };
 
@@ -68,7 +69,7 @@ export const AnalyticsEventEnvelopeSchema = z.object({
   seq: z.number().int().nonnegative(),
   name: z.enum(AnalyticsEvent),
   props: z.record(z.string(), AnalyticsPropertyValueSchema),
-  schema_version: z.literal(1),
+  schema_version: z.union([z.literal(1), z.literal(2)]),
   ts_client: z.iso.datetime(),
 });
 

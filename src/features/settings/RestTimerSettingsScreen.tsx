@@ -1,3 +1,4 @@
+import { studentAction } from "@/analytics/student-action";
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import { useRef, useState } from "react";
 import {
@@ -147,7 +148,14 @@ export function RestTimerSettingsScreen({
     setBusy(true);
     setError(false);
     try {
-      await onSave(latest.current);
+      const next = latest.current;
+      await onSave(next);
+      for (const kind of ["main", "accessory"] as const) {
+        if (next[kind] !== initial[kind]) studentAction("timer", {stage:"setting", setting:"duration", kind, preset_sec:next[kind]});
+      }
+      for (const setting of ["sound", "vibration"] as const) {
+        if (next[setting] !== initial[setting]) studentAction("timer", {stage:"setting", setting, is_enabled:next[setting]});
+      }
     } catch {
       setError(true);
     } finally {

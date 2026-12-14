@@ -23,20 +23,49 @@ export type AnalyticsStorage = Pick<
   'getItem' | 'setItem' | 'removeItem'
 >;
 
+const QUEUE_LIMIT = 1_000;
+const QUEUE_BYTES = 1_048_576;
+
+export function utf8ByteLength(value: string): number {
+  let length = 0;
+  for (const character of value) {
+    const codePoint = character.codePointAt(0) ?? 0;
+    length += codePoint <= 0x7f ? 1 : codePoint <= 0x7ff ? 2 : codePoint <= 0xffff ? 3 : 4;
+  }
+  return length;
+}
+
+type Origin = { appVersion:string; build:string };
+
 export class AnalyticsQueue {
+  private origins = new Map<string,Origin>();
+  private quarantined:unknown[] = [];
   private events: AnalyticsEventEnvelope[] = [];
   private deferredEventIds = new Set<string>();
   private oversizeStrikes = new Map<string, number>();
   private loaded = false;
   private operation = Promise.resolve();
 
-  constructor(private readonly storage: AnalyticsStorage = AsyncStorage) {}
+  constructor(private readonly storage: AnalyticsStorage = AsyncStorage, private readonly origin?:Origin) {}
+
+  // Metadata is local to the queue. It never becomes an event property.
+  sourceOf(event: AnalyticsEventEnvelope) { return this.origins.get(event.event_id); }
 
   async enqueue(event: AnalyticsEventEnvelope): Promise<void> {
     await this.exclusive(async () => {
       await this.load();
+      // Never evict earlier work to admit a newer event. Quarantined and deferred
+      // records count toward capacity. Only v2 scoped queues use the new policy.
+      if (this.origin && this.events.length + this.quarantined.length >= QUEUE_LIMIT) return;
       this.events.push(event);
-      await this.persist();
+      if (this.origin) this.origins.set(event.event_id,this.origin);
+      const payload = this.serialize();
+      if (this.origin && payload.length * 3 > QUEUE_BYTES && utf8ByteLength(payload) > QUEUE_BYTES) {
+        this.events.pop();
+        this.origins.delete(event.event_id);
+        return;
+      }
+      await this.persist(payload);
     });
   }
 
@@ -50,6 +79,11 @@ export class AnalyticsQueue {
       }
       for (const event of this.events) {
         if (!this.deferredEventIds.has(event.event_id)) {
+          if (this.origin && peeked.length) {
+            const head = this.sourceOf(peeked[0]);
+            const candidate = this.sourceOf(event);
+            if (candidate?.appVersion !== head?.appVersion || candidate?.build !== head?.build) break;
+          }
           peeked.push(event);
         }
         if (peeked.length >= boundedLimit) {
@@ -65,6 +99,7 @@ export class AnalyticsQueue {
       await this.load();
       this.events = this.events.filter((event) => !eventIds.has(event.event_id));
       for (const eventId of eventIds) {
+        this.origins.delete(eventId);
         this.deferredEventIds.delete(eventId);
       }
       await this.persist();
@@ -112,6 +147,7 @@ export class AnalyticsQueue {
     await this.exclusive(async () => {
       this.loaded = true;
       this.events = [];
+      this.origins.clear();
       this.deferredEventIds.clear();
       this.oversizeStrikes.clear();
       await Promise.all([
@@ -156,6 +192,15 @@ export class AnalyticsQueue {
       this.events = Array.isArray(parsedEvents)
         ? parsedEvents.flatMap((candidate) => {
             const result = AnalyticsEventEnvelopeSchema.safeParse(candidate);
+            if (this.origin) {
+              const source = candidate?.origin;
+              if (!result.success || typeof source?.appVersion !== 'string' || !source.appVersion ||
+                typeof source.build !== 'string' || !source.build) {
+                this.quarantined.push(candidate);
+                return [];
+              }
+              this.origins.set(result.data.event_id,{appVersion:source.appVersion,build:source.build});
+            }
             return result.success ? [result.data] : [];
           })
         : [];
@@ -208,10 +253,17 @@ export class AnalyticsQueue {
     }
   }
 
-  private async persist(): Promise<void> {
+  private serialize() {
+    return JSON.stringify(this.origin ? [
+      ...this.quarantined,
+      ...this.events.map(event => ({...event,origin:this.sourceOf(event)})),
+    ] : this.events);
+  }
+
+  private async persist(payload = this.serialize()): Promise<void> {
     await Promise.all([
       this.storage
-        .setItem(ANALYTICS_QUEUE_KEY, JSON.stringify(this.events))
+        .setItem(ANALYTICS_QUEUE_KEY, payload)
         .catch(() => undefined),
       this.storage
         .setItem(

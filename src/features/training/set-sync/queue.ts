@@ -21,6 +21,7 @@ export type QueueDependencies = {
   network: { isOnline(): boolean; subscribe(listener: () => void): () => void };
   isActive?: () => boolean;
   onRemovalRejected?: (error: ApiError) => void;
+  onSaved?: (entry: PendingSet) => void;
   onRemoved?: (entry: PendingSet) => void;
 };
 const storageQueues = new WeakMap<SyncStorage, Map<string, SerialTaskQueue>>();
@@ -322,6 +323,9 @@ export class SetSyncQueue {
         try {
           await this.persist();
           if (saved.remove) this.deps.onRemoved?.(saved);
+          else if (response && (saved.log.completed || saved.log.failed) && (!confirmed || confirmed.log.completed !== saved.log.completed || confirmed.log.failed !== saved.log.failed)) {
+            try { this.deps.onSaved?.(saved); } catch { /* The receipt is already durable. */ }
+          }
           this.emit();
         }
         finally { this.confirmingSetId = undefined; }

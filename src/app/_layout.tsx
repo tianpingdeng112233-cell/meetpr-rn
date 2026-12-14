@@ -32,6 +32,7 @@ import { authTypography } from '@/features/auth/auth-typography';
 import { BUILD_TRACK } from '@/config/build-track';
 import { Toast } from '@/design/Toast';
 
+import { credentialScope } from '@/api/token-store';
 import { AnalyticsEvent, configure, flushNow, isPrivacyNoticeConfirmed, PrivacyNoticeSheet, track } from '@/analytics';
 import { StartupOverlayContext } from '@/navigation/startup-overlay';
 import { PlanNotificationSession } from '@/features/notifications/PlanNotificationSession';
@@ -206,8 +207,11 @@ function ThemedRoot() {
       })
       .catch(() => undefined);
 
-    void configure()
-      .then(() => track(AnalyticsEvent.AppOpen, { cold: true }))
+    void configure({ owner: () => {
+      const session = useSessionStore.getState();
+      return session.status === 'authenticated' && session.user ? session.user.id + ':' + credentialScope() : null;
+    } })
+      .then(config => config.enabled && config.privacyNoticeConfirmed ? track(AnalyticsEvent.AppOpen, { cold: true }) : undefined)
       .then(() => flushNow())
       .catch(() => undefined);
 

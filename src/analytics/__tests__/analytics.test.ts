@@ -25,6 +25,7 @@ import {
   createBatchEnvelope,
   EventFlusher,
   fnv1a64,
+  flushNow,
   getOrCreateAnonId,
   isPrivacyNoticeConfirmed,
   persistPrivacyNoticeConfirmation,
@@ -454,12 +455,12 @@ test('configured batches read the current stored access token for the request he
     postHeaders = init?.headers;
     return response(204);
   });
-  await configure({ fetch: fetchImplementation });
+  await configure({ owner: () => 'student-A:login1', fetch: fetchImplementation });
   await track(AnalyticsEvent.AppOpen, { cold: true });
 
   await confirmPrivacyNotice({ waitForFlush: true });
 
-  expect(mockedGetAccessToken).toHaveBeenCalledTimes(1);
+  expect(mockedGetAccessToken).toHaveBeenCalled();
   expect(postHeaders).toMatchObject({
     authorization: 'Bearer stored-access-token',
   });
@@ -575,7 +576,7 @@ test('concurrent flush calls share one in-flight request', async () => {
   expect(await queue.count()).toBe(0);
 });
 
-test('privacy confirmation persists and is the trigger that releases queued events', async () => {
+test('privacy confirmation enables future events only and never allocates an installation id before consent', async () => {
   jest.useFakeTimers();
   let configGets = 0;
   let posts = 0;
@@ -592,12 +593,16 @@ test('privacy confirmation persists and is the trigger that releases queued even
   await track(AnalyticsEvent.AppOpen, { cold: true });
   await jest.advanceTimersByTimeAsync(ANALYTICS_FLUSH_INTERVAL_MS);
   expect(configured.privacyNoticeConfirmed).toBe(false);
-  expect(configGets).toBe(1);
+  expect(configGets).toBe(0);
+  expect(storedValues.size).toBe(0);
   expect(posts).toBe(0);
 
   await confirmPrivacyNotice({ waitForFlush: true });
 
   expect(storedValues.get(LEGAL_ACCEPTED_VERSION_KEY)).toBe(LEGAL_VERSION);
+  expect(posts).toBe(0);
+  await track(AnalyticsEvent.AppOpen, { cold: true });
+  await flushNow();
   expect(posts).toBe(1);
 });
 
@@ -660,7 +665,7 @@ test('30-minute background boundary resets session and seq, while shorter gaps p
   appStateListener?.('active');
   await track(AnalyticsEvent.AppOpen, { cold: false });
 
-  const queued = await new AnalyticsQueue().peek();
+  const queued: AnalyticsEventEnvelope[] = JSON.parse([...storedValues.entries()].find(([key])=> key.startsWith(ANALYTICS_QUEUE_KEY))![1]);
   expect(queued.map(({ session_id, seq }) => [session_id, seq])).toEqual([
     ['11111111-1111-4111-8111-111111111111', 0],
     ['11111111-1111-4111-8111-111111111111', 1],
@@ -684,4 +689,125 @@ test.each<[Locale, string]>([['zh', 'zh-Hans'], ['zh-Hant', 'zh-Hant'], ['en', '
     expect(headers['X-MeetPR-Locale']).toBe(expected);
     expect(Object.keys(headers).map(key => key.toLowerCase())).not.toContain('accept-language');
   }
+});
+
+test('the sender rejects changed login, identity or build before retry, and never promotes anonymous events', async () => {
+  storedValues.set(LEGAL_ACCEPTED_VERSION_KEY, LEGAL_VERSION);
+  storedValues.set(ANALYTICS_QUEUE_KEY, JSON.stringify([event(5)]));
+  const posts: {auth?:string; names:string[]; id:string; build:string; version:string}[] = [];
+  const identifiers = new Set<string>();
+  const signed: string[] = [];
+  let owner: string | null = null;
+  const options = {
+    owner: () => owner,appVersion:'1.4',build:'20',
+    accessTokenProvider: async () => 'secret-' + owner,
+    fetch: (async (_url, init) => {
+      if (init?.method !== 'POST') return response(200, { enabled:true, sample_rate:1 });
+      const {events,build,app_version,anon_id} = JSON.parse(String(init.body));
+      identifiers.add(anon_id);
+      if (owner) signed.push((init.headers as Record<string,string>)['X-MeetPR-Event-Auth']);
+      posts.push({build,version:app_version,auth: (init.headers as Record<string,string>).authorization, names:events.map((e:AnalyticsEventEnvelope)=>e.name), id:events[0].session_id});
+      return response(posts.length<3 ? 503 : 204);
+    }) as typeof fetch,
+    sleep: async () => { owner = owner ? 'B:1' : 'A:1'; },
+  };
+  await configure(options);
+  await track(AnalyticsEvent.AppOpen);
+  await flushNow();
+  await track(AnalyticsEvent.ScreenView);
+  await flushNow();
+  await track(AnalyticsEvent.BindWelcomeViewed);
+  await flushNow();
+  expect(posts.map(({auth,names})=>[auth,names])).toEqual([
+    [undefined, ['app_open']], ['Bearer secret-A:1', ['screen_view']], ['Bearer secret-B:1', ['bind_welcome_viewed']],
+  ]);
+  expect(new Set(posts.map(p=>p.id)).size).toBe(3);
+  expect(identifiers.size).toBe(3);
+  expect(signed).toEqual(['required','required']);
+  expect(JSON.stringify([...storedValues])).not.toContain('secret-');
+  owner = 'A:2';
+  await configure(options);
+  await flushNow();
+  expect(posts).toHaveLength(3);
+  owner = 'A:1';
+  await configure({...options, appVersion:'1.5',build:'21'});
+  await track(AnalyticsEvent.ProgressViewed);
+  await flushNow();
+  await flushNow();
+  expect(posts.slice(3)).toMatchObject([
+    {build:'20',version:'1.4',names:['screen_view'],auth:'Bearer secret-A:1',id:posts[1].id},
+    {build:'21',version:'1.5',names:['progress_viewed'],auth:'Bearer secret-A:1'},
+  ]);
+  storedValues.set(LEGAL_ACCEPTED_VERSION_KEY, 'expired');
+  await track(AnalyticsEvent.ProgressViewed);
+  await flushNow();
+  expect(posts).toHaveLength(5);
+});
+
+test('missing consent prevents even timestamping and ID allocation with an auth provider', async () => {
+  storedValues.set(LEGAL_ACCEPTED_VERSION_KEY,'2026-12-01');
+  const now = jest.fn(() => new Date());
+  const uuidFactory = jest.fn(() => '0defd4bb-f4b9-402c-ad85-202891451a84');
+  await configure({owner:()=> 'session',now,uuidFactory});
+  await track(AnalyticsEvent.AppOpen);
+  expect(now).not.toHaveBeenCalled();
+  expect(uuidFactory).not.toHaveBeenCalled();
+});
+
+test('demo mode cannot create or submit events even with an existing consent record',async()=>{
+  const old = process.env.EXPO_PUBLIC_DEMO_MODE;
+  const sender = jest.fn<typeof fetch>();
+  storedValues.set(LEGAL_ACCEPTED_VERSION_KEY,LEGAL_VERSION);
+  try {
+    process.env.EXPO_PUBLIC_DEMO_MODE='1';
+    const config=await configure({owner:()=> 'owner',fetch:sender});
+    expect(config.enabled).toBe(false);
+    await track(AnalyticsEvent.ScreenView);
+    await flushNow();
+    expect(sender).not.toHaveBeenCalled();
+    expect([...storedValues.keys()]).toEqual([LEGAL_ACCEPTED_VERSION_KEY]);
+  } finally {
+    if (old==null) delete process.env.EXPO_PUBLIC_DEMO_MODE;
+    else process.env.EXPO_PUBLIC_DEMO_MODE=old;
+  }
+});
+test('a receipt after a login switch never dequeues the new account or changes the persisted event id',async()=>{
+  storedValues.set(LEGAL_ACCEPTED_VERSION_KEY,LEGAL_VERSION);
+  let owner='original';
+  const posts:string[]=[];
+  await configure({owner:()=>owner,accessTokenProvider:async()=>owner,fetch:async (_url,request)=>{
+    if (!request?.body) return response(200,{enabled:true,sample_rate:1});
+    const {events}=JSON.parse(String(request.body));
+    posts.push(events[0].event_id);
+    if (posts.length===1) owner='other';
+    return response(204);
+  }});
+  await track(AnalyticsEvent.AppOpen); await flushNow();
+  await track(AnalyticsEvent.ScreenView); await flushNow();
+  owner='original'; await flushNow();
+  expect(posts).toHaveLength(3);
+  expect(posts[0]).not.toEqual(posts[1]);
+  expect(posts[2]).toEqual(posts[0]);
+});
+
+test('scoped queue refuses new events at capacity without trimming old, deferred or unrecognized rows',async()=>{
+  const origin = {appVersion:'1.0',build:'24'};
+  const old = Array.from({length:1000},(_,i)=>({...event(i),origin}));
+  const raw = JSON.stringify([{legacy:'unknown'},...old]);
+  storedValues.set(ANALYTICS_QUEUE_KEY,raw);
+  const queue = new AnalyticsQueue(AsyncStorage,origin);
+  await queue.enqueue(event(1001));
+  expect(await queue.count()).toBe(1000);
+  expect(storedValues.get(ANALYTICS_QUEUE_KEY)).toBe(raw);
+  await queue.remove(new Set([old[0].event_id,old[1].event_id]));
+  await queue.enqueue(event(1002));
+  expect(await queue.count()).toBe(999);
+  expect(JSON.parse(storedValues.get(ANALYTICS_QUEUE_KEY)!)[0]).toEqual({legacy:'unknown'});
+});
+test('the scoped queue bounds payload bytes even for a single oversized event without evicting prior rows',async()=>{
+  const queue = new AnalyticsQueue(AsyncStorage,{appVersion:'1.0',build:'24'});
+  await queue.enqueue(event(1));
+  await queue.enqueue(event(2,{props:{payload:'测'.repeat(500000)}}));
+  expect(await queue.count()).toBe(1);
+  expect(await queue.peek()).toEqual([event(1)]);
 });

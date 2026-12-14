@@ -46,8 +46,8 @@ export function ChatSetCardPresentation(message: Pick<ChatMessage, 'kind' | 'set
 export type SetRefVideo =
   | { state: 'ready'; videoId: string }
   | { state: 'uploading'; attachmentId: string | null; recordKey: string; createdAt: number }
-  | { state: 'failed' };
-export type SetRefCandidate = { id: string; exerciseId?: string; dayLabel?: string; displayExerciseName?: string; source: SetRefSource; video?: SetRefVideo };
+  | { state: 'failed'; recordKey: string; createdAt: number };
+export type SetRefCandidate = { id: string; videoUnknown?:boolean; context?: import('@/analytics/student-action').StudentContext; exerciseId?: string; dayLabel?: string; displayExerciseName?: string; source: SetRefSource; video?: SetRefVideo };
 export function buildCandidates({ planDay, drafts, dayDate, exerciseNames, videos }: {
   planDay: import('@/api/domains/plans').PlanDay;
   drafts: readonly Pick<import('@/features/training/model').WorkoutSetDraft, 'exercise' | 'setIndex' | 'sourceLog'>[];
@@ -59,16 +59,20 @@ export function buildCandidates({ planDay, drafts, dayDate, exerciseNames, video
     .sort((a, b) => Date.parse(b.sourceLog!.logged_at) - Date.parse(a.sourceLog!.logged_at) || b.exercise.sort_order - a.exercise.sort_order || b.setIndex - a.setIndex);
   const recorded = new Set(logged.map(draft => `${draft.exercise.id}:${draft.setIndex}`));
   const uploads = Object.entries(videos).sort((a, b) => b[1].createdAt - a[1].createdAt);
+  function localVideo(logId:string|null, planSetId?:string):SetRefVideo|undefined {
+    const match = uploads.find(([key, record]) => record.status !== 'none' &&
+      ((logId && record.setLogId === logId) || (planSetId && key.endsWith(':'+planSetId) && !record.setLogId)));
+    if (!match) return;
+    const [recordKey, record] = match;
+    return record.status === 'uploaded' && record.attachmentId ? { state: 'ready', videoId: record.attachmentId }
+      : record.status === 'failed' || record.status === 'uploaded' ? { state: 'failed', recordKey, createdAt: record.createdAt }
+      : { state: 'uploading', attachmentId: record.attachmentId, recordKey, createdAt: record.createdAt };
+  }
   const candidates: SetRefCandidate[] = logged.map(draft => {
     const log = draft.sourceLog!;
-    const match = uploads.find(([, record]) => record.setLogId === log.id && record.status !== 'none');
-    let video: SetRefVideo | undefined;
-    if (match) {
-      const [recordKey, record] = match;
-      video = record.status === 'uploaded' && record.attachmentId ? { state: 'ready', videoId: record.attachmentId }
-        : record.status === 'failed' || record.status === 'uploaded' ? { state: 'failed' }
-        : { state: 'uploading', attachmentId: record.attachmentId, recordKey, createdAt: record.createdAt };
-    }
+    // set_index is an ordinal in the sorted prescription, even when set_number has gaps.
+    const planSet = [...draft.exercise.sets].sort((a,b)=>a.set_number-b.set_number)[draft.setIndex];
+    const video = localVideo(log.id,planSet?.id);
     return { id: log.id, exerciseId: draft.exercise.id, video, source: { source: 'logged', exerciseName: exerciseNames.get(draft.exercise.exercise_id) ?? t('student.todayWorkoutView.copy011'),
       setNumber: draft.setIndex + 1, setTotal: draft.exercise.sets.length >= draft.setIndex + 1 ? draft.exercise.sets.length : null,
       weightKg: log.weight_kg, reps: log.reps, repsMax: null, rpe: log.rpe, dayDate, setLogId: log.id, planSetId: null } };
@@ -84,7 +88,8 @@ export function buildCandidates({ planDay, drafts, dayDate, exerciseNames, video
         rpe: independentLoad ? prescription.intensity?.kind === 'rpe' ? String(prescription.intensity.value) : null
           : set.load_mode == null ? (set.intensity_mode === 'rpe' ? set.target_value : null) : set.load_mode === 'rpe' ? set.target_rpe ?? null : null,
         reps: set.target_reps, repsMax: set.target_reps_max, dayDate, setLogId: null, planSetId: set.id };
-      try { normalizeSetRef(source); candidates.push({ id: set.id, exerciseId: exercise.id, source }); } catch { /* iOS excludes invalid prescriptions. */ }
+      try { normalizeSetRef(source); candidates.push({ id: set.id, exerciseId: exercise.id, source, video:localVideo(null,set.id),
+        videoUnknown: uploads.some(([key, row]) => key.endsWith(':'+set.id) && !!row.setLogId && row.status !== 'none') || undefined }); } catch { /* iOS excludes invalid prescriptions. */ }
     }
   }
   return candidates;
@@ -110,7 +115,7 @@ export class SetRefPickerPresentation {
       const group = groups.get(id) ?? { id, exerciseName: candidate.displayExerciseName ?? source.exerciseName, dayLabel: candidate.dayLabel, cells: [] };
       group.cells.push({ id: candidate.id, title: t('chat.setPosition %@', [source.setNumber]),
         metrics: `${source.weightKg ?? '—'}kg × ${source.repsMax != null ? `${source.reps}–${source.repsMax}` : source.reps ?? '—'}`,
-        status: source.source === 'planned' ? t('chat.pickerPlanned') : candidate.video && candidate.video.state !== 'failed'
+        status: source.source === 'planned' ? t('chat.pickerPlanned') : candidate.video
           ? t('chat.pickerLoggedVideo') : source.rpe != null ? t('chat.pickerLoggedRPE', [source.rpe]) : t('chat.pickerLogged'),
       });
       groups.set(id, group);
