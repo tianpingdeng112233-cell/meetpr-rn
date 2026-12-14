@@ -86,15 +86,25 @@ export function SetRefSharePicker({ conversationId, initialSetLogID, loadCandida
   const [loadFailed, setLoadFailed] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const confirmLock = useRef(false);
+  const generation = useRef(0);
+  const staged = useRef(false);
+  function dismiss() {
+    generation.current++;
+    onClose();
+  }
   const [error, setError] = useState('');
   const [question, setQuestion] = useState('');
   const [visit] = useState(()=>({owner:studentScope(),visit_id:operationId()}));
   const [reload,setReload] = useState(0);
   useEffect(()=>{
+    const attempt = generation.current;
     const base = {kind:'share' as const,visit_id:visit.visit_id};
     if (visit.owner) studentAction('message',{...base,stage:'open'},visit.owner);
-    return ()=>{ if (visit.owner && !confirmLock.current) studentAction('message',{...base,stage:'exit'},visit.owner); };
-  },[visit]);
+    return () => {
+      generation.current = attempt + 1;
+      if (visit.owner && !staged.current) studentAction('message',{...base,stage:'exit'},visit.owner);
+    };
+  },[visit, conversationId]);
   useEffect(() => {
     let live = true;
     let recorded:string[]|undefined;
@@ -120,7 +130,7 @@ export function SetRefSharePicker({ conversationId, initialSetLogID, loadCandida
     const row = presentation.selectedCandidate;
     const attachment = row?.video;
     if (row && visit.owner) studentAction('message',{...row.context,visit_id:visit.visit_id,kind:'share',stage,
-      is_logged:row.source.source==='logged',attachment:!attachment?'none':attachment.state==='ready'?'included':attachment.state==='failed'?'failed':'pending'},visit.owner);
+      is_logged:row.source.source==='logged',attachment:row.videoUnknown?undefined:!attachment?'none':attachment.state==='ready'?'included':attachment.state==='failed'?'failed':'pending'},visit.owner);
   }
   const retryLock = useRef(false);
   async function retry() {
@@ -131,11 +141,26 @@ export function SetRefSharePicker({ conversationId, initialSetLogID, loadCandida
     finally { retryLock.current = false; setConfirming(false); }
   }
   const canSend = setRef !== null && setRefBodyAllowed(canonicalBody(setRef, question));
-  function confirm() {
+  async function confirm() {
     if (!selected || selected.videoUnknown || !setRef || !canSend || confirmLock.current) return;
     confirmLock.current = true; setConfirming(true); setError('');
+    const attempt = generation.current;
     try {
       let video = selected.video ?? null;
+      if (!video) {
+        // A background upload can bind a clip while the picker is open.
+        // If the attachment changed, show the new selection and ask again.
+        const current = await loadCandidates();
+        if (generation.current !== attempt) return;
+        const fresh = current.find(row => row.id === selected.id);
+        if (!fresh || fresh.videoUnknown || fresh.video) {
+          presentation.load(current, selected.id);
+          setError(t('chat.trainingShareFailed'));
+          confirmLock.current = false;
+          setConfirming(false);
+          return;
+        }
+      }
       if (video && video.state !== 'ready') {
         const current = useVideoUploadStore.getState().records[video.recordKey];
         if (!current || current.createdAt !== video.createdAt || current.status === 'failed' || current.status === 'none') {
@@ -149,13 +174,17 @@ export function SetRefSharePicker({ conversationId, initialSetLogID, loadCandida
         }
       }
       useSetRefStagingStore.getState().stage({ conversationId, clientId: createUUID(), setRef, visitId:visit.visit_id, context:selected.context, displayExerciseName: selected.displayExerciseName, body: canonicalBody(setRef, question), video, autoSend: true });
-      onClose(); onStaged?.();
-    } catch { setError(t('chat.trainingShareFailed')); confirmLock.current = false; setConfirming(false); }
+      staged.current = true;
+      dismiss(); onStaged?.();
+    } catch {
+      if (generation.current !== attempt) return;
+      setError(t('chat.trainingShareFailed')); confirmLock.current = false; setConfirming(false);
+    }
   }
-  return <Modal visible animationType="slide" onRequestClose={onClose}><Screen><KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+  return <Modal visible animationType="slide" onRequestClose={dismiss}><Screen><KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
     <View style={{ padding: spacing.base, flexDirection: 'row', alignItems: 'center', gap: spacing.base }}>
       <Text style={{ ...font.body(fontMetrics.size17, 'bold'), color: colors.textPrimary, flex: 1 }}>{t('student.coachTab.shareVideo')}</Text>
-      <Pressable accessibilityRole="button" accessibilityLabel={t('chat.close')} onPress={onClose} style={{ minHeight: spacing.minimumHitTarget, minWidth: spacing.minimumHitTarget, alignItems: 'center', justifyContent: 'center' }}>
+      <Pressable accessibilityRole="button" accessibilityLabel={t('chat.close')} onPress={dismiss} style={{ minHeight: spacing.minimumHitTarget, minWidth: spacing.minimumHitTarget, alignItems: 'center', justifyContent: 'center' }}>
         <MaterialCommunityIcons name="close" size={spacing.lg} color={colors.textPrimary} />
       </Pressable>
     </View>
@@ -173,7 +202,7 @@ export function SetRefSharePicker({ conversationId, initialSetLogID, loadCandida
         </View>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
           {group.cells.map(cell => <View key={cell.id} style={{ width: '33.333%', padding: spacing.point2 }}>
-            <Pressable accessibilityRole="radio" accessibilityLabel={`${cell.title}, ${cell.metrics}, ${cell.status}`} accessibilityState={{ selected: cell.id === selected?.id }}
+            <Pressable accessibilityRole="radio" disabled={confirming} accessibilityLabel={`${cell.title}, ${cell.metrics}, ${cell.status}`} accessibilityState={{ selected: cell.id === selected?.id }}
               onPress={() => { presentation.select(cell.id); shareEvent('selected'); if (presentation.selectedCandidate?.video?.state==='failed') shareEvent('failed'); setError(''); redraw(); }}
               style={{ flex: 1, padding: spacing.sm, gap: spacing.xs, borderRadius: radius.control, borderWidth: spacing.point2, borderColor: cell.id === selected?.id ? colors.textPrimary : colors.borderDefault, backgroundColor: colors.surfaceCard }}>
               <Text style={{ ...font.body(fontMetrics.size13, 'bold'), color: colors.textPrimary }}>{cell.title}</Text>
@@ -185,7 +214,7 @@ export function SetRefSharePicker({ conversationId, initialSetLogID, loadCandida
       </View>)}
       <View style={{ gap: spacing.sm }}>
         <Text style={{ ...font.body(fontMetrics.size17, 'bold'), color: colors.textPrimary }}>{t('chat.yourQuestion')}</Text>
-        <TextInput accessibilityLabel={t('chat.yourQuestion')} multiline value={question} onChangeText={setQuestion} maxLength={4000}
+        <TextInput accessibilityLabel={t('chat.yourQuestion')} multiline editable={!confirming} value={question} onChangeText={setQuestion} maxLength={4000}
           placeholder={t('chat.questionPlaceholder')} placeholderTextColor={colors.textTertiary}
           style={{ ...font.body(fontMetrics.size17), color: colors.textPrimary, padding: spacing.md, minHeight: spacing.minimumHitTarget * 2, textAlignVertical: 'top', borderWidth: spacing.point1, borderColor: colors.borderDefault, borderRadius: radius.control }} />
       </View>

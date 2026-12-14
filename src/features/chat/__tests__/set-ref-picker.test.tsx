@@ -167,3 +167,35 @@ test('a video that acquired a set log during selection posts the authoritative l
   expect(send).toHaveBeenCalledWith(id,expect.objectContaining({videoId:id,body:'[训练分享] Squat 第1组 102.5kg×4 (2026-09-05)\nQ',
     setRef:expect.objectContaining({source:'logged',setLogId:id,weightKg:'102.5',reps:4})}));
 });
+
+test('a video arriving after selection requires a fresh explicit confirmation', async () => {
+  let loads = 0;
+  const video = { state:'ready' as const, videoId:id };
+  await mount(async () => ++loads === 1 ? [candidate] : [{...candidate, video}]);
+  await act(async () => renderer.root.findAll(n=>n.props.accessibilityRole==='radio' && n.props.onPress)[0].props.onPress());
+  await press('chat.sendToCoach');
+  expect(onStaged).not.toHaveBeenCalled();
+  expect(onClose).not.toHaveBeenCalled();
+  expect(useSetRefStagingStore.getState().intents[id]).toBeUndefined();
+  expect(copy()).toContain(t('chat.videoReady'));
+  await press('chat.sendToCoach');
+  expect(useSetRefStagingStore.getState().intents[id]?.video).toEqual(video);
+  expect(onStaged).toHaveBeenCalledTimes(1);
+});
+
+test('closing during the final no-video check prevents a late send', async () => {
+  let resolve!: (rows:SetRefCandidate[])=>void;
+  const pending = new Promise<SetRefCandidate[]>(done=>{resolve=done;});
+  let loads = 0;
+  await mount(async () => ++loads === 1 ? [candidate] : pending);
+  act(()=>renderer.root.findAll(n=>n.props.accessibilityRole==='radio' && n.props.onPress)[0].props.onPress());
+  const send = renderer.root.find(n=>typeof n.props.onPress==='function' && n.props.accessibilityLabel===t('chat.sendToCoach')).props.onPress;
+  await act(async () => {
+    const operation = send();
+    renderer.root.findByType(Modal).props.onRequestClose();
+    resolve([candidate]);
+    await operation;
+  });
+  expect(onStaged).not.toHaveBeenCalled();
+  expect(useSetRefStagingStore.getState().intents[id]).toBeUndefined();
+});
