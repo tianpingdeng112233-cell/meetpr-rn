@@ -2348,7 +2348,7 @@
   "student.added.cancel": "取消",
   "coach.execution.addedByStudent": "學員自加",
   "coach.execution.studentAddedSets %lld": "學員自加 · 不在課表裡 · 記錄了 %lld 組",
-  "appShell.privacy.analytics.bodyChina": "為改進訓練流程，MeetPR 會收集產品互動、匿名裝置標識，以及你主動填寫的反饋文字。資料僅用於產品功能，存放在我們位於中國大陸的阿里雲伺服器上，不接入第三方統計 SDK，也不用於追蹤或廣告。帳號存續期間我們會保留這些資料；刪除帳號後，它們會與你斷開關聯，成為無法識別你的匿名記錄。解除安裝會清除匿名安裝標識，你可透過刪除帳號或聯絡我們請求刪除。",
+  "appShell.privacy.analytics.bodyChina": "為改進訓練流程，MeetPR 會收集產品互動和安裝標識；登入後，這些使用資料會與你的帳號關聯。資料僅用於產品功能，存放在中國境內的阿里雲，不接入第三方統計 SDK，也不用於追蹤或廣告。帳號存續期間我們會保留這些資料；刪除帳號後，它們會與你斷開關聯，成為無法識別你的匿名記錄。解除安裝會清除安裝標識。你可以隨時聯絡我們單獨刪除使用資料，也可以刪除帳號。",
   "auth.signupHelpPrefix": "沒收到？看看垃圾箱；如果你已經註冊過，請直接",
   "auth.signupHelpAction": "登入",
   "auth.signupHelpSuffix": "。",

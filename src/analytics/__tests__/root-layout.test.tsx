@@ -170,8 +170,8 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 test.each([
   ['fresh install', null, null, true],
   ['legacy confirmation', 'true', null, true],
-  ['current version', null, '2026-12-01', false],
-  ['outdated version', 'true', '2026-01-01', true],
+  ['current version', null, '2026-12-12', false],
+  ['previous policy version', 'true', '2026-12-01', true],
 ] satisfies [string, string | null, string | null, boolean][])('%s checks the accepted policy version at startup', async (_name, legacy, version, visible) => {
   if (legacy) await AsyncStorage.setItem('meetpr.analytics.privacy_notice_confirmed', legacy);
   if (version) await AsyncStorage.setItem('meetpr.legal.accepted_version', version);
@@ -190,7 +190,7 @@ test('fresh install accepts the current version and dismisses the sheet', async 
     const agree = renderer.root.findAll(node => node.props.accessibilityRole === 'button' && node.props.accessibilityLabel === 'Agree and continue')[0];
     expect(agree).toBeDefined();
     await act(async () => { await agree.props.onPress(); });
-    expect(await AsyncStorage.getItem('meetpr.legal.accepted_version')).toBe('2026-12-01');
+    expect(await AsyncStorage.getItem('meetpr.legal.accepted_version')).toBe('2026-12-12');
     expect(renderer.root.findByProps({ testID: 'privacy-notice-sheet' }).props.visible).toBe(false);
   } finally { act(() => renderer?.unmount()); }
 });
