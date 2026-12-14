@@ -92,7 +92,10 @@ function scopedStorage(storage: AnalyticsStorage, scope: string): AnalyticsStora
 }
 
 export function analyticsActive() {
-  return consentGranted && (runtime?.flusher.isCollectionEnabled() ?? true) && !isDemoMode();
+  if (!configured || !consentGranted || isDemoMode()) return false;
+  // Sampling is per owner. After a switch, currentRuntime must evaluate the new
+  // installation's configuration before deciding whether to enqueue its action.
+  return !runtime || runtime.owner !== (configured.owner?.() ?? null) || runtime.flusher.isCollectionEnabled();
 }
 
 export function analyticsScope(): string | undefined {
@@ -305,19 +308,32 @@ export async function confirmPrivacyNotice(
   const optionsAtConfirmation = configured;
   await persistPrivacyNoticeConfirmation(optionsAtConfirmation?.storage ?? AsyncStorage);
   if (!optionsAtConfirmation || optionsAtConfirmation !== configured) return;
-  const resume = async () => {
-    if (!runtime) await configure(optionsAtConfirmation);
-    await flushNow();
-  };
-  const task = resume().catch(() => undefined);
+  if (!runtime && !isDemoMode()) {
+    // Consent is durable. Invalidate any old startup read, then put initialization
+    // ahead of new events without making authentication wait for analytics work.
+    const next = { ...optionsAtConfirmation };
+    configured = next;
+    consentGranted = true;
+    rotation = rotation.then(async () => {
+      if (configured !== next) return;
+      const result = await initialize(next);
+      if (configured === next && !result.privacyNoticeConfirmed) consentGranted = false;
+    }).catch(() => {
+      if (configured === next) { consentGranted = false; closeRuntime(); }
+    });
+  }
+  const task = flushNow().catch(() => undefined);
   if (options.waitForFlush) await task;
 }
 
 export async function flushNow(): Promise<void> {
-  await rotation;
   const options = configured;
-  if (!options || !runtime) return;
-  const current = await currentRuntime(options, options.owner?.() ?? null).catch(() => undefined);
+  if (!options || !consentGranted) return;
+  const owner = options.owner?.() ?? null;
+  // Serialize only the owner selection. Sending a batch must not stall enqueue.
+  const selected = rotation.then(() => currentRuntime(options, owner)).catch(() => undefined);
+  rotation = selected.then(() => undefined);
+  const current = await selected;
   await current?.flusher.flush();
 }
 

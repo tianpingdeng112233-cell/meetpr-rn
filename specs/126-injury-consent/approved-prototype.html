@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>伤病授权 · 可交互稿</title>
+<meta name="claude:search" content="力量举训练 App 学员端的可点击手机原型，演示伤病信息的单独告知与同意：问卷补充信息一步的勾选同意、我的页伤病记录的同意与撤回、老用户升级后的补同意弹层。顶部可以切换新学员、已同意学员、老用户三个场景，并实时显示教练端会看到什么。">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#F5F6F8,#0A0A0C);--card:light-dark(#FFFFFF,#151517);--ink:light-dark(#111827,#F3F4F6);--sub:light-dark(#4B5563,#B5BAC3);--mute:light-dark(#6B7280,#9CA3AF);--line:light-dark(#E5E7EB,#2A2A2F);--off:light-dark(#ECEEF1,#1E1E22);--gold:light-dark(#9A4A06,#F5A623);--goldbg:light-dark(#FBEFE2,#2B2013);--goldline:light-dark(#E8B98A,#7A5418);--dot:light-dark(#D97706,#F5A623);--cta:light-dark(#111827,#FFB800);--ctaink:light-dark(#FFFFFF,#111111);--red:light-dark(#B42318,#F87171);--warn:light-dark(#FFF8EE,#1F1810);--ok:light-dark(#15803D,#4ADE80);--stage:light-dark(#DFE2E7,#000000)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--stage);color:var(--ink);font:16px/1.55 -apple-system,"PingFang SC","Noto Sans SC",system-ui,sans-serif;overflow-x:clip}
+button,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:focus-visible,textarea:focus-visible{outline:3px solid var(--dot);outline-offset:2px}
+.bar{max-width:430px;margin:0 auto;padding:10px 14px 4px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.bar b{font-size:13px;color:var(--mute);font-weight:600}
+.chip{min-height:36px;padding:0 12px;border-radius:18px;border:1px solid var(--line);background:var(--card);font-size:14px}
+.chip[aria-pressed=true]{background:var(--cta);color:var(--ctaink);border-color:var(--cta)}
+.coach{max-width:430px;margin:0 auto;padding:4px 14px 10px;font-size:13px;color:var(--sub)}
+.coach span{color:var(--ink);font-weight:600}
+.phone{position:relative;width:min(390px,100%);height:min(844px,calc(100dvh - 104px));min-height:620px;margin:0 auto 24px;background:var(--bg);border-radius:28px;overflow:hidden;box-shadow:0 10px 40px rgba(0,0,0,.18)}
+@media(max-width:430px){.phone{border-radius:0;box-shadow:none;margin:0}}
+.scr{position:absolute;inset:0;overflow-y:auto;padding:16px 20px 130px}
+.scr.tabbed{padding-bottom:110px}
+h1{margin:4px 0 16px;font-size:30px;line-height:1.1;font-weight:800}
+.top{display:flex;align-items:center;gap:12px;margin-bottom:10px}
+.pill{height:40px;padding:0 16px;border-radius:20px;border:0;background:var(--card);font-weight:600;font-size:15px}
+.prog{height:3px;background:var(--dot);margin:0 -20px 14px}
+.back{width:44px;height:44px;margin-left:-12px;border:0;background:none;display:flex;align-items:center;justify-content:center}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:10px;margin-bottom:16px}
+.card.warn{background:var(--warn);border:1.5px solid var(--goldline)}
+.ct{display:flex;align-items:center;gap:8px;font-weight:700}
+.ct small{margin-left:auto;font-weight:400;font-size:13px;color:var(--mute)}
+.card p{margin:0;font-size:14px;line-height:1.6;color:var(--sub)}
+.check{display:flex;align-items:center;gap:10px;min-height:44px;padding:0;border:0;background:none;text-align:left;font-size:14px}
+.box{width:22px;height:22px;flex:none;border:2px solid var(--mute);border-radius:6px;display:flex;align-items:center;justify-content:center}
+.box.on{background:var(--cta);border-color:var(--cta)}
+.lnk{border:0;background:none;padding:0;color:var(--gold);font-size:14px;text-decoration:underline}
+.lbl{display:flex;align-items:center;gap:6px;font-weight:700;margin:0 0 8px}
+.lbl.off{color:var(--mute)}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:16px}
+.pick{height:40px;border-radius:20px;border:1px solid var(--line);background:var(--card);font-size:14px}
+.pick.on{background:var(--goldbg);border-color:var(--goldline);color:var(--gold);font-weight:600}
+.pick:disabled,textarea:disabled{background:var(--off);color:var(--mute);cursor:not-allowed}
+textarea{width:100%;height:88px;resize:none;border-radius:14px;border:1px solid var(--line);background:var(--card);padding:12px 14px;font-size:16px;margin-bottom:16px;display:block}
+.ro{border-radius:14px;border:1px solid var(--line);background:var(--card);padding:12px 14px;font-size:15px;margin-bottom:6px}
+.tag{display:inline-flex;align-items:center;height:34px;padding:0 16px;border-radius:17px;border:1px solid var(--goldline);background:var(--goldbg);color:var(--gold);font-weight:600;font-size:14px;margin:0 6px 16px 0}
+.hint{font-size:13px;color:var(--mute)}
+.foot{position:absolute;left:0;right:0;bottom:0;padding:14px 20px 26px;display:flex;gap:12px;background:linear-gradient(transparent,var(--bg) 30%)}
+.btn{flex:1;height:52px;border-radius:26px;border:0;background:var(--cta);color:var(--ctaink);font-weight:700;font-size:16px}
+.btn2{height:52px;padding:0 24px;border-radius:26px;border:1px solid var(--line);background:var(--card);font-weight:600}
+.btn.sm,.btn2.sm{height:46px;font-size:15px}
+.danger{color:var(--red)}
+.redlink{align-self:flex-start;min-height:44px;border:0;background:none;padding:0;color:var(--red);font-weight:600;font-size:15px}
+.row{width:100%;display:flex;align-items:center;gap:14px;min-height:72px;padding:12px 16px;margin-bottom:12px;border-radius:16px;border:1px solid transparent;background:var(--card);text-align:left}
+.row.hl{border:1.5px solid var(--goldline)}
+.ico{width:44px;height:44px;border-radius:12px;background:var(--off);display:flex;align-items:center;justify-content:center;flex:none}
+.row strong{font-size:17px}
+.row em{margin-left:auto;font-style:normal;font-size:14px;color:var(--mute);display:flex;align-items:center;gap:6px}
+.row em.g{color:var(--gold);font-weight:600}
+.row em.g::before{content:"";width:7px;height:7px;border-radius:4px;background:var(--dot)}
+.stat{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.stat div{font-size:12px;color:var(--mute)}.stat b{display:block;font-size:22px;color:var(--ink)}
+.ph{height:120px;border-radius:16px;background:var(--card);margin-bottom:12px;padding:16px;color:var(--mute);font-size:14px}
+.tabs{position:absolute;left:0;right:0;bottom:0;height:76px;background:var(--card);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+.tabs button{border:0;background:none;font-size:12px;color:var(--mute);padding-bottom:16px}
+.tabs button.on{color:var(--gold);font-weight:700}
+.scrim{position:absolute;inset:0;background:rgba(17,24,39,.45)}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--card);border-radius:22px 22px 0 0;padding:10px 20px 28px;display:flex;flex-direction:column;gap:12px}
+.grab{align-self:center;width:36px;height:5px;border-radius:3px;background:var(--line)}
+.sheet h2{margin:0;font-size:19px;display:flex;align-items:center;gap:8px}
+.x{margin-left:auto;margin-right:-10px;width:44px;height:44px;border:0;background:none}
+.sheet p{margin:0;font-size:14px;line-height:1.6;color:var(--sub)}
+.had{background:var(--bg);border-radius:12px;padding:10px 14px;font-size:15px}
+.had small{display:block;font-size:12px;color:var(--mute)}
+.c{text-align:center;font-size:13px;color:var(--mute)}
+.dlgw{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(17,24,39,.45)}
+.dlg{width:290px;background:var(--card);border-radius:18px;overflow:hidden;text-align:center}
+.dlg div{padding:20px 18px 16px}.dlg h3{margin:0 0 6px;font-size:17px}.dlg p{margin:0;font-size:14px;line-height:1.6;color:var(--sub)}
+.dlg nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-top:1px solid var(--line)}
+.dlg nav button{height:50px;border:0;background:none;font-size:16px}
+.dlg nav button+button{border-left:1px solid var(--line);font-weight:700;color:var(--red)}
+.toast{position:absolute;left:50%;top:16px;transform:translateX(-50%);max-width:88%;background:var(--cta);color:var(--ctaink);padding:10px 16px;border-radius:12px;font-size:14px;box-shadow:0 6px 20px rgba(0,0,0,.2)}
+</style>
+</head>
+<body>
+<div class="bar" id="bar"><b>场景</b>
+<button class="chip" data-scene="fresh">新学员</button>
+<button class="chip" data-scene="granted">已同意学员</button>
+<button class="chip" data-scene="legacy">老用户升级</button>
+<button class="chip" data-act="reset">重来</button>
+</div>
+<div class="coach">教练端看到的伤病：<span id="coach">未填写</span></div>
+<div class="phone" id="ph" aria-live="polite"></div>
+<script>
+{
+const AREAS=['肩','肘','腕','腰','髋','膝','踝','其他'];
+const NOTE='左肩撞击综合征，深蹲低杠位时疼';
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const SHIELD='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6z"/></svg>';
+const LOCK='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
+const TICK='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>';
+const CHEV='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>';
+const BACK='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>';
+const ph=document.getElementById('ph');
+let S,tt;
+function scene(n){
+  const base={scene:n,dlg:null,toast:'',onbChecked:false,recChecked:false,from:null};
+  if(n==='fresh')S={...base,screen:'onb',consent:'none',areas:[],notes:'',sheet:false};
+  if(n==='granted')S={...base,screen:'me',consent:'granted',date:today(),areas:['肩'],notes:NOTE,sheet:false};
+  if(n==='legacy')S={...base,screen:'train',consent:'pending',areas:['肩'],notes:NOTE,sheet:true};
+  render();
+}
+function toast(t){S.toast=t;clearTimeout(tt);tt=setTimeout(()=>{S.toast='';render()},2200)}
+function wipe(){S.consent='none';S.areas=[];S.notes='';S.recChecked=false;S.date=null}
+function grant(){S.consent='granted';S.date=today()}
+const picks=on=>'<div class="grid">'+AREAS.map(a=>`<button class="pick${S.areas.includes(a)?' on':''}" data-area="${a}" aria-pressed="${S.areas.includes(a)}"${on?'':' disabled'}>${a}</button>`).join('')+'</div>';
+const notice=(checked,where)=>`<div class="card"><div class="ct" style="color:var(--gold)">${SHIELD}<span style="color:var(--ink)">伤病信息需要你单独同意</span></div>
+<p>伤病部位和伤病说明属于健康信息。填写后，你绑定或正在申请绑定的教练能看到，用来排计划时避开你的伤处。不填不影响其他功能；可随时${where}撤回，撤回即删除。</p>
+<div style="display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px"><button class="check" data-act="tick" role="checkbox" aria-checked="${checked}"><span class="box${checked?' on':''}" style="color:var(--ctaink)">${checked?TICK:''}</span>我同意 MeetPR 处理我的伤病信息</button><button class="lnk" data-act="policy">隐私政策</button></div></div>`;
+const fields=(on,order)=>{
+  const l=t=>`<div class="lbl${on?'':' off'}">${on?'':LOCK}${t}</div>`;
+  const ta=`<textarea data-f="notes" aria-label="伤病说明" placeholder="${on?'如：左肩撞击综合征，深蹲低杠位时疼':'勾选上方同意后可填写'}"${on?'':' disabled'}>${on?esc(S.notes):''}</textarea>`;
+  return order==='onb'?l('伤病记录(可选)')+ta+l('伤病部位(可选)')+picks(on):l('伤病部位')+picks(on)+l('伤病说明')+ta;
+};
+function onb(){
+  const on=S.onbChecked;
+  return `<div class="scr"><div class="top"><button class="pill" data-act="toast" data-t="保存并退出（原型里不跳转）">保存并退出</button><b>第 4 步 / 共 4 步</b></div><div class="prog"></div>
+<h1>补充信息</h1>${notice(on,'在「我的 → 伤病记录」')}${fields(on,'onb')}
+<div class="lbl">比赛</div><button class="btn2" style="width:100%;border-style:dashed;color:var(--gold);margin-bottom:16px" data-act="toast" data-t="比赛部分不在这次改动里">＋ 添加比赛（可选）</button>
+<div class="lbl">目标与顾虑</div><textarea aria-label="目标与顾虑" placeholder="目标、习惯、顾虑都可以写"></textarea></div>
+<div class="foot"><button class="btn2" data-act="toast" data-t="上一步（原型里不跳转）">上一步</button><button class="btn" data-act="finish">完成，开始训练!</button></div>`;
+}
+const tabs=on=>`<nav class="tabs">${['训练','教练','成长','我的'].map(t=>`<button class="${t===on?'on':''}" data-tab="${t}">${t}</button>`).join('')}</nav>`;
+function train(){
+  return `<div class="scr tabbed"><h1 style="margin-top:10px">W1 · D1</h1><div class="ph">今日训练（示意）</div><div class="ph">深蹲 3×5</div><div class="ph">卧推 3×5</div></div>${tabs('训练')}`;
+}
+function me(){
+  const v=S.consent==='pending'?'<em class="g">待授权</em>':S.consent==='granted'&&(S.areas.length||S.notes)?`<em>${S.areas.length?S.areas.length+'部伤病':'已填写'}</em>`:'<em>未填写</em>';
+  return `<div class="scr tabbed"><h1 style="margin-top:10px">我的资料</h1>
+<div class="card"><div class="ct">小林<small>教练 · 演示教练</small></div><div class="stat"><div>深蹲<b>180</b></div><div>卧推<b>120</b></div><div>硬拉<b>220</b></div><div>合计<b style="color:var(--gold)">520</b></div></div></div>
+<button class="row" data-act="toast" data-t="关于我不在这次改动里"><span class="ico" style="color:var(--dot)">${SHIELD}</span><strong>关于我</strong><em>178 cm · 83 kg</em>${CHEV}</button>
+<button class="row${S.consent==='pending'?' hl':''}" data-act="record"><span class="ico" style="color:var(--dot)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z"/></svg></span><strong>伤病记录</strong>${v}${CHEV}</button>
+<button class="row" data-act="toast" data-t="设置不在这次改动里"><span class="ico" style="color:var(--dot)">${CHEV}</span><strong>设置</strong><em></em>${CHEV}</button></div>${tabs('我的')}`;
+}
+function record(){
+  const head=`<button class="back" data-act="tome" aria-label="返回">${BACK}</button><h1>伤病记录</h1>`;
+  if(S.consent==='pending')return `<div class="scr">${head}<div class="card warn"><div class="ct" style="color:var(--gold)">${SHIELD}<span style="color:var(--ink)">待你确认 · 教练暂时看不到</span></div>
+<p>下面是你之前填的伤病信息。它属于健康信息，需要你单独同意后，你绑定或正在申请绑定的教练才能看到。不同意会删除这些内容。</p>
+<div style="display:flex;gap:10px"><button class="btn sm" data-act="agree">同意</button><button class="btn2 sm danger" style="flex:1" data-act="reject">不同意，删除</button></div><button class="lnk" style="align-self:flex-start" data-act="policy">查看隐私政策</button></div>
+<div class="lbl">伤病部位</div>${S.areas.map(a=>`<span class="tag">${a}</span>`).join('')||'<p class="hint">无</p>'}
+<div class="lbl">伤病说明</div><div class="ro">${esc(S.notes)||'无'}</div><div class="hint">同意后才能编辑。</div></div>`;
+  if(S.consent==='granted')return `<div class="scr">${head}${fields(true,'rec')}
+<div class="card"><div class="ct"><span style="color:var(--ok);display:flex">${SHIELD}</span>已同意处理伤病信息<small>${S.date}</small></div><p>你绑定或正在申请绑定的教练能看到以上内容。</p><button class="redlink" data-act="withdraw">撤回同意并删除伤病信息</button></div></div>
+<div class="foot"><button class="btn" data-act="save">保存</button></div>`;
+  const on=S.recChecked;
+  return `<div class="scr">${head}${notice(on,'在这里')}${fields(on,'rec')}</div><div class="foot"><button class="btn" data-act="save"${on?'':' disabled style="opacity:.4"'}>保存</button></div>`;
+}
+function sheet(){
+  return `<div class="scrim" data-act="close"></div><div class="sheet" role="dialog" aria-label="伤病信息补同意"><div class="grab"></div>
+<h2><span style="color:var(--gold);display:flex">${SHIELD}</span>伤病信息需要你确认一次<button class="x" data-act="close" aria-label="关闭"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></h2>
+<p>你之前填过伤病信息。它属于健康信息，需要你单独同意，你绑定或正在申请绑定的教练才能看到，用来排计划时避开你的伤处。确认之前，教练暂时看不到。</p>
+<div class="had"><small>你填过的内容</small>${esc([S.areas.join('、'),S.notes].filter(Boolean).join(' · '))}</div>
+<button class="btn" style="flex:none" data-act="agree">同意</button><button class="btn2 danger" style="height:48px" data-act="reject">不同意，删除这些内容</button>
+<div class="c">关掉也行，之后可在「我的 → 伤病记录」处理 · <button class="lnk" style="font-size:13px" data-act="policy">隐私政策</button></div></div>`;
+}
+function dlg(){
+  const w=S.dlg==='withdraw';
+  return `<div class="dlgw"><div class="dlg" role="alertdialog" aria-label="${w?'撤回同意':'不同意'}"><div><h3>${w?'撤回同意？':'不同意并删除？'}</h3><p>${w?'撤回后会删除你填写的伤病部位和伤病说明，教练将看不到，删除后无法恢复。以后想填，重新勾选同意即可。':'会删除你之前填的伤病部位和伤病说明，删除后无法恢复。以后想填，在「我的 → 伤病记录」勾选同意即可。'}</p></div>
+<nav><button data-act="cancel">取消</button><button data-act="confirm">${w?'撤回并删除':'删除'}</button></nav></div></div>`;
+}
+function render(){
+  const v={onb,train,me,record}[S.screen]();
+  ph.innerHTML=v+(S.sheet&&S.screen==='train'?sheet():'')+(S.dlg?dlg():'')+(S.toast?`<div class="toast" role="status">${esc(S.toast)}</div>`:'');
+  for(const b of document.querySelectorAll('[data-scene]'))b.setAttribute('aria-pressed',b.dataset.scene===S.scene);
+  const has=S.areas.length||S.notes;
+  document.getElementById('coach').textContent=S.consent==='granted'&&has?[S.areas.join('、'),S.notes].filter(Boolean).join(' · '):'未填写';
+}
+document.getElementById('bar').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.scene)scene(b.dataset.scene);else if(b.dataset.act==='reset')scene(S.scene)});
+ph.addEventListener('input',e=>{if(e.target.dataset.f==='notes'){S.notes=e.target.value;const has=S.areas.length||S.notes;if(S.consent==='granted')document.getElementById('coach').textContent='（保存后更新）'}});
+ph.addEventListener('click',e=>{
+  const b=e.target.closest('[data-act],[data-area],[data-tab]');if(!b||b.disabled)return;
+  if(b.dataset.area){const a=b.dataset.area;S.areas=S.areas.includes(a)?S.areas.filter(x=>x!==a):[...S.areas,a];render();return}
+  if(b.dataset.tab){const t=b.dataset.tab;if(t==='训练'){S.screen='train'}else if(t==='我的'){S.screen='me'}else toast(t+'页不在这次改动里');render();return}
+  const act=b.dataset.act;
+  if(act==='toast')toast(b.dataset.t);
+  if(act==='policy')toast('打开隐私政策（原型里不跳转）');
+  if(act==='tick'){
+    if(S.screen==='onb'){S.onbChecked=!S.onbChecked;if(!S.onbChecked){S.areas=[];S.notes='';toast('已取消勾选，填的伤病已清空')}}
+    else{S.recChecked=!S.recChecked;if(!S.recChecked){S.areas=[];S.notes=''}}
+  }
+  if(act==='finish'){if(S.onbChecked)grant();else wipe();S.screen='train';toast(S.onbChecked?'资料已保存，教练能看到你的伤病信息':'资料已保存（没有填伤病）')}
+  if(act==='record')S.screen='record';
+  if(act==='tome')S.screen='me';
+  if(act==='save'){if(S.consent!=='granted')grant();toast('已保存，教练能看到')}
+  if(act==='agree'){grant();S.sheet=false;toast('已同意，教练现在能看到')}
+  if(act==='close'){S.sheet=false;toast('之后可在「我的 → 伤病记录」处理')}
+  if(act==='reject'){S.from=S.sheet?'sheet':null;S.sheet=false;S.dlg='reject'}
+  if(act==='withdraw'){S.dlg='withdraw'}
+  if(act==='cancel'){if(S.from==='sheet')S.sheet=true;S.dlg=null;S.from=null}
+  if(act==='confirm'){wipe();S.dlg=null;S.from=null;toast('已删除伤病信息')}
+  render();
+});
+scene('fresh');
+}
+</script>
+</body>
+</html>

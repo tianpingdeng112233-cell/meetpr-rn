@@ -3,6 +3,7 @@ import * as i18n from '@/i18n';
 import * as React from 'react';
 import * as ReactNative from 'react-native';
 import * as design from '@/design';
+import { ColorSchemeProvider } from '@/design/theme';
 import * as feedback from '@/design/FeedbackPressable';
 import * as apiClient from '@/api/client';
 import * as expoRouter from 'expo-router';
@@ -10,6 +11,7 @@ import BaselineLoginRoute from '@/app/login';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { AppState, Linking, StyleSheet, Text, TextInput } from 'react-native';
 import { router } from 'expo-router';
+import { SvgXml } from 'react-native-svg';
 
 import BaselineGlobalLoginScreen from '../GlobalLoginScreen';
 import BaselineGlobalRegisterScreen from '../GlobalRegisterScreen';
@@ -68,13 +70,29 @@ function copy() {
 function button(label: string) {
   return renderer.root.findAll(node => node.props.accessibilityRole === 'button' && node.props.accessibilityLabel === label)[0];
 }
+function expectButtonColors(label: string, backgroundColor: string, foreground: string) {
+  const control = button(label);
+  const style = StyleSheet.flatten(control.findByType(ReactNative.View).props.style);
+  expect(style.backgroundColor).toBe(backgroundColor);
+  expect(style.opacity ?? 1).toBe(1);
+  const color = control.props.accessibilityState.busy
+    ? control.findByType(ReactNative.ActivityIndicator).props.color
+    : StyleSheet.flatten(control.findByType(Text).props.style).color;
+  expect(color).toBe(foreground);
+}
+function checkbox() {
+  return renderer.root.findAll(node => node.props.accessibilityRole === 'checkbox')[0];
+}
+function agree() {
+  act(() => checkbox().props.onPress());
+}
 function input(label: string) {
   return renderer.root.findAllByType(TextInput).find(node => node.props.accessibilityLabel === label)!;
 }
 
 test('login presents the Global actions and lets the user reveal their password', () => {
   act(() => { renderer = create(<GlobalLoginScreen />); });
-  for (const text of ['Better than yesterday', 'Continue with Google', 'or', 'EMAIL', 'PASSWORD', 'Sign in', 'Create account', 'Forgot password?', 'Privacy Policy']) {
+  for (const text of ['Continue with Google', 'or', 'EMAIL', 'PASSWORD', 'Sign in', 'Create account', 'Forgot password?', 'Privacy Policy']) {
     expect(copy()).toContain(text);
   }
   expect(button('Sign in').props.disabled).toBe(true);
@@ -86,9 +104,29 @@ test('login presents the Global actions and lets the user reveal their password'
   expect(input('PASSWORD').props.secureTextEntry).toBe(true);
 });
 
-test('login places credentials and account links before the separator and Google', () => {
+test.each([
+  { scheme: 'light', disabledFill: '#EFD9BD', disabledInk: '#A08667', fill: '#E3B57C', ink: '#4A2E0C' },
+  { scheme: 'dark', disabledFill: '#4A3018', disabledInk: '#8F7458', fill: '#8A5A22', ink: '#FFF4E6' },
+] as const)('$scheme login uses soft gold for incomplete, ready and loading states', async ({ scheme, disabledFill, disabledInk, fill, ink }) => {
+  act(() => { renderer = create(<ColorSchemeProvider scheme={scheme}><GlobalLoginScreen /></ColorSchemeProvider>); });
+  expectButtonColors('Sign in', disabledFill, disabledInk);
+  act(() => { input('EMAIL').props.onChangeText('student@example.com'); input('PASSWORD').props.onChangeText('password8'); });
+  expectButtonColors('Sign in', fill, ink);
+  agree();
+  let finish!: () => void;
+  mockLogin.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  act(() => button('Sign in').props.onPress());
+  try {
+    expect(button('Sign in').props.accessibilityState).toMatchObject({ disabled: true, busy: true });
+    expectButtonColors('Sign in', fill, ink);
+  } finally {
+    await act(async () => finish());
+  }
+});
+
+test('login places consent before Google and registration at the bottom', () => {
   act(() => { renderer = create(<GlobalLoginScreen />); });
-  const labels = ['EMAIL', 'PASSWORD', 'Sign in', 'Create account', 'Forgot password?', 'or', 'Continue with Google', 'Privacy Policy'];
+  const labels = ['EMAIL', 'PASSWORD', 'Forgot password?', 'Sign in', 'Terms of Service', 'Privacy Policy', 'or', 'Continue with Google', 'Create account'];
   const order = renderer.root.findAllByType(Text)
     .map(node => node.props.children)
     .filter(text => labels.includes(text));
@@ -106,6 +144,7 @@ test('login validates email on blur and shows a failed sign-in inline without a 
   act(() => { input('EMAIL').props.onChangeText('student@example.com'); input('PASSWORD').props.onChangeText('password8'); });
   expect(copy()).not.toContain('Enter a valid email address');
   expect(button('Sign in').props.disabled).toBe(false);
+  agree();
   await act(async () => { button('Sign in').props.onPress(); });
   const message = renderer.root.findAllByType(Text).find(node => node.props.children === globalAuthErrorMessage(error));
   expect(message).toBeDefined();
@@ -124,6 +163,8 @@ test('registration presents its subtitle, password guidance and account failure 
   act(() => input('PASSWORD').props.onChangeText('short'));
   expect(copy()).toContain('Use 8–72 characters');
   act(() => { input('EMAIL').props.onChangeText('student@example.com'); input('PASSWORD').props.onChangeText('password8'); });
+  expectButtonColors('Create account', design.colors.gold500, design.colors.inkOnGold);
+  agree();
   await act(async () => { button('Create account').props.onPress(); });
   expect(copy()).toContain('An account already exists for this email');
   expect(showToast).not.toHaveBeenCalled();
@@ -136,6 +177,7 @@ test('recovery advances from Send code to an unlabelled six-digit code field and
   expect(copy()).toContain('Enter the email address linked to your account.');
   expect(button('Send code').props.disabled).toBe(true);
   act(() => input('EMAIL').props.onChangeText('student@example.com'));
+  expectButtonColors('Send code', design.colors.gold500, design.colors.inkOnGold);
   await act(async () => { button('Send code').props.onPress(); });
   expect(copy()).toContain("If an account exists, we've sent a code.");
   expect(copy()).not.toContain('6-digit code');
@@ -208,11 +250,15 @@ function fillSignup() {
   });
 }
 
-test('CN login route uses email, the fixed slogan and Chinese privacy URL without Google', async () => {
+test('CN login route uses email validation and Chinese privacy URL without Google', async () => {
   china();
   act(() => { renderer = create(<LoginRoute />); });
-  expect(copy()).toContain('Meet Your PR Here.');
-  expect(input('EMAIL')).toBeDefined();
+  expect(copy()).not.toContain('Meet Your PR Here.');
+  expect(input('ACCOUNT').props.placeholder).toBe('Phone number / email');
+  act(() => input('ACCOUNT').props.onChangeText('13800000000'));
+  act(() => input('ACCOUNT').props.onBlur({}));
+  expect(copy()).toContain(t('auth.invalidEmail'));
+  expect(button('Sign in').props.disabled).toBe(true);
   expect(button('Continue with Google')).toBeUndefined();
   expect(renderer.root.findAllByType(Text).some(node => node.props.children === 'or')).toBe(false);
   await act(async () => renderer.root.findAllByType(Text).find(node => node.props.children === 'Privacy Policy')!.props.onPress());
@@ -233,7 +279,40 @@ test('CN signup requires four valid fields and sends only email, password and si
   act(() => input('Confirm password').props.onChangeText('password8'));
   expect(button('Create account').props.disabled).toBe(false);
   await act(async () => button('Create account').props.onPress());
+  expect(mockRegister).not.toHaveBeenCalled();
+  expect(copy()).toContain(t('auth.consentRequired'));
+  agree();
+  expect(copy()).not.toContain(t('auth.consentRequired'));
+  await act(async () => button('Create account').props.onPress());
   expect(mockRegister).toHaveBeenCalledWith({ email: 'student@example.com', password: 'password8', code: '123456' });
+});
+
+test('a consent reminder does not hide a later signup code failure', async () => {
+  china();
+  const error = new ApiError('network', 'offline');
+  mockSignupCode.mockRejectedValueOnce(error);
+  act(() => { renderer = create(<GlobalRegisterScreen />); });
+  fillSignup();
+  await act(async () => button('Create account').props.onPress());
+  expect(copy()).toContain(t('auth.consentRequired'));
+  await act(async () => button('Get code').props.onPress());
+  expect(mockSignupCode).toHaveBeenCalledTimes(1);
+  expect(copy()).toContain(globalAuthErrorMessage(error)!);
+});
+
+test.each(['login', 'signup'])('%s agreement links preserve the selection and only plain text toggles', async screen => {
+  china();
+  setLocaleOverride('zh-Hant');
+  act(() => { renderer = create(screen === 'login' ? <GlobalLoginScreen /> : <GlobalRegisterScreen />); });
+  const press = (label: string) => renderer.root.findAllByType(Text).find(node => node.props.children === label)!.props.onPress();
+  act(() => press('我已閱讀並同意'));
+  expect(checkbox().props.accessibilityState.checked).toBe(true);
+  await act(async () => press('《使用者協議》'));
+  await act(async () => press('《隱私政策》'));
+  expect(mockOpenBrowser.mock.calls).toEqual([['https://meetpr.cn/terms/'], ['https://meetpr.cn/privacy/']]);
+  expect(checkbox().props.accessibilityState.checked).toBe(true);
+  act(() => press('和'));
+  expect(checkbox().props.accessibilityState.checked).toBe(false);
 });
 
 test('CN signup code has a 60 second cooldown, resets after email edits and cleans up on unmount', async () => {
@@ -275,6 +354,7 @@ test('CN signup rejects invalid codes inline and immediately allows resend', asy
   act(() => { renderer = create(<GlobalRegisterScreen />); });
   fillSignup();
   await act(async () => button('Get code').props.onPress());
+  agree();
   await act(async () => button('Create account').props.onPress());
   expect(input('Verification code').props.accessibilityHint).toBe('That code is invalid or has expired');
   expect(button('Resend').props.disabled).toBe(false);
@@ -310,6 +390,7 @@ test('CN existing account failure provides a sign-in link', async () => {
   china(); mockRegister.mockRejectedValueOnce(new ApiError('backend', 'taken', { status: 409, code: 'AUTH_EMAIL_TAKEN' }));
   act(() => { renderer = create(<GlobalRegisterScreen />); });
   fillSignup();
+  agree();
   await act(async () => button('Create account').props.onPress());
   const link = renderer.root.findAll(node => node.props.accessibilityRole === 'link' && node.props.accessibilityLabel === 'Sign in')[0];
   expect(link).toBeDefined();
@@ -317,11 +398,11 @@ test('CN existing account failure provides a sign-in link', async () => {
   expect(router.replace).toHaveBeenCalledWith('/login');
 });
 
-test.each(['zh', 'zh-Hant'] as const)('CN %s screens use localized copy and light system typography while keeping the slogan', async locale => {
+test.each(['zh', 'zh-Hant'] as const)('CN %s screens use localized copy and light system typography', async locale => {
   china(); setLocaleOverride(locale);
   act(() => { renderer = create(<GlobalLoginScreen />); });
-  expect(copy()).toContain('Meet Your PR Here.');
-  expect(input(t('auth.email'))).toBeDefined();
+  expect(copy()).not.toContain('Meet Your PR Here.');
+  expect(input(t('auth.account')).props.placeholder).toBe(t('auth.accountPlaceholder'));
   expect(button(t('auth.signIn'))).toBeDefined();
   act(() => renderer.update(<GlobalRegisterScreen />));
   const heading = renderer.root.findAllByType(Text).find(node => node.props.children === t('auth.registerTitle'))!;
@@ -382,7 +463,8 @@ test('CN confirmation waits until blur or both passwords are present and validat
 test('CN Chinese login and recovery submit email and preserve the existing reset success flow', async () => {
   china(); setLocaleOverride('zh'); mockLogin.mockResolvedValueOnce();
   act(() => { renderer = create(<GlobalLoginScreen />); });
-  act(() => { input(t('auth.email')).props.onChangeText('student@example.com'); input(t('auth.password')).props.onChangeText('password8'); });
+  agree();
+  act(() => { input(t('auth.account')).props.onChangeText('student@example.com'); input(t('auth.password')).props.onChangeText('password8'); });
   await act(async () => button(t('auth.signIn')).props.onPress());
   expect(mockLogin).toHaveBeenCalledWith({ email: 'student@example.com', password: 'password8' });
   act(() => renderer.update(<GlobalForgotPasswordScreen />));
@@ -419,14 +501,16 @@ test.each(['global', 'china'])('%s English registration retains the original tit
   expect(StyleSheet.flatten(input('EMAIL').props.style).fontWeight).toBeUndefined();
 });
 
-test.each(['global', 'china'])('%s Chinese login keeps the English slogan typography', track => {
+test.each(['global', 'china'])('%s login shows the wordmark and localized agreement without a slogan', track => {
   if (track === 'china') china();
   setLocaleOverride('zh');
   act(() => { renderer = create(<GlobalLoginScreen />); });
-  const slogan = t(track === 'china' ? 'auth.chinaSlogan' : 'auth.globalSlogan');
-  const heading = renderer.root.findAllByType(Text).find(node => node.props.children === slogan)!;
-  expect(StyleSheet.flatten(heading.props.style)).toMatchObject({ fontFamily: 'Archivo_800ExtraBold', fontSize: 44, lineHeight: 41.8, letterSpacing: -1.1 });
-  expect(StyleSheet.flatten(heading.props.style).fontWeight).toBeUndefined();
+  expect(renderer.root.findByType(design.MeetPRMark).findByType(SvgXml).props.width).toBeCloseTo(144);
+  expect(copy()).not.toMatch(/Better than yesterday|Meet Your PR Here/);
+  expect(copy()).toContain('我已阅读并同意《用户协议》和《隐私政策》');
+  expect(copy()).toContain('还没有账号？注册');
+  expect(copy()).not.toContain('注册账号');
+  expect(checkbox().props.accessibilityState.checked).toBe(false);
 });
 
 test.each(['global', 'china'])('%s Chinese recovery labels the code and uses the loaded regular monospace font', async track => {
@@ -455,6 +539,7 @@ test.each(['global', 'china'])('%s registration locks email while submit is pend
   if (track === 'china') fillSignup();
   else act(() => { input('EMAIL').props.onChangeText('student@example.com'); input('PASSWORD').props.onChangeText('password8'); });
   expect(input('EMAIL').props.editable).toBe(true);
+  agree();
   act(() => button('Create account').props.onPress());
   try {
     expect(input('EMAIL').props.editable).toBe(false);
@@ -537,7 +622,8 @@ test.each(['global', 'china'] as const)('%s login links to the shared Terms of S
   await act(async () => { terms!.props.onPress(); });
   if (track === 'china') expect(mockOpenBrowser).toHaveBeenCalledWith('https://meetpr.cn/terms/');
   else expect(openURL).toHaveBeenCalledWith('https://meetpr.app/terms');
-  expect(copy()).toContain('By continuing, you agree to our Terms of Service and Privacy Policy');
+  expect(copy()).toContain('I have read and agree to the Terms of Service and Privacy Policy');
+  expect(checkbox().props.accessibilityState.checked).toBe(false);
 });
 
 test.each([

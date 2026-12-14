@@ -3,6 +3,7 @@ import NetInfo, { type NetInfoState } from '@react-native-community/netinfo';
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 import { AppState, type AppStateStatus } from 'react-native';
 
+import { studentAction } from '../student-action';
 import { LEGAL_VERSION } from '../legal';
 import { setLocaleOverride, type Locale } from '@/i18n';
 import { getAccessToken } from '@/api/token-store';
@@ -810,4 +811,61 @@ test('the scoped queue bounds payload bytes even for a single oversized event wi
   await queue.enqueue(event(2,{props:{payload:'测'.repeat(500000)}}));
   expect(await queue.count()).toBe(1);
   expect(await queue.peek()).toEqual([event(1)]);
+});
+
+test.each([null, 'A:1'])('a sampled-out owner %s cannot suppress the first action of the next sampled-in login', async initialOwner => {
+  storedValues.set(LEGAL_ACCEPTED_VERSION_KEY, LEGAL_VERSION);
+  let owner = initialOwner;
+  const ids = [
+    '11111111-1111-4111-8111-111111111111', // previous installation, bucket 9523
+    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    '22222222-2222-4222-8222-222222222222', // new installation, bucket 2225
+    'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+  ];
+  const posts: { authorization: string | null; events: AnalyticsEventEnvelope[] }[] = [];
+  const result = await configure({
+    owner: () => owner, uuidFactory: () => ids.shift() ?? 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+    accessTokenProvider: async () => 'token-' + owner,
+    fetch: async (_url, init) => {
+      if (init?.method !== 'POST') return response(200, { enabled:true, sample_rate:0.5 });
+      posts.push({ authorization: new Headers(init.headers).get('authorization'), events: JSON.parse(String(init.body)).events });
+      return response(204);
+    },
+  });
+  expect(result.enabled).toBe(false);
+  await track(AnalyticsEvent.AppOpen);
+  owner = 'B:1';
+  studentAction('timer',{stage:'start'});
+  await flushNow();
+  expect(posts).toMatchObject([{ authorization: 'Bearer token-B:1', events:[{ name:'student_action', props:{action:'timer'} }] }]);
+});
+
+test('the background confirmation flush cannot race the first signed event during activation', async () => {
+  let owner: string | null = null;
+  let start!: () => void;
+  let release!: () => void;
+  const reached = new Promise<void>(resolve => { start = resolve; });
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  const sent: string[] = [];
+  await configure({
+    owner: () => owner,
+    accessTokenProvider: async () => 'token-' + owner,
+    fetch: async (_url, init) => {
+      if (init?.method !== 'POST') {
+        start();
+        await blocked;
+        return response(200, {enabled:true,sample_rate:1});
+      }
+      sent.push(new Headers(init.headers).get('authorization') ?? 'anonymous');
+      return response(204);
+    },
+  });
+  await confirmPrivacyNotice();
+  await reached;
+  owner = 'signed';
+  const first = track(AnalyticsEvent.ScreenView);
+  release();
+  await first;
+  await flushNow();
+  expect(sent).toEqual(['Bearer token-signed']);
 });

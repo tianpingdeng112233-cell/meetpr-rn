@@ -5,7 +5,7 @@ import type { PropsWithChildren } from 'react';
 import { AccessibilityInfo, Alert, AppState, Platform, Text } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
-import { isPrivacyNoticeConfirmed, persistPrivacyNoticeConfirmation, resetAnalyticsForTests } from '@/analytics';
+import { AnalyticsEvent, ANALYTICS_ANON_ID_KEY, ANALYTICS_QUEUE_KEY, flushNow, isPrivacyNoticeConfirmed, persistPrivacyNoticeConfirmation, resetAnalyticsForTests, track } from '@/analytics';
 import { CoachAppBlockedError, resetSessionForTests, useSessionStore } from '@/api/session';
 import { setSession } from '@/api/token-store';
 import RootLayout from '@/app/_layout';
@@ -110,13 +110,9 @@ async function finishSplash() {
   expect(splash()).toHaveLength(0);
 }
 
-test('confirming the first privacy notice keeps the cached coach block on the login page', async () => {
+test('blocked coach returns to login without a privacy sheet or analytics upload', async () => {
   await finishSplash();
   expect(await isPrivacyNoticeConfirmed()).toBe(false);
-  expect(Alert.alert).not.toHaveBeenCalled();
-  expect(agree().length).toBeGreaterThan(0);
-  await act(async () => { agree()[0].props.onPress(); });
-  expect(await isPrivacyNoticeConfirmed()).toBe(true);
   expect(agree()).toHaveLength(0);
   expect(Alert.alert).not.toHaveBeenCalled();
   expect(globalThis.fetch).not.toHaveBeenCalledWith(expect.stringMatching(/\/events$/), expect.objectContaining({ method: 'POST' }));
@@ -148,4 +144,39 @@ test('dismissing an Android update and remounting the root in the same process k
   act(() => tree.unmount());
   await finishSplash();
   expectBlockedLogin();
+});
+
+
+test.each([null, '2026-12-12'])('a restored student with acceptance %s cannot collect until confirming this policy', async previous => {
+  const student = {
+    id: '00000000-0000-4000-8000-000000000002', role: 'self_train_student', phone: null, created_at: '2026-07-19T12:00:00Z',
+  };
+  await setSession('cached-access', 'cached-refresh', student);
+  if (previous) await AsyncStorage.setItem('meetpr.legal.accepted_version', previous);
+  const events: { name: string; props: { cold: boolean } }[] = [];
+  jest.mocked(globalThis.fetch).mockImplementation(async (url, request) => {
+    if (String(url).endsWith('/auth/refresh')) {
+      return { status: 200, ok: true, text: async () => JSON.stringify({ accessToken:'new-access', refreshToken:'new-refresh' }) } as Response;
+    }
+    const upload = String(url).endsWith('/events');
+    if (upload) events.push(...JSON.parse(String(request?.body)).events);
+    return { ok: true, status: upload ? 204 : 200, json: async () => ({enabled:true, sample_rate:1}) } as Response;
+  });
+  await act(async () => { tree = create(<RootLayout />); });
+  await act(async () => { await jest.advanceTimersByTimeAsync(1300); });
+  await act(async () => { await jest.advanceTimersByTimeAsync(400); });
+  expect(splash()).toHaveLength(0);
+  expect(useSessionStore.getState()).toMatchObject({ status:'authenticated', user:student });
+  expect(agree().length).toBeGreaterThan(0);
+  await track(AnalyticsEvent.AppOpen, {cold:true});
+  await flushNow();
+  expect(await AsyncStorage.getItem('meetpr.legal.accepted_version')).toBe(previous);
+  expect((await AsyncStorage.getAllKeys()).filter(key =>
+    key.startsWith(ANALYTICS_QUEUE_KEY) || key.startsWith(ANALYTICS_ANON_ID_KEY))).toEqual([]);
+  expect(jest.mocked(globalThis.fetch).mock.calls.map(([url]) => String(url)).filter(url => url.includes('/events'))).toEqual([]);
+  await act(async () => { await agree()[0].props.onPress(); });
+  expect(await AsyncStorage.getItem('meetpr.legal.accepted_version')).toBe('2026-12-14');
+  await track(AnalyticsEvent.AppOpen, {cold:false});
+  await flushNow();
+  expect(events).toEqual([expect.objectContaining({name:'app_open', props:{cold:false}})]);
 });

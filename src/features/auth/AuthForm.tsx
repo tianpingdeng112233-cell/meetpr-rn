@@ -1,6 +1,7 @@
 import { useState, type ReactNode, type PropsWithChildren } from 'react';
-import { KeyboardAvoidingView, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { KeyboardAvoidingView, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
+import { BUILD_TRACK } from '@/config/build-track';
 import { t } from '@/i18n';
 import { MeetPRMark, Screen, font, typography, useColors } from '@/design';
 
@@ -9,21 +10,26 @@ import { GlobalAuthField } from './GlobalAuthField';
 import { isValidEmail } from './validation';
 import { authTypography } from './auth-typography';
 
-export function AuthForm({ children, title, subtitle, brand = false, footer }: PropsWithChildren<{ title: string; subtitle?: string; brand?: boolean; footer?: ReactNode }>) {
+export function AuthForm({ children, title, subtitle, login = false, footer }: PropsWithChildren<{ title?: string; subtitle?: string; login?: boolean; footer?: ReactNode }>) {
   const colors = useColors();
-  return <Screen edges={['left', 'right', 'bottom', ...(brand ? ['top'] as const : [])]}>
+  const { height } = useWindowDimensions();
+  // Scale the reference 198dp top inset down on screens shorter than 844dp.
+  const loginTop = Math.min(198, height * 198 / 844);
+  return <Screen edges={['left', 'right', 'bottom']}>
     <GlobalAuthBackground />
     <KeyboardAvoidingView style={styles.fill} behavior="height">
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
-        <View style={[styles.form, footer ? { flexGrow: 1 } : undefined]}>
-          <View style={styles.heading}>
+        <View style={[styles.form, footer ? { flexGrow: 1 } : undefined, login && { paddingTop: loginTop, paddingBottom: 0 }]}>
+          {login ? <View style={{ alignItems: 'center', marginBottom: 44 }}>
+            <MeetPRMark height={144 * 605 / 2443} accessibilityLabel="MeetPR" />
+          </View> : <View style={styles.heading}>
             <MeetPRMark height={23} />
             <View>
-              <Text style={{ ...font.display(44, 'extraBold'), letterSpacing: -1.1, lineHeight: 44 * 0.95, color: colors.textPrimary, ...(!brand ? authTypography('title') : {}) }}>{title}</Text>
+              <Text style={{ ...font.display(44, 'extraBold'), letterSpacing: -1.1, lineHeight: 44 * 0.95, color: colors.textPrimary, ...authTypography('title') }}>{title}</Text>
               <View style={{ width: 44, height: 3, borderRadius: 2, backgroundColor: colors.gold500, marginTop: 16 }} />
             </View>
-          </View>
-          <View style={styles.fields}>
+          </View>}
+          <View style={login ? undefined : styles.fields}>
             {subtitle ? <Text style={{ ...font.body(13), ...authTypography(), color: colors.textTertiary }}>{subtitle}</Text> : null}
             {children}
           </View>
@@ -34,9 +40,11 @@ export function AuthForm({ children, title, subtitle, brand = false, footer }: P
   </Screen>;
 }
 
-export function EmailField({ value, onChangeText, editable = true }: { value: string; onChangeText: (value: string) => void; editable?: boolean }) {
+export function EmailField({ value, onChangeText, editable = true, login = false }: { login?: boolean; value: string; onChangeText: (value: string) => void; editable?: boolean }) {
+  const account = login && BUILD_TRACK === 'china';
   const [blurred, setBlurred] = useState(false);
-  return <GlobalAuthField label={t('auth.email')} placeholder={t('auth.emailPlaceholder')} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email"
+  return <GlobalAuthField login={login} label={t(account ? 'auth.account' : 'auth.email')}
+    placeholder={t(account ? 'auth.accountPlaceholder' : 'auth.emailPlaceholder')} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email"
     value={value} onChangeText={onChangeText} onBlur={() => setBlurred(true)} editable={editable}
     error={blurred && !isValidEmail(value) ? t('auth.invalidEmail') : undefined} />;
 }
