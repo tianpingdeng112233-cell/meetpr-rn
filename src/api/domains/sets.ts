@@ -90,7 +90,10 @@ export const SetLogRangeSchema = z
 
 export type SetLogUpsertRequest = z.input<typeof SetLogUpsertRequestSchema>;
 export type SetLogUpsertResponse = z.infer<typeof SetLogUpsertResponseSchema>;
-export type SetLog = Omit<z.infer<typeof SetLogSchema>, 'plan_day_id' | 'is_warmup'> & { plan_day_id?: string | null; is_warmup?: boolean };
+export type SetLog = Omit<z.infer<typeof SetLogSchema>, 'plan_day_id' | 'is_warmup'> & { plan_day_id?: string | null; is_warmup?: boolean;
+  /** Client-only. Backfill noon maintains chronology but is not evidence of time spent training. */
+  syntheticLoggedAt?: boolean;
+};
 export type SetLogsResponse = { logs: SetLog[] };
 export type SetLogRange = z.input<typeof SetLogRangeSchema>;
 
@@ -125,7 +128,10 @@ async function range(
     `/students/${id}/sets${encodeQuery(params)}`,
     { schema: SetLogsResponseSchema },
   );
-  return { logs: response.logs.map(log => ({ ...log, logged_at: resolvedLoggedAt(log.logged_at, log.logged_date) })) };
+  return { logs: response.logs.map(log => {
+    const time = resolvedLoggedAt(log.logged_at, log.logged_date);
+    return time === log.logged_at ? log : { ...log, logged_at: time, syntheticLoggedAt: true };
+  }) };
 
 }
 

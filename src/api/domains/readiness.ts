@@ -1,4 +1,3 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 
 import { authenticatedRequest } from '../session';
@@ -75,26 +74,3 @@ async function get(studentId: string, date: string): Promise<ReadinessResponse> 
 }
 
 export const readinessRepository = { get, submit };
-
-export const readinessKeys = {
-  all: ['readiness'] as const,
-  date: (studentId: string, date: string) =>
-    ['readiness', studentId, date] as const,
-};
-
-export function useReadiness(studentId: string, date: string) {
-  return useQuery({
-    queryKey: readinessKeys.date(studentId, date),
-    queryFn: () => readinessRepository.get(studentId, date),
-    enabled: Boolean(studentId && date),
-  });
-}
-
-export function useSubmitReadiness() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: readinessRepository.submit,
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: readinessKeys.all }),
-  });
-}

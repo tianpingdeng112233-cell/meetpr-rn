@@ -121,6 +121,7 @@ describe('domain repositories through authenticatedRequest', () => {
     jest.mocked(fetch).mockResolvedValueOnce(mockResponse(200, { logs: [{ ...base, logged_date: '2026-09-19' }, { ...base, logged_date: '2026-09-21' }] }));
     const result = await setsRepository.range(STUDENT_ID, { from: '2026-09-01', to: '2026-09-22' });
     expect(result.logs.map(log => log.logged_at)).toEqual([new Date(2026, 8, 19, 12).toISOString(), serverTime]);
+    expect(result.logs.map(log => log.syntheticLoggedAt)).toEqual([true, undefined]);
   });
 
   test('maps onboarding 404 to the null query empty state', async () => {

@@ -54,6 +54,3 @@ export type SessionReview = {
   completedAt: string;
   reflection: SessionReflection;
 };
-
-
-export type ReadinessGateState = 'unknown' | 'needed' | 'done' | 'skippedToday';

@@ -27,7 +27,9 @@ async function deleteAccount(): Promise<void> {
 }
 
 export const accountRepository = { changePassword, deleteAccount,
-  unbind: () => authenticatedRequest<void>('/student/unbind', { method: 'POST' }),
+  unbind: (bindingId: string) => authenticatedRequest<void>('/student/unbind', {
+    method: 'POST', body: { expected_binding_id: z.string().min(1).parse(bindingId) },
+  }),
 };
 
 export function useChangePassword() {

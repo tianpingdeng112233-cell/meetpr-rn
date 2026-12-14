@@ -32,9 +32,16 @@ export function useEffortChoices(studentId: string, exerciseIds: readonly string
 /** Existing logs supply a fallback for users upgrading before local choices were remembered. */
 export function historicalEffortChoices(logs: readonly SetLog[], studentId: string, beforeDate: string): Record<string, EffortKind> {
   const result: Record<string, EffortKind> = {};
-  const ordered = logs.filter(log => log.student_id === studentId && !log.assumed &&
-    (log.logged_date ?? log.logged_at.slice(0, 10)) < beforeDate && (log.actual_rir != null || log.rpe != null))
-    .sort((a, b) => Date.parse(a.logged_at) - Date.parse(b.logged_at));
-  for (const log of ordered) if (log.exercise_id) result[log.exercise_id] = log.actual_rir != null ? 'rir' : 'rpe';
+  const latest = new Map<string, number>();
+  for (const log of logs) {
+    if (log.student_id !== studentId || log.assumed || !log.exercise_id ||
+      (log.actual_rir == null && log.rpe == null)) continue;
+    const timestamp = log.logged_at;
+    if ((log.logged_date ?? timestamp.slice(0, 10)) >= beforeDate) continue;
+    const at = Date.parse(timestamp);
+    if (at < (latest.get(log.exercise_id) ?? -Infinity)) continue;
+    latest.set(log.exercise_id, at);
+    result[log.exercise_id] = log.actual_rir != null ? 'rir' : 'rpe';
+  }
   return result;
 }

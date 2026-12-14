@@ -1,11 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
-import { AppState } from 'react-native';
+import { Alert, AppState } from 'react-native';
 import { useMemo, useSyncExternalStore } from 'react';
 import { useSessionStore } from '@/api/session';
 import { plansRepository, type PlanDetail, type CompletionBody, type DayCompletion } from '@/api/domains/plans';
 import { setsRepository, type SetLogUpsertRequest } from '@/api/domains/sets';
 import { trainingE1RMRepository } from '../storage';
+import { t } from '@/i18n';
+import { saveErrorCopy } from '../save-errors';
 import { gymDayText } from '../policy';
 import { SetSyncQueue, type PendingSet } from './queue';
 import { createSetSender } from './sender';
@@ -46,6 +48,13 @@ export function accountSetSync(studentId: string): AccountSync {
     },
   });
   const queue = new SetSyncQueue(studentId, { storage: AsyncStorage, isActive: active, send,
+    onRemovalRejected: error => Alert.alert(t('student.setEntrySheet.copy010'), saveErrorCopy(error)),
+    onRemoved: entry => {
+      void trainingE1RMRepository.removeSetLog(studentId, entry.log.id).catch(() => {});
+      if (!queue.pending().some(item => item.stableSetId === entry.stableSetId)) {
+        void trainingE1RMRepository.removeSetLog(studentId, `local:${entry.stableSetId}`).catch(() => {});
+      }
+    },
     network: { isOnline: () => online, subscribe: fn => { networkListeners.add(fn); return () => { networkListeners.delete(fn); }; } } });
   let completionHandler = (dayId: string, body?: CompletionBody): Promise<DayCompletion | null> => body
     ? plansRepository.completeDay(dayId, undefined, body) : plansRepository.completeDay(dayId);
@@ -77,9 +86,13 @@ export function accountSetSync(studentId: string): AccountSync {
     if (!active()) return;
     for (const dayId of gate.pendingDays()) await gate.updateConditions(dayId, { setsSynchronized: queue.pending(dayId).length === 0, videosDelivered: completionVideoSummary(dayVideos(dayId).map(row => row.upload)).delivered });
   };
+  const resolvedIds = new WeakSet<PendingSet>();
   const reconcileIds = () => {
-    for (const [stableId, entry] of Object.entries(queue.snapshot().confirmed)) {
-      if (!entry.remove) void trainingE1RMRepository.resolveSetLogId(studentId, `local:${stableId}`, entry.log.id).catch(() => {});
+    for (const entry of Object.values(queue.snapshot().confirmed)) {
+      if (entry.remove || resolvedIds.has(entry)) continue;
+      resolvedIds.add(entry);
+      void trainingE1RMRepository.resolveSetLogId(studentId, `local:${entry.stableSetId}`, entry.log.id)
+        .catch(() => { resolvedIds.delete(entry); });
     }
   };
   const stopVideos = useVideoUploadStore.subscribe(() => { void resumeGate().catch(() => {}); });

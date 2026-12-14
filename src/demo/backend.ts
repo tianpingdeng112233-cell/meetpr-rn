@@ -81,8 +81,10 @@ export async function demoResponse(path: string, options: ApiRequestOptions<unkn
     state.binding = { ...state.binding, id: demoId(serial++), status: 'accepted', ended_at: null };
     payload = state.binding;
   } else if (method === 'POST' && route === '/student/unbind') {
-    if (state.binding.status !== 'accepted') { status = 409; payload = { error: 'NO_ACTIVE_BINDING' }; }
-    else { state.binding.status = 'cancelled'; state.binding.ended_at = now; payload = {}; }
+    const { expected_binding_id } = z.object({ expected_binding_id: z.string() }).parse(options.body);
+    if (state.binding.status !== 'accepted' || state.binding.ended_at || expected_binding_id !== state.binding.id) {
+      status = 409; payload = { error: 'BINDING_CHANGED' };
+    } else { state.binding.status = 'cancelled'; state.binding.ended_at = now; payload = {}; }
   } else if (method === 'POST' && route === `/conversations/${state.conversation.id}/reports`) {
     status = state.binding.status === 'accepted' ? 201 : 403;
     payload = {};

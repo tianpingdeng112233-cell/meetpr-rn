@@ -5,14 +5,14 @@ import { useSessionStore } from '@/api/session';
 import { Screen } from '@/design';
 import { useUnboundShell } from '@/navigation/unbound-shell';
 import { ShellPreview, previewTitle, type HistoryPreview } from '@/navigation/ShellPreview';
-import { dashboardE1RMRange, utcDateText } from './summary-model';
+import { historySetRange } from './summary-model';
 import { growthRowsLocked } from './model';
 import { ProgressPageHeader } from './ProgressPageHeader';
 import { ProgressLoadState } from './ProgressLoadState';
 
 export function useShellHistoryRecords() {
   const studentId = useSessionStore(state => state.user?.id ?? '');
-  return useSetLogs(studentId, { ...dashboardE1RMRange(utcDateText(new Date())), scope: 'all' });
+  return useSetLogs(studentId, historySetRange(new Date()));
 }
 
 export function ShellHistoryPage({ page, children }: PropsWithChildren<{ page: HistoryPreview }>) {
@@ -22,10 +22,11 @@ export function ShellHistoryPage({ page, children }: PropsWithChildren<{ page: H
 
 function PersonalHistory({ page, children }: PropsWithChildren<{ page: HistoryPreview }>) {
   const records = useShellHistoryRecords();
+  const studentId = useSessionStore(state => state.user?.id);
   const router = useRouter();
   if (!records.data) return <Screen>
     <ProgressPageHeader title={previewTitle(page)} onBack={() => router.back()} />
     <ProgressLoadState failed={records.isError} onRetry={() => void records.refetch()} />
   </Screen>;
-  return growthRowsLocked(records.data.logs.length) ? <ShellPreview page={page} /> : children;
+  return growthRowsLocked(records.data.logs.filter(log => log.student_id === studentId).length) ? <ShellPreview page={page} /> : children;
 }
