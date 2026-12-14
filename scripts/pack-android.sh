@@ -143,6 +143,9 @@ else
 fi
 
 mkdir -p -- "$output_dir"
+if [[ "${EXPO_PUBLIC_ANDROID_CHANNEL:-}" == store ]]; then
+  suffix="-store$suffix"
+fi
 destination="$output_dir/meetpr-$track-$version_name-$version_code$suffix.apk"
 cp -- "$apk" "$destination"
 printf 'Package: %s\nVersion: %s (%s)\nAPK: %s\n' "$package_name" "$version_name" "$version_code" "$destination"

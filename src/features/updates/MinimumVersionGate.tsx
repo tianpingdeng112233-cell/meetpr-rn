@@ -3,6 +3,7 @@ import { BackHandler, Image, Linking, Platform, ScrollView, Text, View } from 'r
 import * as Application from 'expo-application';
 import { font, fontMetrics, palette, radius, Screen, spacing, useColors } from '@/design';
 import { FeedbackPressable } from '@/design/FeedbackPressable';
+import { DISTRIBUTION_CHANNEL } from '@/config/distribution-channel';
 import { t } from '@/i18n';
 import { checkMinimumAndroidVersion } from './minimum-version';
 
@@ -12,7 +13,7 @@ export function MinimumVersionGate({ children }: PropsWithChildren) {
   const [minimum, setMinimum] = useState<number | null>(null);
   const [downloadFailed, setDownloadFailed] = useState(false);
   useEffect(() => {
-    if (Platform.OS !== 'android') return;
+    if (DISTRIBUTION_CHANNEL === 'store' || Platform.OS !== 'android') return;
     const controller = new AbortController();
     void checkMinimumAndroidVersion(Application.nativeBuildVersion, controller.signal).then(value => {
       if (!controller.signal.aborted) setMinimum(value);

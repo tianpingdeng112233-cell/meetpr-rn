@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { Alert, AppState, Linking, Platform } from 'react-native';
+import * as distribution from '@/config/distribution-channel';
 import { setLocaleOverride } from '@/i18n';
 import { AndroidUpdateSession } from '../AndroidUpdateSession';
 
@@ -99,4 +100,15 @@ test.each(['network', 'http', 'json', 'invalid metadata', 'timeout'])('a %s fail
   await act(async () => { listener.mock.calls[0][1]('background'); listener.mock.calls[0][1]('active'); });
   expect(global.fetch).toHaveBeenCalledTimes(2);
   expect(alert).toHaveBeenCalledTimes(1);
+});
+
+test('store releases the startup overlay without checking, listening for foreground or prompting', async () => {
+  jest.replaceProperty(distribution, 'DISTRIBUTION_CHANNEL', 'store');
+  const onBlockingChange = jest.fn();
+  const listener = jest.spyOn(AppState, 'addEventListener');
+  await act(async () => { tree = create(<AndroidUpdateSession enabled onBlockingChange={onBlockingChange} />); });
+  expect(global.fetch).not.toHaveBeenCalled();
+  expect(alert).not.toHaveBeenCalled();
+  expect(listener).not.toHaveBeenCalled();
+  expect(onBlockingChange.mock.calls).toEqual([[false]]);
 });

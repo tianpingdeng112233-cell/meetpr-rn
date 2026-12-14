@@ -1,0 +1,53 @@
+import { expect, test } from '@jest/globals';
+import { parseChannel, rewriteBuildGradle, rewriteManifest } from '../with-distribution-channel';
+
+const blocked = [
+  'android.permission.SYSTEM_ALERT_WINDOW', 'android.permission.USE_BIOMETRIC',
+  'android.permission.USE_FINGERPRINT', 'com.google.android.c2dm.permission.RECEIVE',
+  'com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE',
+  'com.sec.android.provider.badge.permission.READ', 'com.sec.android.provider.badge.permission.WRITE',
+  'com.htc.launcher.permission.READ_SETTINGS', 'com.htc.launcher.permission.UPDATE_SHORTCUT',
+  'com.sonyericsson.home.permission.BROADCAST_BADGE', 'com.sonymobile.home.permission.PROVIDER_INSERT_BADGE',
+  'com.anddoes.launcher.permission.UPDATE_COUNT', 'com.majeur.launcher.permission.UPDATE_BADGE',
+  'com.huawei.android.launcher.permission.CHANGE_BADGE', 'com.huawei.android.launcher.permission.READ_SETTINGS',
+  'com.huawei.android.launcher.permission.WRITE_SETTINGS', 'android.permission.READ_APP_BADGE',
+  'com.oppo.launcher.permission.READ_SETTINGS', 'com.oppo.launcher.permission.WRITE_SETTINGS',
+  'me.everything.badger.permission.BADGE_COUNT_READ', 'me.everything.badger.permission.BADGE_COUNT_WRITE',
+];
+const manifest = { manifest: {
+  $: {}, application: [{ service: [{ $: { 'android:name': '.RecordingService' } }] }],
+  'uses-permission': [{ $: { 'android:name': blocked[0] } }],
+} };
+const gradle = 'android {}\n';
+
+test.each([undefined, '', 'direct'])('direct (%p) preserves both inputs exactly', value => {
+  const channel = parseChannel(value);
+  expect(channel).toBe('direct');
+  expect(rewriteManifest(manifest, channel)).toBe(manifest);
+  expect(rewriteBuildGradle(gradle, channel)).toBe(gradle);
+});
+test('rejects a misspelled channel', () => {
+  expect(() => parseChannel('Store')).toThrow(/EXPO_PUBLIC_ANDROID_CHANNEL/);
+});
+test('store excludes the unused SDKs while keeping the camera recording modules', () => {
+  const result = rewriteBuildGradle(gradle, parseChannel('store'));
+  for (const coordinate of [
+    "group: 'com.google.firebase'", "group: 'com.google.android.datatransport'",
+    "group: 'com.google.mlkit'", "group: 'com.google.android.gms', module: 'play-services-code-scanner'",
+    "group: 'androidx.camera', module: 'camera-mlkit-vision'", "group: 'com.android.installreferrer'",
+  ]) expect(result).toContain('exclude ' + coordinate);
+  expect(result).toContain('@generated');
+  expect(rewriteBuildGradle(result, 'store')).toBe(result);
+});
+test('store removes exactly the specified permissions and FCM service, idempotently', () => {
+  const result = rewriteManifest(manifest, 'store');
+  const permissions = result.manifest['uses-permission'];
+  expect(permissions.filter(node => node.$['tools:node'] === 'remove')
+    .map(node => node.$['android:name']).sort()).toEqual([...blocked].sort());
+  expect(permissions).toContainEqual({ $: { 'android:name': 'android.permission.WAKE_LOCK' } });
+  expect(result.manifest.application[0].service).toEqual([
+    { $: { 'android:name': '.RecordingService' } },
+    { $: { 'android:name': 'expo.modules.notifications.service.ExpoFirebaseMessagingService', 'tools:node': 'remove' } },
+  ]);
+  expect(rewriteManifest(result, 'store')).toEqual(result);
+});

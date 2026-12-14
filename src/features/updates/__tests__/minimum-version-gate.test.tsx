@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { BackHandler, Image, Linking, Platform, StyleSheet, Text } from 'react-native';
+import * as distribution from '@/config/distribution-channel';
 import { setLocaleOverride } from '@/i18n';
 import { FeedbackPressable } from '@/design/FeedbackPressable';
 import { MinimumVersionGate } from '../MinimumVersionGate';
@@ -80,4 +81,13 @@ test('056 a delayed below-minimum response replaces the app and the block stays 
   expect(texts()).not.toContain('Other app content');
   expect(texts()).toContain('需要更新 MeetPR\n才能继续使用');
   expect(global.fetch).toHaveBeenCalledTimes(1);
+});
+
+test('store opens training without requesting the minimum version or rendering a block', async () => {
+  jest.replaceProperty(distribution, 'DISTRIBUTION_CHANNEL', 'store');
+  global.fetch = jest.fn<typeof fetch>().mockResolvedValue({ ok: true, json: async () => ({ min_build: 100 }) } as Response);
+  await mount();
+  expect(global.fetch).not.toHaveBeenCalled();
+  expect(texts()).toContain('Training');
+  expect(renderer.root.findAllByType(FeedbackPressable)).toHaveLength(0);
 });

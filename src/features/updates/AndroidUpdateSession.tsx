@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { Alert, AppState, Linking, Platform } from 'react-native';
 import * as Application from 'expo-application';
+import { DISTRIBUTION_CHANNEL } from '@/config/distribution-channel';
 import { t } from '@/i18n';
 import { BUILD_TRACK } from '@/config/build-track';
 import { androidReleaseNotes, checkForAndroidUpdate, type AndroidRelease } from './android-update';
@@ -27,7 +28,7 @@ export function AndroidUpdateSession({ enabled, onBlockingChange }: { enabled: b
   const highestOfferedBuild = useRef(0);
   useEffect(() => {
     if (!enabled) return;
-    if (Platform.OS !== 'android') { onBlockingChange?.(false); return; }
+    if (DISTRIBUTION_CHANNEL === 'store' || Platform.OS !== 'android') { onBlockingChange?.(false); return; }
     const controller = new AbortController();
     let currentState = AppState.currentState;
     let pending: AndroidRelease | null = null;
