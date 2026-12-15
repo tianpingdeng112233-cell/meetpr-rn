@@ -2,7 +2,7 @@
 
 > **2026-12-14 · spec 124 Android，已随 CN25 于 2026-12-15 发布（P1）**　学员新登录页：竖向金色渐变、字标居中、账号占位「手机号 / 邮箱」（仍只认邮箱）、链接行只留「忘记密码？」、登录按钮柔金（David 12/12 拍板）、协议勾选默认不勾，未勾不发登录/注册请求；取消首启隐私弹窗，未登录永不弹，登录/注册成功时记同意。合入 main@0518d94e（#290）。CN release 并排包已在 meetpr16 验登录页、未勾提示、勾选、注册页勾选行与返回重置。2026-12-15 David 真机已验：真账号勾选后登录成功；带历史的老学员升级后第一屏正常；已登录老用户弹一次「隐私政策已更新」。[JOURNAL](docs/journal/2026-12-12-124-rn.md)　[PR #290](https://github.com/tianpingdeng112233-cell/meetpr-rn/pull/290)　[CN25 发布记录](docs/journal/2026-12-15-release-cn25.md)
 
-> **2026-12-15 · Android 127 / iOS 127 / backend 085，T2 / P1，[#294](https://github.com/tianpingdeng112233-cell/meetpr-rn/pull/294) CN26 在途，未入包**　聊天「＋」中的「分享训练组」随组附带视频，仍须点发送，附件异常可重试。训练、计时器、视频、点评与留言须有当前版本同意才记录。未登录不弹，旧会话升级须重新同意，同意前不采、不存、不发，之后不补记。国内弹窗新增独立更新说明，海外正文不变。David 确定今天切 CN26，候选 [LEGAL_VERSION](src/analytics/legal.ts) 已切到 v2.4 正式生效日 2026-12-15。CN25 的 2026-12-12 和早期候选的 2026-12-14 均须重新同意。已对齐伤病授权 #299（1b45cc63），iOS 51 日期一致。发包前核对政策发布状态，主会话负责合并与切包。[规格](specs/127-student-telemetry/SPEC.md) · [验收、截图与发布门禁](docs/journal/2026-12-14-127-android.md#cn26)。
+> **2026-12-15 · Android 127 / iOS 127 / backend 085，T2 / P1，[#294](https://github.com/tianpingdeng112233-cell/meetpr-rn/pull/294) 已随 CN26 于 2026-12-15 发布**　聊天「＋」中的「分享训练组」随组附带视频，仍须点发送，附件异常可重试。训练、计时器、视频、点评与留言须有当前版本同意才记录。未登录不弹，旧会话升级须重新同意，同意前不采、不存、不发，之后不补记。国内弹窗新增独立更新说明，海外正文不变。David 确定今天切 CN26，候选 [LEGAL_VERSION](src/analytics/legal.ts) 已切到 v2.4 正式生效日 2026-12-15。CN25 的 2026-12-12 和早期候选的 2026-12-14 均须重新同意。已对齐伤病授权 #299（1b45cc63），iOS 51 日期一致。发包前核对政策发布状态，主会话负责合并与切包。[规格](specs/127-student-telemetry/SPEC.md) · [验收、截图与发布门禁](docs/journal/2026-12-14-127-android.md#cn26)。　[CN26 发布记录](docs/journal/2026-12-15-release-cn26.md)
 
 > **2026-12-14 · [124 合并 #289](docs/journal/2026-12-12-124-rn.md)**　未登录时不弹隐私窗。下方 #289 的未登录重弹记录仅适用于合并 124 前的包。恢复登录后，旧版或缺失的同意记录仍需确认 v2.2，读取失败按未同意处理。
 
@@ -155,7 +155,7 @@
 | 学员域 API 层 | 🔨 | W1-a;全域 snake_case zod/repository/Query hooks + 显式 null fixtures;互审 10 BLOCKER 已修收敛 |
 | e1RM 领域引擎(W1-b,无 UI) | 🔨 | RTS/Epley/建议重量/PR/Series/主项 resolver/本地存储接口;30 项 Jest 黄金测试(含精确边界) |
 | Analytics 客户端 + 隐私告知 | 🔨 | [124](docs/journal/2026-12-12-124-rn.md) 恢复会话后仅对未同意当前版本的已登录用户弹更新窗，演示模式跳过。勾选后认证成功写入版本并打开上报闸门。W1-c;队列/采样同构/session 轮换/413 两振隔离/隐私门根接线;互审 14 BLOCKER 已修收敛 |
-| 伤病授权（spec 126） | 🔨 | 2026-12-15 Android 收货返修，补同意检查和弹层关闭前暂缓首次介绍，待模拟器复验。问卷与伤病记录共用单独告知，支持待授权补同意、撤回和拒绝删除。资料保存及问卷完成后保留已知授权，待本人 GET 校准。明暗主题及跨端可见性待 Claude 收货。[验收记录](docs/journal/2026-12-15-126-injury-consent-android.md) |
+| 伤病授权（spec 126） | 🔨 | 2026-12-15 Android 收货返修，补同意检查和弹层关闭前暂缓首次介绍，待模拟器复验。问卷与伤病记录共用单独告知，支持待授权补同意、撤回和拒绝删除。资料保存及问卷完成后保留已知授权，待本人 GET 校准。明暗主题及跨端可见性待 Claude 收货。[验收记录](docs/journal/2026-12-15-126-injury-consent-android.md) 已随 CN26 于 2026-12-15 发布，[CN26 发布记录](docs/journal/2026-12-15-release-cn26.md) |
 | Onboarding | 🔨 | 已纳入 W3 集成基线；按 Global 轨实装，完整模拟器验收仍待补。 |
 | Bind | 🔨 | 已纳入 W3 集成基线；按 Global 轨实装，完整模拟器验收仍待补。 |
 | Dashboard(含 e1RM 图) | ✅ | W1-f v2(#20):推进制游标日 W#D# 大字 + 周进度条/周历格(序数身份)+ 已完成/撤销/下一节/周期完成 action + 吸底 Start training 交棒 dayID;模拟器已走查完成→撤销闭环;旧注:定向返修收敛:e1RM 自 1970 且沿用 plan 默认 scope/catalog×profile 仅降级主项解析,不连坐周计划与资料区独立重试;Growth 入口已接入;build 22 修复 Dashboard 旧路由；W3-v(Dashboard/训练)：展示层按 202e95db 修正，视觉对照 pass 待 AVD 截图验收（ADB listener 被 sandbox 拒绝）；lint/tsc/65 suites·400 tests 通过 |
