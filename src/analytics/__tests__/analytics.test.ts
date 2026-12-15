@@ -3,7 +3,7 @@ import NetInfo, { type NetInfoState } from '@react-native-community/netinfo';
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 import { AppState, type AppStateStatus } from 'react-native';
 
-import { studentAction } from '../student-action';
+import { operationId, studentAction } from '../student-action';
 import { LEGAL_VERSION } from '../legal';
 import { setLocaleOverride, type Locale } from '@/i18n';
 import { getAccessToken } from '@/api/token-store';
@@ -745,15 +745,24 @@ test('the sender rejects changed login, identity or build before retry, and neve
   expect(posts).toHaveLength(5);
 });
 
-test('missing consent prevents even timestamping and ID allocation with an auth provider', async () => {
-  storedValues.set(LEGAL_ACCEPTED_VERSION_KEY,'2026-12-01');
-  const now = jest.fn(() => new Date());
-  const uuidFactory = jest.fn(() => '0defd4bb-f4b9-402c-ad85-202891451a84');
-  await configure({owner:()=> 'session',now,uuidFactory});
-  await track(AnalyticsEvent.AppOpen);
-  expect(now).not.toHaveBeenCalled();
-  expect(uuidFactory).not.toHaveBeenCalled();
-});
+test.each([null, '2026-12-01', '2026-12-12'])(
+  'missing or expired consent (%s) blocks event creation, storage and network even with a session',
+  async previous => {
+    if (previous) storedValues.set(LEGAL_ACCEPTED_VERSION_KEY, previous);
+    const now = jest.fn(() => new Date());
+    const uuidFactory = jest.fn(() => '0defd4bb-f4b9-402c-ad85-202891451a84');
+    const fetch = jest.fn<typeof globalThis.fetch>();
+    await configure({ owner: () => 'session', now, uuidFactory, fetch });
+    expect(operationId()).toBeUndefined();
+    studentAction('timer', { stage: 'start' });
+    await track(AnalyticsEvent.AppOpen);
+    await flushNow();
+    expect(now).not.toHaveBeenCalled();
+    expect(uuidFactory).not.toHaveBeenCalled();
+    expect(mockedStorage.setItem).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  },
+);
 
 test('demo mode cannot create or submit events even with an existing consent record',async()=>{
   const old = process.env.EXPO_PUBLIC_DEMO_MODE;

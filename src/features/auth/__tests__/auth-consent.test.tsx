@@ -3,6 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Text, TextInput } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
+import { LEGAL_VERSION } from '@/analytics/legal';
 import { configure, flushNow, resetAnalyticsForTests, track } from '@/analytics/client';
 import { AnalyticsEvent, type AnalyticsBatchEnvelope } from '@/analytics/types';
 import { ANALYTICS_QUEUE_KEY, ANALYTICS_ANON_ID_KEY } from '@/analytics/storage';
@@ -110,7 +111,7 @@ describe.each(['Sign in', 'Create account', 'Continue with Google'])('%s', actio
     expect(useSessionStore.getState().status).toBe(success ? 'authenticated' : 'anonymous');
     const writes = jest.mocked(AsyncStorage.setItem).mock.calls.filter(([key]) => key === acceptedVersionKey);
     expect(writes).toHaveLength(success ? 1 : 0);
-    expect(await accepted()).toBe(success ? '2026-12-14' : null);
+    expect(await accepted()).toBe(success ? LEGAL_VERSION : null);
     await track(AnalyticsEvent.AppOpen, { cold: false });
     await flushNow();
     if (success) {
@@ -119,7 +120,7 @@ describe.each(['Sign in', 'Create account', 'Continue with Google'])('%s', actio
       expect(batches[0].headers.get('X-MeetPR-Event-Auth')).toBe('required');
       expect(batches[0].headers.get('Authorization')).toBe('Bearer test-token');
       await act(async () => useSessionStore.getState().logout());
-      expect(await accepted()).toBe('2026-12-14');
+      expect(await accepted()).toBe(LEGAL_VERSION);
       act(() => tree.unmount());
       openForm('Sign in');
       expect(control('checkbox').props.accessibilityState.checked).toBe(false);

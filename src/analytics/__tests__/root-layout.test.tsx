@@ -7,6 +7,7 @@ import {
   isPrivacyNoticeConfirmed,
   track,
 } from '@/analytics';
+import { LEGAL_VERSION } from '../legal';
 import * as coachApp from '@/config/coach-app';
 import { Redirect, Stack } from 'expo-router';
 import Index from '@/app/index';
@@ -193,18 +194,18 @@ jest.mock('@react-native-async-storage/async-storage', () =>
   jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'),
 );
 
-// The card fixes this version; keep fixtures independent from the implementation.
+// Only historical versions are pinned. Use the current policy for the accepted controls.
 test.each([
   ['fresh install', false, null, null, false],
   ['signed out, previous policy version', false, null, '2026-12-01', false],
   ['signed out, policy v2.2', false, null, '2026-12-12', false],
-  ['signed out, current version', false, null, '2026-12-14', false],
+  ['signed out, current version', false, null, LEGAL_VERSION, false],
   ['missing confirmation', true, null, null, true],
   ['legacy confirmation', true, 'true', null, true],
   ['outdated version', true, 'true', '2026-01-01', true],
   ['previous version', true, null, '2026-12-01', true],
   ['policy v2.2', true, null, '2026-12-12', true],
-  ['current version', true, null, '2026-12-14', false],
+  ['current version', true, null, LEGAL_VERSION, false],
   ['previous policy version', true, 'true', '2026-12-01', true],
 ] satisfies [string, boolean, string | null, string | null, boolean][])('%s checks the accepted policy version at startup', async (_name, authenticated, legacy, version, visible) => {
   useSessionStore.getState().status = authenticated ? 'authenticated' : 'anonymous';
@@ -240,7 +241,7 @@ test('restored session accepts the updated policy once across launches', async (
     const agree = renderer.root.findAllByProps({ accessibilityRole: 'button', accessibilityLabel: 'Agree and continue' })[0];
     expect(agree).toBeDefined();
     await act(async () => { await agree.props.onPress(); });
-    expect(await AsyncStorage.getItem('meetpr.legal.accepted_version')).toBe('2026-12-14');
+    expect(await AsyncStorage.getItem('meetpr.legal.accepted_version')).toBe(LEGAL_VERSION);
     expect(renderer.root.findByProps({ testID: 'privacy-notice-sheet' }).props.visible).toBe(false);
     act(() => renderer.unmount());
     await act(async () => { renderer = create(<><RootLayout /><Index /></>); });

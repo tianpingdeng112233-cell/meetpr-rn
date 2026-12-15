@@ -39,6 +39,28 @@ afterEach(() => {
 });
 
 test.each([
+  ['zh', '本次更新：伤病部位和伤病说明改为需要你单独同意后，教练才能看到；使用数据会记录得更细，例如每组的修改、计时器、拍摄与剪辑、查看教练反馈的时长，但不含你输入的文字、聊天内容和视频画面。', '为改进训练流程'],
+  ['zh-Hant', '本次更新：傷病部位和傷病說明改為需要你單獨同意後，教練才能看到；使用資料會記錄得更細，例如每組的修改、計時器、拍攝與剪輯、查看教練反饋的時長，但不含你輸入的文字、聊天內容和影片畫面。', '為改進訓練流程'],
+  ['en', "What's new: your coach can see your injury areas and notes only after you give separate consent. Usage data is now more detailed, such as edits to each set, the rest timer, recording and trimming, and how long you view coach feedback, but it never includes what you type, chat content or video frames.", 'To improve the training experience'],
+] satisfies [Locale, string, string][])('China shows the approved update as its own first paragraph in %s', async (locale, update, originalStart) => {
+  jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'china');
+  setLocaleOverride(locale);
+  let renderer!: ReactTestRenderer;
+  try {
+    await act(async () => { renderer = create(<PrivacyNoticeSheet visible />); });
+    const scroll = renderer.root.findByType(ScrollView);
+    const body = scroll.findAllByType(Text).find(node => node.props.children === t('appShell.privacy.analytics.bodyChina'));
+    expect(body?.props.children.startsWith(update + '\n\n' + originalStart)).toBe(true);
+    expect(body?.props.numberOfLines).toBeUndefined();
+    expect(scroll.findAllByProps({ accessibilityRole: 'button' })).toHaveLength(0);
+    expect(button(renderer, t('appShell.privacy.agree'))).toBeDefined();
+    expect(button(renderer, t('appShell.privacy.disagree'))).toBeDefined();
+  } finally {
+    act(() => renderer?.unmount());
+  }
+});
+
+test.each([
   ['en', 'linked to your account', 'while your account exists', 'anonymous records that can no longer identify you'],
   ['zh', '与你的账号关联', '账号存续期间', '无法识别你的匿名记录'],
 ] satisfies [Locale, string, string, string][])('China notice explains account linkage and retention in %s', async (locale, linked, retained, anonymized) => {
@@ -217,16 +239,21 @@ test('declining offers review or exit without consent or analytics reporting', a
 
 test.each(['en', 'zh', 'zh-Hant'] as const)('both agreement links open their separate documents in %s', async locale => {
   setLocaleOverride(locale);
+  const browser = jest.spyOn(WebBrowser, 'openBrowserAsync').mockResolvedValue({ type: WebBrowser.WebBrowserResultType.CANCEL });
   const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
-  let renderer!: ReactTestRenderer;
-  try {
-    await act(async () => { renderer = create(<PrivacyNoticeSheet visible />); });
-    const links = renderer.root.findAllByType(Text).filter(node => node.props.accessibilityRole === 'link');
-    expect(links).toHaveLength(2);
-    await act(async () => { links[0].props.onPress(); });
-    await act(async () => { links[1].props.onPress(); });
-    expect(openURL.mock.calls).toEqual([[TERMS_URL], [PRIVACY_POLICY_URL]]);
-    expect(openURL.mock.calls).toEqual([['https://meetpr.app/terms'], ['https://meetpr.app/privacy']]);
-    expect(links.map(node => node.props.children)).not.toContain('appShell.privacy.terms');
-  } finally { act(() => renderer?.unmount()); }
+  for (const track of ['china', 'global'] as const) {
+    jest.replaceProperty(buildTrack, 'BUILD_TRACK', track);
+    let renderer!: ReactTestRenderer;
+    try {
+      await act(async () => { renderer = create(<PrivacyNoticeSheet visible />); });
+      const links = renderer.root.findByType(ScrollView).findAllByType(Text).filter(node => node.props.accessibilityRole === 'link');
+      expect(links).toHaveLength(2);
+      await act(async () => { links[0].props.onPress(); });
+      await act(async () => { links[1].props.onPress(); });
+      expect(links.map(node => node.props.children)).not.toContain('appShell.privacy.terms');
+    } finally { act(() => renderer?.unmount()); }
+  }
+  expect(browser.mock.calls).toEqual([['https://meetpr.cn/terms/'], ['https://meetpr.cn/privacy/']]);
+  expect(openURL.mock.calls).toEqual([[TERMS_URL], [PRIVACY_POLICY_URL]]);
+  expect(openURL.mock.calls).toEqual([['https://meetpr.app/terms'], ['https://meetpr.app/privacy']]);
 });

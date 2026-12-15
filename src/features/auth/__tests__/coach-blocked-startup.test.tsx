@@ -6,6 +6,7 @@ import { AccessibilityInfo, Alert, AppState, Platform, Text } from 'react-native
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
 import { AnalyticsEvent, ANALYTICS_ANON_ID_KEY, ANALYTICS_QUEUE_KEY, flushNow, isPrivacyNoticeConfirmed, persistPrivacyNoticeConfirmation, resetAnalyticsForTests, track } from '@/analytics';
+import * as legal from '@/analytics/legal';
 import { CoachAppBlockedError, resetSessionForTests, useSessionStore } from '@/api/session';
 import { setSession } from '@/api/token-store';
 import RootLayout from '@/app/_layout';
@@ -147,7 +148,12 @@ test('dismissing an Android update and remounting the root in the same process k
 });
 
 
-test.each([null, '2026-12-12'])('a restored student with acceptance %s cannot collect until confirming this policy', async previous => {
+test.each([null, '2026-12-12', '2026-12-14'])('a restored student with acceptance %s cannot collect until confirming this policy', async previous => {
+  if (previous === '2026-12-14') {
+    // Isolate a future policy transition in this test. No actual date is implied.
+    const policy: { LEGAL_VERSION: string } = legal;
+    jest.replaceProperty(policy, 'LEGAL_VERSION', 'test-next-policy');
+  }
   const student = {
     id: '00000000-0000-4000-8000-000000000002', role: 'self_train_student', phone: null, created_at: '2026-07-19T12:00:00Z',
   };
@@ -167,7 +173,12 @@ test.each([null, '2026-12-12'])('a restored student with acceptance %s cannot co
   await act(async () => { await jest.advanceTimersByTimeAsync(400); });
   expect(splash()).toHaveLength(0);
   expect(useSessionStore.getState()).toMatchObject({ status:'authenticated', user:student });
-  expect(agree().length).toBeGreaterThan(0);
+  const titles = () => tree.root.findAllByType(Text).filter(node => node.props.children === '隐私政策已更新');
+  expect(titles()).toHaveLength(1);
+  const firstButton = agree()[0];
+  await act(async () => { tree.update(<RootLayout />); });
+  expect(titles()).toHaveLength(1);
+  expect(agree()[0]).toBe(firstButton);
   await track(AnalyticsEvent.AppOpen, {cold:true});
   await flushNow();
   expect(await AsyncStorage.getItem('meetpr.legal.accepted_version')).toBe(previous);
@@ -175,8 +186,26 @@ test.each([null, '2026-12-12'])('a restored student with acceptance %s cannot co
     key.startsWith(ANALYTICS_QUEUE_KEY) || key.startsWith(ANALYTICS_ANON_ID_KEY))).toEqual([]);
   expect(jest.mocked(globalThis.fetch).mock.calls.map(([url]) => String(url)).filter(url => url.includes('/events'))).toEqual([]);
   await act(async () => { await agree()[0].props.onPress(); });
-  expect(await AsyncStorage.getItem('meetpr.legal.accepted_version')).toBe('2026-12-14');
+  expect(await AsyncStorage.getItem('meetpr.legal.accepted_version')).toBe(legal.LEGAL_VERSION);
   await track(AnalyticsEvent.AppOpen, {cold:false});
   await flushNow();
   expect(events).toEqual([expect.objectContaining({name:'app_open', props:{cold:false}})]);
+  expect(agree()).toHaveLength(0);
+  await act(async () => { tree.update(<RootLayout />); });
+  expect(agree()).toHaveLength(0);
+
+  // Cold start with only the persisted session and consent carried over.
+  act(() => tree.unmount());
+  resetSessionForTests();
+  resetAnalyticsForTests();
+  await act(async () => { tree = create(<RootLayout />); });
+  await act(async () => { await jest.advanceTimersByTimeAsync(1300); });
+  await act(async () => { await jest.advanceTimersByTimeAsync(400); });
+  expect(useSessionStore.getState()).toMatchObject({ status: 'authenticated', user: student });
+  expect(splash()).toHaveLength(0);
+  expect(agree()).toHaveLength(0);
+  expect(events).toEqual([
+    expect.objectContaining({ name: 'app_open', props: { cold: false } }),
+    expect.objectContaining({ name: 'app_open', props: { cold: true } }),
+  ]);
 });
