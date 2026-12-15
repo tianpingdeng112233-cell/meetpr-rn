@@ -153,6 +153,7 @@
 | 学员域 API 层 | 🔨 | W1-a;全域 snake_case zod/repository/Query hooks + 显式 null fixtures;互审 10 BLOCKER 已修收敛 |
 | e1RM 领域引擎(W1-b,无 UI) | 🔨 | RTS/Epley/建议重量/PR/Series/主项 resolver/本地存储接口;30 项 Jest 黄金测试(含精确边界) |
 | Analytics 客户端 + 隐私告知 | 🔨 | [124](docs/journal/2026-12-12-124-rn.md) 恢复会话后仅对未同意当前版本的已登录用户弹更新窗，演示模式跳过。勾选后认证成功写入版本并打开上报闸门。W1-c;队列/采样同构/session 轮换/413 两振隔离/隐私门根接线;互审 14 BLOCKER 已修收敛 |
+| 伤病授权（spec 126） | 🔨 | 2026-12-15 Android 收货返修，补同意检查和弹层关闭前暂缓首次介绍，待模拟器复验。问卷与伤病记录共用单独告知，支持待授权补同意、撤回和拒绝删除。资料保存及问卷完成后保留已知授权，待本人 GET 校准。明暗主题及跨端可见性待 Claude 收货。[验收记录](docs/journal/2026-12-15-126-injury-consent-android.md) |
 | Onboarding | 🔨 | 已纳入 W3 集成基线；按 Global 轨实装，完整模拟器验收仍待补。 |
 | Bind | 🔨 | 已纳入 W3 集成基线；按 Global 轨实装，完整模拟器验收仍待补。 |
 | Dashboard(含 e1RM 图) | ✅ | W1-f v2(#20):推进制游标日 W#D# 大字 + 周进度条/周历格(序数身份)+ 已完成/撤销/下一节/周期完成 action + 吸底 Start training 交棒 dayID;模拟器已走查完成→撤销闭环;旧注:定向返修收敛:e1RM 自 1970 且沿用 plan 默认 scope/catalog×profile 仅降级主项解析,不连坐周计划与资料区独立重试;Growth 入口已接入;build 22 修复 Dashboard 旧路由；W3-v(Dashboard/训练)：展示层按 202e95db 修正，视觉对照 pass 待 AVD 截图验收（ADB listener 被 sandbox 拒绝）；lint/tsc/65 suites·400 tests 通过 |
