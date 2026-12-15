@@ -6,7 +6,7 @@ import { AccessibilityInfo, Alert, AppState, Platform, Text } from 'react-native
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
 import { AnalyticsEvent, ANALYTICS_ANON_ID_KEY, ANALYTICS_QUEUE_KEY, flushNow, isPrivacyNoticeConfirmed, persistPrivacyNoticeConfirmation, resetAnalyticsForTests, track } from '@/analytics';
-import * as legal from '@/analytics/legal';
+import { LEGAL_VERSION } from '@/analytics/legal';
 import { CoachAppBlockedError, resetSessionForTests, useSessionStore } from '@/api/session';
 import { setSession } from '@/api/token-store';
 import RootLayout from '@/app/_layout';
@@ -149,11 +149,6 @@ test('dismissing an Android update and remounting the root in the same process k
 
 
 test.each([null, '2026-12-12', '2026-12-14'])('a restored student with acceptance %s cannot collect until confirming this policy', async previous => {
-  if (previous === '2026-12-14') {
-    // Isolate a future policy transition in this test. No actual date is implied.
-    const policy: { LEGAL_VERSION: string } = legal;
-    jest.replaceProperty(policy, 'LEGAL_VERSION', 'test-next-policy');
-  }
   const student = {
     id: '00000000-0000-4000-8000-000000000002', role: 'self_train_student', phone: null, created_at: '2026-07-19T12:00:00Z',
   };
@@ -186,7 +181,7 @@ test.each([null, '2026-12-12', '2026-12-14'])('a restored student with acceptanc
     key.startsWith(ANALYTICS_QUEUE_KEY) || key.startsWith(ANALYTICS_ANON_ID_KEY))).toEqual([]);
   expect(jest.mocked(globalThis.fetch).mock.calls.map(([url]) => String(url)).filter(url => url.includes('/events'))).toEqual([]);
   await act(async () => { await agree()[0].props.onPress(); });
-  expect(await AsyncStorage.getItem('meetpr.legal.accepted_version')).toBe(legal.LEGAL_VERSION);
+  expect(await AsyncStorage.getItem('meetpr.legal.accepted_version')).toBe(LEGAL_VERSION);
   await track(AnalyticsEvent.AppOpen, {cold:false});
   await flushNow();
   expect(events).toEqual([expect.objectContaining({name:'app_open', props:{cold:false}})]);

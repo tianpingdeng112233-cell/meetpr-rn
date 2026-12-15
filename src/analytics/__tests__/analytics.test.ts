@@ -745,7 +745,7 @@ test('the sender rejects changed login, identity or build before retry, and neve
   expect(posts).toHaveLength(5);
 });
 
-test.each([null, '2026-12-01', '2026-12-12'])(
+test.each([null, '2026-12-01', '2026-12-12', '2026-12-14'])(
   'missing or expired consent (%s) blocks event creation, storage and network even with a session',
   async previous => {
     if (previous) storedValues.set(LEGAL_ACCEPTED_VERSION_KEY, previous);

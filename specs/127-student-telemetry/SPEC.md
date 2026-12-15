@@ -36,9 +36,9 @@ InProgress · 2026-12-14 · T2 / P1。上线先服务端兼容，再放客户端
 
 ## Android CN26 同意提示增补（2026-12-15，David 确认）
 
-- CN25 签名来源 `23b3839` 的有效同意为 `2026-12-12`。#294 草稿当前有效值 `2026-12-14` 保持不变。所有运行时读取、确认、采集开关与队列归属只认 [legal.ts](../../src/analytics/legal.ts) 的 `LEGAL_VERSION`。正式 v2.4 生效日必须等 Claude 主会话在 51 / CN26 切包当天通知，届时仅替换该常量为正式 YYYY-MM-DD，与 iOS 同步核对再验。草稿日期不代表 v2.4 已生效。
+- David 已确认 v2.4 正式生效日为 `2026-12-15`，目标今天切 CN26。取代等待日期通知的安排。CN25 签名来源 `23b3839` 的 `2026-12-12` 和 #294 早期候选的 `2026-12-14` 均为旧同意，须重新确认。运行时读取、确认、采集开关与队列归属只认 [legal.ts](../../src/analytics/legal.ts) 的 `LEGAL_VERSION`。发包前核对 iOS 51 同日值和政策实际发布状态。
 - 国内更新弹窗的 `appShell.privacy.analytics.bodyChina` 只在原文前加以下对应段落，空一行分段，原文逐字保留。繁体由简体转写，与 iOS 保持一致。继承现有可滚动正文、协议及政策链接、确认与拒绝按钮。
   - 本次更新：伤病部位和伤病说明改为需要你单独同意后，教练才能看到；使用数据会记录得更细，例如每组的修改、计时器、拍摄与剪辑、查看教练反馈的时长，但不含你输入的文字、聊天内容和视频画面。
   - What's new: your coach can see your injury areas and notes only after you give separate consent. Usage data is now more detailed, such as edits to each set, the rest timer, recording and trimming, and how long you view coach feedback, but it never includes what you type, chat content or video frames.
 - 已登录且仅有旧版同意的用户启动后显示一次，重绘不能叠加。确认后重新进入或重启不再弹。未登录不弹。拒绝后仍可重新阅读或退出，不写同意。当前版本同意前不创建行为事件、写本地队列或发送，确认后只处理新行为。通用同意不替代伤病授权。
-- 测试 seam 见 A1b–A1d。Out of Scope 包括改政策正文、预设 v2.4 日期、改 Global 文案、修改伤病授权流程、合并、切包及部署。
+- 测试 seam 见 A1b–A1d。Out of Scope 包括改政策正文、改 Global 文案、修改伤病授权流程、合并、切包及部署。
