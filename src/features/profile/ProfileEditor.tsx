@@ -6,12 +6,13 @@ import { useOnboardingProfile, useUpsertOnboarding, type OnboardingProfile, type
 import { useSaveBodyWeight } from '@/api/domains/body-weights';
 import { useSessionStore } from '@/api/session';
 import { ApiError } from '@/api/client';
-import { AppButton, font, spacing, typography, useColors } from '@/design';
+import { AppButton, spacing, typography, useColors } from '@/design';
 import { FeedbackPressable } from '@/design/FeedbackPressable';
-import { NoteSection, WeightSection, BackgroundStep, BasicStep, CompetitionSection, InjuriesSection } from '@/features/onboarding/OnboardingSteps';
+import { NoteSection, WeightSection, BackgroundStep, BasicStep, CompetitionSection } from '@/features/onboarding/OnboardingSteps';
 import { formFromServer, invalidFieldsForStep, type OnboardingErrorField } from '@/features/onboarding/model';
 import { removeMeetPatch } from '@/features/onboarding/meet';
 import { t, type TranslationKey } from '@/i18n';
+import { InjuryEditor } from './InjuryEditor';
 import { ProfileModal, ProfileText } from './components';
 import { ProfilePageStatus } from './ProfilePage';
 import { profilePatch, profileSteps, type ProfileSection } from './model';
@@ -24,7 +25,7 @@ const profileEditorTitles: Record<ProfileSection, TranslationKey> = {
   competition: 'student.rn.meet.title',
   injuries: 'student.profileCardsSection.copy008',
 };
-const sections = { weight: WeightSection, note: NoteSection, basics: BasicStep, background: BackgroundStep, injuries: InjuriesSection, competition: CompetitionSection };
+const sections = { weight: WeightSection, note: NoteSection, basics: BasicStep, background: BackgroundStep, competition: CompetitionSection };
 export function TargetMeetEditor({ onClose }: { onClose: () => void }) {
   const studentId = useSessionStore(state => state.user?.id ?? '');
   const profile = useOnboardingProfile(studentId);
@@ -34,7 +35,14 @@ export function TargetMeetEditor({ onClose }: { onClose: () => void }) {
   return <ProfileEditor key={studentId} section="competition" profile={profile.data} onClose={onClose} />;
 }
 
-export function ProfileEditor({ section, profile, onClose }: { section: ProfileSection; profile: OnboardingProfile | null; onClose: () => void }) {
+export function ProfileEditor({ section, profile, onClose, readFailed }: { readFailed?: boolean; section: ProfileSection; profile: OnboardingProfile | null; onClose: () => void }) {
+  if (section === 'injuries') return <InjuryEditor profile={profile} readFailed={readFailed} />;
+  return <ModalEditor section={section} profile={profile} onClose={onClose} />;
+}
+
+function ModalEditor({ section, profile, onClose }: {
+  section: Exclude<ProfileSection, 'injuries'>; profile: OnboardingProfile | null; onClose: () => void;
+}) {
   const colors = useColors();
   const [form, setForm] = useState(() => {
     const initial = formFromServer(profile);
@@ -56,7 +64,7 @@ export function ProfileEditor({ section, profile, onClose }: { section: ProfileS
   };
   const submit = async () => {
     let invalid = invalidFieldsForStep(form, profileSteps[section]);
-    if (section === 'injuries' || section === 'note') invalid = [];
+    if (section === 'note') invalid = [];
     const weightChanged = Number(form.weightKg) !== Number(initialWeightKg);
     if (section === 'basics' && !weightChanged && !weightEdited) invalid = invalid.filter(field => field !== 'weightKg');
     if (section === 'weight') invalid = invalid.filter(field => field === 'weightKg');
@@ -93,7 +101,6 @@ export function ProfileEditor({ section, profile, onClose }: { section: ProfileS
       setForm((current) => ({ ...current, ...patch }));
     }} />
     {error ? <ProfileText error>{error}</ProfileText> : null}
-    {section === 'injuries' ? <Text style={{ ...font.body(12), color: colors.textMuted, textAlign: 'center' }}>{t('student.rn.profile.notify')}</Text> : null}
     <AppButton label={t('student.profileCardsSection.copy013')} disabled={busy} onPress={() => void submit()} />
     {section === 'competition' && profile?.is_competing && profile.competition_date ? <FeedbackPressable accessibilityRole="button" disabled={busy} onPress={removeMeet} style={{ padding: spacing.sm, alignItems: 'center' }}>
       <Text style={{ color: colors.danger, ...typography.bodyEmphasis }}>{t('student.rn.meet.remove')}</Text>

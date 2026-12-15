@@ -65,6 +65,7 @@ export async function demoResponse(path: string, options: ApiRequestOptions<unkn
   const method = options.method ?? 'GET';
   const now = new Date().toISOString();
   const student = `/students/${state.user.id}`;
+  const hasInjuries = !!(state.profile.injury_notes || state.profile.injury_areas?.length);
   const plans = [state.plan, state.upcoming];
   const nextRecorded = state.upcoming.days.some(day => state.logs.some(log => !log.filled_by && belongsToDay(log, day)));
   const current = nextRecorded || state.plan.days.every(day => day.completed_at) ? state.upcoming : state.plan;
@@ -108,7 +109,12 @@ export async function demoResponse(path: string, options: ApiRequestOptions<unkn
     state.profile.updated_at = now;
     payload = { ...(record ? { record } : {}), current_weight_kg: state.profile.weight_kg };
   }
-  else if (method === 'GET' && route === `${student}/onboarding`) payload = state.profile;
+  else if (method === 'GET' && route === `${student}/onboarding`) {
+    const { profile, grant } = state;
+    payload = { ...profile, injury_consent: grant
+      ? { status: 'granted', ...grant }
+      : { status: hasInjuries ? 'pending' : 'none', granted_at: null, notice_version: null } };
+  }
   else if (method === 'GET' && route === '/exercises') payload = { exercises: state.exercises };
   else if (method === 'GET' && route === '/bind-requests/mine') payload = { bind_request: state.binding };
   else if (method === 'GET' && route === `${student}/feedback`) payload = { items: state.feedback };
@@ -169,6 +175,29 @@ export async function demoResponse(path: string, options: ApiRequestOptions<unkn
         payload = {};
       }
     }
+  } else if (method === 'PUT' && route === '/students/me/injury-consent') {
+    const body = z.strictObject({
+      notice_version: z.string().trim().min(1).max(100), platform: z.enum(['ios', 'android']),
+    }).safeParse(options.body);
+    if (!body.success) { status = 400; payload = { error: 'VALIDATION_ERROR' }; }
+    else {
+      if (!state.grant) {
+        state.grant = { granted_at: now, notice_version: body.data.notice_version };
+        state.profile.updated_at = now;
+      }
+      status = 204;
+    }
+  } else if (method === 'DELETE' && route === '/students/me/injury-consent') {
+    const reason = url.searchParams.get('reason');
+    if ((reason !== 'withdraw' && reason !== 'reject') || Array.from(url.searchParams.keys()).length !== 1) {
+      status = 400; payload = { error: 'VALIDATION_ERROR' };
+    } else {
+      if (state.grant || hasInjuries) {
+        state.grant = null;
+        Object.assign(state.profile, { injury_areas: [], injury_notes: null, updated_at: now });
+      }
+      status = 204;
+    }
   } else if (method === 'PUT' && route === '/students/me/onboarding') {
     Object.assign(state.profile, OnboardingUpsertRequestSchema.parse(options.body), { updated_at: now });
     payload = state.profile;
@@ -210,6 +239,6 @@ export async function demoResponse(path: string, options: ApiRequestOptions<unkn
     status = upload?.status ?? 404;
     payload = upload?.payload ?? { error: 'DEMO_ROUTE_NOT_FOUND' };
   }
-  const text = JSON.stringify(payload);
+  const text = status === 204 ? '' : JSON.stringify(payload);
   return { status, ok: status >= 200 && status < 300, text: async () => text };
 }

@@ -42,3 +42,9 @@ InProgress · 2026-12-14 · T2 / P1。上线先服务端兼容，再放客户端
   - What's new: your coach can see your injury areas and notes only after you give separate consent. Usage data is now more detailed, such as edits to each set, the rest timer, recording and trimming, and how long you view coach feedback, but it never includes what you type, chat content or video frames.
 - 已登录且仅有旧版同意的用户启动后显示一次，重绘不能叠加。确认后重新进入或重启不再弹。未登录不弹。拒绝后仍可重新阅读或退出，不写同意。当前版本同意前不创建行为事件、写本地队列或发送，确认后只处理新行为。通用同意不替代伤病授权。
 - 测试 seam 见 A1b–A1d。Out of Scope 包括改政策正文、改 Global 文案、修改伤病授权流程、合并、切包及部署。
+
+## 2026-12-15 · CN26 对齐伤病授权
+
+问卷展示与草稿恢复沿用 126 的最新服务端资料、撤回义务、读取失败重试及会话保护。统计只使用实际采纳的草稿状态和 127 既有的步骤、退出与完成字段。切换账号或卸载组件后，尚未结束的异步操作不得把旧问卷行为记给新账号。沿用独立伤病授权、版本和提示。埋点不能阻塞问卷提交，也不记录伤病、勾选或输入。
+
+测试 seam 为 Wizard 公开界面、会话、合成草稿、受控仓库响应及统计出口。Out of Scope 包含改授权或撤回规则、问卷页面、事件类型、版本号、渠道和出包。

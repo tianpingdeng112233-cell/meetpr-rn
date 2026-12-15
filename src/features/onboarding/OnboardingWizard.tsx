@@ -1,7 +1,7 @@
 import { t } from '@/i18n';
 
-import { useEffect, useState, useMemo } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState, useMemo, useRef } from 'react';
+import { ActivityIndicator, KeyboardAvoidingView, Modal, ScrollView, StyleSheet, Text, ToastAndroid, View } from 'react-native';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -9,6 +9,8 @@ import { AnalyticsEvent, AnalyticsScreen, screen, track } from '@/analytics';
 import { ApiError } from '@/api/client';
 import {
   onboardingRepository,
+  profileAfterWrite,
+  type InjuryConsentChange,
   type OnboardingProfile,
 } from '@/api/domains/onboarding';
 import { AppButton, useColors, type Colors, spacing, typography } from '@/design';
@@ -19,7 +21,8 @@ import {
   createEmptyOnboardingForm,
   fullOnboardingPatch,
   invalidFieldsForStep,
-  mergeServerAndDraft, usesOnboardingDraft,
+  mergeServerAndDraft,
+  usesOnboardingDraft,
   ONBOARDING_STEP_COUNT,
   getOnboardingStepTitles,
   onboardingPatchForStep,
@@ -29,6 +32,8 @@ import {
   type OnboardingStep,
 } from './model';
 import { OnboardingStepContent } from './OnboardingSteps';
+import { afterGrant, clearDraftInjuries, finishConsentAction, resumeConsent, withoutInjuries } from './injury-consent';
+import { useActiveStudent } from './useActiveStudent';
 import { onboardingDraftStorage } from './storage';
 
 const STEP_ANALYTICS_NAMES = [
@@ -57,8 +62,13 @@ export function OnboardingWizard({
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [form, setForm] = useState<OnboardingForm>(() => createEmptyOnboardingForm());
   const [usedDraft, setUsedDraft] = useState(false);
+  const { current } = useActiveStudent(studentId, visible);
+  const [consent, setConsent] = useState(() => resumeConsent(undefined, null));
+  // A successful grant or withdrawal survives retries and subsequent checkbox changes.
+  const confirmedConsent = useRef<OnboardingProfile['injury_consent'] | InjuryConsentChange>(undefined);
   const [step, setStep] = useState<OnboardingStep>(1);
-  const [loading, setLoading] = useState(true);
+  const [loadState, setLoadState] = useState<'loading' | 'failed' | 'ready'>('loading');
+  const [readAttempt, setReadAttempt] = useState(0);
   const [editing, setEditing] = useState(false);
   const [saveBanner, setSaveBanner] = useState<string | null>(null);
   const [completionError, setCompletionError] = useState<string | null>(null);
@@ -68,47 +78,55 @@ export function OnboardingWizard({
   const [previousVisible, setPreviousVisible] = useState(visible);
   if (visible !== previousVisible) {
     setPreviousVisible(visible);
-    if (visible) setLoading(true);
+    if (visible) setLoadState('loading');
   }
 
   useEffect(() => {
     if (!visible) return;
     let active = true;
-    void onboardingDraftStorage
-      .read(studentId)
-      .then((draft) => {
-        if (!active) return;
-        setUsedDraft(usesOnboardingDraft(profile, draft));
-        const merged = mergeServerAndDraft(profile, draft);
-        setForm(merged);
-        setStep(resumeStep(merged));
-        setSaveBanner(null);
-        setCompletionError(null);
-        setErrorFields(new Set());
-        void screen(AnalyticsScreen.OnboardingWizard);
-      })
-      .catch(() => {
-        if (!active) return;
-        setUsedDraft(false);
-        const merged = mergeServerAndDraft(profile, null);
-        setForm(merged);
-        setStep(resumeStep(merged));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    // BindGate's snapshot can predate a grant, a withdrawal or a previous wizard visit.
+    void Promise.all([
+      onboardingDraftStorage.read(studentId),
+      onboardingRepository.get(studentId).catch(() => undefined),
+    ]).then(([draft, latest]) => {
+      if (!active || !current()) return;
+      confirmedConsent.current = latest?.injury_consent;
+      const restored = resumeConsent(latest, draft);
+      const discardGrant = draft?.injuryGrantCreated && !restored.owned;
+      const local = !discardGrant ? draft : restored.startedWithNone
+        ? clearDraftInjuries(draft)
+        : { ...draft, injuryGrantCreated: false, injuryChecked: false };
+      const source = latest === undefined ? profile : latest;
+      const merged = mergeServerAndDraft(source, local);
+      setUsedDraft(usesOnboardingDraft(source, local));
+      if (discardGrant && local) {
+        void onboardingDraftStorage.write(studentId, local)
+          .catch(() => setSaveBanner(t('student.onboardingWizardViewModel.copy004')));
+      }
+      setConsent(restored);
+      setForm(merged);
+      setStep(resumeStep(merged));
+      setSaveBanner(null);
+      setCompletionError(null);
+      setErrorFields(new Set());
+      setLoadState('ready');
+      void screen(AnalyticsScreen.OnboardingWizard);
+    }, () => {
+      // A failed read may hide a grant we still need to withdraw.
+      if (active && current()) setLoadState('failed');
+    });
     return () => {
       active = false;
     };
-  }, [profile, studentId, visible]);
+  }, [current, profile, readAttempt, studentId, visible]);
 
   useEffect(() => {
-    if (!visible || loading) return;
+    if (!visible || loadState !== 'ready' || !current()) return;
     void track(AnalyticsEvent.OnboardingStep, {
       step_name: STEP_ANALYTICS_NAMES[step - 1],
       step_index: step,
     });
-  }, [loading, step, visible]);
+  }, [current, loadState, step, visible]);
 
   const update = (patch: Partial<OnboardingForm>) => {
     setForm((current) => ({ ...current, ...patch }));
@@ -120,16 +138,47 @@ export function OnboardingWizard({
     setCompletionError(null);
   };
 
-  const persistDraft = async () => {
-    await onboardingDraftStorage.write(studentId, {
-      form,
+  const persistDraft = (next = consent, values = form) =>
+    onboardingDraftStorage.write(studentId, {
+      form: values, injuryGrantCreated: next.owned, injuryChecked: next.checked,
       savedAt: new Date().toISOString(),
     });
+
+  const clearInjuries = async () => {
+    if (consent.owned) await onboardingRepository.deleteInjuryConsent('withdraw');
+    if (!current()) return;
+    if (consent.owned) confirmedConsent.current = 'withdraw';
+    const next = consent.owned
+      ? { checked: false, owned: false, startedWithNone: true }
+      : { ...consent, checked: false };
+    const empty = { injuryAreas: [], injuryNotes: '' };
+    setConsent(next);
+    update(empty);
+    await persistDraft(next, { ...form, ...empty });
+  };
+
+  const toggleConsent = async () => {
+    if (editing || !current()) return;
+    if (!consent.checked) {
+      setConsent({ ...consent, checked: true });
+      setCompletionError(null);
+      return;
+    }
+    setEditing(true);
+    try {
+      await clearInjuries();
+      if (current()) ToastAndroid.show(t('injury.cleared'), ToastAndroid.SHORT);
+    } catch {
+      if (current()) setCompletionError(t('injury.error'));
+    } finally {
+      if (current()) setEditing(false);
+    }
   };
 
   const bestEffortPatch = async (currentStep: OnboardingStep) => {
     try {
-      await onboardingRepository.upsert(onboardingPatchForStep(form, currentStep));
+      if (!current()) return;
+      await onboardingRepository.upsert(withoutInjuries(onboardingPatchForStep(form, currentStep)));
       setSaveBanner(null);
     } catch {
       setSaveBanner(t('student.onboardingWizardViewModel.copy004'));
@@ -137,13 +186,16 @@ export function OnboardingWizard({
   };
 
   const saveAndExit = async () => {
-    if (editing || loading) return;
+    if (editing || loadState !== 'ready' || !current()) return;
     setEditing(true);
     try {
       await persistDraft();
       await bestEffortPatch(step);
+      if (!current()) return;
       void track(AnalyticsEvent.FlowCancel, { flow: 'onboarding', from_screen: AnalyticsScreen.OnboardingWizard });
       onExit();
+    } catch {
+      if (current()) setCompletionError(t('student.onboardingWizardViewModel.copy002'));
     } finally {
       setEditing(false);
     }
@@ -152,7 +204,25 @@ export function OnboardingWizard({
   const finish = async () => {
     setCompletionError(null);
     try {
-      await onboardingRepository.upsert(fullOnboardingPatch(form));
+      if (!current()) return;
+      const action = finishConsentAction(consent);
+      if (action === 'grant') {
+        await onboardingRepository.grantInjuryConsent();
+        if (!current()) return;
+        confirmedConsent.current = 'grant';
+        const next = afterGrant(consent);
+        setConsent(next);
+        await persistDraft(next);
+      } else if (action === 'withdraw') await clearInjuries();
+    } catch {
+      if (current()) setCompletionError(t('injury.error'));
+      return;
+    }
+
+    try {
+      if (!current()) return;
+      const patch = fullOnboardingPatch(form);
+      await onboardingRepository.upsert(consent.checked ? patch : withoutInjuries(patch));
     } catch (error) {
       setCompletionError(
         error instanceof ApiError && error.code === 'ONE_RM_LOCKED'
@@ -163,10 +233,16 @@ export function OnboardingWizard({
     }
 
     try {
+      if (!current()) return;
       const completed = await onboardingRepository.complete();
+      if (!current()) return;
       await onboardingDraftStorage.clear(studentId);
-      void track(AnalyticsEvent.OnboardingComplete, { n_steps_filled: ONBOARDING_STEP_COUNT, used_draft_resume: usedDraft });
-      onCompleted(completed);
+      if (!current()) return;
+      void track(AnalyticsEvent.OnboardingComplete, {
+        n_steps_filled: ONBOARDING_STEP_COUNT, used_draft_resume: usedDraft,
+      });
+      ToastAndroid.show(t(consent.checked ? 'injury.finished' : 'injury.skipped'), ToastAndroid.SHORT);
+      onCompleted(profileAfterWrite(completed, confirmedConsent.current));
     } catch (error) {
       const validation = completionValidationResult(error);
       if (validation) {
@@ -180,6 +256,7 @@ export function OnboardingWizard({
   };
 
   const advance = async () => {
+    if (editing || !current()) return;
     const invalid = invalidFieldsForStep(form, step);
     if (invalid.length > 0) {
       setErrorFields(new Set(invalid));
@@ -191,17 +268,27 @@ export function OnboardingWizard({
       if (step === ONBOARDING_STEP_COUNT) await finish();
       else {
         await bestEffortPatch(step);
-        setStep((step + 1) as OnboardingStep);
+        if (current()) setStep((step + 1) as OnboardingStep);
       }
+    } catch {
+      if (current()) setCompletionError(t('student.onboardingWizardViewModel.copy002'));
     } finally {
       setEditing(false);
     }
   };
 
   return (
-    <Modal animationType="slide" onRequestClose={() => void saveAndExit()} visible={visible}>
+    <Modal animationType="slide" onRequestClose={loadState === 'failed' ? onExit : () => void saveAndExit()} visible={visible}>
       <SafeAreaView style={styles.root}>
-        {loading ? (
+        {loadState === 'failed' ? (
+          <View style={styles.loading}>
+            <Text accessibilityRole="alert" style={styles.error}>{t('student.trainingHistoryView.copy022')}</Text>
+            <AppButton label={t('student.trainingHistoryView.copy023')} style={styles.retry} onPress={() => {
+              setLoadState('loading');
+              setReadAttempt(attempt => attempt + 1);
+            }} />
+          </View>
+        ) : loadState === 'loading' ? (
           <View style={styles.loading}>
             <ActivityIndicator color={colors.gold500} size="large" />
           </View>
@@ -224,14 +311,15 @@ export function OnboardingWizard({
               showsVerticalScrollIndicator={false}>
               <Text style={styles.title}>{getOnboardingStepTitles()[step - 1]}</Text>
               <OnboardingStepContent
+                consent={{ checked: consent.checked, busy: editing, onToggle: () => void toggleConsent() }}
                 errorFields={errorFields}
                 form={form}
                 step={step}
                 update={update}
               />
               {saveBanner ? <Text style={styles.saveBanner}>{saveBanner}</Text> : null}
-              {completionError ? <Text style={styles.error}>{completionError}</Text> : null}
             </ScrollView>
+            {completionError ? <Text accessibilityRole="alert" style={styles.error}>{completionError}</Text> : null}
             <View style={styles.footer}>
               <AppButton haptic="none"
                 disabled={editing || step === 1}
@@ -263,6 +351,7 @@ export function OnboardingWizard({
 const createStyles = (colors: Colors) => StyleSheet.create({
   root: { backgroundColor: colors.bgBase, flex: 1 },
   loading: { alignItems: 'center', flex: 1, justifyContent: 'center' },
+  retry: { alignSelf: 'center' },
   nav: { alignItems: 'center', flexDirection: 'row', minHeight: 52, paddingHorizontal: spacing.base },
   exit: { color: colors.textPrimary, width: 112, ...typography.body },
   disabled: { opacity: 0.35 },
