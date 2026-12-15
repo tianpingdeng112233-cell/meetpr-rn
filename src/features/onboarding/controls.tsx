@@ -90,13 +90,13 @@ export function MultiChoice<T extends string>({
   max,
   onChange,
   selected,
-  error = false,
+  disabled = false,
 }: {
   choices: readonly Choice<T>[];
   max: number;
   onChange: (value: T[]) => void;
   selected: readonly T[];
-  error?: boolean;
+  disabled?: boolean;
 }) {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -107,14 +107,18 @@ export function MultiChoice<T extends string>({
         return (
           <Pressable
             accessibilityRole="checkbox"
-            accessibilityState={{ checked: active }}
+            accessibilityState={{ checked: active, disabled }}
+            feedback="none" disabled={disabled}
             key={choice.value}
             onPress={() => {
+              if (disabled) return;
               if (active) onChange(selected.filter((value) => value !== choice.value));
               else if (selected.length < max) onChange([...selected, choice.value]);
             }}
-            style={[styles.choice, active && styles.selected, error && styles.errorBorder]}>
-            <Text style={[styles.choiceText, active && styles.selectedText]}>
+            style={[styles.choice, { flex: 1, paddingHorizontal: 2, paddingVertical: 6, minHeight: 40, alignItems: 'center',
+              borderRadius: radius.pill, backgroundColor: disabled ? colors.surfaceRaised : colors.surfaceCard },
+              active && styles.selected]}>
+            <Text style={{ ...typography.footnote, textAlign: 'center', color: disabled ? colors.textMuted : active ? colors.goldText : colors.textPrimary }}>
               {choice.label}
             </Text>
           </Pressable>

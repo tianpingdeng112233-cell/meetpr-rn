@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import AboutMeetPRPage from '@/app/profile/about-meetpr';
 import { bodyWeightsRepository } from '@/api/domains/body-weights';
 import { bindRepository } from '@/api/domains/bind';
-import { OnboardingProfileSchema, onboardingRepository, type OnboardingProfile } from '@/api/domains/onboarding';
+import { onboardingKeys, OnboardingProfileSchema, onboardingRepository, type OnboardingProfile } from '@/api/domains/onboarding';
+import { injuryConsent } from '@/features/onboarding/injury-consent';
 import { readinessRepository } from '@/api/domains/readiness';
 import { useSessionStore } from '@/api/session';
 import { ThemeProvider, resolveColors } from '@/design';
@@ -15,12 +16,15 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import * as Application from 'expo-application';
 import type { ReactNode } from 'react';
-import { Modal, Platform, StyleSheet, Text, TextInput } from 'react-native';
+import { Alert, Modal, Platform, StyleSheet, Text, TextInput, ToastAndroid } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { ProfileModal } from '../components';
 import { MyProfileScreen } from '../MyProfileScreen';
 import { ProfileAboutScreen } from '../ProfileAboutScreen';
 import { ProfileEditor } from '../ProfileEditor';
+import { createEmptyOnboardingForm } from '@/features/onboarding/model';
+import { onboardingDraftStorage } from '@/features/onboarding/storage';
+import { InjuryConsentSheet } from '../InjuryConsentSheet';
 import { ProfileHealthScreen } from '../ProfileHealthScreen';
 import { ProfileSettingsScreen } from '../ProfileSettingsScreen';
 
@@ -53,9 +57,17 @@ beforeEach(async () => {
   jest.spyOn(bindRepository, 'mine').mockResolvedValue({ bind_request: null });
 });
 afterEach(() => { act(() => renderer?.unmount()); client.clear(); jest.restoreAllMocks(); setLocaleOverride(null); useSessionStore.setState({ user: null }); });
+async function waitForProfile(ready: () => boolean) {
+  const deadline = Date.now() + 3000;
+  // React Query schedules observer notifications after the fetch settles.
+  do {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  } while (!ready() && Date.now() < deadline);
+  expect(ready()).toBe(true);
+}
 async function mount(content: ReactNode) {
   await act(async () => { renderer = create(<QueryClientProvider client={client}><ThemeProvider>{content}</ThemeProvider></QueryClientProvider>); });
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+  await waitForProfile(() => client.isFetching() === 0 && !texts().includes(t('student.trainingHistoryView.copy021')));
 }
 const texts = () => renderer.root.findAllByType(Text).map(node => node.props.children);
 async function press(label: string) {
@@ -84,7 +96,7 @@ test('saving basics updates About me and the mounted home through the shared cac
   const field = renderer.root.findAllByType(TextInput).find(node => node.props.placeholder === '83')!;
   act(() => field.props.onChangeText('84'));
   await press(t('student.profileCardsSection.copy013'));
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+  await waitForProfile(() => texts().filter(text => text === '178 cm · 84.00 kg').length === 2);
   expect(renderer.root.findAllByType(ProfileEditor)).toHaveLength(0);
   expect(texts().filter(text => text === '178 cm · 84.00 kg')).toHaveLength(2);
 });
@@ -102,11 +114,11 @@ test.each(['today', 'onboarding', 'empty'])('Health hides recovery summaries and
   if (mode === 'today') jest.mocked(readinessRepository.get).mockResolvedValue({ checkin: { sleep_quality: 4, mood: 3, stress: 2 } } as never);
   if (mode === 'onboarding') { profile.daily_life_intensity = 3; profile.life_stress = 2; profile.recovery_speed = 4; }
   await mount(<ProfileHealthScreen />);
-  expect(texts().filter(text => ['Recovery assessment', 'Injury history'].includes(text))).toEqual(['Injury history', 'Injury history']);
+  expect(texts().filter(text => ['Recovery assessment', 'Injury history'].includes(text))).toEqual(['Injury history']);
   expect(texts()).not.toContain('Sleep 4/5 · Readiness 3/5 · Stress 2/5');
   expect(texts()).not.toContain('Medium Intensity · Low Stress · About 1 day Recovery');
   expect(texts()).not.toContain('Notify coach');
-  await press('Injury history'); expect(renderer.root.findByType(ProfileEditor).props.section).toBe('injuries');
+  expect(renderer.root.findByType(ProfileEditor).props.section).toBe('injuries');
 });
 test('Settings persists appearance and keeps reminders while hiding retired rest preferences', async () => {
   await mount(<ProfileSettingsScreen />);
@@ -179,7 +191,7 @@ test.each(['Training reminders'])('%s storage failure retains the existing retry
   const before = getItem.mock.calls.filter(([key]) => key.startsWith(prefix)).length;
   getItem.mockImplementation(original);
   await press(label);
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+  await waitForProfile(() => texts().includes('Off'));
   expect(getItem.mock.calls.filter(([key]) => key.startsWith(prefix)).length).toBe(before + 1);
   expect(renderer.root.findAllByType(RestTimerSettingsScreen)).toHaveLength(0);
   expect(renderer.root.findAllByType(TrainingReminderSettingsScreen)).toHaveLength(0);
@@ -189,7 +201,7 @@ test.each([ProfileAboutScreen, ProfileHealthScreen])('secondary profile page ren
   await mount(<Component />);
   expect(texts()).toContain(t('student.trainingHistoryView.copy022'));
   await press(t('student.trainingHistoryView.copy023'));
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+  await waitForProfile(() => !texts().includes(t('student.trainingHistoryView.copy022')));
   expect(texts()).not.toContain(t('student.trainingHistoryView.copy022'));
   await press(t('student.feedbackInboxView.copy005')); expect(mockBack).toHaveBeenCalled();
 });
@@ -216,16 +228,21 @@ test.each<['en' | 'zh', 'light' | 'dark']>([['en', 'light'], ['en', 'dark'], ['z
 
 test.each([
   { Component: ProfileAboutScreen, retained: '178 cm · 83.50 kg' },
-  { Component: ProfileHealthScreen, retained: 'Knees injuries' },
+  { Component: ProfileHealthScreen, retained: 'Knees' },
   { Component: ProfileSettingsScreen, retained: 'Off' },
 ])('secondary $Component.name retains cached content and exposes retry after refresh failure', async ({ Component, retained }) => {
   await mount(<Component />);
   expect(texts()).toContain(retained);
   jest.mocked(onboardingRepository.get).mockRejectedValue(new Error('offline'));
   await act(async () => { await client.refetchQueries({ queryKey: ['onboarding'] }); });
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+  await waitForProfile(() => texts().includes(t('student.trainingHistoryView.copy022')));
   expect(texts()).toContain(retained);
   expect(texts()).toContain(t('student.trainingHistoryView.copy022'));
+  if (Component === ProfileHealthScreen) {
+    expect(renderer.root.findByType(TextInput).props.editable).toBe(false);
+    expect(texts()).not.toContain(t('injury.visible'));
+    expect(texts()).not.toContain(t('injury.withdraw'));
+  }
   const attempts = jest.mocked(onboardingRepository.get).mock.calls.length;
   await press(t('student.trainingHistoryView.copy023'));
   expect(onboardingRepository.get).toHaveBeenCalledTimes(attempts + 1);
@@ -244,8 +261,210 @@ test.each<[Locale, string]>([['en', 'Goals and concerns'], ['zh', '目标与顾�
   const input = renderer.root.findAllByType(TextInput).find(node => node.props.value === 'Goal')!;
   await act(async () => input.props.onChangeText('Build confidence in my squat'));
   await press(t('student.profileCardsSection.copy013'));
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+  await waitForProfile(() => texts().includes('Build confidence in my squat'));
   expect(profile.note_to_coach).toBe('Build confidence in my squat');
   expect(texts()).toContain('Build confidence in my squat');
   expect(renderer.root.findAllByType(ProfileEditor)).toHaveLength(0);
+});
+
+const explicitGrant = { status: 'granted' as const, granted_at: '2026-12-15T12:00:00Z', notice_version: 'v2.2' };
+
+test('clearing all injuries keeps the grant and withdrawal while the next GET is suspended', async () => {
+  const saved = { ...profile, injury_areas: null, injury_notes: null };
+  delete saved.injury_consent;
+  profile = { ...profile, injury_consent: explicitGrant, injury_notes: 'History' };
+  jest.mocked(onboardingRepository.upsert).mockResolvedValue(saved);
+  await mount(<ProfileHealthScreen />);
+  const get = jest.mocked(onboardingRepository.get).mockClear().mockImplementation(() => new Promise(() => {}));
+  await press('Knees');
+  act(() => renderer.root.findByType(TextInput).props.onChangeText(''));
+  await press('Save');
+  await waitForProfile(() => client.isFetching() === 1);
+  expect(get).toHaveBeenCalledWith(studentId);
+  expect(onboardingRepository.upsert).toHaveBeenCalledWith({ injury_areas: null, injury_notes: null });
+  const cached = client.getQueryData<OnboardingProfile>(onboardingKeys.profile(studentId));
+  expect(injuryConsent(cached).status).toBe('granted');
+  expect(cached).toMatchObject({ injury_consent: explicitGrant, injury_areas: null, injury_notes: null });
+  expect(texts()).toContain(t('injury.withdraw'));
+  expect(texts()).not.toContain(t('injury.visible'));
+});
+
+async function failFirstInjurySave() {
+  profile = { ...profile, injury_areas: null, injury_consent: { status: 'none', notice_version: null, granted_at: null } };
+  const grant = jest.spyOn(onboardingRepository, 'grantInjuryConsent').mockImplementation(async () => {
+    profile = { ...profile, injury_consent: explicitGrant };
+  });
+  const save = jest.mocked(onboardingRepository.upsert).mockRejectedValueOnce(new Error('offline'));
+  await mount(<ProfileHealthScreen />);
+  expect(renderer.root.findByType(TextInput).props.editable).toBe(false);
+  await press('I agree to MeetPR processing my injury information');
+  act(() => renderer.root.findByType(TextInput).props.onChangeText('Shoulder'));
+  await press('Save');
+  await waitForProfile(() => texts().includes(t('injury.unsaved')) && texts().includes(t('injury.withdraw')));
+  return { grant, save };
+}
+
+test('first save grants before writing, refetches on partial failure and keeps unsaved notes private in the editor', async () => {
+  const { grant, save } = await failFirstInjurySave();
+  expect(grant.mock.invocationCallOrder[0]).toBeLessThan(save.mock.invocationCallOrder[0]);
+  expect(onboardingRepository.get).toHaveBeenCalledTimes(2);
+  expect(texts()).toContain(t('injury.unsaved'));
+  expect(texts()).not.toContain(t('injury.granted'));
+  expect(texts()).not.toContain(t('injury.visible'));
+  expect(renderer.root.findByType(TextInput).props.value).toBe('Shoulder');
+  await press('Save');
+  await waitForProfile(() => texts().includes(t('injury.visible')));
+  expect(save).toHaveBeenLastCalledWith({ injury_notes: 'Shoulder', injury_areas: null });
+  expect(grant).toHaveBeenCalledTimes(1);
+  expect(texts()).toContain(t('injury.visible'));
+  expect(texts()).not.toContain(t('injury.unsaved'));
+});
+
+test('reopening after a partial save shows consent and withdrawal without promising visibility', async () => {
+  await failFirstInjurySave();
+  act(() => renderer.unmount());
+  client.clear();
+
+  await mount(<ProfileHealthScreen />);
+  expect(renderer.root.findByType(TextInput).props.value).toBe('');
+  expect(texts()).toContain(t('injury.granted'));
+  expect(texts()).toContain(t('injury.withdraw'));
+  expect(texts()).not.toContain(t('injury.visible'));
+});
+
+test.each(['withdraw', 'reject'] as const)('%s requires confirmation and cancel preserves the record', async reason => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const remove = jest.spyOn(onboardingRepository, 'deleteInjuryConsent').mockImplementation(async () => {
+    profile = { ...profile, injury_consent: { status: 'none', granted_at: null, notice_version: null }, injury_areas: [], injury_notes: null };
+  });
+  profile = { ...profile, injury_notes: 'History', injury_consent: reason === 'withdraw' ? explicitGrant
+    : { status: 'pending', granted_at: null, notice_version: null } };
+  await mount(<ProfileHealthScreen />);
+  const draft = { form: { ...createEmptyOnboardingForm(), injuryNotes: 'Old', injuryAreas: ['knee' as const], noteToCoach: 'Keep' },
+    savedAt: '2026-12-15T10:00:00Z', injuryChecked: true, injuryGrantCreated: true };
+  await onboardingDraftStorage.write(studentId, draft);
+  await onboardingDraftStorage.write('other', draft);
+  const label = reason === 'withdraw' ? t('injury.withdraw') : t('injury.reject');
+  await press(label);
+  const buttons = () => alert.mock.calls.at(-1)![2]!;
+  act(() => buttons()[0].onPress?.());
+  expect(remove).not.toHaveBeenCalled();
+  if (reason === 'reject') {
+    expect(texts()).toContain('History');
+    expect(renderer.root.findAllByType(TextInput)).toHaveLength(0);
+  } else expect(renderer.root.findByType(TextInput).props.value).toBe('History');
+  await press(label);
+  if (reason === 'withdraw') jest.mocked(AsyncStorage.setItem).mockRejectedValueOnce(new Error('temporary failure'));
+  await act(async () => buttons()[1].onPress?.());
+  await waitForProfile(() => renderer.root.findAllByType(TextInput).some(input => input.props.editable === false));
+  expect(remove).toHaveBeenCalledWith(reason);
+  expect(await onboardingDraftStorage.read(studentId)).toEqual({ ...draft, injuryChecked: false, injuryGrantCreated: false,
+    form: { ...draft.form, injuryNotes: '', injuryAreas: [] } });
+  expect(await onboardingDraftStorage.read('other')).toEqual(draft);
+  expect(renderer.root.findByType(TextInput).props.editable).toBe(false);
+  expect(renderer.root.findByType(TextInput).props.value).toBe('');
+});
+
+test.each(['DELETE', 'PUT'])('returning home during %s refreshes the injury row without a late toast', async method => {
+  profile = { ...profile, injury_consent: explicitGrant };
+  const toast = jest.spyOn(ToastAndroid, 'show').mockImplementation(() => {});
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  const remove = jest.spyOn(onboardingRepository, 'deleteInjuryConsent').mockReturnValue(pending);
+  const save = jest.mocked(onboardingRepository.upsert).mockImplementationOnce(async patch => {
+    await pending;
+    return { ...profile, ...patch };
+  });
+  await mount(<><MyProfileScreen /><ProfileHealthScreen /></>);
+  expect(texts()).toContain('1 injury');
+  if (method === 'DELETE') {
+    await press(t('injury.withdraw'));
+    act(() => alert.mock.calls[0][2]![1].onPress?.());
+    expect(remove).toHaveBeenCalledWith('withdraw');
+  } else {
+    await press('Shoulders');
+    await press('Save');
+    expect(save).toHaveBeenCalled();
+  }
+  await act(async () => {
+    renderer.update(<QueryClientProvider client={client}><ThemeProvider><MyProfileScreen /></ThemeProvider></QueryClientProvider>);
+  });
+  expect(renderer.root.findAllByType(ProfileHealthScreen)).toHaveLength(0);
+  expect(texts()).toContain('1 injury');
+  // Hold the refetch open so it cannot mask a missing cache update.
+  jest.mocked(onboardingRepository.get).mockClear().mockImplementationOnce(() => new Promise(() => {}));
+  await act(async () => finish());
+  await waitForProfile(() => !texts().includes('1 injury'));
+  expect(texts()).toContain(method === 'DELETE' ? 'Not provided' : '2 injuries');
+  expect(onboardingRepository.get).toHaveBeenCalledTimes(1);
+  expect(toast).not.toHaveBeenCalled();
+});
+
+test('account switch after consent never sends the previous student’s draft', async () => {
+  profile = { ...profile, injury_areas: [], injury_notes: null };
+  const grant = jest.spyOn(onboardingRepository, 'grantInjuryConsent').mockImplementation(async () => {
+    useSessionStore.setState({ user: null });
+  });
+  await mount(<ProfileHealthScreen />);
+  await press('I agree to MeetPR processing my injury information');
+  await press('Save');
+  expect(grant).toHaveBeenCalledTimes(1);
+  expect(onboardingRepository.upsert).not.toHaveBeenCalled();
+});
+
+test.each(['close', 'backdrop'] as const)('pending sheet %s dismisses once per student without rejecting', async method => {
+  const remove = jest.spyOn(onboardingRepository, 'deleteInjuryConsent').mockResolvedValue(undefined);
+  profile = { ...profile, injury_notes: 'History', injury_consent: { status: 'pending', granted_at: null, notice_version: null } };
+  await mount(<InjuryConsentSheet studentId={studentId} />);
+  expect(texts()).toContain('Knees · History');
+  if (method === 'close') await press('Close');
+  else act(() => renderer.root.findAllByProps({ testID: 'injury-backdrop' })[0].props.onPress());
+  expect(texts()).not.toContain('Knees · History');
+  act(() => renderer.unmount());
+  await mount(<InjuryConsentSheet studentId={studentId} />);
+  expect(texts()).not.toContain('Knees · History');
+  act(() => renderer.unmount());
+  const next = '10000000-0000-4000-8000-000000000002';
+  profile = { ...profile, user_id: next };
+  useSessionStore.setState({ user: { ...useSessionStore.getState().user!, id: next } });
+  await mount(<InjuryConsentSheet studentId={next} />);
+  expect(texts()).toContain('Knees · History');
+  expect(remove).not.toHaveBeenCalled();
+});
+
+test('cancel returns to the pending sheet, agree grants without rewriting history and updates the profile row', async () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  profile = { ...profile, injury_consent: { status: 'pending', granted_at: null, notice_version: null } };
+  const grant = jest.spyOn(onboardingRepository, 'grantInjuryConsent').mockImplementation(async () => {
+    profile = { ...profile, injury_consent: explicitGrant };
+  });
+  await mount(<><MyProfileScreen /><InjuryConsentSheet studentId={studentId} /></>);
+  expect(texts()).toContain('Pending consent');
+  await press(t('injury.sheetReject'));
+  act(() => alert.mock.calls[0][2]![0].onPress?.());
+  await press('Agree');
+  await waitForProfile(() => texts().includes('1 injury'));
+  expect(grant).toHaveBeenCalledTimes(1);
+  expect(onboardingRepository.upsert).not.toHaveBeenCalled();
+  expect(texts()).toContain('1 injury');
+  expect(texts()).not.toContain('Pending consent');
+});
+
+test('profile cannot replace an unfinished wizard grant until its withdrawal flag is safely released', async () => {
+  profile = { ...profile, injury_consent: explicitGrant };
+  await onboardingDraftStorage.write(studentId, { form: createEmptyOnboardingForm(),
+    savedAt: '2026-12-15T10:00:00Z', injuryChecked: true, injuryGrantCreated: true });
+  await mount(<ProfileHealthScreen />);
+  const write = jest.spyOn(AsyncStorage, 'setItem');
+  const original = write.getMockImplementation()!;
+  write.mockImplementation((key, ...args) => key.includes('onboarding.draft') ? Promise.reject(new Error('disk full')) : original(key, ...args));
+  act(() => renderer.root.findByType(TextInput).props.onChangeText('New notes'));
+  await press('Save');
+  expect(onboardingRepository.upsert).not.toHaveBeenCalled();
+  expect(renderer.root.findByType(TextInput).props.value).toBe('New notes');
+  write.mockImplementation(original);
+  await press('Save');
+  expect(onboardingRepository.upsert).toHaveBeenCalledWith({ injury_notes: 'New notes', injury_areas: ['knee'] });
+  expect((await onboardingDraftStorage.read(studentId))?.injuryGrantCreated).toBe(false);
 });

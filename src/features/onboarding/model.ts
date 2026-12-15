@@ -55,6 +55,8 @@ export type OnboardingErrorField = keyof OnboardingForm | 'federation' | 'weight
 
 export type OnboardingDraft = {
   form: OnboardingForm;
+  injuryGrantCreated?: boolean;
+  injuryChecked?: boolean;
   savedAt: string;
 };
 

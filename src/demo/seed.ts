@@ -30,12 +30,24 @@ export function buildDemoSeed(today: string) {
   const timestamp = `${start}T12:00:00Z`;
   const user: User = { id: id(), phone: null, email: 'alex@example.test', name: 'Alex Chen', role: 'coached_student', created_at: timestamp };
   const coach: User = { id: id(), phone: null, email: 'sam@example.test', name: 'Sam Carter', role: 'coach', created_at: timestamp };
-  const profile: OnboardingProfile = {
+  const mode = process.env.EXPO_PUBLIC_DEMO_INJURY;
+  const wizard = mode === 'wizard';
+  const grant = wizard || mode === 'none' || mode === 'pending'
+    ? null : { granted_at: timestamp, notice_version: 'v2.4' };
+  // A populated profile resumes at the last step even without completed_at.
+  const profile: OnboardingProfile = wizard ? {
+    user_id: user.id, unit_preference: null, gender: null, birth_date: null, height_cm: null, weight_kg: null, training_years: null,
+    squat_stance: null, deadlift_style: null, bench_grip: null, squat_1rm_kg: null, bench_1rm_kg: null, deadlift_1rm_kg: null,
+    training_days: null, gym_tier: null, equipment_overrides: null, daily_life_intensity: null, life_stress: null,
+    recovery_speed: null, sleep_hours: null, muscle_groups_to_strengthen: null, injury_areas: [], injury_notes: null,
+    is_competing: null, competition_date: null, target_weight_class: null, note_to_coach: null,
+    completed_at: null, created_at: timestamp, updated_at: timestamp, upload_attachment_ids: [],
+  } : {
     user_id: user.id, unit_preference: 'kg', gender: 'male', birth_date: '1996-05-14', height_cm: '178', weight_kg: '83.50', training_years: 5,
     squat_stance: 'low_bar', deadlift_style: 'conventional', bench_grip: 'standard', squat_1rm_kg: '190', bench_1rm_kg: '115', deadlift_1rm_kg: '225',
     training_days: ['mon', 'wed', 'fri', 'sun'], gym_tier: 'professional', equipment_overrides: [], daily_life_intensity: 2, life_stress: 2,
-    recovery_speed: 3, sleep_hours: 8, muscle_groups_to_strengthen: ['back'], injury_areas: ['knee'],
-    injury_notes: 'Left knee gets sore after heavy squats, so I warm up longer', is_competing: true, competition_date: offsetDate(today, 37),
+    recovery_speed: 3, sleep_hours: 8, muscle_groups_to_strengthen: ['back'], injury_areas: mode === 'none' ? [] : ['knee'],
+    injury_notes: mode === 'none' ? null : 'Left knee gets sore after heavy squats, so I warm up longer', is_competing: true, competition_date: offsetDate(today, 37),
     target_weight_class: 'IPF · 83 kg', note_to_coach: 'I would like to build confidence with my squat before the meet.',
     completed_at: timestamp, created_at: timestamp, updated_at: timestamp, upload_attachment_ids: [],
   };
@@ -99,7 +111,7 @@ export function buildDemoSeed(today: string) {
     }
   }
   const binding: BindRequest = { id: id(), student_id: user.id, coach_id: coach.id, coach_display_name: coach.name!, invite_code_id: null,
-    status: 'accepted', submitted_at: timestamp, responded_at: timestamp, expired_at: `${offsetDate(today, 60)}T12:00:00Z`, skip_evaluation: true, skip_reason: null, ended_at: null };
+    status: wizard ? 'cancelled' : 'accepted', submitted_at: timestamp, responded_at: timestamp, expired_at: `${offsetDate(today, 60)}T12:00:00Z`, skip_evaluation: true, skip_reason: null, ended_at: null };
   const feedback: FeedbackItem[] = ['Your squat depth looks consistent. Keep the same setup.', 'Good control on the bench press. Keep your feet steady.', 'Strong work this week. Take your time with the warm-up.'].map((text, index) => ({
     id: id(), coach_id: coach.id, student_id: user.id, day_date: offsetDate(today, -6 + index * 2), plan_exercise_id: null, video_id: null,
     text, posted_at: `${offsetDate(today, -6 + index * 2)}T16:00:00Z`, read_at: index < 2 ? `${offsetDate(today, -5 + index * 2)}T12:00:00Z` : null,
@@ -133,5 +145,5 @@ export function buildDemoSeed(today: string) {
         return { ...exercise, id: exerciseId, plan_day_id: dayId, sets: exercise.sets.map(set => ({ ...set, id: id(), plan_exercise_id: exerciseId })) };
       }) };
   });
-  return { user, coach, profile, exercises, plan, upcoming, logs, binding, feedback, conversation, messages, bodyWeights };
+  return { user, coach, profile, grant, exercises, plan, upcoming, logs, binding, feedback, conversation, messages, bodyWeights };
 }

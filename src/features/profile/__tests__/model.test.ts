@@ -2,30 +2,15 @@ import { OnboardingProfileSchema } from '@/api/domains/onboarding';
 import { expect, test, beforeEach, afterEach } from '@jest/globals';
 import { setLocaleOverride, t } from '@/i18n';
 import { createEmptyOnboardingForm, type OnboardingStep } from '@/features/onboarding/model';
-import { profileInitials, profileIdentity, profileCoachName, profileMenuValues, profileRowValues, injuryChips, injurySummary, oneRMValues, profilePatch, profileSteps, type ProfileSection, rowValue } from '../model';
+import { profileInitials, profileIdentity, profileCoachName, profileMenuValues, profileRowValues, oneRMValues, profilePatch, profileSteps, type ProfileSection, rowValue } from '../model';
 
 beforeEach(() => setLocaleOverride('zh'));
 afterEach(() => setLocaleOverride(null));
-
-test('injury chips name each area and preserve other and empty fallbacks', () => {
-  expect(injuryChips(['shoulder', 'knee', 'other'])).toEqual([
-    t('student.myProfileV3Presentation.copy009', [t('student.onboardingLabels.copy029')]),
-    t('student.myProfileV3Presentation.copy009', [t('student.onboardingLabels.copy034')]),
-    t('student.myProfileV3Presentation.copy008'),
-  ]);
-  expect(injuryChips([])).toEqual([t('student.myProfileV3Presentation.copy007')]);
-  expect(injuryChips(null)).toEqual([t('student.myProfileV3Presentation.copy007')]);
-});
 
 test('missing row values use canonical copy', () => {
   expect(rowValue([])).toBe(t('student.myProfileV3Presentation.copy010'));
   expect(rowValue(null)).toBe(t('student.myProfileV3Presentation.copy010'));
   expect(rowValue(['A', 'B'])).toBe('A · B');
-});
-test('injuries have none, counted and other states', () => {
-  expect(injurySummary([])).toBe(t('student.myProfileV3Presentation.copy007'));
-  expect(injurySummary(['shoulder', 'knee'])).toBe(t('student.myProfileV3Presentation.copy009', [2]));
-  expect(injurySummary(['other'])).toBe(t('student.myProfileV3Presentation.copy008'));
 });
 test('1RM total requires all three lifts and missing values display an em dash', () => {
   expect(oneRMValues({ squat_1rm_kg: '150.5', bench_1rm_kg: '100', deadlift_1rm_kg: '200' })).toEqual({ lifts: ['150.5', '100', '200'], total: '450.5' });
@@ -94,21 +79,37 @@ test('coach identity requires an accepted binding and a nonblank name', () => {
 test('profile menu preserves filled legacy values and supplies every empty fallback', () => {
   setLocaleOverride('en');
   const profile = OnboardingProfileSchema.parse({ ...Object.fromEntries(Object.keys(OnboardingProfileSchema.shape).map(key => [key, null])), upload_attachment_ids: [], user_id: '10000000-0000-4000-8000-000000000000', created_at: '2026-09-01T00:00:00Z', updated_at: '2026-09-01T00:00:00Z' });
-  expect(profileMenuValues(profile)).toEqual({ about: '—', health: 'No injuries', note: '—', settings: '' });
+  expect(profileMenuValues(profile)).toEqual({ about: '—', health: 'Not provided', note: '—', settings: '' });
   expect(profileMenuValues({ ...profile, height_cm: '178', weight_kg: '83.5', injury_areas: ['knee'], is_competing: true, competition_date: '2026-11-01', target_weight_class: 'IPF · 83 kg', note_to_coach: ' Goal ' })).toEqual({ about: '178 cm · 83.50 kg', health: '1 injury', note: 'Added', settings: '' });
   expect(profileMenuValues({ ...profile, height_cm: '178', note_to_coach: '  ' }).about).toBe('178 cm');
   expect(profileMenuValues({ ...profile, weight_kg: '83.5' }).about).toBe('83.50 kg');
-  expect(profileMenuValues({ ...profile, injury_areas: ['other'] }).health).toBe('Other injury');
+  const consent = { status: 'pending' as const, notice_version: null, granted_at: null };
+  expect(profileMenuValues({ ...profile, injury_areas: ['knee'], injury_consent: consent }).health).toBe('Pending consent');
+  expect(profileMenuValues({ ...profile, injury_notes: 'old', injury_consent: { ...consent, status: 'none' } }).health).toBe('Not provided');
+  expect(profileMenuValues({ ...profile, injury_notes: 'old', injury_consent: { ...consent, status: 'granted' } }).health).toBe('Added');
+  expect(profileMenuValues({ ...profile, injury_areas: ['other'] }).health).toBe('1 injury');
   expect(profileMenuValues({ ...profile, injury_areas: ['knee', 'shoulder'] }).health).toBe('2 injuries');
 });
 
 
-test.each(['en', 'zh'] as const)('home uses shorter empty injury copy only in %s', locale => {
+test('profile rows and home count other as an injury area only when granted', () => {
+  const profile = OnboardingProfileSchema.parse({
+    ...Object.fromEntries(Object.keys(OnboardingProfileSchema.shape).map(key => [key, null])),
+    upload_attachment_ids: [], user_id: '10000000-0000-4000-8000-000000000000',
+    created_at: '2026-09-01T00:00:00Z', updated_at: '2026-09-01T00:00:00Z', injury_areas: ['knee', 'other'],
+  });
+  for (const [status, expected] of [['granted', '2部伤病'], ['pending', '待授权'], ['none', '未填写']] as const) {
+    const record = { ...profile, injury_consent: { status, granted_at: null, notice_version: null } };
+    expect(profileRowValues(record).injuries).toBe(expected);
+    expect(profileMenuValues(record).health).toBe(expected);
+  }
+});
+
+test.each(['en', 'zh'] as const)('home uses not provided for empty injury records only in %s', locale => {
   setLocaleOverride(locale);
   const profile = OnboardingProfileSchema.parse({ ...Object.fromEntries(Object.keys(OnboardingProfileSchema.shape).map(key => [key, null])), upload_attachment_ids: [], user_id: '10000000-0000-4000-8000-000000000000', created_at: '2026-09-01T00:00:00Z', updated_at: '2026-09-01T00:00:00Z' });
-  expect(profileMenuValues(profile).health).toBe(locale === 'en' ? 'No injuries' : '无伤病');
-  expect(injuryChips(null)).toEqual([t('student.myProfileV3Presentation.copy007')]);
-  expect(injurySummary(null)).toBe(t('student.myProfileV3Presentation.copy007'));
+  expect(profileMenuValues(profile).health).toBe(locale === 'en' ? 'Not provided' : '未填写');
+  expect(profileRowValues(profile).injuries).toBe(locale === 'en' ? 'Not provided' : '未填写');
 });
 
 test.each(['+0 000 000 0000', '123456', '☎ +0', '😀', ''])('nonletter identity %s has no initials', identity => {
