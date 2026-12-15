@@ -8,10 +8,11 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
 import { onboardingRepository, OnboardingProfileSchema, type OnboardingProfile } from '@/api/domains/onboarding';
 
+import { AnalyticsEvent, AnalyticsScreen, screen, track } from '@/analytics';
 import { useSessionStore } from '@/api/session';
 import { UNIT_LABELS, INJURY_AREA_LABELS } from '../catalog';
 import { DateWheel, DiscreteSlider, sliderValueAt } from '../controls';
-import { createEmptyOnboardingForm, type OnboardingForm } from '../model';
+import { createEmptyOnboardingForm, fullOnboardingPatch, type OnboardingForm } from '../model';
 import { OnboardingStepContent } from '../OnboardingSteps';
 import { OnboardingWizard } from '../OnboardingWizard';
 import { onboardingDraftStorage } from '../storage';
@@ -25,10 +26,18 @@ jest.mock('@react-native-community/netinfo', () => {
   return require('@react-native-community/netinfo/jest/netinfo-mock');
 });
 
+jest.mock('@/analytics', () => ({
+  ...jest.requireActual<typeof import('@/analytics')>('@/analytics'),
+  screen: jest.fn(async () => {}),
+  track: jest.fn(async () => {}),
+}));
+
 const STUDENT_ID = '10000000-0000-4000-8000-000000000000';
 let renderer: ReactTestRenderer;
 
 beforeEach(async () => {
+  jest.mocked(screen).mockClear();
+  jest.mocked(track).mockClear();
   await AsyncStorage.clear();
   useSessionStore.setState({ user: { id: STUDENT_ID, role: 'coached_student', email: '', phone: '', created_at: '2026-12-15T00:00:00Z' } });
   jest.spyOn(onboardingRepository, 'get').mockResolvedValue(null);
@@ -81,8 +90,11 @@ test('Android wizard back saves the draft and exits only after the save complete
   expect((await onboardingDraftStorage.read(STUDENT_ID))?.form.heightCm).toBe('181');
   expect(onExit).not.toHaveBeenCalled();
   await act(async () => renderer.root.findByType(Modal).props.onRequestClose());
+  expect(track).not.toHaveBeenCalledWith(AnalyticsEvent.FlowCancel, expect.anything());
   await act(async () => finishSave());
   expect(onExit).toHaveBeenCalledTimes(1);
+  expect(jest.mocked(track).mock.calls.filter(([name]) => name === AnalyticsEvent.FlowCancel))
+    .toEqual([[AnalyticsEvent.FlowCancel, { flow: 'onboarding', from_screen: AnalyticsScreen.OnboardingWizard }]]);
 });
 
 test('Android estimator back closes the estimator without changing the lift', () => {
@@ -522,4 +534,45 @@ test('switching students after the profile write stops complete', async () => {
   await finishWizard();
   expect(save).toHaveBeenCalledTimes(1);
   expect(complete).not.toHaveBeenCalled();
+});
+
+test.each([true, false])('wizard completion describes the draft actually restored (fresh=%s)', async fresh => {
+  await prepareExtras();
+  const latest = { ...completedProfile(), ...fullOnboardingPatch(retainedForm()), note_to_coach: 'server' };
+  jest.mocked(onboardingRepository.get).mockResolvedValue(latest);
+  await onboardingDraftStorage.write(STUDENT_ID, {
+    form: { ...retainedForm(), noteToCoach: 'draft' },
+    savedAt: new Date(Date.parse(latest.updated_at) - (fresh ? 0 : 120000)).toISOString(),
+  });
+  const onCompleted = await openExtras();
+  expect(renderer.root.findByType(OnboardingStepContent).props.form.noteToCoach).toBe(fresh ? 'draft' : 'server');
+  expect(track).toHaveBeenCalledWith(AnalyticsEvent.OnboardingStep, { step_index: 4, step_name: 'supplement' });
+  await finishWizard();
+  expect(onCompleted).toHaveBeenCalledTimes(1);
+  expect(jest.mocked(track).mock.calls.filter(([name]) => name === AnalyticsEvent.OnboardingComplete))
+    .toEqual([[AnalyticsEvent.OnboardingComplete, { n_steps_filled: 4, used_draft_resume: fresh }]]);
+});
+
+test('switching students while clearing the draft suppresses the old completion event', async () => {
+  await prepareExtras();
+  const onCompleted = await openExtras();
+  const clear = jest.spyOn(onboardingDraftStorage, 'clear').mockImplementationOnce(async () => {
+    useSessionStore.setState({ user: { ...useSessionStore.getState().user!, id: 'another' } });
+  });
+  await finishWizard();
+  expect(clear).toHaveBeenCalledWith(STUDENT_ID);
+  expect(onCompleted).not.toHaveBeenCalled();
+  expect(track).not.toHaveBeenCalledWith(AnalyticsEvent.OnboardingComplete, expect.anything());
+});
+
+test('switching students while the profile loads suppresses the old wizard screen and step', async () => {
+  let finishRead!: () => void;
+  jest.mocked(onboardingRepository.get).mockImplementationOnce(() => new Promise(resolve => {
+    finishRead = () => resolve(null);
+  }));
+  await openExtras();
+  useSessionStore.setState({ user: { ...useSessionStore.getState().user!, id: 'another' } });
+  await act(async () => finishRead());
+  expect(screen).not.toHaveBeenCalled();
+  expect(track).not.toHaveBeenCalled();
 });

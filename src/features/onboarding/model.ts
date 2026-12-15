@@ -238,16 +238,19 @@ export function formFromServer(
 }
 
 /** Server is the base; a locally saved draft wins only inside the iOS 60s skew window. */
+export function usesOnboardingDraft(profile: OnboardingProfile | null, draft: OnboardingDraft | null) {
+  if (!draft) return false;
+  const savedAt = Date.parse(draft.savedAt);
+  return Number.isFinite(savedAt) && !(profile && savedAt <= Date.parse(profile.updated_at) - 60_000);
+}
+
 export function mergeServerAndDraft(
   profile: OnboardingProfile | null,
   draft: OnboardingDraft | null,
   now = new Date(),
 ): OnboardingForm {
   const server = formFromServer(profile, now);
-  if (!draft) return server;
-  const savedAt = Date.parse(draft.savedAt);
-  const serverUpdatedAt = profile ? Date.parse(profile.updated_at) : Number.NEGATIVE_INFINITY;
-  if (!Number.isFinite(savedAt) || savedAt <= serverUpdatedAt - 60_000) return server;
+  if (!draft || !usesOnboardingDraft(profile, draft)) return server;
   return { ...server, ...draft.form };
 }
 

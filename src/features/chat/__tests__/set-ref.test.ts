@@ -62,10 +62,21 @@ test('candidates order recent logs before unrecorded prescriptions and preserve 
     b: { ...EMPTY_VIDEO_UPLOAD, status: 'pending', setLogId: id2, createdAt: 20 },
   } });
   expect(candidates.map(c => c.id)).toEqual([id2, id, id3]);
+  const race = buildCandidates({ planDay, drafts, dayDate: '2026-09-05', exerciseNames:new Map(), videos: {
+    ['student:'+id3]: { ...EMPTY_VIDEO_UPLOAD, status:'uploaded', setLogId:'new-log', attachmentId:id2 },
+  } });
+  expect(race.find(c=>c.id===id3)?.videoUnknown).toBe(true);
   expect(candidates.map(c => c.source.setTotal)).toEqual([3, 3, 3]);
   expect(candidates[0].video).toMatchObject({ state: 'uploading', recordKey: 'b', createdAt: 20 });
   expect(candidates[1].video).toMatchObject({ state: 'ready', videoId: id3 });
   expect(candidates[2]).toMatchObject({ source: { source: 'planned', planSetId: id3, weightKg: '0' } });
+  const sparse = { ...exercise, sets: [exercise.sets[2],exercise.sets[0]] };
+  const sparseDay = day('day',{exercises:[sparse]});
+  const sparseDrafts = synthesizeDrafts(sparseDay,[makeLog(id2,1,11)]);
+  const unlinked = buildCandidates({planDay:sparseDay,drafts:sparseDrafts,dayDate:'2026-09-05',exerciseNames:new Map(),videos:{
+    ['student:'+id3]:{...EMPTY_VIDEO_UPLOAD,status:'pending',createdAt:42},
+  }});
+  expect(unlinked.find(c=>c.id===id2)?.video).toMatchObject({state:'uploading',recordKey:'student:'+id3,createdAt:42});
   const extra = { ...drafts[0], setIndex: 4, sourceLog: makeLog(id, 4, 12) };
   expect(buildCandidates({ planDay, drafts: [extra], dayDate: '2026-09-05', exerciseNames: new Map(), videos: { a: { ...EMPTY_VIDEO_UPLOAD, status: 'failed', setLogId: id } } })[0]).toMatchObject({ source: { setNumber: 5, setTotal: null }, video: { state: 'failed' } });
 });

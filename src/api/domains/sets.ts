@@ -51,6 +51,8 @@ export const SetLogUpsertResponseSchema = z.object({
 });
 
 export const SetLogSchema = z.object({
+  // Missing on old servers. Explicit null means the server found no ready attachment.
+  ready_video_id: UuidSchema.nullable().optional().catch(undefined),
   is_warmup: z.boolean().optional().default(false),
   id: UuidSchema,
   student_id: UuidSchema,

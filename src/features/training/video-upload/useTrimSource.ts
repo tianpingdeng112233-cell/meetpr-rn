@@ -1,3 +1,4 @@
+import type { TrimSelection } from './trim-selection';
 import { reportVideoProcessingFailure } from './diagnostics';
 import { useEffect, useRef, useState } from 'react';
 import { deleteLocalVideo } from './native';
@@ -15,15 +16,15 @@ export function warnTrimPreparation(step: keyof typeof trimStages, error: unknow
 }
 
 /** Album selection owns its picker file until the outcome. Camera review borrows the recording. */
-export function useTrimSource(uri: string | null, onOutcome: (outcome: TrimOutcome) => void, mode: 'standalone' | 'review' = 'standalone') {
+export function useTrimSource(uri: string | null, onOutcome: (outcome: TrimOutcome, current:TrimSelection) => void, mode: 'standalone' | 'review' = 'standalone') {
   const session = useRef<TrimSession | null>(null);
-  const callback = useRef(onOutcome);
-  useEffect(() => { callback.current = onOutcome; }, [onOutcome]);
   const [workingUri, setWorkingUri] = useState<string | null>(null);
   const [thumbnails, setThumbnails] = useState<string[]>([]);
   const [status, setStatus] = useState<'preparing' | 'ready' | 'failed'>('preparing');
   const playback = useTrimPlayback(mode === 'review');
-  const { initialize, reset } = playback;
+  const { initialize, reset, selection } = playback;
+  const callback = useRef({onOutcome,selection});
+  useEffect(() => { callback.current = {onOutcome,selection}; }, [onOutcome,selection]);
   useEffect(() => {
     if (!uri) return;
     let source: string | null = null;
@@ -34,7 +35,7 @@ export function useTrimSource(uri: string | null, onOutcome: (outcome: TrimOutco
         const pendingSource = source;
         if (pendingSource) void Promise.resolve().then(() => trainingVideoTrim().cancelTrim(pendingSource)).catch(() => undefined);
       },
-      onOutcome: outcome => callback.current(outcome),
+      onOutcome: outcome => callback.current.onOutcome(outcome,callback.current.selection),
     });
     session.current = current;
     const releaseReader = holdPickerVideo(uri);

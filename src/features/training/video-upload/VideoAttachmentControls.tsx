@@ -1,3 +1,5 @@
+import { beginDelivery, deliveryEvent, type Delivery } from './telemetry';
+import { studentAction, type StudentContext } from '@/analytics/student-action';
 import { allowRecorder } from '@/features/permissions/recording-permission';
 import { offerUploadNotification } from '@/features/permissions/notification-permission';
 import { configureVideoUploadChannel } from './failure-notifier';
@@ -36,6 +38,7 @@ const cameraLabels = {
 type Props = {
   onActivityChange?: (stableSetId: string, active: boolean) => void;
   compact?: boolean;
+  context?: StudentContext;
   badge?: VideoBadgeInfo | null;
   initialCamera?: boolean;
   inputReady?: boolean;
@@ -78,6 +81,7 @@ function promptConsent(input: {
 export function VideoAttachmentControls({
   onActivityChange,
   compact: cameraOnly = false,
+  context,
   editable,
   ensureSetLog,
   stableSetId,
@@ -138,6 +142,12 @@ export function VideoAttachmentControls({
     else overlay.present(node, dismiss);
   };
   const identity = { studentId, stableSetId };
+  const delivery = useRef<Delivery | null>(null);
+  const confirm = () => { delivery.current = beginDelivery(context ?? {set_id:stableSetId}) ?? null; };
+  const processingFailed = () => {
+    deliveryEvent({delivery:delivery.current ?? undefined,setLogId:null,attachmentId:null},'failed');
+    delivery.current = null;
+  };
   const choose = async (source: VideoSource) => {
     if (!editable || choosing || isPreparing) return;
     let trimming = false;
@@ -148,9 +158,10 @@ export function VideoAttachmentControls({
       if (!(await requestVideoUploadConsent(AsyncStorage, promptConsent)))
         return;
       if (source === 'camera') {
-        if (!(await allowRecorder()) || !mounted.current) return;
+        if (!(await allowRecorder())) { studentAction('camera',{...context,stage:'permission'}); return; }
+        if (!mounted.current) return;
         present(
-          <CameraRecorder badge={badge} getBadge={() => logCallbacks.current.badge}
+          <CameraRecorder context={context} onConfirm={confirm} onProcessingError={processingFailed} badge={badge} getBadge={() => logCallbacks.current.badge}
             onClose={dismiss}
             onLibrary={() => { dismiss(); void choose('library'); }}
             onUse={(uri, photoSave) => {
@@ -191,11 +202,12 @@ export function VideoAttachmentControls({
     setActionErrorMessage(null);
     setIsPreparing(true);
     void offerUploadNotification(configureVideoUploadChannel).catch(() => {});
+    const confirmed = delivery.current; delivery.current = null;
     void videoUploadManager
       .attach(identity, photoSave ? { ...video, photoSave } : video, () => {
         waitingForInput.current = !logCallbacks.current.inputReady;
         return logCallbacks.current.ensureSetLog();
-      }, () => logCallbacks.current.inputReady ? logCallbacks.current.buildLogRequest() : undefined)
+      }, () => logCallbacks.current.inputReady ? logCallbacks.current.buildLogRequest() : undefined, confirmed)
       .catch(showActionError)
       .finally(() => setIsPreparing(false));
   };
@@ -206,7 +218,7 @@ export function VideoAttachmentControls({
     void videoUploadManager.retry(
       { studentId, stableSetId },
       () => logCallbacks.current.ensureSetLog(),
-      () => logCallbacks.current.buildLogRequest(),
+      () => logCallbacks.current.buildLogRequest(), false,
     ).catch(showActionError);
   }, [editable, inputReady, record.status, studentId, stableSetId, showActionError]);
   const autoOpened = useRef(false);
@@ -272,7 +284,7 @@ export function VideoAttachmentControls({
       {statusRow}
     </View></Modal> : null}
     {recovery}
-    {videoToTrim ? <VideoTrimView uri={videoToTrim.uri} onOutcome={outcome => {
+    {videoToTrim ? <VideoTrimView context={context} onConfirm={confirm} onProcessingError={processingFailed} uri={videoToTrim.uri} onOutcome={outcome => {
       releaseOriginal.current?.(); releaseOriginal.current = null; releasePicker.current?.(); releasePicker.current = null; setVideoToTrim(null);
       if (outcome.type === 'saved') attach({ ...videoToTrim, ...outcome.video, mimeType: 'video/mp4', fileName: null });
       else if (outcome.type === 'failed') showActionError(new Error('Trim failed'));
@@ -285,7 +297,7 @@ export function VideoAttachmentControls({
       {statusRow}
       {errorMessage ? <Text style={{ ...font.body(fontMetrics.size11, 'medium'), color: colors.danger }}>{errorMessage}</Text> : null}
       {recovery}
-      {videoToTrim ? <VideoTrimView uri={videoToTrim.uri} onOutcome={outcome => {
+      {videoToTrim ? <VideoTrimView context={context} onConfirm={confirm} onProcessingError={processingFailed} uri={videoToTrim.uri} onOutcome={outcome => {
         releaseOriginal.current?.();
         releaseOriginal.current = null;
         releasePicker.current?.();
@@ -302,6 +314,7 @@ export function VideoAttachmentControls({
 
 function VideoAction({ icon, label, onPress, disabled, compact = false }: {
   compact?: boolean;
+  context?: StudentContext;
   icon: ComponentProps<typeof MaterialCommunityIcons>['name']; label: string; onPress: () => void; disabled: boolean;
 }) {
   const colors = useColors();

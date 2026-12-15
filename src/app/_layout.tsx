@@ -32,6 +32,7 @@ import { authTypography } from '@/features/auth/auth-typography';
 import { BUILD_TRACK } from '@/config/build-track';
 import { Toast } from '@/design/Toast';
 
+import { credentialScope } from '@/api/token-store';
 import { AnalyticsEvent, configure, flushNow, isPrivacyNoticeConfirmed, PrivacyNoticeSheet, track } from '@/analytics';
 import { shouldShowPrivacyNotice } from '@/analytics/legal';
 import { StartupOverlayContext } from '@/navigation/startup-overlay';
@@ -211,11 +212,22 @@ function ThemedRoot() {
   }, [bootstrapped, authenticated]);
 
   useEffect(() => {
-    void configure()
-      .then(() => track(AnalyticsEvent.AppOpen, { cold: true }))
-      .then(() => flushNow())
+    if (!bootstrapped) return;
+    let mounted = true;
+    const owner = () => {
+      const session = useSessionStore.getState();
+      return session.status === 'authenticated' && session.user ? session.user.id + ':' + credentialScope() : null;
+    };
+    const startupOwner = owner();
+    void configure({ owner })
+      .then(async config => {
+        if (!mounted || !config.enabled || !config.privacyNoticeConfirmed || owner() !== startupOwner) return;
+        await track(AnalyticsEvent.AppOpen, { cold: true });
+        await flushNow();
+      })
       .catch(() => undefined);
-  }, []);
+    return () => { mounted = false; };
+  }, [bootstrapped]);
 
   return (
     <NavigationThemeProvider value={navigationTheme}>

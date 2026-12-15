@@ -1,3 +1,4 @@
+import { TrimMetrics } from './telemetry';
 import { useRef, useState } from 'react';
 import { ActivityIndicator, Modal, StatusBar, StyleSheet, Text, View } from 'react-native';
 import Video from 'react-native-video';
@@ -15,10 +16,15 @@ import { isTrimSelectionValid } from './trim-selection';
 import { TrimTimeline } from './TrimTimeline';
 import { useTrimSource, warnTrimPreparation } from './useTrimSource';
 
-export function VideoTrimView({ uri, onOutcome }: { uri: string; onOutcome: (outcome: TrimOutcome) => void }) {
+export function VideoTrimView({ uri, onOutcome, context, onConfirm, onProcessingError }: { context?:import('@/analytics/student-action').StudentContext; onConfirm?:()=>void; onProcessingError?:()=>void; uri: string; onOutcome: (outcome: TrimOutcome) => void }) {
   const colors = useColors();
   const { scheme } = useTheme();
-  const { session, workingUri, thumbnails, status, playback } = useTrimSource(uri, onOutcome);
+  const [metrics] = useState(()=>new TrimMetrics('album',context));
+  const { session, workingUri, thumbnails, status, playback } = useTrimSource(uri, (outcome,current)=>{
+    if (outcome.type==='failed') { metrics.report('failed',current); onProcessingError?.(); }
+    if (outcome.type==='cancelled') metrics.report('exit',current);
+    onOutcome(outcome);
+  });
   const { player, selection, playing, setPlaying } = playback;
   const [previewFailed, setPreviewFailed] = useState(false);
   const previewFailureReported = useRef(false);
@@ -35,6 +41,7 @@ export function VideoTrimView({ uri, onOutcome }: { uri: string; onOutcome: (out
   const save = async () => {
     const current = session.current;
     if (!ready || !workingUri || !current?.active || exportingRef.current) return;
+    metrics.report('confirm',selection); onConfirm?.();
     exportingRef.current = true;
     setExporting(true);
     setPlaying(false);
@@ -79,7 +86,7 @@ export function VideoTrimView({ uri, onOutcome }: { uri: string; onOutcome: (out
             <TrimPlayButton playing={playing && canPreview} disabled={!canPreview || !playback.ready || exporting} onPress={() => { if (canPreview && playback.ready && !exportingRef.current) playback.toggle(); }} />
           </View>
         </View>
-        <TrimTimeline selection={selection} thumbnails={thumbnails} enabled={ready && !exporting} onMove={move}
+        <TrimTimeline metrics={metrics} selection={selection} thumbnails={thumbnails} enabled={ready && !exporting} onMove={move}
           position={playback.position} onScrub={(seconds, exact) => { if (ready && !exportingRef.current) playback.scrub(seconds, exact); }} />
       </SafeAreaView>
     </Modal>

@@ -1,3 +1,4 @@
+import { rowContext } from './training-actions';
 import { EffortHelpButton } from './EffortHelpButton';
 import { rirStepperCopy } from './effort-explainer';
 import { EffortToggleLabel } from './EffortToggleLabel';
@@ -295,7 +296,7 @@ export function SetEntrySheet({
                     </View> : <SetEntryRPEScale value={rpe} onChange={changeRPE} onGestureActive={setRpeGestureActive}
                     placeholder={showsRPEPlaceholder || !rpeText ? t('student.todayWorkoutTypes.copy028') : undefined} />}
                 </View>
-                <VideoAttachmentControls
+                <VideoAttachmentControls context={rowContext(draft)}
                   badge={{
                     exerciseName,
                     weightKg: parseFiniteDecimal(weightText),

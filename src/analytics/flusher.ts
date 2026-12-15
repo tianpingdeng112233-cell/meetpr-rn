@@ -2,7 +2,7 @@ import { getLocaleHeader } from '@/i18n';
 import { z } from 'zod';
 
 import { isSampledIn } from './sampling';
-import { AnalyticsQueue } from './storage';
+import { AnalyticsQueue, utf8ByteLength } from './storage';
 import {
   AnalyticsEvent,
   type AnalyticsConfig,
@@ -34,17 +34,9 @@ export type EventFlusherOptions = {
   accessTokenProvider?: () => Promise<string | null | undefined>;
   sleep?: Sleep;
   retryDelaysMs?: readonly number[];
+  canSend?: () => Promise<boolean>;
   makeClientError: (code: number) => AnalyticsEventEnvelope;
 };
-
-function utf8ByteLength(value: string): number {
-  let length = 0;
-  for (const character of value) {
-    const codePoint = character.codePointAt(0) ?? 0;
-    length += codePoint <= 0x7f ? 1 : codePoint <= 0x7ff ? 2 : codePoint <= 0xffff ? 3 : 4;
-  }
-  return length;
-}
 
 function defaultSleep(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -118,7 +110,7 @@ export class EventFlusher {
   }
 
   isCollectionEnabled(): boolean {
-    return this.enabled && this.sampledIn;
+    return this.privacyGateOpen && this.enabled && this.sampledIn;
   }
 
   flush(): Promise<void> {
@@ -144,6 +136,7 @@ export class EventFlusher {
       return;
     }
 
+    if (this.options.canSend && !(await this.options.canSend())) return;
     const events = await this.options.queue.peek(ANALYTICS_BATCH_SIZE);
     if (events.length > 0) {
       await this.sendEvents(events);
@@ -151,11 +144,12 @@ export class EventFlusher {
   }
 
   private async sendEvents(events: AnalyticsEventEnvelope[]): Promise<void> {
+    const origin = this.options.queue.sourceOf(events[0]);
     const batch = createBatchEnvelope(
       {
         anon_id: this.options.anonId,
-        app_version: this.options.appVersion,
-        build: this.options.build,
+        app_version: origin?.appVersion ?? this.options.appVersion,
+        build: origin?.build ?? this.options.build,
       },
       events,
     );
@@ -170,12 +164,17 @@ export class EventFlusher {
     }
 
     const status = await this.postWithRetry(body);
+    if (this.options.canSend && !(await this.options.canSend())) return;
     if (status === 204) {
       await this.options.queue.remove(new Set(events.map((event) => event.event_id)));
       return;
     }
 
-    if (status === 413 && events.length > 1) {
+    if ((status === 400 || status === 422) && events.length === 1 && this.options.canSend) {
+      await this.options.queue.defer(events[0].event_id);
+      return;
+    }
+    if ((status === 413 || (this.options.canSend && (status === 400 || status === 422))) && events.length > 1) {
       const midpoint = Math.floor(events.length / 2);
       await this.sendEvents(events.slice(0, midpoint));
       await this.sendEvents(events.slice(midpoint));
@@ -194,12 +193,14 @@ export class EventFlusher {
     for (let attempt = 0; ; attempt += 1) {
       try {
         const token = await this.options.accessTokenProvider?.();
+        if (this.options.canSend && !(await this.options.canSend())) return null;
         const headers: Record<string, string> = {
           accept: 'application/json',
           'X-MeetPR-Locale': getLocaleHeader(),
           'content-type': 'application/json',
         };
         if (token) {
+          headers['X-MeetPR-Event-Auth'] = 'required';
           headers.authorization = `Bearer ${token}`;
         }
         const response = await this.fetchImplementation(`${this.baseUrl}/events`, {

@@ -2,8 +2,8 @@ import { Linking } from 'react-native';
 import { openBrowserAsync } from 'expo-web-browser';
 import { BUILD_TRACK } from '@/config/build-track';
 
-// 隐私政策 v2.2 生效日（meetpr-site#21）；已于 2026-12-12 部署生效；若再改版须同步改这里与 iOS（AnalyticsRootModifier 旁的版本常量）
-export const LEGAL_VERSION = '2026-12-12';
+// Android 同意版本的唯一来源。v2.4 正式生效日，与 iOS currentNoticeVersion 同步。
+export const LEGAL_VERSION = '2026-12-15';
 export function legalDocuments(track: typeof BUILD_TRACK) {
   return track === 'china'
     ? { terms: 'https://meetpr.cn/terms/', privacy: 'https://meetpr.cn/privacy/' }

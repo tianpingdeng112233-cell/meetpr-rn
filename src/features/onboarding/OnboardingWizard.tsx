@@ -22,6 +22,7 @@ import {
   fullOnboardingPatch,
   invalidFieldsForStep,
   mergeServerAndDraft,
+  usesOnboardingDraft,
   ONBOARDING_STEP_COUNT,
   getOnboardingStepTitles,
   onboardingPatchForStep,
@@ -36,10 +37,10 @@ import { useActiveStudent } from './useActiveStudent';
 import { onboardingDraftStorage } from './storage';
 
 const STEP_ANALYTICS_NAMES = [
-  'goal',
-  'experience',
+  'basics',
+  'background',
   'lifts',
-  'review',
+  'supplement',
 ] as const;
 
 type Props = {
@@ -60,6 +61,7 @@ export function OnboardingWizard({
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [form, setForm] = useState<OnboardingForm>(() => createEmptyOnboardingForm());
+  const [usedDraft, setUsedDraft] = useState(false);
   const { current } = useActiveStudent(studentId, visible);
   const [consent, setConsent] = useState(() => resumeConsent(undefined, null));
   // A successful grant or withdrawal survives retries and subsequent checkbox changes.
@@ -87,14 +89,16 @@ export function OnboardingWizard({
       onboardingDraftStorage.read(studentId),
       onboardingRepository.get(studentId).catch(() => undefined),
     ]).then(([draft, latest]) => {
-      if (!active) return;
+      if (!active || !current()) return;
       confirmedConsent.current = latest?.injury_consent;
       const restored = resumeConsent(latest, draft);
       const discardGrant = draft?.injuryGrantCreated && !restored.owned;
       const local = !discardGrant ? draft : restored.startedWithNone
         ? clearDraftInjuries(draft)
         : { ...draft, injuryGrantCreated: false, injuryChecked: false };
-      const merged = mergeServerAndDraft(latest === undefined ? profile : latest, local);
+      const source = latest === undefined ? profile : latest;
+      const merged = mergeServerAndDraft(source, local);
+      setUsedDraft(usesOnboardingDraft(source, local));
       if (discardGrant && local) {
         void onboardingDraftStorage.write(studentId, local)
           .catch(() => setSaveBanner(t('student.onboardingWizardViewModel.copy004')));
@@ -109,20 +113,20 @@ export function OnboardingWizard({
       void screen(AnalyticsScreen.OnboardingWizard);
     }, () => {
       // A failed read may hide a grant we still need to withdraw.
-      if (active) setLoadState('failed');
+      if (active && current()) setLoadState('failed');
     });
     return () => {
       active = false;
     };
-  }, [profile, readAttempt, studentId, visible]);
+  }, [current, profile, readAttempt, studentId, visible]);
 
   useEffect(() => {
-    if (!visible || loadState !== 'ready') return;
+    if (!visible || loadState !== 'ready' || !current()) return;
     void track(AnalyticsEvent.OnboardingStep, {
-      name: STEP_ANALYTICS_NAMES[step - 1],
-      step,
+      step_name: STEP_ANALYTICS_NAMES[step - 1],
+      step_index: step,
     });
-  }, [loadState, step, visible]);
+  }, [current, loadState, step, visible]);
 
   const update = (patch: Partial<OnboardingForm>) => {
     setForm((current) => ({ ...current, ...patch }));
@@ -187,8 +191,9 @@ export function OnboardingWizard({
     try {
       await persistDraft();
       await bestEffortPatch(step);
-      await track(AnalyticsEvent.FlowCancel, { flow: 'onboarding', step });
-      if (current()) onExit();
+      if (!current()) return;
+      void track(AnalyticsEvent.FlowCancel, { flow: 'onboarding', from_screen: AnalyticsScreen.OnboardingWizard });
+      onExit();
     } catch {
       if (current()) setCompletionError(t('student.onboardingWizardViewModel.copy002'));
     } finally {
@@ -232,8 +237,10 @@ export function OnboardingWizard({
       const completed = await onboardingRepository.complete();
       if (!current()) return;
       await onboardingDraftStorage.clear(studentId);
-      await track(AnalyticsEvent.OnboardingComplete, { steps: ONBOARDING_STEP_COUNT });
       if (!current()) return;
+      void track(AnalyticsEvent.OnboardingComplete, {
+        n_steps_filled: ONBOARDING_STEP_COUNT, used_draft_resume: usedDraft,
+      });
       ToastAndroid.show(t(consent.checked ? 'injury.finished' : 'injury.skipped'), ToastAndroid.SHORT);
       onCompleted(profileAfterWrite(completed, confirmedConsent.current));
     } catch (error) {

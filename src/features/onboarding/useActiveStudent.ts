@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useCallback, useLayoutEffect, useRef } from 'react';
 import { useSessionStore } from '@/api/session';
 
 import { isSameStudent } from './injury-consent';
@@ -10,6 +10,10 @@ export function useActiveStudent(studentId: string, visible = true) {
     active.current = visible;
     return () => { active.current = false; };
   }, [studentId, visible]);
-  const sameAccount = () => isSameStudent(studentId, useSessionStore.getState().user?.id);
-  return { sameAccount, current: () => active.current && sameAccount() };
+  const sameAccount = useCallback(
+    () => isSameStudent(studentId, useSessionStore.getState().user?.id),
+    [studentId],
+  );
+  const current = useCallback(() => active.current && sameAccount(), [sameAccount]);
+  return { sameAccount, current };
 }

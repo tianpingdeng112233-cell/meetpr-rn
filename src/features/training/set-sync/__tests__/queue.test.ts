@@ -14,7 +14,7 @@ function setup() {
   const network = { isOnline: () => online, subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; } };
   const send = jest.fn(async (entry: PendingSet) => ({ id: `server-${entry.stableSetId}`, logged_at: '2026-11-05T12:00:00Z' }));
   const queues: SetSyncQueue[] = [];
-  const create = (user = 'alice') => { const q = new SetSyncQueue(user, { storage, send, network }); queues.push(q); return q; };
+  const create = (user = 'alice', onSaved?:(entry:PendingSet)=>void) => { const q = new SetSyncQueue(user, { storage, send, network, onSaved }); queues.push(q); return q; };
   return { storage, send, create, offline: () => { online = false; }, reconnect: () => { online = true; listeners.forEach(fn => fn()); }, stop: () => queues.forEach(q => q.dispose()) };
 }
 beforeEach(() => { jest.useFakeTimers(); jest.setSystemTime(new Date('2026-11-05T12:00:00Z')); });
@@ -401,5 +401,23 @@ test.each(['new', 'old', 'corrected'])('a delete behind an invalid extra cannot 
   expect(s.send.mock.calls.map(([entry]) => entry.remove)).toEqual([false]);
   expect(queue.pending()).toEqual([]);
   expect(overlaySetLogs([], queue.snapshot())).toMatchObject([{ weight_kg: '100' }]);
+  s.stop();
+});
+
+test('analytics runs only on durable result transitions and never invalidates a saved result',async()=>{
+  const s=setup();
+  const saved=jest.fn((_entry:PendingSet)=>{throw new Error('sink unavailable');});
+  const q=s.create('alice',saved);
+  await q.ready;
+  s.offline();
+  await q.enqueue(input()); await flush();
+  expect(saved).not.toHaveBeenCalled();
+  s.reconnect(); await flush();
+  await q.enqueue({...input(),request:{...request,weight_kg:'102'}}); await flush();
+  expect(saved).toHaveBeenCalledTimes(1);
+  expect(q.snapshot().confirmed.one.log.id).toBe('server-one');
+  await q.enqueue({...input(),request:{...request,completed:false,failed:true}}); await flush();
+  expect(saved).toHaveBeenCalledTimes(2);
+  expect(q.pending()).toHaveLength(0);
   s.stop();
 });

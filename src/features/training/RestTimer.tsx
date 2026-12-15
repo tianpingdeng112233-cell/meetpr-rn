@@ -1,3 +1,4 @@
+import { studentAction } from "@/analytics/student-action";
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import { useContext, useEffect, useRef, useState } from "react";
 import {
@@ -42,6 +43,8 @@ type Position = { side: "left" | "right"; y: number | null };
 type Props = {
   studentId: string;
   exerciseName: string;
+  dayId?: string;
+  exerciseId?: string;
   prescribed?: number | null;
   accessory: boolean;
   visible: boolean;
@@ -96,7 +99,7 @@ function ProgressRing({
 
 export function RestTimer({
   studentId,
-  exerciseName,
+  exerciseName, dayId, exerciseId,
   prescribed,
   accessory,
   visible,
@@ -285,7 +288,9 @@ export function RestTimer({
     session.completeToday();
   }, [completionSignal, session]);
 
+  const context = { plan_day_id: dayId, exercise_id: exerciseId, kind: accessory ? "accessory" as const : "main" as const };
   const openSettings = () => {
+    studentAction("timer", { ...context, stage: "open" });
     setHint(false);
     setExpanded(false);
     setSettings("manual");
@@ -305,12 +310,12 @@ export function RestTimer({
     setHint(false);
     session.tick();
     const state = session.snapshot();
-    if (state.phase === "running") setExpanded(true);
+    if (state.phase === "running") { studentAction("timer", { ...context, stage: "open" }); setExpanded(true); }
     else if (state.phase === "done") session.close();
     else
       session.start(
         resolveRestSeconds({ prescribed, preference, accessory }),
-        exerciseName,
+        exerciseName, { ...context, preset_sec: preference[context.kind] },
       );
     setSnapshot(session.snapshot());
   };
@@ -319,7 +324,7 @@ export function RestTimer({
     setSnapshot(session.snapshot());
   };
   const stop = () => {
-    session.close();
+    session.stop();
     setSnapshot(session.snapshot());
     setExpanded(false);
   };
@@ -648,6 +653,7 @@ export function RestTimer({
           onSave={save}
           onShow={() => {
             if (settingsVisible && introduction?.snapshot().settings) {
+              studentAction("timer", { ...context, stage: "guide" });
               void introduction.markSettingsShown().catch(() => {});
             }
           }}
