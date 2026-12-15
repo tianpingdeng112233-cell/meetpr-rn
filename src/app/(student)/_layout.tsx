@@ -3,6 +3,7 @@ import { Tabs } from 'expo-router';
 import { t } from '@/i18n';
 import { useSessionStore } from '@/api/session';
 import { TabBar, type TabIconName } from '@/design';
+import { InjuryConsentSheet } from '@/features/profile/InjuryConsentSheet';
 import { useOpenCoachChat } from '@/features/chat/open-coach-chat';
 import { useUnboundShell } from '@/navigation/unbound-shell';
 import { studentTabs } from '@/navigation/student-tabs';
@@ -34,7 +35,8 @@ function CoachedTabs({ studentId }: { studentId: string }) {
 export default function StudentTabLayout() {
   const user = useSessionStore(state => state.user);
   const shell = useUnboundShell();
-  return user?.role === 'coached_student' && !shell
-    ? <CoachedTabs key={user.id} studentId={user.id} />
-    : <StudentTabs key={user?.id} />;
+  const tabs = user?.role === 'coached_student' && !shell
+    ? <CoachedTabs studentId={user.id} />
+    : <StudentTabs />;
+  return user ? <InjuryConsentSheet key={user.id} studentId={user.id}>{tabs}</InjuryConsentSheet> : tabs;
 }

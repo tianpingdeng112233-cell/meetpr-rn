@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { bindKeys, type MineBindRequestResponse } from '@/api/domains/bind';
-import { onboardingKeys } from '@/api/domains/onboarding';
+import { cacheOnboardingWrite, onboardingKeys } from '@/api/domains/onboarding';
 import { ProgressPageHeader } from '@/features/history/ProgressPageHeader';
 import { elapsedLabel, UnboundShellContext, useWaitingTime } from './unbound-shell';
 import { t } from '@/i18n';
@@ -166,7 +166,7 @@ export function BindGate({ children, client, studentId: explicitStudentId }: Bin
         );
         if (!active) return;
         client?.setQueryData(bindKeys.mine, mine);
-        if (profile) client?.setQueryData(onboardingKeys.profile(studentId), profile);
+        if (profile && !reload.previous) client?.setQueryData(onboardingKeys.profile(studentId), profile);
         setSnapshot({ profile, request, stash });
         setNotice(resolution.notice);
         setState(resolution.state);
@@ -268,10 +268,10 @@ export function BindGate({ children, client, studentId: explicitStudentId }: Bin
             onBack={close} studentId={studentId} />}
       </Modal>}
       {detail === 'wizard' && <OnboardingWizard visible onExit={close} profile={snapshot.profile} studentId={studentId}
-        onCompleted={profile => {
+        onCompleted={completed => {
           if (!mounted.current) return;
+          const profile = client ? cacheOnboardingWrite(client, studentId, completed) ?? completed : completed;
           setSnapshot(current => ({ ...current, profile }));
-          client?.setQueryData(onboardingKeys.profile(studentId), profile);
           close();
           if (snapshot.stash) void runHandoff(snapshot.stash);
           else retry();
