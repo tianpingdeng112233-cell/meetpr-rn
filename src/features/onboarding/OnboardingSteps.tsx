@@ -1,3 +1,5 @@
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
+import { InjuryNotice } from './InjuryNotice';
 import { decimalInput, metricDisplay, metricStored } from '@/domain/measurement';
 import { useState, useMemo } from 'react';
 import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -32,6 +34,7 @@ import {
 
 type Props = {
   errorFields: ReadonlySet<OnboardingErrorField>;
+  consent?: { checked: boolean; onToggle: () => void; busy: boolean };
   form: OnboardingForm;
   step: OnboardingStep;
   update: (patch: Partial<OnboardingForm>) => void;
@@ -272,32 +275,45 @@ function LiftsStep({ errorFields, form, update }: Omit<Props, 'step'>) {
   );
 }
 
-function AdditionalStep({ errorFields, form, update }: Omit<Props, 'step'>) {
+function AdditionalStep({ errorFields, form, update, consent }: Omit<Props, 'step'>) {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   return <View style={styles.section}>
-    <InjuriesSection form={form} update={update} errorFields={errorFields} />
+    <InjuriesSection form={form} update={update} consent={consent} />
     <CompetitionSection form={form} update={update} errorFields={errorFields} />
     <FieldLabel>{t('student.step7ExtrasSection.copy009')}</FieldLabel>
     <NoteSection form={form} update={update} />
   </View>;
 }
 
-export function InjuriesSection({ form, update }: Omit<Props, 'step'>) {
+export function InjuriesSection({ form, update, consent, profileLayout = false, granted = false, readOnly = false }:
+  Pick<Props, 'form' | 'update' | 'consent'> & { profileLayout?: boolean; granted?: boolean; readOnly?: boolean }) {
   const colors = useColors();
-  const styles = useMemo(() => createStyles(colors), [colors]);
-  return <>
-      <FieldLabel>{t('student.myProfileView.copy005')}</FieldLabel>
-      <FormInput
-        multiline
-        onChangeText={(injuryNotes) => update({ injuryNotes })}
-        placeholder={t('student.step7ExtrasSection.copy002')}
-        style={styles.textArea}
-        value={form.injuryNotes}
-      />
-      <FieldLabel>{t('student.step7ExtrasSection.copy003')}</FieldLabel>
-      <MultiChoice choices={INJURY_AREAS.map((value) => ({ value, label: INJURY_AREA_LABELS[value] }))} max={8} onChange={(injuryAreas) => update({ injuryAreas })} selected={form.injuryAreas} />
-  </>;
+  const unlocked = granted || !!consent?.checked || readOnly;
+  const editable = unlocked && !readOnly && !consent?.busy;
+  const label = (text: string) => <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+    {!unlocked && <MaterialCommunityIcons name="lock-outline" size={14} color={colors.textMuted} />}
+    <Text style={{ ...typography.bodyEmphasis, color: unlocked ? colors.textPrimary : colors.textMuted }}>{text}</Text>
+  </View>;
+  const notes = <View style={{ gap: 8 }}>
+    {label(t(profileLayout ? 'injury.notes' : 'student.step7ExtrasSection.copy001'))}
+    <FormInput multiline editable={editable} accessibilityLabel={t('injury.notes')}
+      onChangeText={text => { if (editable) update({ injuryNotes: text }); }}
+      placeholder={t(unlocked ? 'injury.example' : 'injury.locked')}
+      style={{ minHeight: 88, textAlignVertical: 'top', backgroundColor: unlocked ? colors.surfaceCard : colors.surfaceRaised }}
+      value={unlocked ? form.injuryNotes : ''} />
+  </View>;
+  const areas = <View style={{ gap: 8 }}>
+    {label(t(profileLayout ? 'injury.areas' : 'student.step7ExtrasSection.copy003'))}
+    {[0, 4].map(start => <MultiChoice key={start} disabled={!editable}
+      choices={INJURY_AREAS.slice(start, start + 4).map(value => ({ value, label: INJURY_AREA_LABELS[value] }))}
+      max={INJURY_AREAS.length} onChange={injuryAreas => update({ injuryAreas })} selected={unlocked ? form.injuryAreas : []} />)}
+  </View>;
+  return <View style={{ gap: 16 }}>
+    {!granted && !readOnly && consent && <InjuryNotice checked={consent.checked} disabled={consent.busy} onToggle={consent.onToggle} profile={profileLayout} />}
+    {profileLayout ? areas : notes}
+    {profileLayout ? notes : areas}
+  </View>;
 }
 
 export function NoteSection({ form, update }: Pick<Props, 'form' | 'update'>) {

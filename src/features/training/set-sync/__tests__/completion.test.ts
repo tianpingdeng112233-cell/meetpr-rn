@@ -202,3 +202,34 @@ test('an explicit offline retry releases the previously unconfirmed hold and sur
   expect(s.complete).toHaveBeenCalledWith('day', body);
   restored.dispose();
 });
+
+test('only a newly persisted completion attributes groups, never preparation failure or retry', async () => {
+  const s=setup();
+  await s.queue.ready;
+  const mark=jest.fn();
+  const flow=new SetCompletionCoordinator(s.queue,s.gate,{reward:()=>{},videosDelivered:()=>true,
+    prepareVideos:async()=>{throw Error('not prepared');}});
+  await flow.begin('day',false,undefined,undefined,false,mark);
+  expect(mark).not.toHaveBeenCalled();
+  s.send(()=>new Promise(()=>{}));
+  await s.enqueue();
+  await s.flow.begin('day',false,undefined,undefined,false,mark);
+  expect(mark).toHaveBeenCalledTimes(1);
+  s.flow.reset();
+  await s.flow.begin('day',true,undefined,undefined,false,mark);
+  expect(mark).toHaveBeenCalledTimes(1);
+  s.stop();
+});
+
+test('failed completion storage leaves the next successful hold eligible for one observation',async()=>{
+  const s=setup();
+  await Promise.all([s.queue.ready,s.gate.ready]);
+  const saved=jest.fn();
+  const write=jest.spyOn(s.storage,'setItem').mockRejectedValueOnce(new Error('disk full'));
+  try {
+    await expect(s.flow.begin('day',false,undefined,undefined,false,saved)).rejects.toThrow('disk full');
+    expect(saved).not.toHaveBeenCalled();
+    await s.flow.begin('day',true,undefined,undefined,false,saved);
+    expect(saved).toHaveBeenCalledTimes(1);
+  } finally { write.mockRestore(); s.stop(); }
+});

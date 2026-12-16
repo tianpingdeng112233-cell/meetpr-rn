@@ -8,9 +8,11 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
 import { onboardingRepository, OnboardingProfileSchema, type OnboardingProfile } from '@/api/domains/onboarding';
 
-import { UNIT_LABELS } from '../catalog';
+import { AnalyticsEvent, AnalyticsScreen, screen, track } from '@/analytics';
+import { useSessionStore } from '@/api/session';
+import { UNIT_LABELS, INJURY_AREA_LABELS } from '../catalog';
 import { DateWheel, DiscreteSlider, sliderValueAt } from '../controls';
-import { createEmptyOnboardingForm, type OnboardingForm } from '../model';
+import { createEmptyOnboardingForm, fullOnboardingPatch, type OnboardingForm } from '../model';
 import { OnboardingStepContent } from '../OnboardingSteps';
 import { OnboardingWizard } from '../OnboardingWizard';
 import { onboardingDraftStorage } from '../storage';
@@ -24,15 +26,26 @@ jest.mock('@react-native-community/netinfo', () => {
   return require('@react-native-community/netinfo/jest/netinfo-mock');
 });
 
+jest.mock('@/analytics', () => ({
+  ...jest.requireActual<typeof import('@/analytics')>('@/analytics'),
+  screen: jest.fn(async () => {}),
+  track: jest.fn(async () => {}),
+}));
+
 const STUDENT_ID = '10000000-0000-4000-8000-000000000000';
 let renderer: ReactTestRenderer;
 
 beforeEach(async () => {
+  jest.mocked(screen).mockClear();
+  jest.mocked(track).mockClear();
   await AsyncStorage.clear();
+  useSessionStore.setState({ user: { id: STUDENT_ID, role: 'coached_student', email: '', phone: '', created_at: '2026-12-15T00:00:00Z' } });
+  jest.spyOn(onboardingRepository, 'get').mockResolvedValue(null);
 });
 afterEach(() => {
   act(() => renderer?.unmount());
   jest.restoreAllMocks();
+  useSessionStore.setState({ user: null });
   setLocaleOverride(null);
 });
 
@@ -77,8 +90,11 @@ test('Android wizard back saves the draft and exits only after the save complete
   expect((await onboardingDraftStorage.read(STUDENT_ID))?.form.heightCm).toBe('181');
   expect(onExit).not.toHaveBeenCalled();
   await act(async () => renderer.root.findByType(Modal).props.onRequestClose());
+  expect(track).not.toHaveBeenCalledWith(AnalyticsEvent.FlowCancel, expect.anything());
   await act(async () => finishSave());
   expect(onExit).toHaveBeenCalledTimes(1);
+  expect(jest.mocked(track).mock.calls.filter(([name]) => name === AnalyticsEvent.FlowCancel))
+    .toEqual([[AnalyticsEvent.FlowCancel, { flow: 'onboarding', from_screen: AnalyticsScreen.OnboardingWizard }]]);
 });
 
 test('Android estimator back closes the estimator without changing the lift', () => {
@@ -282,4 +298,281 @@ test.each([4, 5, 6, 7])('old draft at former step %s resumes at extras and prese
   expect(onCompleted).toHaveBeenCalledTimes(1);
   expect(stored).toMatchObject({ ...history, note_to_coach: 'Preserve my note' });
   for (const key of Object.keys(history)) expect(upsert.mock.calls[0][0]).not.toHaveProperty(key);
+});
+
+const openExtras = async () => {
+  const onCompleted = jest.fn<(profile: OnboardingProfile) => void>();
+  await act(async () => {
+    renderer = create(<OnboardingWizard visible profile={null} studentId={STUDENT_ID} onCompleted={onCompleted} onExit={jest.fn()} />);
+  });
+  return onCompleted;
+};
+const consentLabel = 'I agree to MeetPR processing my injury information';
+const toggleConsent = () => act(async () => press(consentLabel));
+const finishWizard = () => act(async () => press(t('student.onboardingWizardView.copy013')));
+
+test('injuries are locked by default, editable with consent and cleared locally when unchecked', async () => {
+  setLocaleOverride('en');
+  await onboardingDraftStorage.write(STUDENT_ID, { form: retainedForm(), savedAt: new Date().toISOString() });
+  await openExtras();
+  const notes = () => renderer.root.findAllByType(TextInput)[0];
+  const shoulder = () => renderer.root.findAll(node => node.props.accessibilityRole === 'checkbox' &&
+    node.findAllByType(Text).some(text => text.props.children === INJURY_AREA_LABELS.shoulder))[0];
+  expect(notes().props.editable).toBe(false);
+  expect(shoulder().props.disabled).toBe(true);
+  await toggleConsent();
+  expect(notes().props.editable).toBe(true);
+  act(() => { notes().props.onChangeText('Left'); press(INJURY_AREA_LABELS.shoulder); });
+  expect(notes().props.value).toBe('Left');
+  expect(shoulder().props.accessibilityState.checked).toBe(true);
+  await toggleConsent();
+  expect(notes().props.editable).toBe(false);
+  await toggleConsent();
+  expect(notes().props.value).toBe('');
+  expect(shoulder().props.accessibilityState.checked).toBe(false);
+});
+
+async function prepareExtras() {
+  setLocaleOverride('en');
+  await onboardingDraftStorage.write(STUDENT_ID, { form: retainedForm(), savedAt: new Date().toISOString() });
+  const grant = jest.spyOn(onboardingRepository, 'grantInjuryConsent').mockResolvedValue(undefined);
+  const remove = jest.spyOn(onboardingRepository, 'deleteInjuryConsent').mockResolvedValue(undefined);
+  const save = jest.spyOn(onboardingRepository, 'upsert').mockResolvedValue(completedProfile());
+  const complete = jest.spyOn(onboardingRepository, 'complete').mockResolvedValue(completedProfile());
+  return { grant, remove, save, complete };
+}
+
+const grantedProfile = () => ({ ...completedProfile(), injury_consent: { status: 'granted' as const, granted_at: '2026-12-15T00:00:00Z', notice_version: 'v2.2' } });
+
+test.each([
+  ['grant', 'granted'], ['withdraw', 'none'], ['skip', 'pending'],
+])('completion carries the last confirmed consent after %s', async (action, expected) => {
+  const { complete, save, grant, remove } = await prepareExtras();
+  const saved = completedProfile();
+  delete saved.injury_consent;
+  if (action === 'skip') saved.injury_notes = 'History';
+  save.mockResolvedValue(saved);
+  complete.mockResolvedValue({ ...saved, completed_at: '2026-12-15T12:00:00Z' });
+  if (action === 'withdraw') {
+    await onboardingDraftStorage.write(STUDENT_ID, { form: retainedForm(), savedAt: new Date().toISOString(), injuryGrantCreated: true });
+  }
+  jest.mocked(onboardingRepository.get).mockResolvedValue(action === 'withdraw' ? grantedProfile() : {
+    ...saved, injury_consent: { status: 'pending', granted_at: null, notice_version: null }, injury_notes: 'History',
+  });
+  const onCompleted = await openExtras();
+  if (action !== 'skip') await toggleConsent();
+  await finishWizard();
+  expect(grant).toHaveBeenCalledTimes(action === 'grant' ? 1 : 0);
+  expect(remove).toHaveBeenCalledTimes(action === 'withdraw' ? 1 : 0);
+  expect(onCompleted).toHaveBeenCalledWith(expect.objectContaining({
+    injury_consent: expect.objectContaining({ status: expected }),
+  }));
+});
+
+test('grant failure blocks profile and complete, retry grants before writing injuries and completing', async () => {
+  const { grant, save, complete } = await prepareExtras();
+  grant.mockRejectedValueOnce(new Error('offline'));
+  await openExtras();
+  await toggleConsent();
+  fill({ injuryNotes: 'Left' });
+  await finishWizard();
+  expect(save).not.toHaveBeenCalled();
+  expect(complete).not.toHaveBeenCalled();
+  expect((await onboardingDraftStorage.read(STUDENT_ID))?.injuryGrantCreated).toBe(false);
+  await finishWizard();
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ injury_notes: 'Left' }));
+  expect(grant.mock.invocationCallOrder[1]).toBeLessThan(save.mock.invocationCallOrder[0]);
+  expect(save.mock.invocationCallOrder[0]).toBeLessThan(complete.mock.invocationCallOrder[0]);
+});
+
+test.each(['pending', 'granted'] as const)('existing %s is never deleted or overwritten after unchecking', async status => {
+  const { remove, save } = await prepareExtras();
+  jest.mocked(onboardingRepository.get).mockResolvedValue({ ...grantedProfile(), injury_notes: 'history',
+    injury_consent: { ...grantedProfile().injury_consent, status } });
+  save.mockRejectedValueOnce(new Error());
+  await openExtras();
+  await toggleConsent();
+  await finishWizard();
+  await toggleConsent();
+  await finishWizard();
+  expect(remove).not.toHaveBeenCalled();
+  expect(save.mock.calls[1][0]).not.toHaveProperty('injury_notes');
+  expect(save.mock.calls[1][0]).not.toHaveProperty('injury_areas');
+});
+
+test.each(['granted', 'unknown', 'legacy'])('new grant survives restart and is reconciled against %s', async state => {
+  const { remove, save, complete } = await prepareExtras();
+  save.mockRejectedValueOnce(new Error());
+  await openExtras();
+  await toggleConsent();
+  fill({ injuryNotes: 'Left' });
+  await finishWizard();
+  expect((await onboardingDraftStorage.read(STUDENT_ID))?.injuryGrantCreated).toBe(true);
+  expect(await onboardingDraftStorage.read('other')).toBeNull();
+  act(() => renderer.unmount());
+  if (state === 'unknown') jest.mocked(onboardingRepository.get).mockRejectedValue(new Error());
+  else jest.mocked(onboardingRepository.get).mockResolvedValue(state === 'legacy' ? completedProfile() : grantedProfile());
+  await openExtras();
+  const field = () => renderer.root.findAllByType(TextInput)[0];
+  expect(field().props.editable).toBe(state === 'granted');
+  if (state === 'legacy') {
+    expect(await onboardingDraftStorage.read(STUDENT_ID)).toMatchObject({ injuryGrantCreated: false, form: { injuryNotes: 'Left' } });
+  }
+  if (state === 'granted') {
+    remove.mockRejectedValueOnce(new Error());
+    await toggleConsent();
+    expect(field().props.editable).toBe(true);
+    expect(field().props.value).toBe('Left');
+    expect(copy()).toContain(t('injury.error'));
+    await toggleConsent();
+    expect(field().props.editable).toBe(false);
+    expect((await onboardingDraftStorage.read(STUDENT_ID))?.form.injuryNotes).toBe('');
+  }
+  await finishWizard();
+  if (state === 'legacy') expect(remove).not.toHaveBeenCalled();
+  else {
+    expect(remove).toHaveBeenCalledWith('withdraw');
+    expect(remove.mock.invocationCallOrder.at(-1)!).toBeLessThan(save.mock.invocationCallOrder[1]);
+  }
+  expect(save.mock.calls[1][0]).not.toHaveProperty('injury_notes');
+  expect(complete).toHaveBeenCalledTimes(1);
+});
+
+test.each(['back', 'retry'])('failed draft read preserves the offline withdrawal obligation on %s', async action => {
+  const { remove, save, complete } = await prepareExtras();
+  const draft = { form: { ...retainedForm(), injuryNotes: 'Keep until withdrawn' },
+    savedAt: '2026-12-15T10:00:00Z', injuryChecked: true, injuryGrantCreated: true };
+  await onboardingDraftStorage.write(STUDENT_ID, draft);
+  jest.mocked(onboardingRepository.get).mockRejectedValue(new Error('offline'));
+  jest.mocked(AsyncStorage.getItem).mockRejectedValueOnce(new Error('storage unavailable'));
+  const write = jest.spyOn(onboardingDraftStorage, 'write');
+  const onExit = jest.fn();
+  await act(async () => {
+    renderer = create(<OnboardingWizard visible profile={null} studentId={STUDENT_ID} onCompleted={jest.fn()} onExit={onExit} />);
+  });
+  expect(renderer.root.findAllByType(OnboardingStepContent)).toHaveLength(0);
+  expect(copy()).toContain('Failed to load');
+  if (action === 'back') {
+    await act(async () => renderer.root.findByType(Modal).props.onRequestClose());
+    expect(onExit).toHaveBeenCalledTimes(1);
+  }
+  expect(write).not.toHaveBeenCalled();
+  expect(await onboardingDraftStorage.read(STUDENT_ID)).toEqual(draft);
+  expect(save).not.toHaveBeenCalled();
+  if (action === 'back') return;
+
+  await act(async () => press('Retry'));
+  expect(copy()).toContain('Step 4 of 4');
+  expect(renderer.root.findAllByType(TextInput)[0].props.editable).toBe(false);
+  await finishWizard();
+  expect(remove).toHaveBeenCalledWith('withdraw');
+  expect(remove.mock.invocationCallOrder[0]).toBeLessThan(save.mock.invocationCallOrder[0]);
+  expect(complete).toHaveBeenCalledTimes(1);
+});
+
+test('a restored grant can be withdrawn again after re-granting and failing complete', async () => {
+  const { grant, remove, save, complete } = await prepareExtras();
+  complete.mockRejectedValue(new Error('offline'));
+  await openExtras();
+  await toggleConsent();
+  fill({ injuryNotes: 'First' });
+  await finishWizard();
+  act(() => renderer.unmount());
+
+  jest.mocked(onboardingRepository.get).mockResolvedValue(grantedProfile());
+  await openExtras();
+  await toggleConsent();
+  expect(remove).toHaveBeenCalledTimes(1);
+  expect(await onboardingDraftStorage.read(STUDENT_ID)).toMatchObject({ injuryChecked: false, injuryGrantCreated: false });
+  await toggleConsent();
+  fill({ injuryNotes: 'Second' });
+  await finishWizard();
+  expect(grant).toHaveBeenCalledTimes(2);
+  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ injury_notes: 'Second' }));
+  expect(complete).toHaveBeenCalledTimes(2);
+  const beforeWithdrawal = await onboardingDraftStorage.read(STUDENT_ID);
+  await toggleConsent();
+  expect(remove).toHaveBeenCalledTimes(2);
+  expect(remove).toHaveBeenLastCalledWith('withdraw');
+  expect(beforeWithdrawal?.injuryGrantCreated).toBe(true);
+  expect(await onboardingDraftStorage.read(STUDENT_ID)).toMatchObject({ injuryChecked: false, injuryGrantCreated: false });
+});
+
+test.each(['switch', 'unmount'])('%s during grant stops further requests', async action => {
+  const { grant, save, complete } = await prepareExtras();
+  let done!: () => void;
+  grant.mockImplementation(() => new Promise(resolve => { done = resolve; }));
+  await openExtras();
+  await toggleConsent();
+  await finishWizard();
+  if (action === 'switch') useSessionStore.setState({ user: { ...useSessionStore.getState().user!, id: 'another' } });
+  else act(() => renderer.unmount());
+  await act(async () => done());
+  expect(save).not.toHaveBeenCalled();
+  expect(complete).not.toHaveBeenCalled();
+});
+
+test('save and exit keeps checked injury entries local until completion', async () => {
+  const { grant, save } = await prepareExtras();
+  await openExtras();
+  await toggleConsent();
+  fill({ injuryNotes: 'Draft', injuryAreas: ['shoulder'] });
+  await act(async () => press(t('student.onboardingWizardView.copy011')));
+  expect(grant).not.toHaveBeenCalled();
+  expect(save.mock.calls[0][0]).not.toHaveProperty('injury_notes');
+  expect(save.mock.calls[0][0]).not.toHaveProperty('injury_areas');
+  expect((await onboardingDraftStorage.read(STUDENT_ID))?.form.injuryNotes).toBe('Draft');
+});
+
+test('switching students after the profile write stops complete', async () => {
+  const { save, complete } = await prepareExtras();
+  save.mockImplementation(async () => {
+    useSessionStore.setState({ user: null });
+    return completedProfile();
+  });
+  await openExtras();
+  await finishWizard();
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(complete).not.toHaveBeenCalled();
+});
+
+test.each([true, false])('wizard completion describes the draft actually restored (fresh=%s)', async fresh => {
+  await prepareExtras();
+  const latest = { ...completedProfile(), ...fullOnboardingPatch(retainedForm()), note_to_coach: 'server' };
+  jest.mocked(onboardingRepository.get).mockResolvedValue(latest);
+  await onboardingDraftStorage.write(STUDENT_ID, {
+    form: { ...retainedForm(), noteToCoach: 'draft' },
+    savedAt: new Date(Date.parse(latest.updated_at) - (fresh ? 0 : 120000)).toISOString(),
+  });
+  const onCompleted = await openExtras();
+  expect(renderer.root.findByType(OnboardingStepContent).props.form.noteToCoach).toBe(fresh ? 'draft' : 'server');
+  expect(track).toHaveBeenCalledWith(AnalyticsEvent.OnboardingStep, { step_index: 4, step_name: 'supplement' });
+  await finishWizard();
+  expect(onCompleted).toHaveBeenCalledTimes(1);
+  expect(jest.mocked(track).mock.calls.filter(([name]) => name === AnalyticsEvent.OnboardingComplete))
+    .toEqual([[AnalyticsEvent.OnboardingComplete, { n_steps_filled: 4, used_draft_resume: fresh }]]);
+});
+
+test('switching students while clearing the draft suppresses the old completion event', async () => {
+  await prepareExtras();
+  const onCompleted = await openExtras();
+  const clear = jest.spyOn(onboardingDraftStorage, 'clear').mockImplementationOnce(async () => {
+    useSessionStore.setState({ user: { ...useSessionStore.getState().user!, id: 'another' } });
+  });
+  await finishWizard();
+  expect(clear).toHaveBeenCalledWith(STUDENT_ID);
+  expect(onCompleted).not.toHaveBeenCalled();
+  expect(track).not.toHaveBeenCalledWith(AnalyticsEvent.OnboardingComplete, expect.anything());
+});
+
+test('switching students while the profile loads suppresses the old wizard screen and step', async () => {
+  let finishRead!: () => void;
+  jest.mocked(onboardingRepository.get).mockImplementationOnce(() => new Promise(resolve => {
+    finishRead = () => resolve(null);
+  }));
+  await openExtras();
+  useSessionStore.setState({ user: { ...useSessionStore.getState().user!, id: 'another' } });
+  await act(async () => finishRead());
+  expect(screen).not.toHaveBeenCalled();
+  expect(track).not.toHaveBeenCalled();
 });

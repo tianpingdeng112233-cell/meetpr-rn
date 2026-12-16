@@ -1,0 +1,43 @@
+import { expect, jest, test } from '@jest/globals';
+import { registerStudentTelemetry } from '@/analytics/student-action';
+import { FeedbackVisit } from '../feedback-visit';
+import { FeedbackPlaybackSession } from '../playback-session';
+
+const id = '4b872a32-b5b0-4a87-a437-71779b175464';
+const video = '0defd4bb-f4b9-402c-ad85-202891451a84';
+test('feedback text is continuously visible for over two foreground seconds, never inferred as opened', () => {
+  jest.useFakeTimers();
+  const events: Record<string,unknown>[] = [];
+  registerStudentTelemetry({scope:()=> 'session', emit: event => events.push(event)});
+  const visit = new FeedbackVisit('coach',id);
+  visit.textVisible(true);
+  jest.advanceTimersByTime(1800);
+  visit.textVisible(false);
+  visit.textVisible(true);
+  jest.advanceTimersByTime(2000);
+  expect(events.map(e => e.stage)).toEqual(['shown']);
+  visit.textVisible(true);
+  jest.advanceTimersByTime(1);
+  visit.textVisible(false);
+  expect(events.map(e => e.stage)).toEqual(['shown','visible_2s']);
+  jest.useRealTimers();
+});
+test('failed cover load, marker and image events distinguish explicit visits and never transfer accounts', async () => {
+  const events: Record<string,unknown>[] = [];
+  let owner = 'session';
+  registerStudentTelemetry({scope:()=>owner, emit: event => events.push(event)});
+  const session = new FeedbackPlaybackSession({markRead:async()=>{},url:async()=>'',markers:async()=>{throw new Error();}});
+  await session.open(id,video);
+  expect(events.map(e=>e.stage)).toEqual(['click','failed']);
+  expect(events[1]).toMatchObject({feedback_id:id,attachment_id:video,open_id:events[0].open_id,kind:'video'});
+  const visit = new FeedbackVisit('replay',id,video);
+  visit.event('annotation','marker',id);
+  visit.event('annotation','marker',id);
+  visit.event('annotation','displayed',id);
+  visit.event('marker','marker',video);
+  expect(events.map(e=>e.stage)).toEqual(['click','failed','marker','displayed','marker']);
+  expect(events[2].open_id).not.toBe(events[0].open_id);
+  owner = 'other';
+  visit.event('annotation','dwell',id,2000);
+  expect(events.length).toBe(5);
+});

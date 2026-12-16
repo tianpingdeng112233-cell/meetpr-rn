@@ -1,6 +1,7 @@
+import { FeedbackVisit } from '@/features/feedback/feedback-visit';
 import { useUnboundShell } from '@/navigation/unbound-shell';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Modal, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { feedbackRepository, type FeedbackItem } from '@/api/domains/feedback';
@@ -34,6 +35,7 @@ export function CompletedVideoReplayProvider({ studentId, children, onNavigate }
     return () => { live = false; };
   }, [studentId, videoId]);
   const feedbackId = latestVideoFeedbackId(videoId, feedback?.studentId === studentId ? feedback.items : []);
+  const visit = useMemo(() => feedbackId && videoId ? new FeedbackVisit('replay',feedbackId,videoId) : undefined,[feedbackId,videoId]);
   const [result, setResult] = useState<{ studentId: string; videos: StudentVideo[] } | null>(null);
   const uploads = useVideoUploadStore(state => Object.entries(state.records)
     .filter(([key, record]) => key.startsWith(`${studentId}:`) && record.status === 'uploaded')
@@ -49,10 +51,12 @@ export function CompletedVideoReplayProvider({ studentId, children, onNavigate }
   return <ReplayContext.Provider value={{ studentId, videos: result?.studentId === studentId ? result.videos : [], play: setSelection }}>
     {children}
     {selection ? <Modal visible animationType="fade" presentationStyle="fullScreen" onRequestClose={() => setSelection(null)}>
-      <VideoPlayback allowGalleryExport {...selection} readOnly onClose={() => setSelection(null)} onReview={feedbackId ? () => {
+      <VideoPlayback allowGalleryExport {...selection} readOnly onClose={() => setSelection(null)}
+        onReviewShown={() => visit?.event('text','shown')} onReview={feedbackId ? () => {
+        visit?.event('text','click');
         setSelection(null);
         onNavigate?.();
-        router.push({ pathname: '/(student)/feedback/[feedbackId]', params: { feedbackId } });
+        router.push({ pathname: '/(student)/feedback/[feedbackId]', params: { feedbackId, ...(visit?.id ? {openId:visit.id} : {}) } });
       } : undefined} />
     </Modal> : null}
   </ReplayContext.Provider>;

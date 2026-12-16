@@ -588,7 +588,7 @@ describe('credential mutation races', () => {
 
     await logoutPromise;
     await expect(refreshPromise).rejects.toThrow('No refresh token is available');
-    expect(mockedDeleteItem).toHaveBeenCalledTimes(3);
+    expect(mockedDeleteItem).toHaveBeenCalledTimes(4);
     expect(fetch).not.toHaveBeenCalled();
     expect(secureValues.size).toBe(0);
   });

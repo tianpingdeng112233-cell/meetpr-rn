@@ -10,6 +10,7 @@ import { font, useColors } from '@/design';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import { t } from '@/i18n';
 
+import { AuthConsent, useAuthConsent } from './AuthConsent';
 import { AuthForm, AuthNotice, EmailField } from './AuthForm';
 import { GlobalAuthButton } from './GlobalAuthButton';
 import { GlobalAuthField } from './GlobalAuthField';
@@ -18,6 +19,7 @@ import { globalAuthErrorMessage } from './error-copy';
 import { isValidEmail, isValidPassword, isValidResetCode } from './validation';
 
 export default function GlobalRegisterScreen() {
+  const consent = useAuthConsent();
   const china = BUILD_TRACK === 'china';
   const colors = useColors();
   const [email, setEmail] = useState('');
@@ -82,8 +84,11 @@ export default function GlobalRegisterScreen() {
   };
   const submit = async () => {
     if (submitting.current || !valid) return;
+    setMessage(null);
+    setEmailTaken(false);
+    if (!consent.validate()) return;
     const generation = requestGeneration.current;
-    submitting.current = true; setBusy(true); setMessage(null); setEmailTaken(false);
+    submitting.current = true; setBusy(true);
     try { await useSessionStore.getState().registerWithEmail({ email, password, ...(china ? { code } : {}) }); }
     catch (error) {
       if (china && generation !== requestGeneration.current) return;
@@ -122,11 +127,12 @@ export default function GlobalRegisterScreen() {
     {china ? <GlobalAuthField label={t('auth.confirmPassword')} placeholder={t('auth.confirmPlaceholder')}
       value={confirmation} onChangeText={setConfirmation} onBlur={() => setConfirmationBlurred(true)}
       error={mismatch ? t('auth.passwordMismatch') : undefined} secureTextEntry autoComplete="new-password" autoCapitalize="none" autoCorrect={false} editable={!busy} /> : null}
-    <AuthNotice message={message} />
+    <AuthNotice message={message ?? consent.hint} />
     {emailTaken ? <Pressable accessibilityRole="link" accessibilityLabel={t('auth.goSignIn')} onPress={() => router.replace('/login')}
       style={{ minHeight: 44, justifyContent: 'center' }}>
       <Text style={{ ...font.body(13), ...authTypography(), color: colors.goldText }}>{t('auth.goSignIn')}</Text>
     </Pressable> : null}
     <GlobalAuthButton label={t('auth.registerButton')} loading={busy} disabled={!valid} onPress={() => void submit()} />
+    <AuthConsent checked={consent.checked} toggle={consent.toggle} disabled={busy} onError={error => setMessage(globalAuthErrorMessage(error))} />
   </AuthForm>;
 }

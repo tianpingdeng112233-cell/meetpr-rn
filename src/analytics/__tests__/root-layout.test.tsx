@@ -7,10 +7,12 @@ import {
   isPrivacyNoticeConfirmed,
   track,
 } from '@/analytics';
+import { LEGAL_VERSION } from '../legal';
 import * as coachApp from '@/config/coach-app';
 import { Redirect, Stack } from 'expo-router';
 import Index from '@/app/index';
-import { Alert, AppState, Platform } from 'react-native';
+import { Alert, AppState, Platform, Text } from 'react-native';
+import { AndroidUpdateSession } from '@/features/updates/AndroidUpdateSession';
 import * as updates from '@/features/updates/android-update';
 import * as minimum from '@/features/updates/minimum-version';
 import RootLayout from '@/app/_layout';
@@ -24,6 +26,7 @@ jest.mock('@/analytics', () => {
   return {
     AnalyticsEvent: { AppOpen: 'app_open' },
     configure: jest.fn(),
+    flushNow: jest.fn(),
     isPrivacyNoticeConfirmed: jest.fn(),
     PrivacyNoticeSheet: (props: { visible: boolean; onConfirmed?: () => void }) =>
       React.createElement('privacy-notice-sheet', { ...props, testID: 'privacy-notice-sheet' },
@@ -102,10 +105,12 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  useSessionStore.getState().status = 'anonymous';
   jest.clearAllMocks();
 });
 
 test('the privacy sheet is not blocked by a pending analytics config request', async () => {
+  useSessionStore.getState().status = 'authenticated';
   let resolveConfigure:
     | ((value: Awaited<ReturnType<typeof configure>>) => void)
     | undefined;
@@ -140,6 +145,26 @@ test('the privacy sheet is not blocked by a pending analytics config request', a
   });
 });
 
+test('a delayed cold start never moves from a restored account to another account', async () => {
+  const session = useSessionStore.getState();
+  session.status = 'authenticated';
+  session.user = { id: 'first', role: 'self_train_student', created_at: '', phone: null };
+  let release!: (result: Awaited<ReturnType<typeof configure>>) => void;
+  mockedConfigure.mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
+  let renderer!: ReactTestRenderer;
+  try {
+    await act(async () => { renderer = create(<RootLayout />); });
+    session.user = { ...session.user, id: 'second' };
+    await act(async () => {
+      release({ anonId: 'anon', privacyNoticeConfirmed: true, enabled: true });
+    });
+    expect(mockedTrack).not.toHaveBeenCalled();
+  } finally {
+    session.user = null;
+    act(() => renderer?.unmount());
+  }
+});
+
 test('the launch splash covers startup until the first screen is ready', async () => {
   const session = useSessionStore.getState() as unknown as { bootstrapped: boolean };
   const splash = () => renderer.root.findAll(node => node.props.testID === 'launch-splash');
@@ -152,6 +177,9 @@ test('the launch splash covers startup until the first screen is ready', async (
     expect(splash()).toHaveLength(1);
     expect(sheet().props.visible).toBe(false);
 
+    expect(mockedIsPrivacyNoticeConfirmed).not.toHaveBeenCalled();
+    expect(mockedConfigure).not.toHaveBeenCalled();
+    useSessionStore.getState().status = 'authenticated';
     session.bootstrapped = true;
     await act(async () => { renderer.update(<RootLayout />); });
     expect(splash()).toHaveLength(0);
@@ -166,13 +194,23 @@ jest.mock('@react-native-async-storage/async-storage', () =>
   jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'),
 );
 
-// The card fixes this version; keep fixtures independent from the implementation.
+// CN26 upgrade fixtures use the actual policy dates independently of the runtime constant.
 test.each([
-  ['fresh install', null, null, true],
-  ['legacy confirmation', 'true', null, true],
-  ['current version', null, '2026-12-01', false],
-  ['outdated version', 'true', '2026-01-01', true],
-] satisfies [string, string | null, string | null, boolean][])('%s checks the accepted policy version at startup', async (_name, legacy, version, visible) => {
+  ['fresh install', false, null, null, false],
+  ['signed out, previous policy version', false, null, '2026-12-01', false],
+  ['signed out, policy v2.2', false, null, '2026-12-12', false],
+  ['signed out, previous candidate', false, null, '2026-12-14', false],
+  ['signed out, current version', false, null, LEGAL_VERSION, false],
+  ['missing confirmation', true, null, null, true],
+  ['legacy confirmation', true, 'true', null, true],
+  ['outdated version', true, 'true', '2026-01-01', true],
+  ['previous version', true, null, '2026-12-01', true],
+  ['policy v2.2', true, null, '2026-12-12', true],
+  ['previous candidate', true, null, '2026-12-14', true],
+  ['policy v2.4', true, null, '2026-12-15', false],
+  ['previous policy version', true, 'true', '2026-12-01', true],
+] satisfies [string, boolean, string | null, string | null, boolean][])('%s checks the accepted policy version at startup', async (_name, authenticated, legacy, version, visible) => {
+  useSessionStore.getState().status = authenticated ? 'authenticated' : 'anonymous';
   if (legacy) await AsyncStorage.setItem('meetpr.analytics.privacy_notice_confirmed', legacy);
   if (version) await AsyncStorage.setItem('meetpr.legal.accepted_version', version);
   let renderer!: ReactTestRenderer;
@@ -182,21 +220,45 @@ test.each([
   } finally { act(() => renderer?.unmount()); }
 });
 
-test('fresh install accepts the current version and dismisses the sheet', async () => {
+test.each(['authenticated', 'anonymous'] as const)('%s startup treats a failed policy read as unconfirmed', async status => {
+  useSessionStore.getState().status = status;
+  mockedIsPrivacyNoticeConfirmed.mockRejectedValueOnce(new Error('Storage unavailable'));
   let renderer!: ReactTestRenderer;
   try {
     await act(async () => { renderer = create(<RootLayout />); });
+    expect(renderer.root.findByProps({ testID: 'privacy-notice-sheet' }).props.visible).toBe(status === 'authenticated');
+    expect(renderer.root.findByType(AndroidUpdateSession).props.enabled).toBe(status === 'anonymous');
+  } finally { act(() => renderer?.unmount()); }
+});
+
+test('restored session accepts the updated policy once across launches', async () => {
+  const session = useSessionStore.getState();
+  session.status = 'authenticated';
+  session.user = { id: 'student', role: 'self_train_student', created_at: '', phone: null };
+  let renderer!: ReactTestRenderer;
+  try {
+    await act(async () => { renderer = create(<><RootLayout /><Index /></>); });
     expect(renderer.root.findByProps({ testID: 'privacy-notice-sheet' }).props.visible).toBe(true);
-    const agree = renderer.root.findAll(node => node.props.accessibilityRole === 'button' && node.props.accessibilityLabel === 'Agree and continue')[0];
+    expect(renderer.root.findAllByType(Text).some(node => node.props.children === 'Privacy Policy updated')).toBe(true);
+    const agree = renderer.root.findAllByProps({ accessibilityRole: 'button', accessibilityLabel: 'Agree and continue' })[0];
     expect(agree).toBeDefined();
     await act(async () => { await agree.props.onPress(); });
-    expect(await AsyncStorage.getItem('meetpr.legal.accepted_version')).toBe('2026-12-01');
+    expect(await AsyncStorage.getItem('meetpr.legal.accepted_version')).toBe(LEGAL_VERSION);
     expect(renderer.root.findByProps({ testID: 'privacy-notice-sheet' }).props.visible).toBe(false);
-  } finally { act(() => renderer?.unmount()); }
+    act(() => renderer.unmount());
+    await act(async () => { renderer = create(<><RootLayout /><Index /></>); });
+    expect(renderer.root.findByProps({ testID: 'privacy-notice-sheet' }).props.visible).toBe(false);
+    expect(renderer.root.findByType(Redirect).props.href).toBe('/(student)/training');
+    expect(jest.mocked(AsyncStorage.setItem).mock.calls.filter(([key]) => key === 'meetpr.legal.accepted_version')).toHaveLength(1);
+  } finally {
+    session.user = null;
+    act(() => renderer?.unmount());
+  }
 });
 
 
 test('demo mode skips the consent sheet without saving acceptance', async () => {
+  useSessionStore.getState().status = 'authenticated';
   const original = process.env.EXPO_PUBLIC_DEMO_MODE;
   process.env.EXPO_PUBLIC_DEMO_MODE = '1';
   let renderer!: ReactTestRenderer;
@@ -241,7 +303,7 @@ test('signing in after dismissing an Android update keeps the release skipped', 
   try {
     jest.replaceProperty(Platform, 'OS', 'android');
     AppState.currentState = 'active';
-    mockedIsPrivacyNoticeConfirmed.mockResolvedValue(true);
+    mockedIsPrivacyNoticeConfirmed.mockResolvedValue(false);
     jest.spyOn(minimum, 'checkMinimumAndroidVersion').mockResolvedValue(null);
     const check = jest.spyOn(updates, 'checkForAndroidUpdate').mockResolvedValue({
       schemaVersion: 1, versionName: '1.0', versionCode: 20, packageName: 'com.meetpr.app',

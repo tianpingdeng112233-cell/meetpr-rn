@@ -1,3 +1,4 @@
+import { registerStudentTelemetry } from '@/analytics/student-action';
 import * as toast from '@/design/Toast';
 import { radius, resolveColors, spacing, type Scheme } from '@/design';
 import { ColorSchemeProvider } from '@/design/theme';
@@ -110,6 +111,7 @@ beforeEach(() => {
   jest.mocked(chatRepository.read).mockResolvedValue({ unread_count: 0, my_last_read: { message_id: 'm', seq: 2 } });
 });
 afterEach(() => {
+  registerStudentTelemetry({scope:()=>undefined,emit:()=>{}});
   AppState.currentState = initialAppState;
   act(() => renderer?.unmount()); jest.restoreAllMocks(); client.clear(); useSessionStore.setState({ user: null }); setLocaleOverride(null);
 });
@@ -559,6 +561,8 @@ test('returning while an edited share is in flight keeps its question locked unt
 });
 
 test('returning before the first picker receipt posts the share once and receives the result', async () => {
+  const events:Record<string,unknown>[] = [];
+  registerStudentTelemetry({scope:()=> 'owner',emit:event=>events.push(event)});
   const body = canonicalBody(staged.setRef, 'Original?');
   useSetRefStagingStore.getState().stage({ ...staged, autoSend: true, body });
   let resolveSend!: (result: { message: ChatMessage }) => void;
@@ -570,6 +574,8 @@ test('returning before the first picker receipt posts the share once and receive
   expect(send).toHaveBeenCalledTimes(1);
   await act(async () => resolveSend({ message: message('confirmed', 1, studentId, body) }));
   expect(copy()).toContain(body);
+  expect(events.filter(e=>e.kind==='share').map(e=>e.stage)).toEqual(['confirm','accepted']);
+  expect(JSON.stringify(events)).not.toContain('Original?');
   expect(copy()).not.toContain(t('student.studentBlackGoldChatView.copy025'));
   expect(useSetRefStagingStore.getState().intents[conversationId]).toBeUndefined();
 });

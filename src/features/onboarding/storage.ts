@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { z } from 'zod';
 
 import { GYM_TIERS, INJURY_AREAS, MUSCLE_GROUPS, UNIT_PREFERENCES } from './catalog';
+import { clearDraftInjuries } from './injury-consent';
 import type { InviteStash, OnboardingDraft } from './model';
 
 const draftKey = (studentId: string) => `meetpr.onboarding.draft.v1.${studentId}`;
@@ -38,6 +39,8 @@ const OnboardingFormSchema = z.object({
 
 const OnboardingDraftSchema: z.ZodType<OnboardingDraft> = z.object({
   form: OnboardingFormSchema,
+  injuryGrantCreated: z.boolean().optional(),
+  injuryChecked: z.boolean().optional(),
   savedAt: z.string(),
 });
 
@@ -63,6 +66,16 @@ export const onboardingDraftStorage = {
     parseObject(await AsyncStorage.getItem(draftKey(studentId)), OnboardingDraftSchema),
   write: async (studentId: string, draft: OnboardingDraft): Promise<void> =>
     AsyncStorage.setItem(draftKey(studentId), JSON.stringify(draft)),
+  releaseInjuryGrant: async (studentId: string): Promise<void> => {
+    const draft = await onboardingDraftStorage.read(studentId);
+    if (draft?.injuryGrantCreated) {
+      await onboardingDraftStorage.write(studentId, { ...draft, injuryGrantCreated: false, injuryChecked: false });
+    }
+  },
+  clearInjuries: async (studentId: string): Promise<void> => {
+    const draft = await onboardingDraftStorage.read(studentId);
+    if (draft) await onboardingDraftStorage.write(studentId, clearDraftInjuries(draft));
+  },
   clear: async (studentId: string): Promise<void> =>
     AsyncStorage.removeItem(draftKey(studentId)),
 };

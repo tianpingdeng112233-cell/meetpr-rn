@@ -15,7 +15,7 @@ export function IntensityScreen() {
   const router = useRouter();
   const studentId = useSessionStore(state => state.user?.id ?? '');
   const vm = useHistoryViewModel(studentId);
-  useFocusEffect(useCallback(() => { void track(AnalyticsEvent.ProgressViewed, { tab: 'volume' }); }, []));
+  useFocusEffect(useCallback(() => { if (vm.state.status === 'loaded') void track(AnalyticsEvent.ProgressViewed, { tab: 'intensity' }); }, [vm.state.status]));
   return <Screen edges={['top', 'left', 'right']}>
     <ProgressPageHeader title={t('student.progressMenu.intensity')} onBack={() => router.back()} />
     {vm.state.status === 'loaded' ? <ScrollView contentContainerStyle={{ padding: spacing.pageHorizontal, paddingBottom: spacing.xxl }}>

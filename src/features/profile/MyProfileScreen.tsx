@@ -7,6 +7,7 @@ import { useSessionStore } from '@/api/session';
 import { Card, Screen, spacing, useColors } from '@/design';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import { t } from '@/i18n';
+import { injuryConsent } from '@/features/onboarding/injury-consent';
 import { ProgressMenuRow } from '@/features/history/ProgressMenuRow';
 import { MyProfileHeader } from './MyProfileHeader';
 import { ProfileIdentityCard } from './ProfileIdentityCard';
@@ -30,10 +31,12 @@ export function MyProfileScreen({ editSection, onEditClose }: { editSection?: 'b
     <MyProfileHeader />
     <ProfileIdentityCard identity={profileIdentity(user)} coach={coachLabel} onCoachPress={shell?.openDetails} hideLifts={Boolean(shell && !profile.data)} profile={profile.data ?? null} blank={blank} />
     <View style={{ gap: spacing.point10 }}>
-      {shell && !profile.data ? null : !blank && !profile.data ? <Card><ProfileText>{t('student.myProfileView.copy001')}</ProfileText></Card> : <>
-        <ProgressMenuRow icon="account-outline" title={t('student.rn.profile.about')} value={values.about} onPress={() => router.push('/profile/about')} />
-        <ProgressMenuRow icon="heart-outline" title={t('student.rn.profile.health')} value={values.health} onPress={() => router.push('/profile/health')} />
-      </>}
+      {shell && !profile.data ? null : !blank && !profile.data ? <Card><ProfileText>{t('student.myProfileView.copy001')}</ProfileText></Card> :
+        <ProgressMenuRow icon="account-outline" title={t('student.rn.profile.about')} value={values.about} onPress={() => router.push('/profile/about')} />}
+      {(!shell || profile.data) && <ProgressMenuRow icon="heart-outline" title={t('student.rn.profile.health')}
+        highlighted={!profile.isError && injuryConsent(profile.data).status === 'pending'}
+        value={profile.isError ? '' : profile.data === null ? t('student.myProfileV3Presentation.copy010') : values.health}
+        onPress={() => router.push('/profile/health')} />}
       <ProgressMenuRow icon="tune-variant" title={t('student.rn.profile.settings')} value="" onPress={() => router.push('/profile/settings')} />
     </View>
     {profile.isError ? <Pressable accessibilityRole="button" onPress={() => void profile.refetch()}><ProfileText>{t('student.myProfileView.copy002')}</ProfileText></Pressable> : null}

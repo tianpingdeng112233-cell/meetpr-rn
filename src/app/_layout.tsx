@@ -32,7 +32,9 @@ import { authTypography } from '@/features/auth/auth-typography';
 import { BUILD_TRACK } from '@/config/build-track';
 import { Toast } from '@/design/Toast';
 
+import { credentialScope } from '@/api/token-store';
 import { AnalyticsEvent, configure, flushNow, isPrivacyNoticeConfirmed, PrivacyNoticeSheet, track } from '@/analytics';
+import { shouldShowPrivacyNotice } from '@/analytics/legal';
 import { StartupOverlayContext } from '@/navigation/startup-overlay';
 import { PlanNotificationSession } from '@/features/notifications/PlanNotificationSession';
 import { TrainingReminderSession } from '@/features/settings/TrainingReminderSession';
@@ -177,8 +179,10 @@ function ThemedRoot() {
     },
   };
   const bootstrap = useSessionStore((state) => state.bootstrap);
-  const [privacyNoticeVisible, setPrivacyNoticeVisible] = useState(false);
-  const [privacyChecked, setPrivacyChecked] = useState(false);
+  const authenticated = useSessionStore(state => state.status === 'authenticated');
+  const [noticeRequired, setNoticeRequired] = useState<boolean | null>(null);
+  const privacyChecked = noticeRequired !== null;
+  const privacyNoticeVisible = authenticated && noticeRequired === true;
   const [updateBlocked, setUpdateBlocked] = useState(true);
   const bootstrapped = useSessionStore((state) => state.bootstrapped);
   // Cold-start splash (spec 099): app-shell sheets wait until it has left.
@@ -195,26 +199,35 @@ function ThemedRoot() {
   }, [bootstrap]);
 
   useEffect(() => {
+    if (!bootstrapped) return;
     let mounted = true;
-    void isPrivacyNoticeConfirmed()
-      .then((confirmed) => {
-        if (!mounted) {
-          return;
-        }
-        setPrivacyNoticeVisible(!isDemoMode() && !confirmed);
-        setPrivacyChecked(true);
+    void isPrivacyNoticeConfirmed().catch(() => false).then(acceptedCurrentVersion => {
+      if (mounted) {
+        setNoticeRequired(shouldShowPrivacyNotice({
+          authenticated, acceptedCurrentVersion, demo: isDemoMode(),
+        }));
+      }
+    });
+    return () => { mounted = false; };
+  }, [bootstrapped, authenticated]);
+
+  useEffect(() => {
+    if (!bootstrapped) return;
+    let mounted = true;
+    const owner = () => {
+      const session = useSessionStore.getState();
+      return session.status === 'authenticated' && session.user ? session.user.id + ':' + credentialScope() : null;
+    };
+    const startupOwner = owner();
+    void configure({ owner })
+      .then(async config => {
+        if (!mounted || !config.enabled || !config.privacyNoticeConfirmed || owner() !== startupOwner) return;
+        await track(AnalyticsEvent.AppOpen, { cold: true });
+        await flushNow();
       })
       .catch(() => undefined);
-
-    void configure()
-      .then(() => track(AnalyticsEvent.AppOpen, { cold: true }))
-      .then(() => flushNow())
-      .catch(() => undefined);
-
-    return () => {
-      mounted = false;
-    };
-  }, []);
+    return () => { mounted = false; };
+  }, [bootstrapped]);
 
   return (
     <NavigationThemeProvider value={navigationTheme}>
@@ -228,7 +241,7 @@ function ThemedRoot() {
         <PermissionNotices />
         <Toast />
         <PrivacyNoticeSheet
-          onConfirmed={() => setPrivacyNoticeVisible(false)}
+          onConfirmed={() => setNoticeRequired(false)}
           visible={splashGone && privacyNoticeVisible}
         />
         {splashGone ? null : <LaunchSplash onGone={() => setSplashGone(true)} ready={launchReady} />}

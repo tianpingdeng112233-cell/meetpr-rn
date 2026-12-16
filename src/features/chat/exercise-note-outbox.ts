@@ -1,3 +1,4 @@
+import { studentAction, type StudentProps } from '@/analytics/student-action';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
 import { AppState } from 'react-native';
@@ -10,7 +11,17 @@ import { showToast } from '@/design/Toast';
 import { getLocale, t } from '@/i18n';
 import { SerialTaskQueue } from '@/features/training/serial-task-queue';
 
-export type PendingExerciseNote = { studentId: string; coachId: string; clientID: string; body: string; exerciseRef: ExerciseRef; createdAt: string; failed?: boolean; blocked?: boolean };
+export type NoteVisit = { owner: string; visit_id: string; phase: StudentProps<'message'>['phase'] };
+export function reportNote(reference: ExerciseRef, visit: NoteVisit | undefined, stage: StudentProps<'message'>['stage'], clientID?: string, messageID?: string) {
+  if (!visit) return;
+  studentAction('message', {
+    kind:'note', stage, visit_id:visit.visit_id, phase:visit.phase, client_id:clientID, message_id:messageID,
+    plan_day_id:reference.plan_day_id ?? undefined, plan_exercise_id:reference.plan_exercise_id ?? undefined,
+    exercise_id:reference.exercise_id, offset_min:-new Date().getTimezoneOffset(),
+  },visit.owner);
+}
+
+export type PendingExerciseNote = { analytics?:NoteVisit; studentId: string; coachId: string; clientID: string; body: string; exerciseRef: ExerciseRef; createdAt: string; failed?: boolean; blocked?: boolean };
 export const useExerciseNoteOutbox = create<{ notes: PendingExerciseNote[] }>(() => ({ notes: [] }));
 const storage = new SerialTaskQueue();
 const key = (id: string) => `chat.exercise-notes.v1.${id}`;
@@ -46,10 +57,14 @@ export async function blockedExerciseDraft(studentId: string, coachId: string, r
 }
 const sessions = new Map<string, AbortController>();
 
-export async function enqueueExerciseNote(studentId: string, coachId: string, exerciseRef: ExerciseRef, text: string) {
+export async function enqueueExerciseNote(studentId: string, coachId: string, exerciseRef: ExerciseRef, text: string, analytics?: NoteVisit) {
   const session = sessions.get(studentId);
   const note: PendingExerciseNote = { studentId, coachId, exerciseRef, body: exerciseNoteBody(exerciseRef, text), clientID: createUUID(), createdAt: new Date().toISOString() };
   if (!text.trim() || note.body.length > 4000) throw new Error('Invalid exercise note');
+  if (analytics) {
+    note.analytics = analytics;
+    reportNote(exerciseRef, analytics, 'confirm', note.clientID);
+  }
   await updateNotes(studentId, notes => [...notes.filter(item => !item.blocked || !sameExercise(item, coachId, exerciseRef)), note]);
   await deliver(note, session?.signal);
 }
@@ -62,11 +77,14 @@ function deliver(note: PendingExerciseNote, signal?: AbortSignal): Promise<boole
   const active = () => !signal?.aborted && useSessionStore.getState().user?.id === studentId;
   const flight = (async () => {
     if (!active()) return false;
+    if (note.failed) reportNote(note.exerciseRef, note.analytics, 'retry', note.clientID);
     try {
       const { conversation } = await chatRepository.open(note.coachId);
       if (!active()) return false;
-      await chatRepository.sendExerciseNote(conversation.id, note);
+      const result = await chatRepository.sendExerciseNote(conversation.id, note);
+      if (active()) reportNote(note.exerciseRef, note.analytics, 'accepted', note.clientID, result?.message?.id);
     } catch (error) {
+      if (active()) reportNote(note.exerciseRef, note.analytics, 'failed', note.clientID);
       const blocked = isContentBlocked(error);
       await updateNotes(studentId, notes => notes.map(item => item.clientID === note.clientID ? { ...item, failed: !blocked, blocked } : item));
       if (blocked) {

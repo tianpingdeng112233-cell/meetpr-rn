@@ -19,13 +19,12 @@ describe('training tab analytics placement', () => {
     mockTrack.mockClear();
   });
 
-  test('emits screen and workout_log_start on every tab entry without date dedupe', async () => {
+  test('screen focus alone is not a workout start', async () => {
     await trackTrainingTabVisit();
     await trackTrainingTabVisit();
 
     expect(mockScreen).toHaveBeenNthCalledWith(1, 'today_workout');
     expect(mockScreen).toHaveBeenCalledTimes(2);
-    expect(mockTrack).toHaveBeenNthCalledWith(1, 'workout_log_start');
-    expect(mockTrack).toHaveBeenCalledTimes(2);
+    expect(mockTrack).not.toHaveBeenCalled();
   });
 });

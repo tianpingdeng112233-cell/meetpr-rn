@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { bindKeys, type MineBindRequestResponse } from '@/api/domains/bind';
-import { onboardingKeys } from '@/api/domains/onboarding';
+import { cacheOnboardingWrite, onboardingKeys } from '@/api/domains/onboarding';
 import { ProgressPageHeader } from '@/features/history/ProgressPageHeader';
 import { elapsedLabel, UnboundShellContext, useWaitingTime } from './unbound-shell';
 import { t } from '@/i18n';
@@ -100,7 +100,11 @@ export function BindGate({ children, client, studentId: explicitStudentId }: Bin
       setState('handoffSubmitting');
       const result = await resubmitInviteStash(
         stash,
-        bindRepository.create,
+        async input => {
+          const request = await bindRepository.create(input);
+          void track(AnalyticsEvent.BindCoachAction, { stage: 'submitted' });
+          return request;
+        },
         () => inviteStashStorage.clear(studentId),
       );
       if (!mounted.current) return;
@@ -166,7 +170,7 @@ export function BindGate({ children, client, studentId: explicitStudentId }: Bin
         );
         if (!active) return;
         client?.setQueryData(bindKeys.mine, mine);
-        if (profile) client?.setQueryData(onboardingKeys.profile(studentId), profile);
+        if (profile && !reload.previous) client?.setQueryData(onboardingKeys.profile(studentId), profile);
         setSnapshot({ profile, request, stash });
         setNotice(resolution.notice);
         setState(resolution.state);
@@ -268,10 +272,10 @@ export function BindGate({ children, client, studentId: explicitStudentId }: Bin
             onBack={close} studentId={studentId} />}
       </Modal>}
       {detail === 'wizard' && <OnboardingWizard visible onExit={close} profile={snapshot.profile} studentId={studentId}
-        onCompleted={profile => {
+        onCompleted={completed => {
           if (!mounted.current) return;
+          const profile = client ? cacheOnboardingWrite(client, studentId, completed) ?? completed : completed;
           setSnapshot(current => ({ ...current, profile }));
-          client?.setQueryData(onboardingKeys.profile(studentId), profile);
           close();
           if (snapshot.stash) void runHandoff(snapshot.stash);
           else retry();
@@ -343,7 +347,7 @@ function EnterCodeView({
 
   useEffect(() => {
     void screen(AnalyticsScreen.BindEnterCode);
-    void track(AnalyticsEvent.BindCoachAction, { action: 'invite_open' });
+    void track(AnalyticsEvent.BindCoachAction, { stage: 'invite_open' });
   }, []);
 
   const submit = async () => {
@@ -355,7 +359,6 @@ function EnterCodeView({
       displayName: displayName.trim(),
       savedAt: new Date().toISOString(),
     };
-    await track(AnalyticsEvent.BindCoachAction, { action: 'submitted' });
     if (!onboardingComplete) {
       try {
         await inviteStashStorage.write(studentId, stash);
@@ -371,6 +374,7 @@ function EnterCodeView({
     }
     try {
       const request = await bindRepository.create({ code: stash.code, display_name: stash.displayName });
+      void track(AnalyticsEvent.BindCoachAction, { stage: 'submitted' });
       await inviteStashStorage.clear(studentId);
       onPending(request);
     } catch (error) {

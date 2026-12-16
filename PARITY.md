@@ -1,12 +1,20 @@
 # PARITY — 1:1 复刻台账
 
-> **2026-12-13 · spec 125 Android，P1，David 已验收双端截图，下一版国内包**　学员历史页改为可缩放的连续月历和年历。可查看逐组记录、点已上传视频回放、按月或年查看容量、日均估算时长、上传量和三项 e1RM 变化。解绑后仅保留本人记录和已上传视频回放。视频墙达到 100 条时，历史周期显示下限或未知。AVD meetpr 深浅两套截图与仓内 Demo 原路径已核对。导入组保留明细和可信 e1RM，不计实练组数、容量和时长。[实现与证据](docs/journal/2026-12-13-125-android.md)
+> **2026-12-14 · spec 124 Android，已随 CN25 于 2026-12-15 发布（P1）**　学员新登录页：竖向金色渐变、字标居中、账号占位「手机号 / 邮箱」（仍只认邮箱）、链接行只留「忘记密码？」、登录按钮柔金（David 12/12 拍板）、协议勾选默认不勾，未勾不发登录/注册请求；取消首启隐私弹窗，未登录永不弹，登录/注册成功时记同意。合入 main@0518d94e（#290）。CN release 并排包已在 meetpr16 验登录页、未勾提示、勾选、注册页勾选行与返回重置。2026-12-15 David 真机已验：真账号勾选后登录成功；带历史的老学员升级后第一屏正常；已登录老用户弹一次「隐私政策已更新」。[JOURNAL](docs/journal/2026-12-12-124-rn.md)　[PR #290](https://github.com/tianpingdeng112233-cell/meetpr-rn/pull/290)　[CN25 发布记录](docs/journal/2026-12-15-release-cn25.md)
 
-> **2026-12-12 · spec 117 Android，P1**　解绑只提交确认时的教练关系 ID。关系变化时刷新，继续解绑须重新确认。后端须先支持新契约，真机双设备待验。[解绑验证](docs/journal/2026-12-12-117-expected-binding-android.md)
+> **2026-12-15 · Android 127 / iOS 127 / backend 085，T2 / P1，[#294](https://github.com/tianpingdeng112233-cell/meetpr-rn/pull/294) 已随 CN26 于 2026-12-15 发布**　聊天「＋」中的「分享训练组」随组附带视频，仍须点发送，附件异常可重试。训练、计时器、视频、点评与留言须有当前版本同意才记录。未登录不弹，旧会话升级须重新同意，同意前不采、不存、不发，之后不补记。国内弹窗新增独立更新说明，海外正文不变。David 确定今天切 CN26，候选 [LEGAL_VERSION](src/analytics/legal.ts) 已切到 v2.4 正式生效日 2026-12-15。CN25 的 2026-12-12 和早期候选的 2026-12-14 均须重新同意。已对齐伤病授权 #299（1b45cc63），iOS 51 日期一致。发包前核对政策发布状态，主会话负责合并与切包。[规格](specs/127-student-telemetry/SPEC.md) · [验收、截图与发布门禁](docs/journal/2026-12-14-127-android.md#cn26)。　[CN26 发布记录](docs/journal/2026-12-15-release-cn26.md)
 
-> **2026-12-12 · spec 102 Android，P1**　修复完成超时重启、拒删恢复与旧异常重量纠正。减少重复历史扫描及相同快照写盘。设备覆盖升级与性能待验。[训练记录验证](docs/journal/2026-12-12-102-recovery-android.md)
+> **2026-12-14 · [124 合并 #289](docs/journal/2026-12-12-124-rn.md)**　未登录时不弹隐私窗。下方 #289 的未登录重弹记录仅适用于合并 124 前的包。恢复登录后，旧版或缺失的同意记录仍需确认 v2.2，读取失败按未同意处理。
 
-> **2026-12-12 · 学员训练页**　spec 107 已移除训练前状态打卡入口。本卡清理残留实现，并为今日页补上回归断言。[清理记录](docs/journal/2026-12-12-readiness-removal-cleanup.md)
+> **2026-12-14 · 隐私政策 v2.2 Android，已随 CN25 于 2026-12-15 发布（P1）**　首启隐私弹窗的版本号改为 `2026-12-12`，存 `2026-12-01` 的老用户升级后弹一次；CN 轨使用数据正文对齐 v2.2。聊天和训练视频上传前原地抹掉拍摄地点（含续传）。CN 轨 release 演示包已验未登录的重弹。2026-12-15 David 真机已验：真账号登录的老用户升级后第一屏正常并弹一次。[JOURNAL](docs/journal/2026-12-12-privacy-consent-v22.md)　[PR #289](https://github.com/tianpingdeng112233-cell/meetpr-rn/pull/289)　[CN25 发布记录](docs/journal/2026-12-15-release-cn25.md)
+
+> **2026-12-13 · spec 125 Android，已随 CN25 于 2026-12-15 发布（P1，David 已验收双端截图）**　学员历史页改为可缩放的连续月历和年历。可查看逐组记录、点已上传视频回放、按月或年查看容量、日均估算时长、上传量和三项 e1RM 变化。解绑后仅保留本人记录和已上传视频回放。视频墙达到 100 条时，历史周期显示下限或未知。AVD meetpr 深浅两套截图与仓内 Demo 原路径已核对。导入组保留明细和可信 e1RM，不计实练组数、容量和时长。[实现与证据](docs/journal/2026-12-13-125-android.md)　[CN25 发布记录](docs/journal/2026-12-15-release-cn25.md)
+
+> **2026-12-12 · spec 117 Android，已随 CN25 于 2026-12-15 发布（P1）**　解绑只提交确认时的教练关系 ID。关系变化时刷新，继续解绑须重新确认。后端须先支持新契约，真机双设备待验。[解绑验证](docs/journal/2026-12-12-117-expected-binding-android.md)　[CN25 发布记录](docs/journal/2026-12-15-release-cn25.md)
+
+> **2026-12-12 · spec 102 Android，已随 CN25 于 2026-12-15 发布（P1）**　修复完成超时重启、拒删恢复与旧异常重量纠正。减少重复历史扫描及相同快照写盘。设备覆盖升级与性能待验。[训练记录验证](docs/journal/2026-12-12-102-recovery-android.md)　[CN25 发布记录](docs/journal/2026-12-15-release-cn25.md)
+
+> **2026-12-12 · 学员训练页，已随 CN25 于 2026-12-15 发布**　spec 107 已移除训练前状态打卡入口。本卡清理残留实现，并为今日页补上回归断言。[清理记录](docs/journal/2026-12-12-readiness-removal-cleanup.md)　[CN25 发布记录](docs/journal/2026-12-15-release-cn25.md)
 
 > **2026-12-11 · spec 117 Android，已随 CN24 于 2026-12-11 发布（P1）**　学员可在教练 tab 勾选教练内容举报，被移除的内容显示占位；设置页可解绑教练；账号停用时登录与使用中弹停用提示。2026-12-11 合入 main@61e4d2b（#247）。真账号举报提交、停用登录拦截与解绑后服务端撤权待验。[117-C 实装与验证](docs/journal/2026-11-30-117-C.md)　[CN24 发布记录](docs/journal/2026-12-11-release-cn24.md)
 
@@ -133,8 +141,8 @@
 | 项 | 状态 | 备注 |
 |---|---|---|
 | 设计 tokens 主题包 | 🔨 | G0-a:按 design-tokens-v3 / iOS 202e95db 重移植浅色默认、品牌金、三族十字面、主题/基础组件/自绘 tab;lint+tsc+177 Jest 通过,Android bundle 导出通过;ADB sandbox 权限阻断,待模拟器截图走查(旧 W0-A 走查不代表 v3 已对齐);2026-09-04 模拟器亲验 v3 登录页/BindGate 占位页(浅色底、白卡、金杠、Archivo 字标);逐屏视觉对齐随各功能卡走查 |
-| Global 登录 / 注册 / 找回密码 | 🔨 | G0-c:邮箱 + Google PKCE、Global/China 构建切轨、按用户时区上报已实装;W3-v 三屏视觉对齐 iOS GlobalAuth*;SiwA 省略。32 suites / 234 tests、lint、tsc 通过;本卡沙箱无 ADB,视觉走查/截图待补;Google client 配置与 backend 多 audience 仍需外部前置验收 |
-| CN 登录 / 注册 / 找回密码(spec 091,无 iOS 对照,David 批准的新口径) | ✅ | 邮箱登录、一页式注册(邮箱 + 验证码小按钮 + 密码 + 确认密码)、两步找回;无手机号、无 Google;登录页英文口号;三屏文案进 i18n,中文用轻字重排版。模拟器证据 `docs/evidence/spec091-20261010/`(连本机模拟后端)。真邮箱收码与注册成功待 backend #290 部署后验 |
+| Global 登录 / 注册 / 找回密码 | 🔨 | [124](docs/journal/2026-12-12-124-rn.md) 登录和注册须主动勾选，Google 位于勾选行下方，未勾不启动授权。保留邮箱校验与两步找回。G0-c:邮箱 + Google PKCE、Global/China 构建切轨、按用户时区上报已实装;W3-v 三屏视觉对齐 iOS GlobalAuth*;SiwA 省略。32 suites / 234 tests、lint、tsc 通过;本卡沙箱无 ADB,视觉走查/截图待补;Google client 配置与 backend 多 audience 仍需外部前置验收 |
+| CN 登录 / 注册 / 找回密码（091、124） | 🔨 | [124](docs/journal/2026-12-12-124-rn.md) 三屏共用竖向渐变，登录居中字标，账号占位「手机号 / 邮箱」，仍只支持邮箱。登录和注册须勾选协议，获取验证码不限。无 Google。保留一页式注册和两步找回。124 已在 meetpr16 装机验收（截图 docs/journal/evidence/124-rn/），真账号登录已于 2026-12-15 在 CN25 真机验过。091 模拟器证据 `docs/evidence/spec091-20261010/`(连本机模拟后端)。真邮箱收码与注册成功待 backend #290 部署后验 |
 | i18n 字符串层 + 全仓英文化 | 🔨 | W3-i18n:剩余 15 missing/0 drift 清零；取消 login/onboarding 屏幕豁免并替换 login 10 处中文；新增全 src 标记守卫与 9 个带来源 RN key；补 CoachKit 3 个复数索引；lint/tsc/58 suites·379 Jest 通过。正典不改；已知 Sun 误译、历史 CoachKit runtime 差异和 Apple 格式限制见 JOURNAL。ADB socket 被 sandbox 拒绝，待模拟器截图验收 |
 | API client + auth 全链 | ✅ | 117-C：双轨已接停用回登录提示，换账号隔离查询缓存，mock 验证同账号恢复后续传。[117-C 实装与验证](docs/journal/2026-11-30-117-C.md)。 W0-B;staging 真登录/登出冒烟通过;⚠️后端响应 camelCase 已勘误进参照包 |
 | 导航骨架 + BindGate(评估封存照抄) | ✅ | W0-C;当前教练/学员均 4 tab(教练后续按 W2-a 收口)/登出模拟器实测 |
@@ -146,7 +154,8 @@
 |---|---|---|
 | 学员域 API 层 | 🔨 | W1-a;全域 snake_case zod/repository/Query hooks + 显式 null fixtures;互审 10 BLOCKER 已修收敛 |
 | e1RM 领域引擎(W1-b,无 UI) | 🔨 | RTS/Epley/建议重量/PR/Series/主项 resolver/本地存储接口;30 项 Jest 黄金测试(含精确边界) |
-| Analytics 客户端 + 隐私告知 | 🔨 | W1-c;队列/采样同构/session 轮换/413 两振隔离/隐私门根接线;互审 14 BLOCKER 已修收敛 |
+| Analytics 客户端 + 隐私告知 | 🔨 | [124](docs/journal/2026-12-12-124-rn.md) 恢复会话后仅对未同意当前版本的已登录用户弹更新窗，演示模式跳过。勾选后认证成功写入版本并打开上报闸门。W1-c;队列/采样同构/session 轮换/413 两振隔离/隐私门根接线;互审 14 BLOCKER 已修收敛 |
+| 伤病授权（spec 126） | 🔨 | 2026-12-15 Android 收货返修，补同意检查和弹层关闭前暂缓首次介绍，待模拟器复验。问卷与伤病记录共用单独告知，支持待授权补同意、撤回和拒绝删除。资料保存及问卷完成后保留已知授权，待本人 GET 校准。明暗主题及跨端可见性待 Claude 收货。[验收记录](docs/journal/2026-12-15-126-injury-consent-android.md) 已随 CN26 于 2026-12-15 发布，[CN26 发布记录](docs/journal/2026-12-15-release-cn26.md) |
 | Onboarding | 🔨 | 已纳入 W3 集成基线；按 Global 轨实装，完整模拟器验收仍待补。 |
 | Bind | 🔨 | 已纳入 W3 集成基线；按 Global 轨实装，完整模拟器验收仍待补。 |
 | Dashboard(含 e1RM 图) | ✅ | W1-f v2(#20):推进制游标日 W#D# 大字 + 周进度条/周历格(序数身份)+ 已完成/撤销/下一节/周期完成 action + 吸底 Start training 交棒 dayID;模拟器已走查完成→撤销闭环;旧注:定向返修收敛:e1RM 自 1970 且沿用 plan 默认 scope/catalog×profile 仅降级主项解析,不连坐周计划与资料区独立重试;Growth 入口已接入;build 22 修复 Dashboard 旧路由；W3-v(Dashboard/训练)：展示层按 202e95db 修正，视觉对照 pass 待 AVD 截图验收（ADB listener 被 sandbox 拒绝）；lint/tsc/65 suites·400 tests 通过 |

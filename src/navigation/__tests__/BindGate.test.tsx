@@ -8,8 +8,11 @@ import * as Clipboard from 'expo-clipboard';
 import { Alert, AppState, Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
+import { useSessionStore } from '@/api/session';
 import { ApiError, apiRequest } from '@/api/client';
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
+import { onboardingKeys } from '@/api/domains/onboarding';
+import { injuryConsent } from '@/features/onboarding/injury-consent';
 import { bindKeys } from '@/api/domains/bind';
 import { ShellPreview } from '../ShellPreview';
 import { bindRepository, onboardingRepository, plansRepository, type BindRequest, type OnboardingProfile } from '@/api/domains';
@@ -69,6 +72,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
   act(() => renderer?.unmount());
+  useSessionStore.setState({ user: null });
   jest.restoreAllMocks();
   jest.useRealTimers();
   setLocaleOverride(null);
@@ -96,6 +100,7 @@ async function renderGate(client?: QueryClient) {
 }
 
 test('a stashed invite opens from the shell with code and name, and save-and-exit returns there', async () => {
+  useSessionStore.setState({ user: { id: STUDENT_ID, role: 'coached_student', phone: '', created_at: '' } });
   await inviteStashStorage.write(STUDENT_ID, stash);
   await renderGate();
   expect(hasText('invite card')).toBe(true);
@@ -127,6 +132,42 @@ test('submitting a code for an incomplete profile opens onboarding immediately',
   await act(async () => press(t('student.bindEnterCodeSubviews.copy005')));
   expect(renderer.root.findByType(OnboardingWizard).props.visible).toBe(true);
   expect(renderer.root.findAllByProps({ placeholder: 'XXXXXXXXXX' })).toHaveLength(0);
+});
+
+test.each(['fresh', 'offline'])('finishing unchecked keeps historical injuries pending while the next GET is suspended (%s wizard read)', async read => {
+  useSessionStore.setState({ user: { id: STUDENT_ID, role: 'coached_student', phone: '', created_at: '' } });
+  const completed = { ...completedProfile, injury_notes: 'History' };
+  const saved = { ...completed, completed_at: null };
+  const pending = { status: 'pending' as const, granted_at: null, notice_version: null };
+  const get = jest.mocked(onboardingRepository.get).mockResolvedValue({ ...saved, injury_consent: pending });
+  jest.mocked(onboardingRepository.upsert).mockResolvedValue(saved);
+  jest.spyOn(onboardingRepository, 'complete').mockResolvedValue(completed);
+  jest.spyOn(bindRepository, 'create').mockResolvedValue(pendingRequest);
+  await inviteStashStorage.write(STUDENT_ID, stash);
+  const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
+  await renderGate(client);
+  await openDetails();
+  if (read === 'offline') get.mockRejectedValueOnce(new Error('offline'));
+  await act(async () => press(t('student.bindEnterCodeSubviews.copy005')));
+  const observer = new QueryObserver(client, {
+    queryKey: onboardingKeys.profile(STUDENT_ID), queryFn: () => onboardingRepository.get(STUDENT_ID), staleTime: Infinity,
+  });
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    get.mockClear().mockImplementation(() => new Promise(() => {}));
+    await act(async () => press(t('student.onboardingWizardView.copy013')));
+    const { data, isFetching } = observer.getCurrentResult();
+    expect(data?.completed_at).toBe(completed.completed_at);
+    expect(data?.injury_notes).toBe('History');
+    expect(jest.mocked(onboardingRepository.upsert).mock.calls[0][0]).not.toHaveProperty('injury_notes');
+    expect(injuryConsent(data).status).toBe('pending');
+    expect(data?.injury_consent).toEqual(pending);
+    expect(isFetching).toBe(true);
+    expect(get).toHaveBeenCalledWith(STUDENT_ID);
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
 });
 
 test('invalid stashed invite returns to an empty code field with the stashed name', async () => {

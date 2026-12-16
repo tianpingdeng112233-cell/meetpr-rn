@@ -1,3 +1,4 @@
+import { registerStudentTelemetry } from '@/analytics/student-action';
 // Diagnostic boundary simulation, NOT a recording of the Xiaomi native transport.
 import { z } from 'zod';
 import { ApiError } from '@/api/client';
@@ -20,6 +21,7 @@ const mockUpload = jest.fn<() => Promise<{ status: number; headers: { ETag: stri
 const mockCancel = jest.fn<() => Promise<void>>();
 const mockRemove = jest.fn<(id: string) => Promise<void>>();
 jest.mock('@react-native-async-storage/async-storage', () => jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
+jest.mock('../training-video-module', () => ({ stripUploadLocation: async () => false }));
 jest.mock('@react-native-community/netinfo', () => ({ addEventListener: (listener: typeof mockNetwork) => { mockNetwork = listener; return () => {}; } }));
 jest.mock('@/analytics', () => ({ AnalyticsEvent: { MediaUpload: 'media_upload' }, track: async () => {} }));
 jest.mock('../failure-notifier', () => ({ notifyUploadFailures: () => {} }));
@@ -168,7 +170,8 @@ test('a failure notification leaves other videos in their PUT backoff', async ()
   expect(mockUpload).toHaveBeenCalledTimes(1);
 });
 
-test('debug logcat identifies the requests and diagnostics across a resumed session', async () => {
+test('debug logcat identifies the requests and diagnostics across a resumed session after consent', async () => {
+  registerStudentTelemetry({scope:()=> 'accepted',emit:()=>{}});
   const log = jest.spyOn(console, 'log').mockImplementation(() => {});
   try {
     mockUpload.mockResolvedValueOnce({ status: 503, headers: { ETag: '' }, body: '' })
@@ -182,7 +185,7 @@ test('debug logcat identifies the requests and diagnostics across a resumed sess
       '[122] PUT set part=1', '[122] set video.upload.part_http503', '[122] complete upload parts=[1]',
     ]));
     expect(log.mock.calls.filter(([line]) => line === '[122] PUT set part=1')).toHaveLength(2);
-  } finally { log.mockRestore(); }
+  } finally { log.mockRestore(); registerStudentTelemetry({scope:()=>undefined,emit:()=>{}}); }
 });
 
 test.each(['reconnect', 'change type'])('%s wakes a waiting upload even when the reachability probe stays false', async (event) => {
@@ -227,7 +230,7 @@ test('logcat marks injected PUTs separately from native requests', async () => {
     await attachOnePart();
     expect(log).toHaveBeenCalledWith('[122] PUT set part=1 injected=503');
     expect(mockUpload).not.toHaveBeenCalled();
-  } finally { log.mockRestore(); }
+  } finally { log.mockRestore(); registerStudentTelemetry({scope:()=>undefined,emit:()=>{}}); }
 });
 
 test.each(['stream was reset: CANCEL', '某厂商的本地化网络错误'])(

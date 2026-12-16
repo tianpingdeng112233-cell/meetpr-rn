@@ -80,11 +80,19 @@ export class CompletionGate {
           completed: false, released: immediate, body, video,
           startedAt: body || immediate ? new Date(this.clock.now()).toISOString() : undefined,
         };
-        await this.persist();
+        try { await this.persist(); }
+        catch (error) {
+          if (day) this.days[dayId] = day;
+          else delete this.days[dayId];
+          this.emit();
+          throw error;
+        }
+        return !day;
       } else if (video && !day.video) {
         this.days[dayId] = { ...day, video };
         await this.persist();
       }
+      return false;
     });
   }
   async release(dayId: string) {
@@ -160,7 +168,7 @@ export class SetCompletionCoordinator {
   private set(state: SetCompletionState) { this.state = state; this.listeners.forEach(fn => fn()); }
   private clear() { if (this.timer) this.clock.clearTimeout(this.timer); this.unsubscribe?.(); this.unsubscribe = undefined; }
   reset() { this.generation++; this.clear(); this.set('idle'); }
-  async begin(dayId: string, retry = false, context?: VideoCompletionContext, body?: CompletionBody, immediate = false) {
+  async begin(dayId: string, retry = false, context?: VideoCompletionContext, body?: CompletionBody, immediate = false, onFirstPersisted?: () => void) {
     if (this.preparingVideos || this.state === 'syncing' || this.state === 'reward') return;
     const generation = ++this.generation;
     const heldAt = this.clock.now();
@@ -171,7 +179,12 @@ export class SetCompletionCoordinator {
     if (generation !== this.generation) return;
     const video = context && !this.callbacks.videosDelivered(dayId, context) ? { ...context, heldAt } : undefined;
     const localCompletion = immediate || !this.queue.isOnline();
-    await this.gate.arm(dayId, video, body, localCompletion);
+    // intent() deliberately hides prepared, unreleased days. Only arm's serialized
+    // write can tell a first durable hold apart from a retry of that same hold.
+    const first = await this.gate.arm(dayId, video, body, localCompletion);
+    if (first && generation === this.generation) {
+      try { onFirstPersisted?.(); } catch { /* An observer never blocks completion. */ }
+    }
     const reward = async () => {
       this.clear();
       if (generation !== this.generation) return;

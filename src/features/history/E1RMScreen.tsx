@@ -25,7 +25,7 @@ export function E1RMScreen() {
   const [segment, setSegment] = useState<'total' | LiftFamily>('total');
   const [range, setRange] = useState<GrowthTimeRange>('30');
   const [selectedPointId, setSelectedPointId] = useState<string | null>(null);
-  useFocusEffect(useCallback(() => { void track(AnalyticsEvent.ProgressViewed, { tab: 'e1rm' }); }, []));
+  useFocusEffect(useCallback(() => { if (vm.state.status === 'loaded') void track(AnalyticsEvent.ProgressViewed, { tab: 'e1rm' }); }, [vm.state.status]));
   const data = vm.state.status === 'loaded' ? vm.state : null;
   const point = selectedPointId ? data?.sourcePoints.get(selectedPointId) : null;
   const detail = point && data ? growthSourceDetail(point, data.logs, data.exerciseNames) : null;

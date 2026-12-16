@@ -1,3 +1,4 @@
+import { operationId, studentAction, studentScope, type StudentProps } from "@/analytics/student-action";
 import AsyncStorage from "@/demo/storage";
 import { TRAINING_LIMITS } from "./constants";
 
@@ -56,12 +57,23 @@ export class RestTimerSession {
     private readonly now = Date.now,
   ) {}
 
-  start(seconds: number, body = "") {
+  private telemetry?: { owner: string; fields: Omit<StudentProps<"timer">, "stage"> };
+  private event(stage: StudentProps<"timer">["stage"], delta?: number) {
+    if (!this.telemetry) return;
+    studentAction("timer", { ...this.telemetry.fields, stage, delta_sec: delta }, this.telemetry.owner);
+    if (stage === "stop" || stage === "elapsed" || stage === "workout_end") this.telemetry = undefined;
+  }
+  start(seconds: number, body = "", context: Omit<StudentProps<"timer">, "stage"> = {}) {
     this.body = body;
     this.total = Math.max(
       0,
       Math.min(TRAINING_LIMITS.restMaximumSeconds, seconds),
     );
+    const owner = studentScope();
+    if (owner) {
+      this.telemetry = { owner, fields: { ...context, operation_id: operationId(), offset_min: -new Date().getTimezoneOffset(), start_sec: this.total } };
+      this.event("start");
+    }
     this.endAt = this.now() + this.total * 1_000;
     this.doneAt = null;
     this.lastRemaining = this.total + 1;
@@ -74,7 +86,12 @@ export class RestTimerSession {
     if (this.permitted) this.notifications.hide();
     this.publish();
   }
+  stop() {
+    this.event("stop");
+    this.close();
+  }
   completeToday() {
+    this.event("workout_end");
     this.close();
   }
   setAlerts(alerts: RestAlerts) {
@@ -99,6 +116,7 @@ export class RestTimerSession {
       this.remainingSeconds() === 0 &&
       this.doneAt === null
     ) {
+      this.event("elapsed");
       this.doneAt = this.endAt;
       if (this.active && this.permitted) this.notifications.hide();
     }
@@ -135,6 +153,8 @@ export class RestTimerSession {
         this.remainingSeconds() + delta,
       ),
     );
+    const change = seconds - this.remainingSeconds();
+    if (change !== 0) this.event(change > 0 ? "add" : "subtract", Math.abs(change));
     this.total = Math.max(
       seconds,
       this.total + seconds - this.remainingSeconds(),
@@ -154,8 +174,10 @@ export class RestTimerSession {
     if (active === this.active && permitted === this.permitted) return;
     if (active && !this.active && permitted) {
       const state = this.notifications.consumeState();
-      if (state.skipped) this.close();
+      if (state.skipped) this.stop();
       else if (state.endAtEpochMs !== null && this.endAt !== null) {
+        const change = Math.round((state.endAtEpochMs - this.endAt) / 1_000);
+        if (change > 0) this.event("add", change);
         this.total = Math.max(
           0,
           this.total + (state.endAtEpochMs - this.endAt) / 1_000,

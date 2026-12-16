@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 
 import {
@@ -79,6 +79,11 @@ export const OnboardingProfileSchema = z.object({
   muscle_groups_to_strengthen: z.array(z.string()).nullable(),
   injury_notes: z.string().nullable(),
   injury_areas: z.array(z.string()).nullable(),
+  injury_consent: z.object({
+    status: z.enum(['none', 'granted', 'pending']),
+    granted_at: TimestampSchema.nullable(),
+    notice_version: z.string().nullable(),
+  }).nullish(),
   is_competing: z.boolean().nullable(),
   competition_date: DateTextSchema.nullable(),
   target_weight_class: z.string().nullable(),
@@ -127,12 +132,52 @@ async function complete(): Promise<OnboardingProfile> {
   });
 }
 
-export const onboardingRepository = { complete, get, upsert };
+export const INJURY_NOTICE_VERSION = 'v2.4';
+const injuryConsentPath = '/students/me/injury-consent';
+
+async function grantInjuryConsent(): Promise<void> {
+  await authenticatedRequest(injuryConsentPath, {
+    method: 'PUT', body: { notice_version: INJURY_NOTICE_VERSION, platform: 'android' },
+  });
+}
+
+async function deleteInjuryConsent(reason: 'withdraw' | 'reject'): Promise<void> {
+  await authenticatedRequest(`${injuryConsentPath}?reason=${reason}`, { method: 'DELETE' });
+}
+
+export const onboardingRepository = { complete, get, upsert, grantInjuryConsent, deleteInjuryConsent };
 
 export const onboardingKeys = {
   all: ['onboarding'] as const,
   profile: (studentId: string) => ['onboarding', studentId] as const,
 };
+
+export type InjuryConsentChange = 'grant' | 'withdraw' | 'reject';
+
+// Only the student's GET includes consent. PUT and complete return the ordinary profile.
+export function profileAfterWrite(profile: OnboardingProfile,
+  known: OnboardingProfile['injury_consent'] | InjuryConsentChange): OnboardingProfile {
+  if (known === 'grant') return { ...profile, injury_consent: {
+    status: 'granted', granted_at: null, notice_version: INJURY_NOTICE_VERSION,
+  } };
+  if (known === 'withdraw' || known === 'reject') return { ...profile, injury_areas: [], injury_notes: null,
+    injury_consent: { status: 'none', granted_at: null, notice_version: null } };
+  return known ? { ...profile, injury_consent: known } : profile;
+}
+
+export function cacheOnboardingWrite(client: QueryClient, studentId: string, saved?: OnboardingProfile,
+  change?: InjuryConsentChange) {
+  const queryKey = onboardingKeys.profile(studentId);
+  // Cancel a pre-write GET before publishing the result. Never wait for the next GET.
+  void client.cancelQueries({ queryKey });
+  const cached = client.setQueryData<OnboardingProfile | null>(queryKey, previous => {
+    const profile = saved ?? previous;
+    if (!profile) return profile;
+    return profileAfterWrite(profile, change ?? saved?.injury_consent ?? previous?.injury_consent);
+  });
+  void client.invalidateQueries({ queryKey });
+  return cached;
+}
 
 export function useOnboardingProfile(studentId: string) {
   return useQuery({

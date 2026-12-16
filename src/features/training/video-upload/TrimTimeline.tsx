@@ -3,19 +3,21 @@ import { Image, StyleSheet, Text, View } from 'react-native';
 import { font, radius, spacing, useColors } from '@/design';
 import { t } from '@/i18n';
 import { playheadSecondsAtTouch, trimSecondsAtTouch, trimTimeText, type TrimDrag } from './trim-gesture';
-import { type TrimSelection } from './trim-selection';
+import { type TrimSelection, moveTrimEnd, moveTrimStart } from './trim-selection';
 
 const timeText = (seconds: number) => {
   const rounded = Math.round(Math.max(0, seconds));
   return `${Math.floor(rounded / 60)}:${String(rounded % 60).padStart(2, '0')}`;
 };
 
-export function TrimTimeline({ selection, thumbnails, enabled, onMove, position, onScrub, onDraggingChange }: {
+export function TrimTimeline({ selection, thumbnails, enabled, onMove, position, onScrub, onDraggingChange, metrics }: {
+  metrics?: import('./telemetry').TrimMetrics;
   selection: TrimSelection; thumbnails: string[]; enabled: boolean; onMove: (edge: 'start' | 'end', seconds: number) => void;
   position: number; onScrub: (seconds: number, exact?: boolean) => void; onDraggingChange?: (dragging: boolean) => void;
 }) {
   const colors = useColors();
   const drag = useRef<TrimDrag | null>(null);
+  const gesture = useRef<{initial:TrimSelection; final:TrimSelection} | null>(null);
   const [active, setActive] = useState<'start' | 'end' | 'playhead' | null>(null);
   const changeActive = (next: typeof active) => { setActive(next); onDraggingChange?.(next !== null); };
   const [width, setWidth] = useState(1);
@@ -60,7 +62,16 @@ export function TrimTimeline({ selection, thumbnails, enabled, onMove, position,
         onResponderTerminate={() => { if (drag.current && enabled) onScrub(position, true); drag.current = null; changeActive(null); }} />
       {(['start', 'end'] as const).map(edge => <TrimHandle key={edge} edge={edge} x={edge === 'start' ? startX : endX}
         seconds={edge === 'start' ? selection.startSeconds : selection.endSeconds} secondsPerPoint={selection.sourceDurationSeconds / trackWidth}
-        enabled={enabled} onActive={value => changeActive(value ? edge : null)} onMove={seconds => onMove(edge, seconds)} />)}
+        enabled={enabled} onActive={value => {
+          if (!value && gesture.current) metrics?.settle(edge, gesture.current.initial, gesture.current.final);
+          gesture.current = value ? {initial:selection,final:selection} : null;
+          changeActive(value ? edge : null);
+        }} onMove={seconds => {
+          const next = edge === 'start' ? moveTrimStart(selection,seconds) : moveTrimEnd(selection,seconds);
+          if (gesture.current) gesture.current.final = next;
+          else metrics?.settle(edge,selection,next);
+          onMove(edge, seconds);
+        }} />)}
     </View>
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
       <Text style={{ color: colors.textTertiary, ...font.mono(11) }}>{timeText(selection.startSeconds)}</Text>
