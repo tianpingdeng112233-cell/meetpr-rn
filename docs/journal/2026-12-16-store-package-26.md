@@ -23,3 +23,17 @@ David 于 2026-12-16 放行 #295（出包渠道开关，默认不变）。并入
 ## 下一步
 
 David 把 APK 传到各商店后台过机检；机检结果回来后，按本包核对官网 SDK 清单页并补版本号。
+
+## 2026-12-16 小米机检驳回与第二版商店包
+
+第一版（SHA-256 e69f0bfe…f1b4）当天 16 点前后提交小米应用商店，17:12 被机检驳回。检测报告 30 项里 29 项未发现风险，1 项存在风险：「APP 频繁自启动和关联启动」，主体 `expo.modules.notifications`，检测工具在应用退出后发送 `BOOT_COMPLETED`、`MY_PACKAGE_REPLACED`、`REBOOT` 广播共 9 次，每次都拉起了进程。收集个人信息、超范围收集、强制索权、联网与传输各项均未发现风险，通信行为为 0。报告另列的未加壳、资源文件可查看、3 处 HTTP 链接属于安全建议，不计入驳回理由，本次未处理。
+
+David 选定的修法是商店渠道不再监听开机与更新广播（#304，见 [去掉开机自启动](2026-12-16-store-no-boot-autostart.md)）。合入 main@f6076c8d 后同日重新签名出第二版商店包：包名与版本仍为 com.meetpr.app 1.0.0 (26)，证书 SHA-256 不变（bef954dc…b746），APK SHA-256 为 02116bd36dc38edd97d31edf24217c6c0dccba0ea5627f8ceb10f8246dd07f6d，大小 59,256,534 字节。
+
+第二版正式签名包核对：
+
+- 清单里没有任何开机、重启、应用更新类广播动作；通知接收器只剩 `NOTIFICATION_EVENT`。
+- 权限 15 项，等于第一版去掉 `RECEIVE_BOOT_COMPLETED`，其余逐项一致；Google 五个包已定义类仍为 0。
+- 模拟器 meetpr16：线上 CN26 以本包覆盖安装成功，冷启动无 FATAL；退出后依次发送 `BOOT_COMPLETED`、`MY_PACKAGE_REPLACED`、`REBOOT`、`QUICKBOOT_POWERON`，四次都没有进程被拉起；定向发送 `NOTIFICATION_EVENT` 进程正常拉起；卸载后全新安装冷启动无 FATAL，停在登录页。
+
+未验：登录后实际排一条定时提醒、划掉应用后等它弹出；真机；小米复检与其余五家商店机检。
