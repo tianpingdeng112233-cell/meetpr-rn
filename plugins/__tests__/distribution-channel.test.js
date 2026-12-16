@@ -2,6 +2,7 @@ import { expect, test } from '@jest/globals';
 import { parseChannel, rewriteBuildGradle, rewriteManifest } from '../with-distribution-channel';
 
 const blocked = [
+  'android.permission.RECEIVE_BOOT_COMPLETED',
   'android.permission.SYSTEM_ALERT_WINDOW', 'android.permission.USE_BIOMETRIC',
   'android.permission.USE_FINGERPRINT', 'com.google.android.c2dm.permission.RECEIVE',
   'com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE',
@@ -16,7 +17,7 @@ const blocked = [
 ];
 const manifest = { manifest: {
   $: {}, application: [{ service: [{ $: { 'android:name': '.RecordingService' } }] }],
-  'uses-permission': [{ $: { 'android:name': blocked[0] } }],
+  'uses-permission': [{ $: { 'android:name': 'android.permission.SYSTEM_ALERT_WINDOW' } }],
 } };
 const gradle = 'android {}\n';
 
@@ -50,4 +51,19 @@ test('store removes exactly the specified permissions and FCM service, idempoten
     { $: { 'android:name': 'expo.modules.notifications.service.ExpoFirebaseMessagingService', 'tools:node': 'remove' } },
   ]);
   expect(rewriteManifest(result, 'store')).toEqual(result);
+});
+test('store replaces the library receiver with only the local notification event', () => {
+  const result = rewriteManifest(manifest, 'store');
+  expect(result.manifest.application[0].receiver).toContainEqual({
+    $: {
+      'android:name': 'expo.modules.notifications.service.NotificationsService',
+      'android:enabled': 'true',
+      'android:exported': 'false',
+      'tools:node': 'replace',
+    },
+    'intent-filter': [{
+      $: { 'android:priority': '-1' },
+      action: [{ $: { 'android:name': 'expo.modules.notifications.NOTIFICATION_EVENT' } }],
+    }],
+  });
 });
