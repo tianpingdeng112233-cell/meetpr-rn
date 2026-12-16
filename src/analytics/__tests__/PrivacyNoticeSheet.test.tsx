@@ -1,7 +1,11 @@
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import * as WebBrowser from 'expo-web-browser';
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
+import { router, useGlobalSearchParams } from 'expo-router';
+import { WebView } from 'react-native-webview';
+import { WebPageModal } from '@/navigation/WebPageModal';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { BackHandler, Linking, ScrollView, StyleSheet, Text } from 'react-native';
+import { BackHandler, Linking, Modal, ScrollView, StyleSheet, Text } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
 import { type Locale, setLocaleOverride, t } from '@/i18n';
@@ -12,6 +16,12 @@ import { colors } from '@/design/tokens';
 import { LEGAL_VERSION } from '../legal';
 import { PrivacyNoticeSheet, PRIVACY_POLICY_URL, TERMS_URL } from '../PrivacyNoticeSheet';
 import { AnalyticsEvent, configure, flushNow, isPrivacyNoticeConfirmed, resetAnalyticsForTests, track } from '..';
+
+jest.mock('expo-router', () => ({
+  router: { push: jest.fn(), canGoBack: () => true, back: jest.fn() },
+  useGlobalSearchParams: jest.fn(() => ({ url: 'https://meetpr.cn/privacy/' })),
+}));
+jest.mock('react-native-webview', () => ({ WebView: () => null }));
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'),
@@ -114,8 +124,11 @@ test.each([
     });
     const link = renderer.root.findAllByProps({ accessibilityRole: 'link' }).find(node => node.props.accessibilityLabel === t('appShell.privacy.policy'))!;
     await act(async () => link.props.onPress());
-    if (track === 'china') expect(browser).toHaveBeenCalledWith('https://meetpr.cn/privacy/');
-    else expect(openURL).toHaveBeenCalledWith('https://meetpr.app/privacy');
+    if (track === 'china') {
+      expect(router.push).toHaveBeenCalledWith({ pathname: '/web', params: { url: 'https://meetpr.cn/privacy/' } });
+      expect(browser).not.toHaveBeenCalled();
+      expect(openURL).not.toHaveBeenCalled();
+    } else expect(openURL).toHaveBeenCalledWith('https://meetpr.app/privacy');
   } finally {
     act(() => renderer?.unmount());
   }
@@ -253,7 +266,53 @@ test.each(['en', 'zh', 'zh-Hant'] as const)('both agreement links open their sep
       expect(links.map(node => node.props.children)).not.toContain('appShell.privacy.terms');
     } finally { act(() => renderer?.unmount()); }
   }
-  expect(browser.mock.calls).toEqual([['https://meetpr.cn/terms/'], ['https://meetpr.cn/privacy/']]);
+  expect(browser).not.toHaveBeenCalled();
+  expect(jest.mocked(router.push).mock.calls).toEqual([
+    [{ pathname: '/web', params: { url: 'https://meetpr.cn/terms/' } }],
+    [{ pathname: '/web', params: { url: 'https://meetpr.cn/privacy/' } }],
+  ]);
   expect(openURL.mock.calls).toEqual([[TERMS_URL], [PRIVACY_POLICY_URL]]);
   expect(openURL.mock.calls).toEqual([['https://meetpr.app/terms'], ['https://meetpr.app/privacy']]);
+});
+
+test('CN policy blocks off-site navigation, retries in place and returns to the unconfirmed notice', async () => {
+  jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'china');
+  const confirmed = jest.fn();
+  const notice = <PrivacyNoticeSheet visible onConfirmed={confirmed} />;
+  let renderer!: ReactTestRenderer;
+  try {
+    await act(async () => { renderer = create(<>{notice}<WebPageModal /></>); });
+    const web = () => renderer.root.findByType(WebView);
+    expect(web().props.source).toEqual({ uri: 'https://meetpr.cn/privacy/' });
+    expect(web().props.onShouldStartLoadWithRequest({ url: 'https://outside.example/' })).toBe(false);
+    expect(web().props.onShouldStartLoadWithRequest({ url: 'tel:123' })).toBe(false);
+    act(() => web().props.onError());
+    expect(renderer.root.findAllByType(WebView)).toHaveLength(0);
+    act(() => renderer.root.findAllByProps({ accessibilityLabel: t('coach.common.retry') })[0].props.onPress());
+    expect(web().props.source).toEqual({ uri: 'https://meetpr.cn/privacy/' });
+    act(() => renderer.root.findAllByType(Modal)[1].props.onRequestClose());
+    expect(router.back).toHaveBeenCalled();
+    act(() => renderer.update(<>{notice}</>));
+    expect(renderer.root.findByType(Modal).props.visible).toBe(true);
+    expect(confirmed).not.toHaveBeenCalled();
+  } finally { act(() => renderer?.unmount()); }
+});
+
+test('CN filing page keeps the same WebView through the HTTP 521 challenge', async () => {
+  jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'china');
+  const url = 'https://beian.miit.gov.cn/';
+  jest.mocked(useGlobalSearchParams).mockReturnValueOnce({ url });
+  let renderer!: ReactTestRenderer;
+  try {
+    await act(async () => { renderer = create(<WebPageModal />); });
+    const web = renderer.root.findByType(WebView);
+    expect(web.props.source).toEqual({ uri: url });
+    act(() => { web.props.onHttpError?.({ nativeEvent: { url, statusCode: 521 } }); });
+    expect(renderer.root.findByType(WebView)).toBe(web);
+    expect(renderer.root.findByProps({ children: 'beian.miit.gov.cn' })).toBeDefined();
+    const back = renderer.root.findAllByProps({ accessibilityLabel: t('student.feedbackInboxView.copy005') })[0];
+    expect(back.findByType(MaterialCommunityIcons).props.name).toBe('arrow-left');
+    act(() => back.props.onPress());
+    expect(router.back).toHaveBeenCalledTimes(1);
+  } finally { act(() => renderer?.unmount()); }
 });
