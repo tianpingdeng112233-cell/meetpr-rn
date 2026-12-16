@@ -1,6 +1,7 @@
 const { withAndroidManifest, withAppBuildGradle } = require('expo/config-plugins');
 
 const blockedPermissions = [
+  'android.permission.RECEIVE_BOOT_COMPLETED',
   'android.permission.SYSTEM_ALERT_WINDOW',
   'android.permission.USE_BIOMETRIC',
   'android.permission.USE_FINGERPRINT',
@@ -70,15 +71,35 @@ function rewriteManifest(input, channel) {
     permissions.push({ $: { 'android:name': 'android.permission.WAKE_LOCK' } });
   }
   const service = 'expo.modules.notifications.service.ExpoFirebaseMessagingService';
+  const receiver = 'expo.modules.notifications.service.NotificationsService';
   const [app, ...others] = manifest.application;
   return { ...input, manifest: {
     ...manifest,
     $: { ...manifest.$, 'xmlns:tools': 'http://schemas.android.com/tools' },
     'uses-permission': [...permissions, ...blockedPermissions.map(removal)],
-    application: [{ ...app, service: [
-      ...(app.service ?? []).filter(node => node.$['android:name'] !== service),
-      removal(service),
-    ] }, ...others],
+    application: [{
+      ...app,
+      service: [
+        ...(app.service ?? []).filter(node => node.$['android:name'] !== service),
+        removal(service),
+      ],
+      // Library intent filters accumulate during merging, so replace the entire receiver.
+      receiver: [
+        ...(app.receiver ?? []).filter(node => node.$['android:name'] !== receiver),
+        {
+          $: {
+            'android:name': receiver,
+            'android:enabled': 'true',
+            'android:exported': 'false',
+            'tools:node': 'replace',
+          },
+          'intent-filter': [{
+            $: { 'android:priority': '-1' },
+            action: [{ $: { 'android:name': 'expo.modules.notifications.NOTIFICATION_EVENT' } }],
+          }],
+        },
+      ],
+    }, ...others],
   } };
 }
 
