@@ -1,3 +1,4 @@
+import { privacySignal } from '@/api/privacy-requests';
 import { beginDelivery, deliveryEvent } from './telemetry';
 import { studentScope, type StudentContext } from '@/analytics/student-action';
 import { aliasRecordingSource, beginUploadPreparation, uploadPreparationFinished } from './recording-gallery';
@@ -13,7 +14,7 @@ import { hasVideoDeliveryFailure } from './delivery-failures';
 import { SerialTaskQueue } from '../serial-task-queue';
 import { type SetLogUpsertRequest } from '@/api/domains/sets';
 import { AppState } from 'react-native';
-import NetInfo from '@react-native-community/netinfo';
+import { listenForNetwork } from '@/api/network';
 import { AnalyticsEvent, track } from '@/analytics';
 import { ApiError } from '@/api/client';
 import { uploadsRepository } from '@/api/domains/uploads';
@@ -449,6 +450,7 @@ async function execute(
 ): Promise<void> {
   const key = keyFor(id);
   if (jobs.has(key)) return jobs.get(key)!.done;
+  if (privacySignal()?.aborted) return;
   const job: ActiveJob = {
     controller: new AbortController(),
     compressionId: null,
@@ -657,6 +659,8 @@ export const videoUploadManager = {
   remove,
   cancel: remove,
   start(studentId: string): () => void {
+    const consent = privacySignal();
+    if (consent?.aborted) return () => {};
     const session = Symbol(studentId);
     activeSession = session;
     activeStudent = studentId;
@@ -723,7 +727,7 @@ export const videoUploadManager = {
     let connected: boolean | null = null;
     let networkType: string | null = null;
     let reachable: boolean | null = null;
-    const unsubscribe = NetInfo.addEventListener((state) => {
+    const unsubscribe = listenForNetwork((state) => {
       const reconnected = connected === false;
       const switched = networkType !== null && networkType !== state.type;
       const probeRecovered = reachable === false && state.isInternetReachable === true;
@@ -737,8 +741,10 @@ export const videoUploadManager = {
       if (state === 'active' && previousAppState !== 'active') resumeAll(true);
       previousAppState = state;
     });
-    return () => {
+    const stopSession = () => {
+      if (disposed) return;
       disposed = true;
+      consent?.removeEventListener('abort', stopSession);
       if (__DEV__) uninstallControls?.();
       clearTimeout(cleanupTimer);
       watchAbandoned();
@@ -757,5 +763,7 @@ export const videoUploadManager = {
       }
       ensureCallbacks.clear();
     };
+    consent?.addEventListener('abort', stopSession);
+    return stopSession;
   },
 };

@@ -1,9 +1,11 @@
+import { privacySignal } from '@/api/privacy-requests';
 import { showPermissionNotice } from '@/features/permissions/notice-store';
 import { permissionDecision } from '@/features/permissions/permission-decision';
 import { File, Paths } from 'expo-file-system';
-import * as MediaLibrary from 'expo-media-library';
+import { BUILD_TRACK } from '@/config/build-track';
+import * as ImagePicker from 'expo-image-picker';
 import { uuid } from 'expo-modules-core';
-import { AppState, PixelRatio } from 'react-native';
+import { AppState, PixelRatio, Platform } from 'react-native';
 import { presentBadge } from '@/features/video-player/badge-presentation';
 import type { VideoBadgeInfo } from '@/features/video-player/types';
 import { videoBadgeLayout } from '@/features/video-player/video-badge-layout';
@@ -15,12 +17,32 @@ import { pendingRecordingSave, pendingUploadPreparation, startRecordingSave, vid
 
 export class GallerySaveCancelled extends Error {}
 
+function globalMediaLibrary() {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  return require('expo-media-library') as typeof import('expo-media-library');
+}
+
 export async function galleryPermission(): Promise<boolean> {
+  if (BUILD_TRACK === 'china') {
+    if (Number(Platform.Version) >= 29) return true;
+    // On API 24–28 Expo's write-only request includes only WRITE_EXTERNAL_STORAGE.
+    const current = await ImagePicker.getMediaLibraryPermissionsAsync(true);
+    if (current.granted) return true;
+    if (permissionDecision(current) !== 'sheet') return false;
+    if (!(await showPermissionNotice('gallery'))) throw new GallerySaveCancelled();
+    return (await ImagePicker.requestMediaLibraryPermissionsAsync(true)).granted;
+  }
+  const MediaLibrary = globalMediaLibrary();
   const current = await MediaLibrary.getPermissionsAsync(true, ['video']);
   if (current.granted) return true;
   if (permissionDecision(current) !== 'sheet') return false;
   if (!(await showPermissionNotice('gallery'))) throw new GallerySaveCancelled();
   return (await MediaLibrary.requestPermissionsAsync(true, ['video'])).granted;
+}
+
+async function publishVideo(uri: string) {
+  if (BUILD_TRACK === 'china') return trainingVideoTrim().saveToGallery(uri);
+  await globalMediaLibrary().Asset.create(uri);
 }
 
 type ReplayStage = 'JOIN_RECORDING' | 'PERMISSION' | 'DOWNLOAD' | 'REFRESH_URL' | 'INSPECT' | 'WAIT_UPLOAD'
@@ -77,7 +99,7 @@ async function burn(uri: string, badge: VideoBadgeInfo, capture: CaptureVideoBad
   } finally { release(); }
 }
 
-function watchExport(timeoutMs?: number) {
+function watchExport(timeoutMs?: number, consent?: AbortSignal) {
   const controller = new AbortController();
   let reason = 'BADGE_INTERRUPTED';
   let stop!: () => void;
@@ -91,9 +113,10 @@ function watchExport(timeoutMs?: number) {
   };
   if (timeoutMs !== undefined) reset(timeoutMs);
   const subscription = AppState.addEventListener('change', state => { if (state === 'background') stop(); });
-  if (AppState.currentState === 'background') stop();
+  consent?.addEventListener('abort', stop);
+  if (consent?.aborted || AppState.currentState === 'background') stop();
   return { signal: controller.signal, interrupted, reset, reason: () => ({ code: reason }),
-    close: () => { clearTimeout(timer); subscription.remove(); } };
+    close: () => { clearTimeout(timer); subscription.remove(); consent?.removeEventListener('abort', stop); } };
 }
 
 const deadline = (durationMs: number) => Math.max(60_000, 4 * (durationMs || 0));
@@ -137,7 +160,7 @@ export function saveRecordingVideo(uri: string, badge: VideoBadgeInfo | null | u
       } catch (error) { reportVideoProcessingFailure('badge_export', error); }
       finally { watch.close(); if (exported) deleteLocalVideo(exported); }
     }
-    await MediaLibrary.Asset.create(uri);
+    await publishVideo(uri);
     return false;
   }).finally(release);
 }
@@ -153,6 +176,7 @@ export function saveReplayVideo(uri: string, badge: VideoBadgeInfo, capture: Cap
   if (existing) return existing;
 
   const release = holdLocalVideo(uri);
+  const consent = remoteVideo.test(uri) ? privacySignal() : undefined;
   const recording = pendingRecordingSave(uri) ?? pendingRecordingSave(videoId);
   let stage: ReplayStage = 'JOIN_RECORDING';
   const save = (async () => {
@@ -163,7 +187,7 @@ export function saveReplayVideo(uri: string, badge: VideoBadgeInfo, capture: Cap
         return;
       }
     }
-    await exportReplay(uri, badge, capture, permission, refreshURL, next => { stage = next; });
+    await exportReplay(uri, badge, capture, permission, refreshURL, next => { stage = next; }, consent);
   })().catch(error => {
     console.warn('[video.replay_save]', stage);
     throw error;
@@ -173,7 +197,7 @@ export function saveReplayVideo(uri: string, badge: VideoBadgeInfo, capture: Cap
 }
 
 async function exportReplay(uri: string, badge: VideoBadgeInfo, capture: CaptureVideoBadge,
-  permission: () => Promise<boolean>, refreshURL: (() => Promise<string>) | undefined, setStage: SetReplayStage) {
+  permission: () => Promise<boolean>, refreshURL: (() => Promise<string>) | undefined, setStage: SetReplayStage, consent?: AbortSignal) {
   let download: File | undefined;
   let releaseRenewedSource: (() => void) | undefined;
   let exported: string | null = null;
@@ -181,7 +205,8 @@ async function exportReplay(uri: string, badge: VideoBadgeInfo, capture: Capture
   try {
     setStage('PERMISSION');
     if (!(await permission())) throw new Error('Photos permission denied');
-    watch = watchExport();
+    if (consent?.aborted) throw new GallerySaveCancelled();
+    watch = watchExport(undefined, consent);
     let source = uri;
     if (remoteVideo.test(uri)) {
       setStage('DOWNLOAD');
@@ -194,7 +219,7 @@ async function exportReplay(uri: string, badge: VideoBadgeInfo, capture: Capture
         deleteLocalVideo(download.uri); // Android can leave a partial download.
         setStage('REFRESH_URL');
         const renewed = await Promise.race([refreshURL(), watch.interrupted]);
-        if (!renewed) throw new Error('Badge export interrupted');
+        if (!renewed || consent?.aborted) throw new Error('Badge export interrupted');
         if (remoteVideo.test(renewed)) {
           setStage('DOWNLOAD');
           await File.downloadFileAsync(renewed, download, { signal: watch.signal });
@@ -215,7 +240,7 @@ async function exportReplay(uri: string, badge: VideoBadgeInfo, capture: Capture
     }), active.interrupted]);
     if (!exported) throw new Error('Badge export interrupted');
     setStage('PUBLISH');
-    await MediaLibrary.Asset.create(exported);
+    await publishVideo(exported);
   } catch (error) {
     if (watch?.signal.aborted) setStage(watch.reason().code === 'BADGE_TIMEOUT' ? 'TIMEOUT' : 'BACKGROUND');
     throw error;

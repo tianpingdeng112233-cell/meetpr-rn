@@ -1,8 +1,8 @@
 import { fnv1a64 } from './sampling';
 import { isDemoMode } from '@/demo/mode';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import NetInfo, { type NetInfoState } from '@react-native-community/netinfo';
-import Constants from 'expo-constants';
+import { abortPrivacyRequests, privacySignal, resumePrivacyRequests } from '@/api/privacy-requests';
+import { listenForNetwork } from '@/api/network';
 import { AppState, type AppStateStatus } from 'react-native';
 
 import { API_BASE_URL } from '@/api/client';
@@ -13,6 +13,8 @@ import { registerStudentTelemetry } from './student-action';
 import { EventFlusher } from './flusher';
 import {
   AnalyticsQueue,
+  clearPrivacyNoticeAndAnalytics,
+  type AnalyticsInstallationStorage,
   type AnalyticsStorage,
   getOrCreateAnonId,
   isPrivacyNoticeConfirmed,
@@ -32,7 +34,7 @@ export type AnalyticsConfigureOptions = {
   baseUrl?: string;
   owner?: () => string | null;
   accessTokenProvider?: () => Promise<string | null | undefined>;
-  storage?: AnalyticsStorage;
+  storage?: AnalyticsInstallationStorage;
   fetch?: Fetch;
   uuidFactory?: UUIDFactory;
   now?: () => Date;
@@ -84,9 +86,10 @@ function closeRuntime() {
 }
 
 function scopedStorage(storage: AnalyticsStorage, scope: string): AnalyticsStorage {
+  const consent = privacySignal();
   return {
     getItem: key => storage.getItem(key + scope),
-    setItem: (key, value) => storage.setItem(key + scope, value),
+    setItem: (key, value) => consent?.aborted ? Promise.resolve() : storage.setItem(key + scope, value),
     removeItem: key => storage.removeItem(key + scope),
   };
 }
@@ -105,11 +108,18 @@ export function analyticsScope(): string | undefined {
 }
 
 
+function appConstants() {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  return (require('expo-constants') as typeof import('expo-constants')).default;
+}
+
 function resolveAppVersion(): string {
+  const Constants = appConstants();
   return Constants.expoConfig?.version ?? 'unknown';
 }
 
 function resolveBuild(): string {
+  const Constants = appConstants();
   const configuredVersionCode = Constants.expoConfig?.android?.versionCode;
   const embeddedVersionCode = Constants.platform?.android?.versionCode;
   return String(embeddedVersionCode ?? configuredVersionCode ?? 'unknown');
@@ -148,6 +158,8 @@ async function initialize(options: AnalyticsConfigureOptions): Promise<Analytics
     return { anonId: 'demo', privacyNoticeConfirmed: true, enabled: false };
   }
 
+  const consent = privacySignal();
+  if (consent?.aborted) return { anonId: '', privacyNoticeConfirmed: false, enabled: false };
   const storage = options.storage ?? AsyncStorage;
   const uuidFactory = options.uuidFactory ?? createUUID;
   const now = options.now ?? (() => new Date());
@@ -163,7 +175,7 @@ async function initialize(options: AnalyticsConfigureOptions): Promise<Analytics
   const scope = JSON.stringify([2, baseUrl, LEGAL_VERSION, owner]);
   const queue = new AnalyticsQueue(scopedStorage(storage, scope),{appVersion,build});
   const anonId = await getOrCreateAnonId(scopedStorage(storage, scope), uuidFactory);
-  if (options !== configured) return disabled;
+  if (options !== configured || consent?.aborted) return disabled;
   const runtimeWithoutSubscription: AnalyticsRuntimeState = {
     queue,
     storage,
@@ -176,13 +188,17 @@ async function initialize(options: AnalyticsConfigureOptions): Promise<Analytics
     backgroundedAt: null,
   };
 
+  const send = options.fetch ?? globalThis.fetch;
   const flusher = new EventFlusher({
     queue,
     baseUrl,
     anonId,
     appVersion, build,
     privacyGateOpen: privacyNoticeConfirmed,
-    fetch: options.fetch,
+    fetch: consent ? (url, init) => {
+      if (consent.aborted) return Promise.reject(new Error('Privacy consent withdrawn'));
+      return send(url, { ...init, signal: consent });
+    } : options.fetch,
     accessTokenProvider: owner ? async () => {
       const token = await (options.accessTokenProvider ?? getAccessToken)();
       if (!token) throw new Error('Authentication required');
@@ -224,7 +240,7 @@ async function initialize(options: AnalyticsConfigureOptions): Promise<Analytics
   };
   const appStateSubscription = AppState.addEventListener('change', onAppStateChange);
   let previousReachable: boolean | null = null;
-  const networkSubscription = NetInfo.addEventListener((state: NetInfoState) => {
+  const networkSubscription = listenForNetwork((state) => {
     const reachable = state.isInternetReachable ?? state.isConnected;
     if (previousReachable === false && reachable === true) {
       void flusher.flush();
@@ -337,7 +353,18 @@ export async function flushNow(): Promise<void> {
   await current?.flusher.flush();
 }
 
+export async function withdrawPrivacyNotice(): Promise<void> {
+  const storage = configured?.storage;
+  abortPrivacyRequests();
+  configured = null;
+  consentGranted = false;
+  closeRuntime();
+  rotation = Promise.resolve();
+  await clearPrivacyNoticeAndAnalytics(storage);
+}
+
 export function resetAnalyticsForTests(): void {
+  resumePrivacyRequests();
   configured = null;
   consentGranted = false;
   closeRuntime();

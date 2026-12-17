@@ -49,6 +49,8 @@ beforeEach(async () => {
       },
       setItem: AsyncStorage.setItem,
       removeItem: AsyncStorage.removeItem,
+      getAllKeys: AsyncStorage.getAllKeys,
+      multiRemove: AsyncStorage.multiRemove,
     },
     owner: () => {
       const session = useSessionStore.getState();

@@ -5,6 +5,7 @@ import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -274,8 +275,14 @@ internal object RestTimerNotifications {
   }
 
   private fun openIntent(context: Context): PendingIntent {
-    val intent = requireNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
-      .putExtra(OPEN_TRAINING, true)
+    val name = context.packageName
+    val intent = if (name == "com.meetpr.app" || name.startsWith("com.meetpr.app.")) {
+      Intent.makeMainActivity(ComponentName(name, "com.meetpr.app.MainActivity"))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    } else {
+      requireNotNull(context.packageManager.getLaunchIntentForPackage(name))
+    }
+    intent.putExtra(OPEN_TRAINING, true)
       .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     return PendingIntent.getActivity(context, 16000, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
   }

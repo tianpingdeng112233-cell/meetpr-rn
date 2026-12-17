@@ -1,5 +1,3 @@
-import { getLocales } from 'expo-localization';
-
 import exerciseAliases from './generated/exercise-aliases-zh.json';
 import exerciseNames from './generated/exercise-names-zh-Hant.json';
 import searchChinese from './generated/search-zh.json';
@@ -43,8 +41,18 @@ const PLURAL_COUNT_INDEX: Record<string, number> = {
 };
 let localeOverride: Locale | null = null;
 
+// The CN startup sheet only needs the JS language tag, never the native locale profile.
+export function startupLocale(): Locale {
+  if (localeOverride) return localeOverride;
+  const tag = Intl.DateTimeFormat().resolvedOptions().locale;
+  if (!/^zh\b/i.test(tag)) return 'en';
+  return /-(hant|tw|hk|mo)\b/i.test(tag) ? 'zh-Hant' : 'zh';
+}
+
 export function getLocale(): Locale {
   if (localeOverride) return localeOverride;
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { getLocales } = require('expo-localization') as typeof import('expo-localization');
   const locale = getLocales()[0];
   const parts = locale?.languageTag?.toLowerCase().split('-') ?? [];
   if (parts[0] !== 'zh' && locale?.languageCode !== 'zh') return 'en';

@@ -37,7 +37,7 @@ test.each(['zh', 'en'] as const)('China track copies the full %s invite message'
   expect(message).toContain('XK7M PQ2 RVT');
   expect(message).toContain('王教练');
   expect(message).not.toMatch(/\{\d\}/);
-  // The student's paste button must read the code back out of the whole message.
+  expect(message).toContain(locale === 'zh' ? '长按' : 'long-press');
   expect(extractInviteCode(message)).toBe('XK7MPQ2RVT');
 });
 

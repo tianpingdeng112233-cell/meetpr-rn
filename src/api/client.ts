@@ -1,3 +1,4 @@
+import { fetchWithConsent, privacySignal } from '@/api/privacy-requests';
 import { z } from 'zod';
 import { isDemoMode } from '@/demo/mode';
 
@@ -149,6 +150,7 @@ export async function apiRequest<T = unknown>(
   path: string,
   options: ApiRequestOptions<T> = {},
 ): Promise<T> {
+  if (privacySignal()?.aborted) throw new ApiError('network', 'Privacy consent withdrawn');
   const headers: Record<string, string> = {
     accept: 'application/json',
     'X-MeetPR-Locale': getLocaleHeader(),
@@ -169,7 +171,7 @@ export async function apiRequest<T = unknown>(
     response = isDemoMode()
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       ? await (require('@/demo/backend') as typeof import('@/demo/backend')).demoResponse(path, options)
-      : await fetch(`${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`, {
+      : await fetchWithConsent(`${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`, {
       method: options.method ?? 'GET',
       headers,
       body: multipart ?? JSON.stringify(options.body),

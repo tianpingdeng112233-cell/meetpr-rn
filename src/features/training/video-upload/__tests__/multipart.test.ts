@@ -1,5 +1,7 @@
 import { ApiError } from '@/api/client';
 import { test, expect, jest } from '@jest/globals';
+import * as buildTrack from '@/config/build-track';
+import { withdrawPrivacyNotice } from '@/analytics/client';
 import { EMPTY_VIDEO_UPLOAD, videoUploadReducer } from '../model';
 import {
   useVideoUploadStore,
@@ -813,5 +815,18 @@ test.each([
   } finally {
     native.mockRestore();
     warn.mockRestore();
+  }
+});
+
+test('CN withdrawal cancels native multipart PUTs even before the manager unmounts', async () => {
+  const track = jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'china');
+  const { tasks, outcome } = startTwoPartUpload({ trainingUpload: true });
+  try {
+    await withdrawPrivacyNotice();
+    for (const task of tasks) expect(task.cancelAsync).toHaveBeenCalledTimes(1);
+    expect(await outcome).toBeInstanceOf(UploadCancelledError);
+  } finally {
+    tasks.forEach(task => task.finish());
+    track.restore();
   }
 });

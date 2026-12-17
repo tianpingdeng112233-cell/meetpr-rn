@@ -131,9 +131,49 @@ index 0000000..e8ac843
 +  }
 +}
 diff --git a/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerModule.kt b/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerModule.kt
+index 50663d8..3c38b12 100644
 --- a/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerModule.kt
 +++ b/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerModule.kt
-@@ -281,23 +281,13 @@
+@@ -1,6 +1,7 @@
+ package expo.modules.imagepicker
+
+ import android.Manifest
++import android.content.ActivityNotFoundException
+ import android.content.Context
+ import android.content.Intent
+ import android.content.pm.PackageManager
+@@ -40,6 +41,8 @@ private const val moduleName = "ExponentImagePicker"
+
+ const val ACCESS_PRIVILEGES_PERMISSION_KEY = "accessPrivileges"
+
++internal fun Context.isMeetPrChina() = packageName == "com.meetpr.app" || packageName.startsWith("com.meetpr.app.")
++
+ class ImagePickerModule : Module() {
+   override fun definition() = ModuleDefinition {
+     Name(moduleName)
+@@ -67,7 +70,7 @@ class ImagePickerModule : Module() {
+     }
+
+     AsyncFunction("launchCameraAsync") Coroutine { options: ImagePickerOptions ->
+-      ensureTargetActivityIsAvailable(options)
++      if (!context.isMeetPrChina()) ensureTargetActivityIsAvailable(options)
+       ensureCameraPermissionsAreGranted()
+
+       val tempFile = createOutputFile(cacheDirectory, options.nativeMediaTypes.toFileExtension())
+@@ -221,6 +224,9 @@ class ImagePickerModule : Module() {
+         }
+       }
+       mediaHandler.readExtras(result.data, options)
++    } catch (cause: ActivityNotFoundException) {
++      if (!context.isMeetPrChina()) throw cause
++      throw MissingActivityToHandleIntent(null)
+     } catch (cause: OperationCanceledException) {
+       return ImagePickerResponse(canceled = true)
+     } finally {
+@@ -278,27 +284,17 @@ class ImagePickerModule : Module() {
+       return@suspendCancellableCoroutine
+     }
+
 -    permissions.askForPermissions(
 +    // CameraContract grants the camera app a FileProvider URI in our private cache.
 +    // The caller already requested CAMERA after explaining it to the student.
@@ -162,3 +202,29 @@ diff --git a/node_modules/expo-image-picker/android/src/main/java/expo/modules/i
 +      Manifest.permission.CAMERA
      )
    }
+
+diff --git a/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/contracts/ImageLibraryContract.kt b/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/contracts/ImageLibraryContract.kt
+index e0dd37c..670c314 100644
+--- a/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/contracts/ImageLibraryContract.kt
++++ b/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/contracts/ImageLibraryContract.kt
+@@ -12,6 +12,7 @@ import expo.modules.imagepicker.ImagePickerOptions
+ import expo.modules.imagepicker.MediaTypes
+ import expo.modules.imagepicker.UNLIMITED_SELECTION
+ import expo.modules.imagepicker.getAllDataUris
++import expo.modules.imagepicker.isMeetPrChina
+ import expo.modules.imagepicker.toMediaType
+ import expo.modules.kotlin.activityresult.AppContextActivityResultContract
+ import expo.modules.kotlin.exception.Exceptions
+@@ -33,6 +34,12 @@ internal class ImageLibraryContract(
+       ?: throw Exceptions.ReactContextLost()
+
+   override fun createIntent(context: Context, input: ImageLibraryContractOptions): Intent {
++    // The context overload and AndroidX fallback probe OEM handlers with resolveActivity.
++    // The no-arg check only reads the platform SDK/extension level.
++    @Suppress("DEPRECATION")
++    if (context.isMeetPrChina() && !PickVisualMedia.isPhotoPickerAvailable()) {
++      return createLegacyIntent(input.options).setAction(Intent.ACTION_OPEN_DOCUMENT)
++    }
+     if (input.options.legacy) {
+       return createLegacyIntent(input.options)
+     }

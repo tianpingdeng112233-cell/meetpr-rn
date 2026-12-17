@@ -7,17 +7,38 @@ import {
   isPrivacyNoticeConfirmed,
   track,
 } from '@/analytics';
+import { useContext as mockUseContext } from 'react';
+import { PrivacyResetContext as mockPrivacyResetContext } from '@/navigation/privacy-reset';
 import { LEGAL_VERSION } from '../legal';
+import * as buildTrack from '@/config/build-track';
+import * as tokens from '@/api/token-store';
+import NetInfo from '@react-native-community/netinfo';
+import { WebView } from 'react-native-webview';
+import LoginRoute from '@/app/login';
 import * as coachApp from '@/config/coach-app';
 import { Redirect, Stack } from 'expo-router';
 import Index from '@/app/index';
-import { Alert, AppState, Platform, Text } from 'react-native';
+import { MeetPRMark } from '@/design/MeetPRMark';
+import { colors, typography } from '@/design/tokens';
+import { setLocaleOverride, t } from '@/i18n';
+import { AppButton } from '@/design/AppButton';
+import { Alert, AppState, Platform, ScrollView, StyleSheet, Text } from 'react-native';
 import { AndroidUpdateSession } from '@/features/updates/AndroidUpdateSession';
 import * as updates from '@/features/updates/android-update';
 import * as minimum from '@/features/updates/minimum-version';
 import RootLayout from '@/app/_layout';
 import { useSessionStore } from '@/api/session';
 
+let mockResetConsent: () => void;
+const mockPlaySplash = jest.fn();
+const mockCleanGallery = jest.fn(async () => {});
+jest.mock('@/features/training/video-upload/training-video-module', () => ({
+  trainingVideoTrim: () => ({ cleanGalleryOrphans: mockCleanGallery }),
+}));
+jest.mock('react-native-webview', () => ({ WebView: () => null }));
+jest.mock('@/features/auth/google-oauth', () => ({ useGoogleOAuth: () => jest.fn() }));
+jest.mock('@react-native-community/netinfo', () =>
+  jest.requireActual('@react-native-community/netinfo/jest/netinfo-mock'));
 jest.mock('@/features/notifications/PlanNotificationSession', () => ({ PlanNotificationSession: () => null }));
 jest.mock('@/analytics', () => {
   // Jest hoists this factory before React imports are initialized.
@@ -38,11 +59,13 @@ jest.mock('@/api/session', () => {
   const bootstrap = jest.fn();
   const state = {
     bootstrap,
+    authenticationError: null,
     bootstrapped: true,
     status: 'anonymous',
     user: null,
   };
   return {
+    CoachAppBlockedError: class extends Error {},
     useSessionStore: Object.assign((selector: (value: typeof state) => unknown) => selector(state), {
       getState: () => state,
       subscribe: () => () => {},
@@ -67,6 +90,7 @@ jest.mock('expo-router', () => {
   Stack.Screen = Screen;
   Stack.Protected = Protected;
   return {
+    useLocalSearchParams: () => ({}),
     useRouter: () => ({ navigate: jest.fn() }),
     DarkTheme: { colors: {} },
     DefaultTheme: { colors: {} },
@@ -83,13 +107,16 @@ jest.mock('@/features/launch/LaunchSplash', () => {
   const React = require('react');
   return {
     LaunchSplash: ({ ready, onGone }: { ready: boolean; onGone: () => void }) => {
+      React.useEffect(() => { mockPlaySplash(); }, []);
       React.useEffect(() => { if (ready) onGone(); }, [ready, onGone]);
       return React.createElement('launch-splash', { testID: 'launch-splash' });
     },
   };
 });
 jest.mock('expo-splash-screen', () => ({ preventAutoHideAsync: jest.fn(), hideAsync: jest.fn() }));
-jest.mock('expo-status-bar', () => ({ StatusBar: () => null }));
+jest.mock('expo-status-bar', () => ({
+  StatusBar: () => { mockResetConsent = mockUseContext(mockPrivacyResetContext); return null; },
+}));
 
 const mockedConfigure = jest.mocked(configure);
 const mockedIsPrivacyNoticeConfirmed = jest.mocked(isPrivacyNoticeConfirmed);
@@ -257,17 +284,20 @@ test('restored session accepts the updated policy once across launches', async (
 });
 
 
-test('demo mode skips the consent sheet without saving acceptance', async () => {
+test.each(['china', 'global'] as const)('%s demo skips consent without saving acceptance', async track => {
+  jest.replaceProperty(buildTrack, 'BUILD_TRACK', track);
   useSessionStore.getState().status = 'authenticated';
   const original = process.env.EXPO_PUBLIC_DEMO_MODE;
   process.env.EXPO_PUBLIC_DEMO_MODE = '1';
   let renderer!: ReactTestRenderer;
   try {
     await act(async () => { renderer = create(<RootLayout />); });
-    expect(renderer.root.findByProps({ testID: 'privacy-notice-sheet' }).props.visible).toBe(false);
+    expect(renderer.root.findAllByType(Text).map(node => node.props.children)).not.toContain('Terms of Service and Privacy Policy');
+    expect(useSessionStore.getState().bootstrap).toHaveBeenCalledTimes(1);
     expect(await AsyncStorage.getItem('meetpr.legal.accepted_version')).toBeNull();
   } finally {
     act(() => renderer?.unmount());
+    jest.restoreAllMocks();
     if (original === undefined) delete process.env.EXPO_PUBLIC_DEMO_MODE;
     else process.env.EXPO_PUBLIC_DEMO_MODE = original;
   }
@@ -323,6 +353,137 @@ test('signing in after dismissing an Android update keeps the release skipped', 
     session.user = null;
     session.status = 'anonymous';
     AppState.currentState = initialState;
+    jest.restoreAllMocks();
+  }
+});
+
+function chinaStartup(cached = false) {
+  jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'china');
+  jest.replaceProperty(Platform, 'OS', 'android');
+  jest.spyOn(tokens, 'getRefreshToken').mockResolvedValue(cached ? 'local' : null);
+  jest.spyOn(tokens, 'getCachedUser').mockResolvedValue(cached
+    ? { id: 'student', role: 'self_train_student', created_at: '', phone: null } : null);
+  const fetch = jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected network'));
+  const minimumCheck = jest.spyOn(minimum, 'checkMinimumAndroidVersion').mockResolvedValue(null);
+  const update = jest.spyOn(updates, 'checkForAndroidUpdate').mockResolvedValue(null);
+  return () => {
+    for (const call of [mockedConfigure, NetInfo.addEventListener, fetch, minimumCheck, update, useSessionStore.getState().bootstrap]) {
+      expect(call).not.toHaveBeenCalled();
+    }
+  };
+}
+
+test('CN first launch stays offline through review and refusal, agreement opens an unchecked login', async () => {
+  const offline = chinaStartup();
+  let tree!: ReactTestRenderer;
+  const press = async (label: string) => act(async () => {
+    await tree.root.findAll(node => node.props.accessibilityLabel === label && node.props.onPress)[0].props.onPress();
+  });
+  const copy = () => tree.root.findAllByType(Text).map(node => node.props.children);
+  try {
+    await act(async () => { tree = create(<RootLayout />); });
+    expect(copy()).toContain('Terms of Service and Privacy Policy');
+    expect(tree.root.findAllByType(Stack)).toHaveLength(0);
+    offline();
+    for (const [link, title] of [['Terms of Service', '用户服务协议'], ['Privacy Policy', '隐私政策']]) {
+      await press(link);
+      expect(tree.root.findAllByType(WebView)).toHaveLength(0);
+      expect(copy()).toContain(`MeetPR ${title}`);
+      if (link === 'Privacy Policy') expect(copy()).toContainEqual(expect.stringMatching(/^1\. 我们是谁/));
+      await act(async () => tree.root.findAllByProps({ visible: true }).findLast(node => node.props.onRequestClose)!.props.onRequestClose());
+      offline();
+    }
+    await press('Disagree');
+    expect(copy()).toContain('You need to agree before using MeetPR');
+    expect(copy()).not.toContain('Exit');
+    expect(tree.root.findAllByType(Stack)).toHaveLength(0);
+    offline();
+    await press('Review and agree');
+    expect(mockCleanGallery).not.toHaveBeenCalled();
+    await press('Agree');
+    expect(mockCleanGallery).toHaveBeenCalledTimes(1);
+    expect(await AsyncStorage.getItem('meetpr.legal.accepted_version')).toBe(LEGAL_VERSION);
+    expect(tree.root.findAllByType(Stack.Screen).some(screen => screen.props.name === 'login')).toBe(true);
+    await act(async () => { tree.update(<LoginRoute />); });
+    expect(tree.root.findAllByProps({ accessibilityRole: 'checkbox' })[0].props.accessibilityState.checked).toBe(false);
+  } finally { act(() => tree?.unmount()); jest.restoreAllMocks(); }
+});
+
+test.each([true, false])('CN restored session with current consent=%s never stacks the first-launch notice', async accepted => {
+  const offline = chinaStartup(true);
+  await AsyncStorage.setItem('meetpr.legal.accepted_version', accepted ? LEGAL_VERSION : '2026-12-12');
+  let tree!: ReactTestRenderer;
+  try {
+    await act(async () => { tree = create(<RootLayout />); });
+    const copy = tree.root.findAllByType(Text).map(node => node.props.children);
+    expect(copy).not.toContain('Terms of Service and Privacy Policy');
+    if (accepted) {
+      expect(copy).not.toContain('Privacy Policy updated');
+      expect(useSessionStore.getState().bootstrap).toHaveBeenCalledTimes(1);
+    } else {
+      expect(copy.filter(text => text === 'Privacy Policy updated')).toHaveLength(1);
+      offline();
+    }
+  } finally { act(() => tree?.unmount()); jest.restoreAllMocks(); }
+});
+
+test.each(['zh', 'zh-Hant', 'en'] as const)('CN %s first notice is branded, scrollable and precedes the launch animation', async locale => {
+  const offline = chinaStartup();
+  setLocaleOverride(locale);
+  let tree!: ReactTestRenderer;
+  try {
+    await act(async () => { tree = create(<RootLayout />); });
+    const mark = tree.root.findByType(MeetPRMark);
+    const scroll = tree.root.findByType(ScrollView);
+    expect(scroll.findByType(MeetPRMark)).toBe(mark);
+    expect(StyleSheet.flatten(scroll.props.style).backgroundColor).toBe(colors.bgBase);
+    const texts = scroll.findAllByType(Text);
+    const title = texts.find(node => node.props.children === t('appShell.privacy.firstTitle'));
+    expect(StyleSheet.flatten(title?.props.style)).toMatchObject({ ...typography.headline });
+    expect(texts.every(node => node.props.numberOfLines == null)).toBe(true);
+    const agree = scroll.findAllByType(AppButton).find(node => node.props.label === t('appShell.privacy.firstAgree'));
+    expect(agree?.props.variant).toBe('primary');
+    expect(tree.root.findAllByProps({ testID: 'launch-splash' })).toHaveLength(0);
+    offline();
+  } finally { act(() => tree?.unmount()); setLocaleOverride(null); jest.restoreAllMocks(); }
+});
+
+test('Global fresh install never shows a first-launch notice or starts the CN gallery sweep', async () => {
+  jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'global');
+  const read = jest.spyOn(tokens, 'getCachedUser');
+  let tree!: ReactTestRenderer;
+  try {
+    await act(async () => { tree = create(<RootLayout />); });
+    expect(tree.root.findAllByType(Text).map(node => node.props.children)).not.toContain('Terms of Service and Privacy Policy');
+    expect(tree.root.findByProps({ testID: 'privacy-notice-sheet' }).props.visible).toBe(false);
+    expect(read).not.toHaveBeenCalled();
+    expect(mockCleanGallery).not.toHaveBeenCalled();
+    expect(useSessionStore.getState().bootstrap).toHaveBeenCalledTimes(1);
+  } finally { act(() => tree?.unmount()); jest.restoreAllMocks(); }
+});
+
+test.each([false, true])('CN withdrawal never replays the splash or prompts a demo user (demo=%s)', async demo => {
+  const previous = process.env.EXPO_PUBLIC_DEMO_MODE;
+  process.env.EXPO_PUBLIC_DEMO_MODE = demo ? '1' : '0';
+  chinaStartup();
+  let tree!: ReactTestRenderer;
+  try {
+    await AsyncStorage.setItem('meetpr.legal.accepted_version', LEGAL_VERSION);
+    await act(async () => { tree = create(<RootLayout />); });
+    expect(mockPlaySplash).toHaveBeenCalledTimes(1);
+    await AsyncStorage.removeItem('meetpr.legal.accepted_version');
+    await act(async () => mockResetConsent());
+    if (!demo) {
+      const agree = tree.root.findAllByType(AppButton).find(node => node.props.label === 'Agree');
+      expect(agree).toBeDefined();
+      await act(async () => agree!.props.onPress());
+    }
+    expect(tree.root.findAllByType(Text).map(node => node.props.children)).not.toContain('Terms of Service and Privacy Policy');
+    expect(mockPlaySplash).toHaveBeenCalledTimes(1);
+  } finally {
+    act(() => tree?.unmount());
+    if (previous === undefined) delete process.env.EXPO_PUBLIC_DEMO_MODE;
+    else process.env.EXPO_PUBLIC_DEMO_MODE = previous;
     jest.restoreAllMocks();
   }
 });

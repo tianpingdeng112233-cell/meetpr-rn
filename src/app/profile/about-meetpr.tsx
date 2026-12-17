@@ -1,5 +1,6 @@
 import { openWebPage } from '@/analytics/legal';
-import { Text, View } from 'react-native';
+import { systemDocuments } from '@/features/account/system-documents';
+import { Text, View, ToastAndroid } from 'react-native';
 import publisher from '@/config/publisher.json';
 import { BUILD_TRACK } from '@/config/build-track';
 import { font, spacing, useColors } from '@/design';
@@ -23,10 +24,10 @@ export default function AboutMeetPRPage() {
         <Text style={{ ...font.body(13), color: colors.textSecondary }}>{publisher.legalName}</Text>
       </View>
       {BUILD_TRACK === 'china' && <><MyProfileDivider inset />
-        <View style={{ paddingHorizontal: spacing.base, paddingVertical: spacing.point13, gap: spacing.point3 }}>
-          <Text style={{ ...font.body(15, 'semibold'), color: colors.textPrimary }}>{t('compliance.filing')}</Text>
-          <Text selectable style={{ ...font.body(13), color: colors.textMuted }}>{publisher.appRegistration}</Text>
-        </View>
+        <ProfilePageRow title={t('compliance.filing')} value={publisher.appRegistration} onPress={async () => {
+          try { if (await systemDocuments().openFiling()) return; } catch { /* No browser available. */ }
+          ToastAndroid.show(t('compliance.filingFailed'), ToastAndroid.LONG);
+        }} />
       </>}
       <MyProfileDivider inset />
       <ProfilePageRow singleLine title={t('compliance.website')} value="meetpr.cn" onPress={() => void openWebPage('https://meetpr.cn/')} />

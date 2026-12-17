@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useUnboundShell } from '@/navigation/unbound-shell';
 import { readPendingSets } from './queue';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ComponentType } from 'react';
 import { ActivityIndicator, Modal, Text, View } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSessionStore } from '@/api/session';
@@ -10,29 +10,34 @@ import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import { t } from '@/i18n';
 import { pendingSetCount, useSetSync } from './runtime';
 
-export function PendingSetsSignOut() {
+type SignOutActionProps = {
+  Trigger?: ComponentType<{ request: () => void }>;
+  onSignOut?: () => Promise<void>;
+};
+
+export function PendingSetsSignOut(props: SignOutActionProps) {
   const studentId = useSessionStore(state => state.user?.id ?? '');
-  return useUnboundShell() ? <PausedSignOut studentId={studentId} /> : <LiveSignOut studentId={studentId} />;
+  return useUnboundShell() ? <PausedSignOut studentId={studentId} {...props} /> : <LiveSignOut studentId={studentId} {...props} />;
 }
 
-function PausedSignOut({ studentId }: { studentId: string }) {
+function PausedSignOut({ studentId, ...props }: SignOutActionProps & { studentId: string }) {
   const [count, setCount] = useState(0);
   const checkPending = async () => {
     const stored = pendingSetCount(await readPendingSets(AsyncStorage, studentId));
     setCount(stored);
     return stored > 0;
   };
-  return <SignOut studentId={studentId} count={count} checkPending={checkPending} />;
+  return <SignOut {...props} studentId={studentId} count={count} checkPending={checkPending} />;
 }
 
-function LiveSignOut({ studentId }: { studentId: string }) {
+function LiveSignOut({ studentId, ...props }: SignOutActionProps & { studentId: string }) {
   const { queue, snapshot } = useSetSync(studentId);
-  return <SignOut studentId={studentId} count={pendingSetCount(snapshot.pending)}
+  return <SignOut {...props} studentId={studentId} count={pendingSetCount(snapshot.pending)}
     checkPending={async () => { await queue.ready; return queue.pending().length > 0; }}
     upload={() => queue.sendNow(undefined, true)} />;
 }
 
-function SignOut({ studentId, count, checkPending, upload }: {
+function SignOut({ studentId, count, checkPending, upload, Trigger, onSignOut }: SignOutActionProps & {
   studentId: string; count: number; checkPending: () => Promise<boolean>; upload?: () => void;
 }) {
   const client = useQueryClient();
@@ -44,7 +49,7 @@ function SignOut({ studentId, count, checkPending, upload }: {
     if (loggingOut.current || useSessionStore.getState().user?.id !== studentId) return;
     loggingOut.current = true; setBusy(true); setVisible(false); setUploading(false);
     client.clear();
-    try { await useSessionStore.getState().logout(); }
+    try { await (onSignOut ?? useSessionStore.getState().logout)(); }
     finally { loggingOut.current = false; setBusy(false); }
   };
   useEffect(() => {
@@ -53,10 +58,12 @@ function SignOut({ studentId, count, checkPending, upload }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [uploading, count]);
   const cancel = () => { setUploading(false); setVisible(false); };
+  const request = () => {
+    if (loggingOut.current) return;
+    void checkPending().then(pending => { if (pending) setVisible(true); else return logout(); }).catch(() => setVisible(true));
+  };
   return <>
-    <AppButton variant="secondary" icon="logout" label={t('student.myProfileView.copy013')} disabled={busy} onPress={() => {
-      void checkPending().then(pending => { if (pending) setVisible(true); else return logout(); }).catch(() => setVisible(true));
-    }} />
+    {Trigger ? <Trigger request={request} /> : <AppButton variant="secondary" icon="logout" label={t('student.myProfileView.copy013')} disabled={busy} onPress={request} />}
     {visible ? <PendingSetsDialog count={count} uploading={uploading} cancel={cancel} body={t('student.setSync.logoutBody')}
       uploadLabel={t('student.setSync.uploadLogout')} onUpload={upload && (() => { setUploading(true); upload(); })} skip={() => void logout()} /> : null}
   </>;

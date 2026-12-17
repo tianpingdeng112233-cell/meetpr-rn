@@ -1,0 +1,73 @@
+diff --git a/node_modules/expo-notifications/android/shouldUsePublication.groovy b/node_modules/expo-notifications/android/shouldUsePublication.groovy
+new file mode 100644
+index 0000000..c164ae6
+--- /dev/null
++++ b/node_modules/expo-notifications/android/shouldUsePublication.groovy
+@@ -0,0 +1,2 @@
++// Apply privacy patches only in CN. Global keeps the published AAR.
++return providers.gradleProperty("meetpr.cnPrivacyFromSource").getOrElse("false") != "true"
+diff --git a/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/NotificationsService.kt b/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/NotificationsService.kt
+index 74554be..2b3082c 100644
+--- a/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/NotificationsService.kt
++++ b/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/NotificationsService.kt
+@@ -400,7 +400,15 @@ open class NotificationsService : BroadcastReceiver() {
+       return getUriBuilder().appendPath(identifier)
+     }
+
++    internal fun isMeetPrChina(context: Context): Boolean =
++      context.packageName == "com.meetpr.app" || context.packageName.startsWith("com.meetpr.app.")
++
+     fun findDesignatedBroadcastReceiver(context: Context, intent: Intent): ActivityInfo? {
++      // The CN manifest declares this receiver in both store and direct builds.
++      if (isMeetPrChina(context)) return ActivityInfo().apply {
++        packageName = context.packageName
++        name = NotificationsService::class.java.name
++      }
+       val searchIntent = Intent(intent.action).setPackage(context.packageName)
+       return context.packageManager.queryBroadcastReceivers(searchIntent, 0).firstOrNull()?.activityInfo
+     }
+diff --git a/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/delegates/ExpoHandlingDelegate.kt b/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/delegates/ExpoHandlingDelegate.kt
+index f1e7e36..47ff6a8 100644
+--- a/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/delegates/ExpoHandlingDelegate.kt
++++ b/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/delegates/ExpoHandlingDelegate.kt
+@@ -1,6 +1,7 @@
+ package expo.modules.notifications.service.delegates
+
+ import android.app.PendingIntent
++import android.content.ComponentName
+ import android.content.Context
+ import android.content.Intent
+ import android.os.Build
+@@ -86,6 +87,7 @@ class ExpoHandlingDelegate(protected val context: Context) : HandlingDelegate {
+     }
+
+     private fun getNotificationActionLauncher(context: Context): Intent? {
++      if (NotificationsService.isMeetPrChina(context)) return getMainActivityLauncher(context)
+       Intent(OPEN_APP_INTENT_ACTION).also { intent ->
+         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+         intent.setPackage(context.applicationContext.packageName)
+@@ -104,7 +106,11 @@ class ExpoHandlingDelegate(protected val context: Context) : HandlingDelegate {
+      * lookup is treated as "no launch intent" so callers degrade gracefully.
+      */
+     fun getMainActivityLauncher(context: Context): Intent? =
+-      runCatching { context.packageManager.getLaunchIntentForPackage(context.packageName) }
++      if (NotificationsService.isMeetPrChina(context)) {
++        // The applicationId may have a smoke-test suffix. The class namespace never does.
++        Intent.makeMainActivity(ComponentName(context.packageName, "com.meetpr.app.MainActivity"))
++          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
++      } else runCatching { context.packageManager.getLaunchIntentForPackage(context.packageName) }
+         .onFailure {
+           Log.w("expo-notifications", "getLaunchIntentForPackage threw while resolving the main activity launcher; treating as no launch intent.", it)
+         }
+diff --git a/node_modules/expo-notifications/expo-module.config.json b/node_modules/expo-notifications/expo-module.config.json
+index cb9c6f6..af49307 100644
+--- a/node_modules/expo-notifications/expo-module.config.json
++++ b/node_modules/expo-notifications/expo-module.config.json
+@@ -32,6 +32,7 @@
+       "expo.modules.notifications.topics.TopicSubscriptionModule",
+       "expo.modules.notifications.notifications.channels.AndroidXNotificationsChannelsProvider"
+     ],
++    "shouldUsePublicationScriptPath": "android/shouldUsePublication.groovy",
+     "publication": {
+       "groupId": "host.exp.exponent",
+       "artifactId": "expo.modules.notifications",

@@ -1,6 +1,6 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { Camera } from 'expo-camera';
-import * as MediaLibrary from 'expo-media-library';
+import { BUILD_TRACK } from '@/config/build-track';
 import * as Notifications from 'expo-notifications';
 import { useFocusEffect } from 'expo-router';
 import { Fragment, useCallback, useState } from 'react';
@@ -15,13 +15,18 @@ import { t } from '@/i18n';
 const permissions = {
   camera: async () => (await Camera.getCameraPermissionsAsync()).granted,
   mic: async () => (await Camera.getMicrophonePermissionsAsync()).granted,
-  photos: async () => (await MediaLibrary.getPermissionsAsync(true, ['video'])).granted,
+  photos: async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const MediaLibrary = require('expo-media-library') as typeof import('expo-media-library');
+    return (await MediaLibrary.getPermissionsAsync(true, ['video'])).granted;
+  },
   notifications: async () => (await Notifications.getPermissionsAsync()).granted,
   alarm: canScheduleExactReminders,
 };
 type Name = keyof typeof permissions;
 const names = (Object.keys(permissions) as Name[]).filter(name =>
-  name !== 'alarm' || (Platform.OS === 'android' && Number(Platform.Version) >= 31));
+  (name !== 'photos' || BUILD_TRACK === 'global') &&
+  (name !== 'alarm' || (Platform.OS === 'android' && Number(Platform.Version) >= 31)));
 
 export default function PermissionsPage() {
   const colors = useColors();

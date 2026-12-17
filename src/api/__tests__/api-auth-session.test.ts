@@ -1,4 +1,8 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
+import * as buildTrack from '@/config/build-track';
+import { persistPrivacyNoticeConfirmation, withdrawPrivacyNotice } from '@/analytics';
+import * as localization from 'expo-localization';
+import { checkForAndroidUpdate } from '@/features/updates/android-update';
 import * as SecureStore from 'expo-secure-store';
 import * as coachApp from '@/config/coach-app';
 import { openBrowserAsync } from 'expo-web-browser';
@@ -845,4 +849,36 @@ test('a suspension during a token-bound video transfer ends only the captured se
   useSessionStore.setState({ status: 'authenticated', user: coachUser, authenticationError: null });
   await expect(request('/uploads/old/abort')).rejects.toMatchObject({ code: 'ACCOUNT_SUSPENDED' });
   expect(useSessionStore.getState().user).toEqual(coachUser);
+});
+
+test('CN withdrawal aborts live upload requests and permits no fetch from late cleanup or retries', async () => {
+  const track = jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'china');
+  try {
+    secureValues.set('accessToken', 'video-token');
+    useSessionStore.setState({ status: 'authenticated', user: studentUser });
+    const cleanup = await captureSessionRequest();
+    const pending = deferred<Response>();
+    jest.mocked(fetch).mockReturnValue(pending.promise);
+    const upload = authenticatedRequest('/uploads/initiate', { method: 'POST', signal: new AbortController().signal });
+    const chat = cleanup('/uploads/chat/complete');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(fetch).toHaveBeenCalledTimes(2);
+    const signals = jest.mocked(fetch).mock.calls.map(([, init]) => init?.signal);
+    await withdrawPrivacyNotice();
+    await useSessionStore.getState().logout();
+    jest.mocked(fetch).mockClear();
+    pending.resolve(mockResponse(200, {}));
+    await Promise.allSettled([upload, chat]);
+    const locale = jest.spyOn(localization, 'getLocales').mockClear();
+    await checkForAndroidUpdate({ platform: 'android', track: 'china', applicationId: 'com.meetpr.app', buildVersion: '27' });
+    await Promise.allSettled([cleanup('/uploads/chat/abort'), cleanup('/uploads/chat', { method: 'DELETE' }), apiRequest('/uploads/retry')]);
+    expect(fetch).toHaveBeenCalledTimes(0);
+    expect(locale).not.toHaveBeenCalled();
+    expect(signals.map(signal => signal?.aborted)).toEqual([true, true]);
+    await persistPrivacyNoticeConfirmation();
+    await expect(cleanup('/uploads/chat/abort')).rejects.toThrow();
+    expect(fetch).toHaveBeenCalledTimes(0);
+    await apiRequest('/auth/login');
+    expect(fetch).toHaveBeenCalledTimes(1);
+  } finally { track.restore(); jest.restoreAllMocks(); }
 });

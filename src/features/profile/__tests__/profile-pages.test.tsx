@@ -1,7 +1,16 @@
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import * as buildTrack from '@/config/build-track';
+import { PrivacyResetContext } from '@/navigation/privacy-reset';
+import { UnboundShellContext } from '@/navigation/unbound-shell';
+import { AnalyticsEvent } from '@/analytics/types';
+import { configure, flushNow, resetAnalyticsForTests, track } from '@/analytics/client';
+import { LEGAL_VERSION } from '@/analytics/legal';
+import { isPrivacyNoticeConfirmed, persistPrivacyNoticeConfirmation } from '@/analytics/storage';
 import publisher from '@/config/publisher.json';
 import AboutMeetPRPage from '@/app/profile/about-meetpr';
+import { AccountSecuritySection } from '@/features/account/AccountSecuritySection';
+import { exercisesRepository } from '@/api/domains/exercises';
+import { setsRepository } from '@/api/domains/sets';
 import { bodyWeightsRepository } from '@/api/domains/body-weights';
 import { bindRepository } from '@/api/domains/bind';
 import { onboardingKeys, OnboardingProfileSchema, onboardingRepository, type OnboardingProfile } from '@/api/domains/onboarding';
@@ -30,12 +39,20 @@ import { InjuryConsentSheet } from '../InjuryConsentSheet';
 import { ProfileHealthScreen } from '../ProfileHealthScreen';
 import { ProfileSettingsScreen } from '../ProfileSettingsScreen';
 
+jest.mock('expo-file-system', () => ({
+  Paths: { cache: 'file:///cache' },
+  File: class {
+    uri = 'file:///cache/meetpr-training-log-20261217.csv';
+    create() {}
+    write() {}
+  },
+}));
 jest.mock('expo-application', () => ({ __esModule: true, nativeApplicationVersion: '1.0.0', nativeBuildVersion: '4' }));
 jest.mock('@react-native-async-storage/async-storage', () => jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 jest.mock('@react-native-community/netinfo', () => jest.requireActual('@react-native-community/netinfo/jest/netinfo-mock'));
 const mockPush = jest.fn();
 const mockBack = jest.fn();
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush, back: mockBack }) }));
+jest.mock('expo-router', () => ({ router: { push: (...args: unknown[]) => mockPush(...args) }, useRouter: () => ({ push: mockPush, back: mockBack }) }));
 jest.mock('@/features/chat/open-coach-chat', () => ({ useOpenCoachChat: () => ({ totalUnread: 0, openCoachChat: jest.fn() }) }));
 let renderer: ReactTestRenderer;
 let client: QueryClient;
@@ -142,15 +159,91 @@ test('settings shows help and about in order while the profile is unavailable, w
   await press('About MeetPR');
   expect(mockPush).toHaveBeenCalledWith('/profile/about-meetpr');
 });
-test('CN filing number is selectable text with no press action', async () => {
+test('CN settings opens both disclosure pages below the privacy policy', async () => {
   jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'china');
+  setLocaleOverride('zh');
+  await mount(<ProfileSettingsScreen />);
+  const labels = texts().filter(text => typeof text === 'string');
+  const index = labels.indexOf('隐私政策');
+  expect(index).toBeGreaterThan(-1);
+  expect(labels.slice(index + 1, index + 4)).toEqual(['已收集个人信息清单', '第三方信息共享清单', '撤回隐私政策同意']);
+  await press('已收集个人信息清单');
+  await press('第三方信息共享清单');
+  expect(mockPush.mock.calls).toEqual([
+    [{ pathname: '/web', params: { url: 'https://meetpr.cn/privacy/collection/' } }],
+    [{ pathname: '/web', params: { url: 'https://meetpr.cn/privacy/sdk/' } }],
+  ]);
+});
+
+test.each([false, true])('CN withdrawal stops and erases telemetry only after sign-out confirmation (pending=%s)', async pending => {
+  jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'china');
+  setLocaleOverride('zh');
+  const reset = jest.fn();
+  const logout = jest.spyOn(useSessionStore.getState(), 'logout').mockResolvedValue(undefined);
+  // A pending sign-out must not leave the app usable once consent has been erased.
+  if (pending) logout.mockImplementation(() => new Promise<void>(() => {}));
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const setsKey = 'training.set-sync.v1.' + studentId;
+  const sets = JSON.stringify({ confirmed: {}, pending: [{ stableSetId: 'unsynced' }] });
+  if (pending) await AsyncStorage.setItem(setsKey, sets);
+  await AsyncStorage.setItem('meetpr.legal.accepted_version', LEGAL_VERSION);
+  await AsyncStorage.setItem('meetpr.analytics.event_queue[previous]', '[]');
+  const fetch = jest.fn<typeof globalThis.fetch>(async () => ({ status: 204 }) as Response);
+  await configure({ fetch });
+  try {
+    await track(AnalyticsEvent.AppOpen, { cold: true });
+    await mount(<PrivacyResetContext.Provider value={reset}>
+      <UnboundShellContext.Provider value={pending ? { pending: null, openDetails: jest.fn() } : null}>
+        <ProfileSettingsScreen />
+      </UnboundShellContext.Provider>
+    </PrivacyResetContext.Provider>);
+    await press('撤回隐私政策同意');
+    expect(alert.mock.calls[0][1]).toContain('不会删除');
+    expect(logout).not.toHaveBeenCalled();
+    await act(async () => alert.mock.calls[0][2]!.find(b => b.style === 'destructive')!.onPress!());
+    if (pending) {
+      expect(logout).not.toHaveBeenCalled();
+      expect(await AsyncStorage.getItem('meetpr.legal.accepted_version')).toBe(LEGAL_VERSION);
+      await press(t('student.setSync.logoutNow'));
+      expect(await AsyncStorage.getItem(setsKey)).toBe(sets);
+    }
+    expect(await AsyncStorage.getItem('meetpr.legal.accepted_version')).toBeNull();
+    expect(logout).toHaveBeenCalledTimes(1);
+    expect(reset).toHaveBeenCalledTimes(1);
+    await track(AnalyticsEvent.AppOpen, { cold: false });
+    await flushNow();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect((await AsyncStorage.getAllKeys()).filter(key => key.startsWith('meetpr.analytics.'))).toEqual([]);
+  } finally { resetAnalyticsForTests(); }
+});
+
+test('CN withdrawal preserves the current failure message without looking up the locale after reset', async () => {
+  jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'china');
+  setLocaleOverride('zh');
+  const message = t('compliance.withdrawFailed');
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const toast = jest.spyOn(ToastAndroid, 'show').mockImplementation(() => {});
+  jest.spyOn(useSessionStore.getState(), 'logout').mockRejectedValue(new Error('local sign-out failure'));
+  const reset = jest.fn(() => setLocaleOverride('en'));
+  await mount(<PrivacyResetContext.Provider value={reset}><ProfileSettingsScreen /></PrivacyResetContext.Provider>);
+  await press('撤回隐私政策同意');
+  await act(async () => alert.mock.calls[0][2]!.find(b => b.style === 'destructive')!.onPress!());
+  expect(reset).toHaveBeenCalledTimes(1);
+  expect(toast).toHaveBeenCalledWith(message, ToastAndroid.LONG);
+});
+
+test('CN filing number launches the native browser intent and reports a missing browser', async () => {
+  jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'china');
+  const openFiling = jest.fn(async () => false);
+  jest.spyOn(jest.requireMock<typeof import('expo-modules-core')>('expo-modules-core'), 'requireNativeModule')
+    .mockReturnValue({ openFiling });
+  const toast = jest.spyOn(ToastAndroid, 'show').mockImplementation(() => {});
   await mount(<AboutMeetPRPage />);
-  const number = renderer.root.findAllByType(Text).find(node => node.props.children === publisher.appRegistration);
-  expect(number).toBeDefined();
-  for (let node = number; node; node = node.parent ?? undefined) {
-    expect(node.props.onPress).toBeUndefined();
-  }
-  expect(number?.props.selectable).toBe(true);
+  expect(texts()).toContain(publisher.appRegistration);
+  await press(t('compliance.filing'));
+  expect(openFiling).toHaveBeenCalledTimes(1);
+  expect(mockPush).not.toHaveBeenCalled();
+  expect(toast).toHaveBeenCalledWith(t('compliance.filingFailed'), ToastAndroid.LONG);
 });
 test('About MeetPR shows the marketing version below the wordmark', async () => {
   setLocaleOverride('zh');
@@ -479,4 +572,48 @@ test('profile cannot replace an unfinished wizard grant until its withdrawal fla
   await press('Save');
   expect(onboardingRepository.upsert).toHaveBeenCalledWith({ injury_notes: 'New notes', injury_areas: ['knee'] });
   expect((await onboardingDraftStorage.read(studentId))?.injuryGrantCreated).toBe(false);
+});
+
+test.each<[Locale, string]>([
+  ['zh', 'CSV 文件已保存'], ['zh-Hant', 'CSV 檔案已儲存'], ['en', 'CSV file saved'],
+])('CN %s CSV export shows success only after the document is written', async (locale, copy) => {
+  jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'china');
+  setLocaleOverride(locale);
+  jest.spyOn(setsRepository, 'range').mockResolvedValue({ logs: [] });
+  jest.spyOn(exercisesRepository, 'list').mockResolvedValue({ exercises: [] });
+  const saveCsv = jest.fn(async () => true).mockResolvedValueOnce(false);
+  jest.spyOn(jest.requireMock<typeof import('expo-modules-core')>('expo-modules-core'), 'requireNativeModule')
+    .mockReturnValue({ saveCsv });
+  const toast = jest.spyOn(ToastAndroid, 'show').mockImplementation(() => {});
+  await mount(<AccountSecuritySection studentId={studentId} />);
+  await press(t('student.accountSecuritySheets.copy002'));
+  await press(t('compliance.saveCsv'));
+  expect(saveCsv).toHaveBeenCalledTimes(1);
+  expect(toast).not.toHaveBeenCalled();
+  await press(t('compliance.saveCsv'));
+  expect(toast).toHaveBeenCalledWith(copy, ToastAndroid.SHORT);
+});
+
+test.each([false, true])('CN withdrawal still signs out if analytics keys cannot be listed, retry after restart=%s', async restart => {
+  jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'china');
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const toast = jest.spyOn(ToastAndroid, 'show').mockImplementation(() => {});
+  const reset = jest.fn();
+  const logout = jest.spyOn(useSessionStore.getState(), 'logout').mockResolvedValue(undefined);
+  await AsyncStorage.setItem('meetpr.legal.accepted_version', LEGAL_VERSION);
+  await AsyncStorage.setItem('meetpr.analytics.event_queue.old', 'pending');
+  await mount(<PrivacyResetContext.Provider value={reset}><ProfileSettingsScreen /></PrivacyResetContext.Provider>);
+  await press(t('compliance.withdraw'));
+  jest.mocked(AsyncStorage.getAllKeys).mockRejectedValueOnce(new Error('unavailable'));
+  try {
+    await act(async () => alert.mock.calls[0][2]!.find(b => b.style === 'destructive')!.onPress!());
+    expect(await isPrivacyNoticeConfirmed()).toBe(false);
+    expect(reset).toHaveBeenCalledTimes(1);
+    expect(logout).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenCalledWith(t('compliance.withdrawFailed'), ToastAndroid.LONG);
+    if (restart) resetAnalyticsForTests(); // Lose the in-memory signal but keep the same installation storage.
+    await persistPrivacyNoticeConfirmation();
+    expect(await AsyncStorage.getItem('meetpr.analytics.event_queue.old')).toBeNull();
+    expect(await isPrivacyNoticeConfirmed()).toBe(true);
+  } finally { resetAnalyticsForTests(); }
 });

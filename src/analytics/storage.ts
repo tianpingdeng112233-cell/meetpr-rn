@@ -1,3 +1,4 @@
+import { privacySignal, resumePrivacyRequests } from '@/api/privacy-requests';
 import { LEGAL_VERSION } from './legal';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -17,11 +18,14 @@ export const ANALYTICS_PRIVACY_NOTICE_KEY =
   'meetpr.analytics.privacy_notice_confirmed';
 
 export const LEGAL_ACCEPTED_VERSION_KEY = 'meetpr.legal.accepted_version';
+const WITHDRAWAL_PENDING = 'withdrawn';
 
 export type AnalyticsStorage = Pick<
   typeof AsyncStorage,
   'getItem' | 'setItem' | 'removeItem'
 >;
+export type AnalyticsInstallationStorage = AnalyticsStorage &
+  Pick<typeof AsyncStorage, 'getAllKeys' | 'multiRemove'>;
 
 const QUEUE_LIMIT = 1_000;
 const QUEUE_BYTES = 1_048_576;
@@ -305,7 +309,25 @@ export async function isPrivacyNoticeConfirmed(
 }
 
 export async function persistPrivacyNoticeConfirmation(
-  storage: AnalyticsStorage = AsyncStorage,
+  storage: AnalyticsInstallationStorage = AsyncStorage,
 ): Promise<void> {
+  // Retry an interrupted purge even after process death. Ordinary upgrades keep their queues.
+  const consent = privacySignal();
+  if (consent && (consent.aborted || await storage.getItem(LEGAL_ACCEPTED_VERSION_KEY) === WITHDRAWAL_PENDING)) {
+    await clearPrivacyNoticeAndAnalytics(storage);
+  }
   await storage.setItem(LEGAL_ACCEPTED_VERSION_KEY, LEGAL_VERSION);
+  resumePrivacyRequests();
+}
+
+// Consent is installation-wide. Purge anonymous, prior account and legacy queues together.
+export async function clearPrivacyNoticeAndAnalytics(
+  storage: AnalyticsInstallationStorage = AsyncStorage,
+) {
+  // Revoke consent and mark the purge pending in one write. Never treat this as a legal version.
+  await storage.setItem(LEGAL_ACCEPTED_VERSION_KEY, WITHDRAWAL_PENDING);
+  const keys = await storage.getAllKeys();
+  const analytics = keys.filter(key => key.startsWith('meetpr.analytics.'));
+  if (analytics.length) await storage.multiRemove(analytics);
+  await storage.removeItem(LEGAL_ACCEPTED_VERSION_KEY);
 }

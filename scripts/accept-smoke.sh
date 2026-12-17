@@ -4,11 +4,13 @@
 # 一条命令做完：JS 检查 → 原生单测 → 编 CN 轨演示 release 包（debug 签名、并排包名）
 # → 装到无头模拟器 → 冷启动 → 查启动崩溃 → 截图。任何一步失败即非零退出。
 #
-# 用法：scripts/accept-smoke.sh <用途后缀> [--skip-js] [--keep-emulator]
+# 用法：scripts/accept-smoke.sh <用途后缀> [--no-demo] [--skip-js] [--keep-emulator]
 #   <用途后缀>       包名变成 com.meetpr.app.<后缀>，与正式包和别的验收包并排安装。
+#   --no-demo        非演示包，后端指向不可用的本机地址，只验首启和登录页。
 #   --skip-js        跳过 tsc / lint / jest（只想快速看能不能装机启动时用）。
 #   --keep-emulator  结束后不关模拟器（接着手动验收时用）。
 #
+# 默认验 CN 商店权限清单。EXPO_PUBLIC_ANDROID_CHANNEL=direct 可验直装包。
 # 可用环境变量覆盖：SMOKE_AVD（默认 meetpr16）、SMOKE_PORT（默认 5570）、
 # SMOKE_OUT（默认 .expo/accept-smoke/<后缀>）、SMOKE_LAUNCH_SECONDS（默认 15）。
 #
@@ -19,10 +21,12 @@ set -euo pipefail
 usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' >&2; }
 
 suffix=''
+demo=1
 skip_js=false
 keep_emulator=false
 for argument in "$@"; do
   case "$argument" in
+    --no-demo) demo=0 ;;
     --skip-js) skip_js=true ;;
     --keep-emulator) keep_emulator=true ;;
     -h|--help) usage; exit 0 ;;
@@ -51,7 +55,7 @@ fail() { printf '\n✗ 冒烟失败：%s\n   日志与截图在 %s\n' "$*" "$out
 
 if ! $skip_js; then
   # 出包用的 EXPO_PUBLIC_* 会让 jest 读到演示模式和 CN 轨而大面积假失败，这里显式去掉。
-  clean=(env -u EXPO_PUBLIC_DEMO_MODE -u EXPO_PUBLIC_BUILD_TRACK -u CI)
+  clean=(env -u EXPO_PUBLIC_DEMO_MODE -u EXPO_PUBLIC_BUILD_TRACK -u EXPO_PUBLIC_ANDROID_CHANNEL -u CI)
   step 'tsc'
   "${clean[@]}" npx tsc --noEmit || fail 'tsc 报错'
   step 'lint'
@@ -74,8 +78,13 @@ if ! $skip_js; then
 fi
 
 # 每棵工作树用自己的 TMPDIR：Metro 的转译缓存按 TMPDIR 共享，缓存键不认 EXPO_PUBLIC_* 的值。
-export EXPO_PUBLIC_DEMO_MODE=1 EXPO_PUBLIC_BUILD_TRACK=china EXPO_NO_DOTENV=1 MEETPR_FORCE_DEBUG_SIGNING=1 CI=1
+export EXPO_PUBLIC_ANDROID_CHANNEL="${EXPO_PUBLIC_ANDROID_CHANNEL:-store}"
+export EXPO_PUBLIC_DEMO_MODE="$demo" EXPO_PUBLIC_BUILD_TRACK=china EXPO_NO_DOTENV=1 MEETPR_FORCE_DEBUG_SIGNING=1 CI=1
 export TMPDIR="/tmp/meetpr-smoke-$suffix/"
+if [[ "$demo" == 0 ]]; then
+  export EXPO_PUBLIC_API_BASE_URL=http://127.0.0.1:1
+  export TMPDIR="/tmp/meetpr-smoke-$suffix-no-demo/"
+fi
 mkdir -p "$TMPDIR"
 
 step '生成原生工程并改成并排包名'
@@ -88,11 +97,16 @@ step '原生单测（与 CI 同一组）'
 (cd android && ./gradlew :expo-image-picker:testDebugUnitTest :training-video:testDebugUnitTest) \
   >"$out/gradle-test.log" 2>&1 || { gradle_failed "$out/gradle-test.log"; fail '原生单测失败（见 gradle-test.log）'; }
 # 单测与打包分两次调用：合在一次里，合并 dex 时容易把 Gradle 守护进程的堆撑爆。
+# 环境变量和内置协议 JSON 不在 BundleHermesCTask 的输入里。切模式也要重新打 JS 包。
 step 'release 包'
-(cd android && ./gradlew assembleRelease) \
+(cd android && ./gradlew :app:createBundleReleaseJsAndAssets --rerun assembleRelease) \
   >"$out/gradle.log" 2>&1 || { gradle_failed "$out/gradle.log"; fail '打包失败（见 gradle.log；若是 OutOfMemoryError，多半是同时有别的构建在跑）'; }
 apk="$root/android/app/build/outputs/apk/release/app-release.apk"
 [[ -f "$apk" ]] || fail '没有产出 app-release.apk'
+
+if [[ "$EXPO_PUBLIC_ANDROID_CHANNEL" == store ]]; then
+  scripts/check-store-manifest.sh || fail '商店包权限清单不符'
+fi
 
 started_emulator=false
 if ! "$adb" devices | grep -Eq "^$serial[[:space:]]+device"; then

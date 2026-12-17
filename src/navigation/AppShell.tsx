@@ -1,0 +1,284 @@
+import { PermissionNoticeHost } from '@/features/permissions/PermissionNotice';
+import { useQueryClient } from '@tanstack/react-query';
+import { WebPageModal } from '@/navigation/WebPageModal';
+import { BindGate } from '@/navigation/BindGate';
+import { useUnboundShell } from '@/navigation/unbound-shell';
+import { firstMeetRun } from '@/features/meet-results/reminder-storage';
+import { BadgeCaptureHost } from '@/features/video-player/BadgeCaptureHost';
+import { useChatVideoSession } from '@/features/chat/chat-videos';
+import { startExerciseNoteOutbox } from '@/features/chat/exercise-note-outbox';
+import { restTimerNotifications } from '@/features/training/rest-timer-notification';
+import { trainingVideoTrim } from '@/features/training/video-upload/training-video-module';
+import { VideoUploadNotificationSession } from '@/features/training/video-upload/VideoUploadNotificationSession';
+import { MinimumVersionGate } from '@/features/updates/MinimumVersionGate';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavigationThemeProvider } from 'expo-router';
+import { useFonts } from 'expo-font';
+import * as SplashScreen from 'expo-splash-screen';
+import { Archivo_800ExtraBold } from '@expo-google-fonts/archivo/800ExtraBold';
+import { Archivo_900Black } from '@expo-google-fonts/archivo/900Black';
+import { IBMPlexSans_400Regular } from '@expo-google-fonts/ibm-plex-sans/400Regular';
+import { IBMPlexSans_500Medium } from '@expo-google-fonts/ibm-plex-sans/500Medium';
+import { IBMPlexSans_600SemiBold } from '@expo-google-fonts/ibm-plex-sans/600SemiBold';
+import { IBMPlexSans_700Bold } from '@expo-google-fonts/ibm-plex-sans/700Bold';
+import { IBMPlexMono_400Regular } from '@expo-google-fonts/ibm-plex-mono/400Regular';
+import { IBMPlexMono_500Medium } from '@expo-google-fonts/ibm-plex-mono/500Medium';
+import { IBMPlexMono_600SemiBold } from '@expo-google-fonts/ibm-plex-mono/600SemiBold';
+import { IBMPlexMono_700Bold } from '@expo-google-fonts/ibm-plex-mono/700Bold';
+import { StatusBar } from 'expo-status-bar';
+import { useEffect, useState, type PropsWithChildren } from 'react';
+import { AppState } from 'react-native';
+
+import { t } from '@/i18n';
+import { isDemoMode } from '@/demo/mode';
+import { authTypography } from '@/features/auth/auth-typography';
+import { BUILD_TRACK } from '@/config/build-track';
+import { Toast } from '@/design/Toast';
+
+import { credentialScope } from '@/api/token-store';
+import { AnalyticsEvent, configure, flushNow, isPrivacyNoticeConfirmed, PrivacyNoticeSheet, track } from '@/analytics';
+import { shouldShowPrivacyNotice } from '@/analytics/legal';
+import { StartupOverlayContext } from '@/navigation/startup-overlay';
+import { PlanNotificationSession } from '@/features/notifications/PlanNotificationSession';
+import { TrainingReminderSession } from '@/features/settings/TrainingReminderSession';
+import { AndroidUpdateSession } from '@/features/updates/AndroidUpdateSession';
+import { LaunchSplash } from '@/features/launch/LaunchSplash';
+import { useLaunchReady } from '@/features/launch/launch-ready';
+import { QueryProvider } from '@/api/query';
+import { canUseCoachApp, isStudentRole } from '@/api/auth';
+import { useSessionStore } from '@/api/session';
+import { useChatRealtimeLifecycle } from '@/features/chat/realtime';
+import { fontNames, ThemeProvider, useColors, useTheme } from '@/design';
+
+
+const fontAssets = {
+  [fontNames.display.extraBold]: Archivo_800ExtraBold,
+  [fontNames.display.black]: Archivo_900Black,
+  [fontNames.body.regular]: IBMPlexSans_400Regular,
+  [fontNames.body.medium]: IBMPlexSans_500Medium,
+  [fontNames.body.semibold]: IBMPlexSans_600SemiBold,
+  [fontNames.body.bold]: IBMPlexSans_700Bold,
+  [fontNames.mono.regular]: IBMPlexMono_400Regular,
+  [fontNames.mono.medium]: IBMPlexMono_500Medium,
+  [fontNames.mono.semibold]: IBMPlexMono_600SemiBold,
+  [fontNames.mono.bold]: IBMPlexMono_700Bold,
+};
+
+function RootNavigator() {
+  const colors = useColors();
+  const status = useSessionStore((state) => state.status);
+  const user = useSessionStore((state) => state.user);
+  const bootstrapped = useSessionStore((state) => state.bootstrapped);
+
+  const isCoach = status === 'authenticated' && canUseCoachApp(user?.role);
+  const isStudent = bootstrapped && status === 'authenticated' && isStudentRole(user?.role);
+
+  return (
+    <Stack layout={renderNavigationLayout}
+      screenOptions={{
+        contentStyle: { backgroundColor: colors.bgBase },
+        headerShown: false,
+      }}>
+      <Stack.Screen name="index" />
+      <Stack.Protected guard={BUILD_TRACK === 'china'}>
+        <Stack.Screen name="web" options={{ presentation: 'transparentModal', animation: 'none' }} />
+      </Stack.Protected>
+      <Stack.Protected guard={!bootstrapped}>
+        <Stack.Screen name="validating" />
+      </Stack.Protected>
+      <Stack.Protected guard={bootstrapped && !isStudent && !isCoach}>
+        <Stack.Screen name="login" />
+        <Stack.Screen name="register" options={{ headerShown: true, title: t('auth.createAccount'), headerTitleStyle: authTypography() }} />
+        <Stack.Screen name="forgot-password" options={{ headerShown: true, title: t('auth.forgotHeader'), headerTitleStyle: authTypography() }} />
+      </Stack.Protected>
+      <Stack.Protected guard={isCoach}>
+        <Stack.Screen name="(coach)" />
+      </Stack.Protected>
+      <Stack.Protected guard={isStudent}>
+        <Stack.Screen name="(student)" />
+        <Stack.Screen name="training-history" />
+        <Stack.Screen name="profile/about" />
+        <Stack.Screen name="profile/health" />
+        <Stack.Screen name="profile/settings" />
+        <Stack.Screen name="profile/about-meetpr" />
+        <Stack.Screen name="profile/help" />
+        <Stack.Screen name="profile/feedback" />
+        <Stack.Screen name="profile/permissions" />
+        <Stack.Protected guard={user?.role === 'coached_student'}>
+          <Stack.Screen name="progress/calculator" />
+        </Stack.Protected>
+        <Stack.Screen name="progress/rpe-table" />
+        <Stack.Screen name="progress/e1rm" />
+        <Stack.Screen name="progress/meets" />
+        <Stack.Screen name="progress/meet-entry" />
+        <Stack.Screen name="progress/meet" />
+        <Stack.Screen name="progress/intensity" />
+        <Stack.Screen name="progress/body-weight" />
+      </Stack.Protected>
+    </Stack>
+  );
+}
+
+function LiveSessions() {
+  const user = useSessionStore(state => state.user);
+  useChatRealtimeLifecycle();
+  useChatVideoSession();
+  useEffect(() => {
+    if (
+      user?.role !== 'coached_student' &&
+      user?.role !== 'self_train_student'
+    ) {
+      return;
+    }
+    const stopOutbox = startExerciseNoteOutbox(user.id);
+    let disposed = false;
+    let stopSets: (() => void) | undefined;
+    let stop: (() => void) | undefined;
+    void import('@/features/training/set-sync/runtime').then(({ accountSetSync }) => { if (!disposed) stopSets = accountSetSync(user.id).stop; }).catch(() => undefined);
+    void import('@/features/training/video-upload/manager')
+      .then(({ videoUploadManager }) => disposed ? undefined : videoUploadManager.start(user.id))
+      .then(cleanup => { if (disposed) cleanup?.(); else stop = cleanup; })
+      .catch(() => undefined);
+    return () => { disposed = true; stopOutbox(); stop?.(); stopSets?.(); };
+  }, [user?.id, user?.role]);
+
+  return <><PlanNotificationSession /><VideoUploadNotificationSession /></>;
+}
+
+function StudentNavigation({ children }: PropsWithChildren) {
+  const shell = useUnboundShell();
+  return <>{!shell && <LiveSessions />}{children}</>;
+}
+
+function NavigationLayout({ children }: PropsWithChildren) {
+  const client = useQueryClient();
+  const user = useSessionStore(state => state.user);
+  const authenticated = useSessionStore(state => state.bootstrapped && state.status === 'authenticated');
+  if (!authenticated || !user) return children;
+  const content = <StudentNavigation key={user.id}>{children}</StudentNavigation>;
+  return user.role === 'coached_student'
+    ? <BindGate key={user.id} studentId={user.id} client={client}>{content}</BindGate> : content;
+}
+
+function renderNavigationLayout({ children, state }: PropsWithChildren<{
+  state: { index: number; routes: readonly { name: string }[] };
+}>) {
+  // BindGate can withhold the stack while the privacy notice is already visible.
+  return <>
+    <NavigationLayout>{children}</NavigationLayout>
+    {state.routes[state.index]?.name === 'web' && <WebPageModal />}
+  </>;
+}
+
+function PermissionNotices() {
+  const userId = useSessionStore(state => state.user?.id);
+  return userId ? <PermissionNoticeHost key={userId} /> : null;
+}
+
+type LaunchProps = { reportLaunch: boolean; skipSplash: boolean };
+
+function ThemedRoot({ reportLaunch, skipSplash }: LaunchProps) {
+  const { colors, scheme } = useTheme();
+  const baseTheme = scheme === 'dark' ? DarkTheme : DefaultTheme;
+  const navigationTheme = {
+    ...baseTheme,
+    colors: {
+      ...baseTheme.colors,
+      primary: colors.gold500,
+      background: colors.bgBase,
+      card: colors.surfaceCard,
+      text: colors.textPrimary,
+      border: colors.borderDefault,
+    },
+  };
+  const bootstrap = useSessionStore((state) => state.bootstrap);
+  const authenticated = useSessionStore(state => state.status === 'authenticated');
+  const [noticeRequired, setNoticeRequired] = useState<boolean | null>(BUILD_TRACK === 'china' ? false : null);
+  const privacyChecked = noticeRequired !== null;
+  const privacyNoticeVisible = authenticated && noticeRequired === true;
+  const [updateBlocked, setUpdateBlocked] = useState(true);
+  const bootstrapped = useSessionStore((state) => state.bootstrapped);
+  // Cold-start splash (spec 099): app-shell sheets wait until it has left.
+  const [splashGone, setSplashGone] = useState(skipSplash);
+  const launchReady = useLaunchReady();
+
+  useEffect(() => {
+    void bootstrap();
+    if (BUILD_TRACK !== 'global') return;
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void useSessionStore.getState().reportTimezone();
+    });
+    return () => subscription.remove();
+  }, [bootstrap]);
+
+  useEffect(() => {
+    if (!bootstrapped || BUILD_TRACK === 'china') return;
+    let mounted = true;
+    void isPrivacyNoticeConfirmed().catch(() => false).then(acceptedCurrentVersion => {
+      if (mounted) {
+        setNoticeRequired(shouldShowPrivacyNotice({
+          authenticated, acceptedCurrentVersion, demo: isDemoMode(),
+        }));
+      }
+    });
+    return () => { mounted = false; };
+  }, [bootstrapped, authenticated]);
+
+  useEffect(() => {
+    if (!bootstrapped) return;
+    let mounted = true;
+    const owner = () => {
+      const session = useSessionStore.getState();
+      return session.status === 'authenticated' && session.user ? session.user.id + ':' + credentialScope() : null;
+    };
+    const startupOwner = owner();
+    void configure({ owner })
+      .then(async config => {
+        if (!reportLaunch || !mounted || !config.enabled || !config.privacyNoticeConfirmed || owner() !== startupOwner) return;
+        await track(AnalyticsEvent.AppOpen, { cold: true });
+        await flushNow();
+      })
+      .catch(() => undefined);
+    return () => { mounted = false; };
+  }, [bootstrapped, reportLaunch]);
+
+  return (
+    <NavigationThemeProvider value={navigationTheme}>
+      <AndroidUpdateSession enabled={splashGone && bootstrapped && privacyChecked && !privacyNoticeVisible} onBlockingChange={setUpdateBlocked} />
+      <QueryProvider>
+        <StatusBar style={scheme === 'light' ? 'dark' : 'light'} />
+        <StartupOverlayContext.Provider value={!splashGone || !privacyChecked || privacyNoticeVisible || updateBlocked}>
+          <BadgeCaptureHost><RootNavigator /></BadgeCaptureHost>
+        </StartupOverlayContext.Provider>
+        <TrainingReminderSession />
+        <PermissionNotices />
+        <Toast />
+        {BUILD_TRACK === 'global' && <PrivacyNoticeSheet
+          onConfirmed={() => setNoticeRequired(false)}
+          visible={splashGone && privacyNoticeVisible}
+        />}
+        {splashGone ? null : <LaunchSplash onGone={() => setSplashGone(true)} ready={launchReady} />}
+      </QueryProvider>
+    </NavigationThemeProvider>
+  );
+}
+
+let gallerySweepStarted = false;
+
+export default function AppShell(props: LaunchProps) {
+  useEffect(() => {
+    // The CN native module can exist before consent. Sweep once after the gate opens.
+    if (BUILD_TRACK === 'china' && !isDemoMode() && !gallerySweepStarted) {
+      gallerySweepStarted = true;
+      void Promise.resolve().then(() => trainingVideoTrim().cleanGalleryOrphans()).catch(() => undefined);
+    }
+    restTimerNotifications.hide();
+    void firstMeetRun().catch(() => undefined);
+  }, []);
+  const [loaded, error] = useFonts(fontAssets);
+  useEffect(() => {
+    if (loaded || error) void SplashScreen.hideAsync();
+  }, [loaded, error]);
+  // A failed font load falls back to the platform font instead of stranding startup.
+  if (!loaded && !error) return null;
+  return <ThemeProvider><MinimumVersionGate><ThemedRoot {...props} /></MinimumVersionGate></ThemeProvider>;
+}
