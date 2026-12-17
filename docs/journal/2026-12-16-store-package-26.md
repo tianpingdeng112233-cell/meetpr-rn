@@ -39,3 +39,19 @@ David 选定的修法是商店渠道不再监听开机与更新广播（#304，�
 同日第二版包重新提交小米后，小米「APP 隐私合规检测」记录显示最新检测时间 2026-12-16 10:34:05（页面按浏览器时区 GMT 显示，即北京时间 18:34），结果「通过」（David 截图）。
 
 未验：登录后实际排一条定时提醒、划掉应用后等它弹出；真机；其余五家商店机检。
+
+## 2026-12-17 OPPO 驳回与第三版商店包
+
+第二版包 12/16 晚提交 OPPO 开放平台，OPPO 自助隐私检测与正式审核（12/16 21:28 驳回邮件）都判 1.2「同意前读取已安装的应用」、1.3「同意后读取已安装的应用但未明示」不通过，其余检测项通过或属开发者自评。两项堆栈相同：`expo-web-browser` 的 `CustomTabsActivitiesHelper.canResolveIntent` 调 `PackageManager.queryIntentActivities`，由检测员点隐私弹窗里的 meetpr.cn 协议链接触发。修复见 #307（CN 轨网页链接改为应用内 WebView 打开，[JOURNAL](2026-12-16-oppo-scan-legal-links.md)），合入 main@1384f5df。
+
+同日重新签名出第三版商店包：包名与版本仍为 com.meetpr.app 1.0.0 (26)，证书 SHA-256 不变（bef954dc…b746），APK SHA-256 9c5feccb23728fadea3713c20bb789ce8e77a48b2b4cd0c7e0a22d9cb3806bd6，MD5 b6873cffbf15791d36a3a0d54810bfa0，大小 59,538,979 字节。
+
+第三版正式签名包核对：
+
+- 权限 15 项，与第二版逐项一致（新增的 react-native-webview 未带入权限）。
+- 模拟器 meetpr16：全新安装冷启动停在登录页；未勾选同意时点「Privacy Policy」，在应用内打开 meetpr.cn 隐私政策，返回仍在登录页。
+- 本地构建 react-native-webview 需从 Google Maven 拉 AGP 7.0.4 作 buildscript classpath；本机 Gradle 不读 shell 代理变量，首次需带 `-Dhttps.proxyHost/-Dhttps.proxyPort` 预拉一次，之后走缓存。
+
+各商店用包：OPPO 换第三版重新检测并重新提交；华为、小米第二版仍在审核，审核结果出来前不换包；vivo、荣耀、应用宝直接用第三版。
+
+未验：OPPO 用第三版的检测结果（已提交检测）；真机。
