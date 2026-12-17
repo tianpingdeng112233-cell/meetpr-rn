@@ -22,6 +22,10 @@ import { allDayLogRequest } from './all-day-sheet';
 import { summarizeExercise, type ExerciseSummaryActual } from './exercise-summary';
 import { metricDisplay, metricStored, POUNDS_PER_KG } from '@/domain/measurement';
 
+const cell = { height: spacing.xxl, justifyContent: 'center' } as const;
+const singleLine = { numberOfLines: 1, adjustsFontSizeToFit: true };
+const leadingCell = { ...cell, width: spacing.xxl, alignItems: 'center' } as const;
+
 function displayWeight(text: string, unit: 'kg' | 'lb') {
   return text && unit === 'lb' ? metricDisplay(text, POUNDS_PER_KG) || '0' : text;
 }
@@ -139,8 +143,22 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
                 const weightChanged = differences?.weight != null;
                 const historicalWeight = display.previousWeightKg != null && allowsHistoricalWeight(prescription);
                 const textColor = (historyPrefill || (weightChanged && !historicalWeight)) ? colors.goldText : colors.textPrimary;
-                const rowContent = <View onTouchEnd={event => event.stopPropagation()} testID={`all-day-row-${row.stableSetId}`} key={row.stableSetId} ref={view => { if (view) rowViews.current.set(row.stableSetId, view); else rowViews.current.delete(row.stableSetId); }} style={{ borderBottomWidth: 1, borderBottomColor: colors.borderDefault, backgroundColor: active ? colors.goldSoft : short ? colors.dangerSoft : colors.surfaceCard }}>
+                const resultColor = row.status === 'complete' ? colors.success : row.status === 'failed' ? colors.danger : undefined;
+                const rowContent = <View onTouchEnd={event => event.stopPropagation()} testID={`all-day-row-${row.stableSetId}`} key={row.stableSetId} ref={view => { if (view) rowViews.current.set(row.stableSetId, view); else rowViews.current.delete(row.stableSetId); }} style={{ backgroundColor: active ? colors.goldSoft : short ? colors.dangerSoft : colors.surfaceCard }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                  {!row.kind ? <Pressable accessibilityRole="button" disabled={!editable} testID={`all-day-result-${row.stableSetId}`}
+                    accessibilityLabel={t(row.status === 'complete' ? 'training.result.markFailed' : row.status === 'failed' ? 'training.result.clear' : 'training.result.complete', [ordinal])}
+                    onPress={() => { pad.current?.dismiss(); onResult(display); }}
+                    style={leadingCell}>
+                    <View style={{ width: spacing.point28, height: spacing.point28, borderRadius: spacing.point14, borderWidth: 1.8,
+                      borderColor: resultColor ?? colors.textGhost, backgroundColor: resultColor, alignItems: 'center', justifyContent: 'center' }}>
+                      {row.status === 'pending'
+                        ? <Text style={{ ...font.mono(12, 'semibold'), color: colors.textSecondary }}>{ordinal}</Text>
+                        : <MaterialCommunityIcons name={row.status === 'failed' ? 'close' : 'check'} size={15} color={colors.inkOnCTAFill} />}
+                    </View>
+                  </Pressable> : <View style={leadingCell}>
+                    <Text style={{ ...font.mono(12, 'bold'), color: colors.goldText }}>{warmup ? t('training.warmup.marker') : ordinal}</Text>
+                  </View>}
                   {active ? <View style={{ flex: 1, flexDirection: 'row', padding: 8, gap: 8 }}>
                     {(['weight', 'reps', display.effortKind === 'rir' ? 'rir' : 'rpe'] as const).map(field => <View key={field} style={{ flex: field === 'weight' ? 1.5 : 1, gap: 4 }}>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4, marginVertical: -4 }}>
@@ -158,38 +176,33 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
                       </Pressable>
                     </View>)}
                     {percentage}
-                  </View> : <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', minHeight: 38 }}>
+                  </View> : <>
                     <Pressable disabled={!editable} accessibilityRole="button" accessibilityLabel={t(warmup ? 'training.warmup.set' : 'training.allDay.editSet', [ordinal])}
                       accessibilityActions={removable ? [{ name: 'remove', label: t('student.added.removeSet') }] : []}
                       onAccessibilityAction={event => { if (removable && event.nativeEvent.actionName === 'remove') onRemoveSet(row); }}
-                      onPress={() => edit(row)} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', minHeight: 38, paddingHorizontal: 8, gap: 8 }}>
-                      <Text style={{ ...font.mono(12), color: warmup ? colors.goldText : colors.textMuted, fontWeight: warmup ? 'bold' : undefined, width: 18 }}>{warmup ? t('training.warmup.marker') : ordinal}</Text>
-                      <View style={{ flex: 1, flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', gap: 3 }}>
-                        <Text testID={`all-day-weight-${row.stableSetId}`} style={{ ...font.mono(15, 'semibold'), color: textColor }}>{displayWeight(display.weightText, unit) || '—'}</Text><Text style={{ ...font.body(12), color: colors.textMuted }}>{unit}</Text>
-                        {weightChanged && differences?.weight !== '—' ? <Text style={{ ...font.body(10), color: colors.textMuted }}>{t('training.allDay.original', [unit === 'lb' ? differences!.weight!.replace(/\d+(?:\.\d+)?/g, value => displayWeight(value, unit)) : differences!.weight!])}</Text> : null}
+                      onPress={() => edit(row)} style={{ ...cell, flex: 1 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: spacing.xs }}>
+                        <Text {...singleLine} testID={`all-day-weight-${row.stableSetId}`} style={{ ...font.mono(15, 'semibold'), flexShrink: 1, color: textColor }}>{displayWeight(display.weightText, unit) || '—'}</Text>
+                        <Text style={{ ...font.body(12), color: colors.textMuted }}>{unit}</Text>
                       </View>
+                      {weightChanged && differences?.weight !== '—' ? <Text {...singleLine} style={{ ...font.body(10), color: colors.textMuted }}>{t('training.allDay.original', [unit === 'lb' ? differences!.weight!.replace(/\d+(?:\.\d+)?/g, value => displayWeight(value, unit)) : differences!.weight!])}</Text> : null}
                     </Pressable>
-                    <Pressable testID={`all-day-edit-reps-${row.stableSetId}`} disabled={!editable} accessibilityRole="button" accessibilityLabel={t('student.accessory.pad.reps')} onPress={() => edit(row, 'reps')} style={{ minHeight: 38, justifyContent: 'center', paddingHorizontal: 4 }}>
-                        <Text style={{ ...font.mono(15, 'semibold'), color: short ? colors.danger : differences?.reps ? colors.goldText : colors.textPrimary }}>× {short ? `${display.repsText}/${prescription.reps}` : display.repsText || '—'}</Text>
-                        {differences?.reps && !short ? <Text style={{ ...font.body(10), color: colors.textMuted }}>{t('training.allDay.original', [differences.reps])}</Text> : null}
+                    <Pressable testID={`all-day-edit-reps-${row.stableSetId}`} disabled={!editable} accessibilityRole="button" accessibilityLabel={t('student.accessory.pad.reps')} onPress={() => edit(row, 'reps')} style={{ ...cell, width: spacing.point52 }}>
+                      <Text {...singleLine} style={{ ...font.mono(15, 'semibold'), color: short ? colors.danger : differences?.reps ? colors.goldText : colors.textPrimary }}>× {short ? `${display.repsText}/${prescription.reps}` : display.repsText || '—'}</Text>
+                      {differences?.reps && !short ? <Text {...singleLine} style={{ ...font.body(10), color: colors.textMuted }}>{t('training.allDay.original', [differences.reps])}</Text> : null}
                     </Pressable>
-                    <Pressable testID={`all-day-edit-effort-${row.stableSetId}`} disabled={!editable} accessibilityRole="button" accessibilityLabel={(display.effortKind ?? 'rpe').toUpperCase()} onPress={() => edit(row, display.effortKind ?? 'rpe')} style={{ minHeight: 38, justifyContent: 'center', paddingHorizontal: 4 }}>
-                      <View><Text style={{ ...font.mono(13), color: differences?.effort ? colors.goldText : colors.textSecondary }}>{`${display.effortKind === 'rir' ? 'RIR' : 'RPE'} ${display.rpeText || '—'}`}</Text>{differences?.effort && differences.effort !== '—' ? <Text style={{ ...font.body(10), color: colors.textMuted }}>{t('training.allDay.original', [differences.effort])}</Text> : null}</View>
+                    <Pressable testID={`all-day-edit-effort-${row.stableSetId}`} disabled={!editable} accessibilityRole="button" accessibilityLabel={(display.effortKind ?? 'rpe').toUpperCase()} onPress={() => edit(row, display.effortKind ?? 'rpe')} style={{ ...cell, width: spacing.xxxl }}>
+                      <Text {...singleLine} style={{ ...font.mono(13), color: differences?.effort ? colors.goldText : colors.textSecondary }}>{`${display.effortKind === 'rir' ? 'RIR' : 'RPE'} ${display.rpeText || '—'}`}</Text>
+                      {differences?.effort && differences.effort !== '—' ? <Text {...singleLine} style={{ ...font.body(10), color: colors.textMuted }}>{t('training.allDay.original', [differences.effort])}</Text> : null}
+                      {percentage}
                     </Pressable>
-                    {percentage}
-                  </View>}
-                  {!row.kind ? <Pressable accessibilityRole="button" disabled={!editable} testID={`all-day-result-${row.stableSetId}`}
-                    accessibilityLabel={t(row.status === 'complete' ? 'training.result.markFailed' : row.status === 'failed' ? 'training.result.clear' : 'training.result.complete', [ordinal])}
-                    onPress={() => { pad.current?.dismiss(); onResult(display); }}
-                    style={{ minWidth: spacing.minimumHitTarget, minHeight: spacing.minimumHitTarget, alignItems: 'center', justifyContent: 'center' }}>
-                    <MaterialCommunityIcons name={row.status === 'failed' ? 'close' : row.status === 'complete' ? 'check' : 'circle-outline'} size={18}
-                      color={row.status === 'failed' ? colors.danger : row.status === 'complete' ? colors.success : colors.textMuted} />
-                  </Pressable> : null}
-                  {warmup ? <View style={{ width: 44 }} /> : editable ? <VideoAttachmentControls context={rowContext(display)} onActivityChange={onVideoActivity} compact studentId={studentId} stableSetId={row.stableSetId} editable
+                  </>}
+                  {warmup ? <View style={{ width: spacing.xxl }} /> : editable ? <VideoAttachmentControls context={rowContext(display)} onActivityChange={onVideoActivity} compact studentId={studentId} stableSetId={row.stableSetId} editable
                     badge={badge}
                     buildLogRequest={() => allDayLogRequest(display)} ensureSetLog={() => ensureSetLog(display)} /> : <CompletedSetVideo compact setLogId={row.sourceLog?.id ?? null} stableSetId={row.stableSetId}
                     badge={badge} />}
                   </View>
+                  <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: spacing.point1, backgroundColor: colors.borderDefault }} />
                   {row.planSet.coach_note ? <Text style={{ paddingHorizontal: 8, ...font.body(11), color: colors.goldText }}>{t('training.allDay.coachNote', [row.planSet.coach_note])}</Text> : null}
                 </View>;
                 return editable && studentRow ? <AddedSetSwipeRow key={row.stableSetId} enabled={removable} rowId={row.stableSetId}
