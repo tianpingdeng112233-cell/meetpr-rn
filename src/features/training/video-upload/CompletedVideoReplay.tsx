@@ -84,7 +84,7 @@ export function CompletedVideoGroup({ sets, children, compact = false }: { sets:
   const shell = useUnboundShell();
   const failed = !shell && resolved.some(set => hasVideoDeliveryFailure(set.entry));
   const hasVideo = failed || resolved.some(set => set.video !== null || set.entry.status !== 'none');
-  const width = compact ? (hasVideo ? 40 : 0) : failed ? 100 : hasVideo ? 22 : 0;
+  const width = compact ? (hasVideo ? spacing.xxl : 0) : failed ? 100 : hasVideo ? 22 : 0;
   return <VideoColumnContext.Provider value={width}>{children(hasVideo)}</VideoColumnContext.Provider>;
 }
 
@@ -104,12 +104,14 @@ export function CompletedSetVideo({ setLogId, stableSetId, badge, compact = fals
     const delivered = video && (videos.some(remote => remote.id === video.attachmentId && setLogId && remote.set_log_id === setLogId)
       || (entry.status === 'uploaded' && entry.setLogId && entry.attachmentId));
     if (shell && !delivered) return null;
-    if (!video && entry.status === 'none') return reserveColumn ? <View testID="completed-video-placeholder" style={{ width: 40 }} /> : null;
+    if (!video && entry.status === 'none') return reserveColumn ? <View testID="completed-video-placeholder" style={{ width: reserveColumn }} /> : null;
+    const target = reserveColumn ? { width: reserveColumn, height: reserveColumn }
+      : { width: spacing.point40, minHeight: spacing.minimumHitTarget };
     const transferring = entry.status === 'uploading';
     const state = setVideoCameraState(entry, Boolean(delivered));
     return <Pressable accessibilityRole="button" accessibilityValue={transferring ? { min: 0, max: 100, now: Math.round(entry.progress * 100) } : undefined} accessibilityLabel={t(delivered ? 'chat.playVideo' : state === 'failed' ? 'student.videoDelivery.notUploaded' : 'student.videoUpload.sending')}
       disabled={!delivered} onPress={() => { if (delivered && video) play({ ...video, badge }); }}
-      style={{ width: 40, minHeight: spacing.minimumHitTarget, alignItems: 'center', justifyContent: 'center' }}>
+      style={{ ...target, alignItems: 'center', justifyContent: 'center' }}>
       <SetVideoCamera state={state} />
     </Pressable>;
   }

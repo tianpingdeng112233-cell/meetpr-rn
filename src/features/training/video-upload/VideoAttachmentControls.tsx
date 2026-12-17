@@ -275,7 +275,7 @@ export function VideoAttachmentControls({
         </View> : null}
       </View>;
   if (cameraOnly) return <>
-    <Pressable accessibilityRole="button" accessibilityValue={transferring ? { min: 0, max: 100, now: percentage } : undefined} accessibilityLabel={t(cameraLabels[cameraState])} onPress={() => { if (record.status !== 'none') setDetailVisible(true); else void choose('camera'); }} style={{ width: 40, minHeight: 38, justifyContent: 'center', alignItems: 'center' }}>
+    <Pressable accessibilityRole="button" accessibilityValue={transferring ? { min: 0, max: 100, now: percentage } : undefined} accessibilityLabel={t(cameraLabels[cameraState])} onPress={() => { if (record.status !== 'none') setDetailVisible(true); else void choose('camera'); }} style={{ width: spacing.xxl, height: spacing.xxl, justifyContent: 'center', alignItems: 'center' }}>
       <SetVideoCamera state={cameraState} />
     </Pressable>
     {detailVisible ? <Modal visible animationType="slide" onRequestClose={() => setDetailVisible(false)}><View style={{ flex: 1, backgroundColor: colors.bgBase, padding: 16, paddingTop: 48 }}>

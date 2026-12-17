@@ -25,7 +25,7 @@ import { CoachDayDetailView } from '@/features/coach/student-detail/CoachDayDeta
 import { setLocaleOverride, t, type Locale } from '@/i18n';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFocusEffect } from 'expo-router';
-import { AccessibilityInfo, Alert, AppState, Text, TextInput, Modal, ScrollView, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, Alert, AppState, Text, TextInput, Modal, ScrollView, StyleSheet, Vibration, View } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { MeetWeightStrip } from '../MeetWeightStrip';
 import { TrainingWeekStrip } from '../TrainingWeekStrip';
@@ -144,6 +144,104 @@ test('the loaded workout has no readiness check-in label or sheet copy', async (
   const labels = renderer.root.findAll(node => typeof node.props.accessibilityLabel === 'string')
     .map(node => node.props.accessibilityLabel);
   expect([...labels, ...copy()].join('\n')).not.toMatch(/readiness/i);
+});
+
+test('107 the numbered result leads the set before weight, reps, effort and camera, including during editing', async () => {
+  await mount(); await expandFirst();
+  const id = plan.days[0].exercises[0].sets[0].id;
+  const row = renderer.root.findAllByType(View).find(node => node.props.testID === `all-day-row-${id}`)!;
+  const fields = () => row.findAll(node => node.type === VideoAttachmentControls ||
+    ((node.type === FeedbackPressable || node.type === Text) && node.props.testID))
+    .map(node => node.props.testID ?? 'camera');
+  expect(fields()).toEqual([`all-day-result-${id}`, `all-day-weight-${id}`, `all-day-edit-reps-${id}`, `all-day-edit-effort-${id}`, 'camera']);
+  const result = row.findAllByProps({ testID: `all-day-result-${id}` })[0];
+  expect(result.findByType(Text).props.children).toBe(1);
+  await press('Edit set 1');
+  expect(fields()).toEqual([`all-day-result-${id}`, 'camera']);
+  expect(row.findAllByProps({ testID: `all-day-result-${id}` })[0]).toBe(result);
+});
+
+test.each(['warmup', 'extra'] as const)('107 %s keeps a plain leading marker while editing and after dismissal', async kind => {
+  setLocaleOverride('zh');
+  await mount(); await expandFirst();
+  const warmup = kind === 'warmup';
+  await press(warmup ? t('training.warmup.add') : `＋ ${t('student.added.addSet')}`);
+  const id = sheetRows().find(row => row.kind === kind)!.stableSetId;
+  const expectMarker = () => {
+    const row = renderer.root.findAllByType(View).find(node => node.props.testID === `all-day-row-${id}`)!;
+    expect(row.findAllByProps({ testID: `all-day-result-${id}` })).toHaveLength(0);
+    expect(row.findAllByType(Text)[0].props.children).toBe(warmup ? '热' : 2);
+  };
+  expectMarker();
+  await act(async () => renderer.root.findByType(NumberPad).props.onCancel());
+  expectMarker();
+});
+
+test('107 expanded set targets leave the remaining width for weight', async () => {
+  await mount(); await expandFirst();
+  const id = plan.days[0].exercises[0].sets[0].id;
+  const row = renderer.root.findAllByType(View).find(node => node.props.testID === `all-day-row-${id}`)!;
+  const targets = row.findAllByType(FeedbackPressable).map(node => StyleSheet.flatten(node.props.style));
+  expect(targets).toMatchObject([
+    { width: 48, height: 48 }, { flex: 1, height: 48 }, { width: 52, height: 48 },
+    { width: 64, height: 48 }, { width: 48, height: 48 },
+  ]);
+});
+
+// Press through FeedbackPressable's disabled guard, including on read-only days.
+const control = (testID: string) => renderer.root.find(node =>
+  node.props.testID === testID && node.type !== FeedbackPressable && typeof node.props.onPress === 'function');
+const pressControl = async (testID: string) => {
+  await act(async () => { control(testID).props.onPress(); });
+};
+
+test('107 result cycles through complete, failed and pending with light, warning and silent feedback', async () => {
+  const exercise = plan.days[0].exercises[0];
+  const second = { ...exercise.sets[0], id: '70000000-0000-4000-8000-000000000001', set_number: 2 };
+  servedPlan = { ...plan, days: [{ ...plan.days[0], exercises: [{ ...exercise, sets: [...exercise.sets, second] }] }] };
+  await mount(); await expandFirst();
+  const vibrate = jest.spyOn(Vibration, 'vibrate').mockImplementation(() => {}).mockClear();
+  const result = `all-day-result-${exercise.sets[0].id}`;
+  const feedback = [];
+  for (const status of ['complete', 'failed', 'pending']) {
+    await pressControl(result);
+    expect(sheetRows()[0].status).toBe(status);
+    feedback.push(vibrate.mock.calls);
+    vibrate.mockClear();
+  }
+  expect(feedback).toEqual([[[15]], [[[0, 20, 25, 20]]], []]);
+});
+
+const serveTwoExercises = () => {
+  const first = plan.days[0].exercises[0];
+  const second = { ...first, id: '50000000-0000-4000-8000-000000000001', sort_order: 1,
+    sets: [{ ...first.sets[0], id: '70000000-0000-4000-8000-000000000001', plan_exercise_id: '50000000-0000-4000-8000-000000000001' }] };
+  servedPlan = { ...plan, days: [{ ...plan.days[0], exercises: [first, second] }] };
+  return { first, second };
+};
+
+test('107 exercise check vibrates once on completion and stays silent on cancellation', async () => {
+  const { first } = serveTwoExercises();
+  await mount();
+  const check = `all-day-check-${first.id}`;
+  const vibrate = jest.spyOn(Vibration, 'vibrate').mockImplementation(() => {}).mockClear();
+  await pressControl(check);
+  expect(control(check).props.accessibilityState.checked).toBe(true);
+  expect(vibrate.mock.calls).toEqual([[15]]);
+  vibrate.mockClear();
+  await pressControl(check);
+  expect(control(check).props.accessibilityState.checked).toBe(false);
+  expect(vibrate).not.toHaveBeenCalled();
+});
+
+test.each(['result', 'check'])('107 a rejected local save leaves the %s silent', async target => {
+  await mount(); await expandFirst();
+  const exercise = plan.days[0].exercises[0];
+  const vibrate = jest.spyOn(Vibration, 'vibrate').mockImplementation(() => {}).mockClear();
+  jest.mocked(AsyncStorage.setItem).mockRejectedValueOnce(new Error('Storage unavailable'));
+  await pressControl(target === 'result' ? `all-day-result-${exercise.sets[0].id}` : `all-day-check-${exercise.id}`);
+  expect(Alert.alert).toHaveBeenCalled();
+  expect(vibrate).not.toHaveBeenCalled();
 });
 
 test('107 tapping a row edits in place and checking an exercise collapses its rows', async () => {
@@ -293,6 +391,13 @@ test.each<[number, number, boolean]>([[1, 1, true], [2, 6, true], [2, 8, false]]
     expect(renderer.root.findAllByType(HoldToCompleteButton)).toHaveLength(0);
     expect(renderer.root.findAllByType(VideoAttachmentControls)).toHaveLength(0);
     expect(renderer.root.findAll(node => node.props.onPress && node.props.accessibilityRole === 'checkbox')).toHaveLength(0);
+    const exercise = settled.exercises[0];
+    const result = `all-day-result-${exercise.sets[0].id}`;
+    const vibrate = jest.spyOn(Vibration, 'vibrate').mockImplementation(() => {}).mockClear();
+    expect(renderer.root.findAllByProps({ testID: `all-day-check-${exercise.id}` })).toHaveLength(0);
+    expect(control(result).props.disabled).toBe(true);
+    await pressControl(result);
+    expect(vibrate).not.toHaveBeenCalled();
     expect(renderer.root.findAll(node => node.props.onPress && node.props.accessibilityLabel === 'Edit set 1').every(node => node.props.disabled)).toBe(true);
     expect(renderer.root.findAll(node => node.props.onAccessibilityAction && node.props.accessibilityActions?.length)).toHaveLength(0);
     expect(copy()).not.toContain(t('student.added.addSet'));
@@ -834,10 +939,7 @@ test('editing a set retains its camera control and supplies the edited values', 
 });
 
 test('the first exercise starts collapsed and checking each exercise expands the next one', async () => {
-  const first = plan.days[0].exercises[0];
-  const second = { ...first, id: '50000000-0000-4000-8000-000000000001', sort_order: 1,
-    sets: [{ ...first.sets[0], id: '70000000-0000-4000-8000-000000000001', plan_exercise_id: '50000000-0000-4000-8000-000000000001' }] };
-  servedPlan = { ...plan, days: [{ ...plan.days[0], exercises: [first, second] }] };
+  const { first, second } = serveTwoExercises();
   await mount();
   const expanded = (id: string) => renderer.root.findAll(node => node.props.testID === `all-day-exercise-${id}` && node.props.onPress)[0].props.accessibilityState.expanded;
   const check = async (id: string) => {
@@ -858,15 +960,13 @@ test('the first exercise starts collapsed and checking each exercise expands the
 });
 
 test.each(['saved', 'failed'])('cancelling a pending check stays on that exercise after its save %s', async outcome => {
-  const first = plan.days[0].exercises[0];
-  const second = { ...first, id: '50000000-0000-4000-8000-000000000001', sort_order: 1,
-    sets: [{ ...first.sets[0], id: '70000000-0000-4000-8000-000000000001', plan_exercise_id: '50000000-0000-4000-8000-000000000001' }] };
-  servedPlan = { ...plan, days: [{ ...plan.days[0], exercises: [first, second] }] };
+  const { first, second } = serveTwoExercises();
   await mount();
   await expandFirst();
   let release: (() => void) | undefined;
   jest.mocked(AsyncStorage.setItem).mockImplementationOnce(() => new Promise<void>((resolve, reject) => { release = () => outcome === 'saved' ? resolve() : reject(new Error('Storage unavailable')); }));
   const check = () => renderer.root.findAll(node => node.props.testID === `all-day-check-${first.id}` && node.props.onPress)[0];
+  const vibrate = jest.spyOn(Vibration, 'vibrate').mockImplementation(() => {}).mockClear();
   try {
     await act(async () => { check().props.onPress(); await new Promise(resolve => setTimeout(resolve, 10)); });
     expect(release).toBeDefined();
@@ -874,6 +974,7 @@ test.each(['saved', 'failed'])('cancelling a pending check stays on that exercis
     await act(async () => check().props.onPress());
     await act(async () => { release!(); await new Promise(resolve => setTimeout(resolve, 30)); });
     expect(check().props.accessibilityState.checked).toBe(false);
+    expect(vibrate).not.toHaveBeenCalled();
     const expanded = (id: string) => renderer.root.findAll(node => node.props.testID === `all-day-exercise-${id}` && node.props.onPress)[0].props.accessibilityState.expanded;
     expect(expanded(first.id)).toBe(true); expect(expanded(second.id)).toBe(false);
   } finally { release?.(); }

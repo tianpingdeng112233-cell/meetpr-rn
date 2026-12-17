@@ -31,7 +31,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, Alert, AppState, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, RefreshControl, ScrollView, StyleSheet, Text, Vibration, View } from 'react-native';
 import { isAccessoryExercise } from './accessory-quick-log';
 import { effortFields, type EffortKind } from './actual-effort';
 import { allDayLogRequest, buildAllDaySheet, completionWrites, holdCompletionBody } from './all-day-sheet';
@@ -947,6 +947,7 @@ export function TodayWorkoutView() {
         await saveRow(row, request);
         if (row.status === 'pending') affected.push(row);
       }
+      if (exerciseCheckOperations.current[checkKey] === version) Vibration.vibrate(15);
       if (exerciseCheckVersions.current[reviewKey] !== version) return;
       const index = sheet.exercises.findIndex(block => block.exercise.id === id);
       const following = index < 0 ? null : sheet.exercises[index + 1]?.exercise.id ?? null;
@@ -1089,8 +1090,12 @@ export function TodayWorkoutView() {
               onSave={saveEditedRow}
               onResult={row => {
                 const recordSingle = trainingActions.prepareResult('single');
-                void saveRow(row, { ...allDayLogRequest(row), completed: row.status === 'pending', failed: row.status === 'complete' })
-                  .then(() => recordSingle([row])).catch(() => undefined);
+                const request = { ...allDayLogRequest(row), completed: row.status === 'pending', failed: row.status === 'complete' };
+                void saveRow(row, request).then(() => {
+                  recordSingle([row]);
+                  if (request.completed) Vibration.vibrate(15);
+                  else if (request.failed) Vibration.vibrate([0, 20, 25, 20]);
+                }).catch(() => undefined);
               }}
               onExpand={id => { setSwipeOffer(null); setExpandedExercises(current => ({ ...current, [reviewKey]: sheet.exercises.find(block => block.exercise.id === id)?.collapsed ? id : null })); }}
               onToggle={id => { setSwipeOffer(null); void toggleExercise(id); }}
