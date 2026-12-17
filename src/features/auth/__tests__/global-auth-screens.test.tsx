@@ -262,7 +262,7 @@ test('CN login route uses email validation and Chinese privacy URL without Googl
   expect(button('Continue with Google')).toBeUndefined();
   expect(renderer.root.findAllByType(Text).some(node => node.props.children === 'or')).toBe(false);
   await act(async () => renderer.root.findAllByType(Text).find(node => node.props.children === 'Privacy Policy')!.props.onPress());
-  expect(mockOpenBrowser).toHaveBeenCalledWith('https://meetpr.cn/privacy/');
+  expect(router.push).toHaveBeenCalledWith({ pathname: '/web', params: { url: 'https://meetpr.cn/privacy/' } });
 });
 
 test('CN signup requires four valid fields and sends only email, password and six digit code', async () => {
@@ -309,7 +309,11 @@ test.each(['login', 'signup'])('%s agreement links preserve the selection and on
   expect(checkbox().props.accessibilityState.checked).toBe(true);
   await act(async () => press('《使用者協議》'));
   await act(async () => press('《隱私政策》'));
-  expect(mockOpenBrowser.mock.calls).toEqual([['https://meetpr.cn/terms/'], ['https://meetpr.cn/privacy/']]);
+  expect(mockOpenBrowser).not.toHaveBeenCalled();
+  expect(jest.mocked(router.push).mock.calls).toEqual([
+    [{ pathname: '/web', params: { url: 'https://meetpr.cn/terms/' } }],
+    [{ pathname: '/web', params: { url: 'https://meetpr.cn/privacy/' } }],
+  ]);
   expect(checkbox().props.accessibilityState.checked).toBe(true);
   act(() => press('和'));
   expect(checkbox().props.accessibilityState.checked).toBe(false);
@@ -620,7 +624,7 @@ test.each(['global', 'china'] as const)('%s login links to the shared Terms of S
   const terms = renderer.root.findAllByType(Text).find(node => node.props.accessibilityRole === 'link' && node.props.children === 'Terms of Service');
   expect(terms).toBeDefined();
   await act(async () => { terms!.props.onPress(); });
-  if (track === 'china') expect(mockOpenBrowser).toHaveBeenCalledWith('https://meetpr.cn/terms/');
+  if (track === 'china') expect(router.push).toHaveBeenCalledWith({ pathname: '/web', params: { url: 'https://meetpr.cn/terms/' } });
   else expect(openURL).toHaveBeenCalledWith('https://meetpr.app/terms');
   expect(copy()).toContain('I have read and agree to the Terms of Service and Privacy Policy');
   expect(checkbox().props.accessibilityState.checked).toBe(false);

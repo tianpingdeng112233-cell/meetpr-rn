@@ -1,4 +1,4 @@
-import { openBrowserAsync } from 'expo-web-browser';
+import { openWebPage } from '@/analytics/legal';
 import { Text, View } from 'react-native';
 import publisher from '@/config/publisher.json';
 import { BUILD_TRACK } from '@/config/build-track';
@@ -23,10 +23,10 @@ export default function AboutMeetPRPage() {
         <Text style={{ ...font.body(13), color: colors.textSecondary }}>{publisher.legalName}</Text>
       </View>
       {BUILD_TRACK === 'china' && <><MyProfileDivider inset />
-        <ProfilePageRow title={t('compliance.filing')} value={publisher.appRegistration} onPress={() => void openBrowserAsync('https://beian.miit.gov.cn/')} />
+        <ProfilePageRow title={t('compliance.filing')} value={publisher.appRegistration} onPress={() => void openWebPage('https://beian.miit.gov.cn/')} />
       </>}
       <MyProfileDivider inset />
-      <ProfilePageRow singleLine title={t('compliance.website')} value="meetpr.cn" onPress={() => void openBrowserAsync('https://meetpr.cn/')} />
+      <ProfilePageRow singleLine title={t('compliance.website')} value="meetpr.cn" onPress={() => void openWebPage('https://meetpr.cn/')} />
     </MyProfileGroupCard>
   </ProfilePage>;
 }

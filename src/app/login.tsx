@@ -1,4 +1,4 @@
-import { openBrowserAsync } from 'expo-web-browser';
+import { openWebPage } from '@/analytics/legal';
 import { Text } from 'react-native';
 import { isAccountSuspended } from '@/api/client';
 import { useSessionStore } from '@/api/session';
@@ -27,7 +27,7 @@ export default function LoginRoute() {
   const dismiss = () => useSessionStore.setState({ authenticationError: null });
   const leaveMessage = () => {
     dismiss();
-    void openBrowserAsync(`https://${supportAddress}`).catch(() => showToast(t('coach.profile.contactUnavailable')));
+    void openWebPage(`https://${supportAddress}`).catch(() => showToast(t('coach.profile.contactUnavailable')));
   };
   return <><GlobalLoginScreen />
     {suspended ? <AccountDialog title={t('account.suspended')} message={<SuspendedMessage onPress={leaveMessage} />} close={dismiss}>

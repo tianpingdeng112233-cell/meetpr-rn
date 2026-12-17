@@ -1,5 +1,6 @@
 import { PermissionNoticeHost } from '@/features/permissions/PermissionNotice';
 import { useQueryClient } from '@tanstack/react-query';
+import { WebPageModal } from '@/navigation/WebPageModal';
 import { BindGate } from '@/navigation/BindGate';
 import { useUnboundShell } from '@/navigation/unbound-shell';
 import { firstMeetRun } from '@/features/meet-results/reminder-storage';
@@ -78,6 +79,9 @@ function RootNavigator() {
         headerShown: false,
       }}>
       <Stack.Screen name="index" />
+      <Stack.Protected guard={BUILD_TRACK === 'china'}>
+        <Stack.Screen name="web" options={{ presentation: 'transparentModal', animation: 'none' }} />
+      </Stack.Protected>
       <Stack.Protected guard={!bootstrapped}>
         <Stack.Screen name="validating" />
       </Stack.Protected>
@@ -155,8 +159,14 @@ function NavigationLayout({ children }: PropsWithChildren) {
     ? <BindGate key={user.id} studentId={user.id} client={client}>{content}</BindGate> : content;
 }
 
-function renderNavigationLayout({ children }: PropsWithChildren) {
-  return <NavigationLayout>{children}</NavigationLayout>;
+function renderNavigationLayout({ children, state }: PropsWithChildren<{
+  state: { index: number; routes: readonly { name: string }[] };
+}>) {
+  // BindGate can withhold the stack while the privacy notice is already visible.
+  return <>
+    <NavigationLayout>{children}</NavigationLayout>
+    {state.routes[state.index]?.name === 'web' && <WebPageModal />}
+  </>;
 }
 
 function PermissionNotices() {

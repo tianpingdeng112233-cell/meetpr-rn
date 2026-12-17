@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import { Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { openBrowserAsync } from 'expo-web-browser';
-import { PRIVACY_POLICY_URL, TERMS_URL } from '@/analytics/legal';
+import { openWebPage, PRIVACY_POLICY_URL, TERMS_URL } from '@/analytics/legal';
 import { FeedbackPressable } from '@/design/FeedbackPressable';
 import { useDailyWeight } from '@/features/settings/daily-weight';
 import { PendingSetsSignOut } from '@/features/training/set-sync/PendingSetsSignOut';
@@ -56,9 +55,9 @@ export function ProfileSettingsScreen() {
     <MyProfileGroupCard>
       <ProfilePageRow singleLine title={t('compliance.help')} onPress={() => router.push('/profile/help')} />
       <MyProfileDivider inset />
-      <ProfilePageRow singleLine title={t('appShell.privacy.terms')} onPress={() => void openBrowserAsync(TERMS_URL)} />
+      <ProfilePageRow singleLine title={t('appShell.privacy.terms')} onPress={() => void openWebPage(TERMS_URL)} />
       <MyProfileDivider inset />
-      <ProfilePageRow singleLine title={t('appShell.privacy.policy')} onPress={() => void openBrowserAsync(PRIVACY_POLICY_URL)} />
+      <ProfilePageRow singleLine title={t('appShell.privacy.policy')} onPress={() => void openWebPage(PRIVACY_POLICY_URL)} />
       <MyProfileDivider inset />
       <ProfilePageRow singleLine title={t('compliance.permissions')} onPress={() => router.push('/profile/permissions')} />
       <MyProfileDivider inset />
