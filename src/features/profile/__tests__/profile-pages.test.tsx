@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
+import * as buildTrack from '@/config/build-track';
+import publisher from '@/config/publisher.json';
 import AboutMeetPRPage from '@/app/profile/about-meetpr';
 import { bodyWeightsRepository } from '@/api/domains/body-weights';
 import { bindRepository } from '@/api/domains/bind';
@@ -139,6 +141,16 @@ test('settings shows help and about in order while the profile is unavailable, w
   expect(texts()).not.toContain('Version 1.0.0 (4)');
   await press('About MeetPR');
   expect(mockPush).toHaveBeenCalledWith('/profile/about-meetpr');
+});
+test('CN filing number is selectable text with no press action', async () => {
+  jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'china');
+  await mount(<AboutMeetPRPage />);
+  const number = renderer.root.findAllByType(Text).find(node => node.props.children === publisher.appRegistration);
+  expect(number).toBeDefined();
+  for (let node = number; node; node = node.parent ?? undefined) {
+    expect(node.props.onPress).toBeUndefined();
+  }
+  expect(number?.props.selectable).toBe(true);
 });
 test('About MeetPR shows the marketing version below the wordmark', async () => {
   setLocaleOverride('zh');

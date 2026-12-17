@@ -23,7 +23,10 @@ export default function AboutMeetPRPage() {
         <Text style={{ ...font.body(13), color: colors.textSecondary }}>{publisher.legalName}</Text>
       </View>
       {BUILD_TRACK === 'china' && <><MyProfileDivider inset />
-        <ProfilePageRow title={t('compliance.filing')} value={publisher.appRegistration} onPress={() => void openWebPage('https://beian.miit.gov.cn/')} />
+        <View style={{ paddingHorizontal: spacing.base, paddingVertical: spacing.point13, gap: spacing.point3 }}>
+          <Text style={{ ...font.body(15, 'semibold'), color: colors.textPrimary }}>{t('compliance.filing')}</Text>
+          <Text selectable style={{ ...font.body(13), color: colors.textMuted }}>{publisher.appRegistration}</Text>
+        </View>
       </>}
       <MyProfileDivider inset />
       <ProfilePageRow singleLine title={t('compliance.website')} value="meetpr.cn" onPress={() => void openWebPage('https://meetpr.cn/')} />

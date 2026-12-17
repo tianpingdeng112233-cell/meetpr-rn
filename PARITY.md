@@ -1,5 +1,7 @@
 # PARITY — 1:1 复刻台账
 
+> **2026-12-17 · CN Android OPPO 1.3 第二轮，待设备验收**　备案号改为可选中文本，移除备案站白名单。应用内网页在各框架文档起始屏蔽传感器，旧内核不支持时关闭网页 JS。Global 不变。[实装与验收边界](docs/journal/2026-12-17-oppo-scan-webview-sensors.md)
+
 > **2026-12-16 · CN Android OPPO 1.2 / 1.3，待验收**　协议、备案、官网及客服改用应用内网页，Global 打开方式保持原样。设备与商店复扫待验。[实装、测试及包管理器审计](docs/journal/2026-12-16-oppo-scan-legal-links.md)
 
 > **2026-12-14 · spec 124 Android，已随 CN25 于 2026-12-15 发布（P1）**　学员新登录页：竖向金色渐变、字标居中、账号占位「手机号 / 邮箱」（仍只认邮箱）、链接行只留「忘记密码？」、登录按钮柔金（David 12/12 拍板）、协议勾选默认不勾，未勾不发登录/注册请求；取消首启隐私弹窗，未登录永不弹，登录/注册成功时记同意。合入 main@0518d94e（#290）。CN release 并排包已在 meetpr16 验登录页、未勾提示、勾选、注册页勾选行与返回重置。2026-12-15 David 真机已验：真账号勾选后登录成功；带历史的老学员升级后第一屏正常；已登录老用户弹一次「隐私政策已更新」。[JOURNAL](docs/journal/2026-12-12-124-rn.md)　[PR #290](https://github.com/tianpingdeng112233-cell/meetpr-rn/pull/290)　[CN25 发布记录](docs/journal/2026-12-15-release-cn25.md)

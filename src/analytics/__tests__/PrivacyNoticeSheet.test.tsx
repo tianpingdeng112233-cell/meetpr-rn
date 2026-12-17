@@ -3,6 +3,7 @@ import * as WebBrowser from 'expo-web-browser';
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import { router, useGlobalSearchParams } from 'expo-router';
 import { WebView } from 'react-native-webview';
+import { BLOCK_WEB_SENSORS } from '@/navigation/block-web-sensors';
 import { WebPageModal } from '@/navigation/WebPageModal';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { BackHandler, Linking, Modal, ScrollView, StyleSheet, Text } from 'react-native';
@@ -298,18 +299,18 @@ test('CN policy blocks off-site navigation, retries in place and returns to the 
   } finally { act(() => renderer?.unmount()); }
 });
 
-test('CN filing page keeps the same WebView through the HTTP 521 challenge', async () => {
+test.each(['', 'privacy/', 'terms/', 'support/'])('CN opens /%s and returns via the header', async path => {
   jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'china');
-  const url = 'https://beian.miit.gov.cn/';
+  const url = 'https://meetpr.cn/' + path;
   jest.mocked(useGlobalSearchParams).mockReturnValueOnce({ url });
   let renderer!: ReactTestRenderer;
   try {
     await act(async () => { renderer = create(<WebPageModal />); });
     const web = renderer.root.findByType(WebView);
     expect(web.props.source).toEqual({ uri: url });
-    act(() => { web.props.onHttpError?.({ nativeEvent: { url, statusCode: 521 } }); });
-    expect(renderer.root.findByType(WebView)).toBe(web);
-    expect(renderer.root.findByProps({ children: 'beian.miit.gov.cn' })).toBeDefined();
+    expect(web.props.injectedJavaScriptBeforeContentLoaded).toBe(BLOCK_WEB_SENSORS);
+    expect(web.props.injectedJavaScriptBeforeContentLoadedForMainFrameOnly).toBe(false);
+    expect(renderer.root.findByProps({ children: 'meetpr.cn' })).toBeDefined();
     const back = renderer.root.findAllByProps({ accessibilityLabel: t('student.feedbackInboxView.copy005') })[0];
     expect(back.findByType(MaterialCommunityIcons).props.name).toBe('arrow-left');
     act(() => back.props.onPress());

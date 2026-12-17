@@ -1,0 +1,42 @@
+diff --git a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
+--- a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
++++ b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
+@@ -308,7 +308,27 @@
+         }
+     }
+ 
++    private boolean documentStartRegistered;
++
++    // MeetPR CN uses a fixed all-frame sensor guard for the lifetime of this view.
++    void prepareDocumentStart() {
++        String packageName = getContext().getPackageName();
++        if (injectedJavaScriptBeforeContentLoadedForMainFrameOnly ||
++                !("com.meetpr.app".equals(packageName) || packageName.startsWith("com.meetpr.app.")) ||
++                TextUtils.isEmpty(injectedJSBeforeContentLoaded)) return;
++
++        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
++            // onPageStarted is too late to protect even the main frame.
++            getSettings().setJavaScriptEnabled(false);
++        } else if (!documentStartRegistered) {
++            WebViewCompat.addDocumentStartJavaScript(this, injectedJSBeforeContentLoaded,
++                    java.util.Collections.singleton("*"));
++            documentStartRegistered = true;
++        }
++    }
++
+     public void callInjectedJavaScriptBeforeContentLoaded() {
++        if (documentStartRegistered) return;
+         if (getSettings().getJavaScriptEnabled() &&
+                 injectedJSBeforeContentLoaded != null &&
+                 !TextUtils.isEmpty(injectedJSBeforeContentLoaded)) {
+diff --git a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
+--- a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
++++ b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
+@@ -270,6 +270,7 @@
+ 
+     fun onAfterUpdateTransaction(viewWrapper: RNCWebViewWrapper) {
+         mPendingSource?.let { source ->
++            viewWrapper.webView.prepareDocumentStart()
+             loadSource(viewWrapper, source)
+         }
+         mPendingSource = null
