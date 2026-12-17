@@ -1,6 +1,6 @@
 import { studentAction, type StudentProps } from '@/analytics/student-action';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import NetInfo from '@react-native-community/netinfo';
+import { listenForNetwork } from '@/api/network';
 import { AppState } from 'react-native';
 import { create } from 'zustand';
 import { chatRepository, type ExerciseRef } from '@/api/domains/chat';
@@ -116,7 +116,7 @@ export function startExerciseNoteOutbox(studentId: string) {
   sessions.set(studentId, session);
   const retry = () => { if (!session.signal.aborted) void flushExerciseNotes(studentId).catch(() => {}); };
   retry();
-  const network = NetInfo.addEventListener(state => { if (state.isConnected && state.isInternetReachable !== false) retry(); });
+  const network = listenForNetwork(state => { if (state.isConnected && state.isInternetReachable !== false) retry(); });
   const app = AppState.addEventListener('change', state => { if (state === 'active') retry(); });
   const timer = setInterval(retry, 30_000);
   return () => {

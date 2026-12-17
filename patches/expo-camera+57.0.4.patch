@@ -1,0 +1,56 @@
+diff --git a/node_modules/expo-camera/android/src/main/java/expo/modules/camera/utils/CameraUtils.kt b/node_modules/expo-camera/android/src/main/java/expo/modules/camera/utils/CameraUtils.kt
+index 613c7ff..28ffc50 100644
+--- a/node_modules/expo-camera/android/src/main/java/expo/modules/camera/utils/CameraUtils.kt
++++ b/node_modules/expo-camera/android/src/main/java/expo/modules/camera/utils/CameraUtils.kt
+@@ -6,10 +6,17 @@ import android.content.pm.PackageManager
+ object CameraUtils {
+   private const val GOOGLE_PLAY_STORE_PACKAGE = "com.android.vending"
+
++  internal fun isMeetPrChina(context: Context?): Boolean {
++    val name = context?.packageName ?: return false
++    return name == "com.meetpr.app" || name.startsWith("com.meetpr.app.")
++  }
++
+   fun hasGooglePlayServices(context: Context?): Boolean {
+     if (context == null) {
+       return false
+     }
++    // MeetPR CN does not scan barcodes. Do not probe other packages at startup.
++    if (isMeetPrChina(context)) return false
+     return try {
+       context.packageManager
+         .getPackageInfo(GOOGLE_PLAY_STORE_PACKAGE, 0)
+diff --git a/node_modules/expo-camera/android/src/main/java/expo/modules/camera/CameraViewModule.kt b/node_modules/expo-camera/android/src/main/java/expo/modules/camera/CameraViewModule.kt
+index 21382f8..9e5bd3c 100644
+--- a/node_modules/expo-camera/android/src/main/java/expo/modules/camera/CameraViewModule.kt
++++ b/node_modules/expo-camera/android/src/main/java/expo/modules/camera/CameraViewModule.kt
+@@ -71,7 +71,8 @@ class CameraViewModule : Module() {
+     // Aligned with iOS which has the same property. True when ML Kit is available.
+     // False on Horizon OS (Quest devices) and devices without Google Play Services.
+     Property("isModernBarcodeScannerAvailable") {
+-      !VRUtilities.isQuest() && CameraUtils.isMLKitAvailable(appContext.reactContext)
++      if (CameraUtils.isMeetPrChina(appContext.reactContext)) false
++      else !VRUtilities.isQuest() && CameraUtils.isMLKitAvailable(appContext.reactContext)
+     }
+
+     // Again, aligned with iOS.
+diff --git a/node_modules/expo-camera/expo-module.config.json b/node_modules/expo-camera/expo-module.config.json
+index e688a99..f7da2f0 100644
+--- a/node_modules/expo-camera/expo-module.config.json
++++ b/node_modules/expo-camera/expo-module.config.json
+@@ -6,6 +6,7 @@
+   },
+   "android": {
+     "modules": ["expo.modules.camera.CameraViewModule"],
++    "shouldUsePublicationScriptPath": "android/shouldUsePublication.groovy",
+     "publication": {
+       "groupId": "host.exp.exponent",
+       "artifactId": "expo.modules.camera",
+diff --git a/node_modules/expo-camera/android/shouldUsePublication.groovy b/node_modules/expo-camera/android/shouldUsePublication.groovy
+new file mode 100644
+index 0000000..1f37027
+--- /dev/null
++++ b/node_modules/expo-camera/android/shouldUsePublication.groovy
+@@ -0,0 +1,2 @@
++// Only CN needs the patched CameraUtils. Global keeps Expo's prebuilt artifact.
++return providers.gradleProperty("meetpr.cameraFromSource").getOrElse("false") != "true"

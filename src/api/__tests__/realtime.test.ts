@@ -1,5 +1,7 @@
 import { afterEach, expect, jest, test } from '@jest/globals';
 import { setLocaleOverride, type Locale } from '@/i18n';
+import * as buildTrack from '@/config/build-track';
+import { abortPrivacyRequests, resumePrivacyRequests } from '../privacy-requests';
 import { createRealtimeClient, type RealtimeSocket } from '../realtime';
 
 class FakeSocket implements RealtimeSocket {
@@ -131,4 +133,19 @@ test.each<[Locale, string]>([['zh', 'zh-Hans'], ['zh-Hant', 'zh-Hant'], ['en', '
   expect(socketFactory).toHaveBeenCalledWith('wss://api.example/api/realtime', undefined, {
     headers: { 'X-MeetPR-Locale': expected, Authorization: 'Bearer test-token' },
   });
+});
+
+test('CN withdrawal closes the active socket and prevents reconnects', async () => {
+  const track = jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'china');
+  const { client, sockets, socketFactory } = setup();
+  try {
+    client.connect();
+    await flush();
+    abortPrivacyRequests();
+    await flush();
+    expect(sockets[0].close).toHaveBeenCalledTimes(1);
+    client.connect();
+    await flush();
+    expect(socketFactory).toHaveBeenCalledTimes(1);
+  } finally { client.disconnect(); resumePrivacyRequests(); track.restore(); }
 });

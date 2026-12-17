@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
+import * as buildTrack from '@/config/build-track';
+import { abortPrivacyRequests, resumePrivacyRequests } from '@/api/privacy-requests';
+import { galleryPermission, saveRecordingVideo, saveReplayVideo } from '../gallery-save';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import * as RN from 'react-native';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
@@ -29,7 +32,7 @@ jest.mock('expo-file-system', () => ({
     uri: string; constructor(path: string) { this.uri = path; }
     exists = true;
     delete() {}
-    static downloadFileAsync() { return mockDownload(); }
+    static downloadFileAsync(...args: unknown[]) { return mockDownload(...args); }
   },
 }));
 jest.mock('react-native-compressor', () => ({}));
@@ -131,4 +134,45 @@ test.each(['collapse before capture', 'close during capture'] as const)('%s keep
   expect(toast.mock.calls.map(call => call[0])).toEqual([t('chat.videoExport.saved')]);
   expect(mockBurn).toHaveBeenCalledTimes(1);
   expect(mockSave.mock.calls).toEqual([['file:///cache/badged.mp4']]);
+});
+
+test('CN on Android 10+ saves through MediaStore without checking gallery permission', async () => {
+  jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'china');
+  jest.spyOn(RN.Platform, 'Version', 'get').mockReturnValue(29);
+  const saveToGallery = jest.fn(async () => {});
+  jest.spyOn(jest.requireMock<typeof import('expo-modules-core')>('expo-modules-core'), 'requireNativeModule')
+    .mockReturnValue({ saveToGallery });
+  await saveRecordingVideo(source, null, async () => mockBitmap, galleryPermission(), 5000);
+  expect(mockPermission).not.toHaveBeenCalled();
+  expect(mockSave).not.toHaveBeenCalled();
+  expect(saveToGallery).toHaveBeenCalledWith(source);
+});
+
+test.each(['permission', 'download', 'renewal'])('CN withdrawal while waiting for %s stops remote replay export', async stage => {
+  jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'china');
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  mockDownload.mockImplementation(async () => {
+    if (stage === 'download') await pending;
+    throw new Error('interrupted');
+  });
+  const refresh = jest.fn(async () => { await pending; return 'https://example.test/renewed'; });
+  const save = saveReplayVideo('https://example.test/video', currentSet, async () => mockBitmap, async () => {
+    if (stage === 'permission') await pending;
+    return true;
+  }, refresh).catch(() => {});
+  await act(async () => {});
+  abortPrivacyRequests();
+  release();
+  await save;
+  try {
+    expect(mockDownload).toHaveBeenCalledTimes(stage === 'permission' ? 0 : 1);
+    if (stage === 'download') {
+      expect(mockDownload).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({
+        signal: expect.objectContaining({ aborted: true }),
+      }));
+      expect(refresh).not.toHaveBeenCalled();
+    }
+  } finally { resumePrivacyRequests(); }
 });

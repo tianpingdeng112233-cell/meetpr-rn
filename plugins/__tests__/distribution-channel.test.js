@@ -1,4 +1,5 @@
 import { expect, test } from '@jest/globals';
+import { cnBuildProperties } from '../with-cn-permissions';
 import { parseChannel, rewriteBuildGradle, rewriteManifest } from '../with-distribution-channel';
 
 const blocked = [
@@ -66,4 +67,30 @@ test('store replaces the library receiver with only the local notification event
       action: [{ $: { 'android:name': 'expo.modules.notifications.NOTIFICATION_EVENT' } }],
     }],
   });
+});
+
+test('CN removes read and Wi-Fi grants from the app and overrides the library write limit', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { restrictPermissions } = require('../with-cn-permissions');
+  const result = restrictPermissions({ ...manifest.manifest, 'uses-permission': [
+    { $: { 'android:name': 'android.permission.READ_MEDIA_VIDEO' } },
+    { $: { 'android:name': 'android.permission.WRITE_EXTERNAL_STORAGE', 'android:maxSdkVersion': '32' } },
+  ] });
+  const permissions = result['uses-permission'];
+  for (const name of ['READ_MEDIA_VIDEO', 'READ_MEDIA_IMAGES', 'READ_MEDIA_AUDIO', 'READ_MEDIA_VISUAL_USER_SELECTED',
+    'READ_EXTERNAL_STORAGE', 'ACCESS_MEDIA_LOCATION', 'ACCESS_WIFI_STATE']) {
+    expect(permissions.filter(node => node.$['android:name'] === 'android.permission.' + name))
+      .toEqual([{ $: { 'android:name': 'android.permission.' + name, 'tools:node': 'remove' } }]);
+  }
+  expect(permissions).toContainEqual({ $: { 'android:name': 'android.permission.WRITE_EXTERNAL_STORAGE',
+    'android:maxSdkVersion': '28', 'tools:replace': 'android:maxSdkVersion' } });
+  expect(result.application[0].$['android:requestLegacyExternalStorage']).toBe('false');
+  expect(restrictPermissions(result)).toEqual(result);
+});
+
+test('CN prebuild opts into the patched Expo sources instead of the bundled AARs', () => {
+  const properties = cnBuildProperties([]);
+  expect(properties).toContainEqual({ type: 'property', key: 'meetpr.cameraFromSource', value: 'true' });
+  expect(properties).toContainEqual({ type: 'property', key: 'meetpr.cnPrivacyFromSource', value: 'true' });
+  expect(cnBuildProperties(properties)).toEqual(properties);
 });

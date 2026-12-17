@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { createContext, useContext, useSyncExternalStore } from 'react';
 import { AccessibilityInfo } from 'react-native';
 
 // One native subscription for all buttons; use the accessible fallback until it resolves.
@@ -22,6 +22,9 @@ function subscribe(listener: () => void) {
     if (!listeners.size) { subscription?.remove(); subscription = undefined; version++; reduced = true; }
   };
 }
+export const DeferMotionPreference = createContext(false);
+const defer = () => () => {};
 export function useReducedMotion() {
-  return useSyncExternalStore(subscribe, () => reduced, () => true);
+  const deferred = useContext(DeferMotionPreference);
+  return useSyncExternalStore(deferred ? defer : subscribe, () => deferred || reduced, () => true);
 }

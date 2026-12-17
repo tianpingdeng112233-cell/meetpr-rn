@@ -1,7 +1,10 @@
-import { useState } from 'react';
-import { Text, View } from 'react-native';
+import { useContext, useState } from 'react';
+import { Alert, Text, ToastAndroid, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { openWebPage, PRIVACY_POLICY_URL, TERMS_URL } from '@/analytics/legal';
+import { withdrawPrivacyNotice } from '@/analytics/client';
+import { BUILD_TRACK } from '@/config/build-track';
+import { PrivacyResetContext } from '@/navigation/privacy-reset';
 import { FeedbackPressable } from '@/design/FeedbackPressable';
 import { useDailyWeight } from '@/features/settings/daily-weight';
 import { PendingSetsSignOut } from '@/features/training/set-sync/PendingSetsSignOut';
@@ -39,6 +42,41 @@ function PreferenceRows({ studentId, trainingDays }: { studentId: string; traini
     {page === 'reminder' ? <TrainingReminderSettingsScreen studentId={studentId} initial={reminder.settings} onClose={() => setPage(null)} /> : null}
   </>;
 }
+function WithdrawConsentRow({ request }: { request: () => void }) {
+  return <ProfilePageRow singleLine title={t('compliance.withdraw')} onPress={() => {
+    Alert.alert(t('compliance.withdraw'), t('compliance.withdrawBody'), [
+      { text: t('designSystem.action.cancel'), style: 'cancel' },
+      { text: t('compliance.confirmWithdrawal'), style: 'destructive', onPress: request },
+    ]);
+  }} />;
+}
+
+function PrivacyRows({ studentId }: { studentId: string }) {
+  const reset = useContext(PrivacyResetContext);
+  const withdraw = async () => {
+    const failureMessage = t('compliance.withdrawFailed');
+    try {
+      try {
+        await withdrawPrivacyNotice();
+      } finally {
+        // The network gate is closed even if local analytics cleanup failed.
+        reset();
+        if (useSessionStore.getState().user?.id === studentId) await useSessionStore.getState().logout();
+      }
+    } catch {
+      ToastAndroid.show(failureMessage, ToastAndroid.LONG);
+    }
+  };
+  return <>
+    <MyProfileDivider inset />
+    <ProfilePageRow singleLine title={t('compliance.collection')} onPress={() => void openWebPage('https://meetpr.cn/privacy/collection/')} />
+    <MyProfileDivider inset />
+    <ProfilePageRow singleLine title={t('compliance.sdk')} onPress={() => void openWebPage('https://meetpr.cn/privacy/sdk/')} />
+    <MyProfileDivider inset />
+    <PendingSetsSignOut onSignOut={withdraw} Trigger={WithdrawConsentRow} />
+  </>;
+}
+
 export function ProfileSettingsScreen() {
   const studentId = useSessionStore(state => state.user?.id ?? '');
   const profile = useOnboardingProfile(studentId);
@@ -58,6 +96,7 @@ export function ProfileSettingsScreen() {
       <ProfilePageRow singleLine title={t('appShell.privacy.terms')} onPress={() => void openWebPage(TERMS_URL)} />
       <MyProfileDivider inset />
       <ProfilePageRow singleLine title={t('appShell.privacy.policy')} onPress={() => void openWebPage(PRIVACY_POLICY_URL)} />
+      {BUILD_TRACK === 'china' && <PrivacyRows studentId={studentId} />}
       <MyProfileDivider inset />
       <ProfilePageRow singleLine title={t('compliance.permissions')} onPress={() => router.push('/profile/permissions')} />
       <MyProfileDivider inset />

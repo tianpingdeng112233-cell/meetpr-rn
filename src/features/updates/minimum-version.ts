@@ -1,3 +1,4 @@
+import { fetchWithConsent } from '@/api/privacy-requests';
 import { z } from 'zod';
 import { API_BASE_URL } from '@/api/client';
 
@@ -16,7 +17,7 @@ export async function checkMinimumAndroidVersion(buildVersion: string | null, si
       controller.signal.addEventListener('abort', () => resolve(null), { once: true });
     });
     const request = async () => {
-      const response = await fetch(`${API_BASE_URL}/app/min-version?platform=android`, {
+      const response = await fetchWithConsent(`${API_BASE_URL}/app/min-version?platform=android`, {
         method: 'GET', signal: controller.signal,
       });
       if (!response.ok) return null;

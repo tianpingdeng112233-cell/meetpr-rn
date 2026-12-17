@@ -1,3 +1,4 @@
+import { privacySignal } from '@/api/privacy-requests';
 import { z } from 'zod';
 import { debugBandwidth, debugStatus, uploadNow } from './debug';
 import { SAMPLE_INTERVAL_MS, selectUploadTier } from './tier';
@@ -99,7 +100,9 @@ export async function uploadFileParts(
   const controller = new AbortController();
   const abort = () => controller.abort();
   options.signal.addEventListener('abort', abort, { once: true });
-  if (options.signal.aborted) abort();
+  const consent = privacySignal();
+  consent?.addEventListener('abort', abort);
+  if (options.signal.aborted || consent?.aborted) abort();
   let cursor = 0;
   let firstError: unknown;
   const sent = () => [...sentByPart.values()].reduce((sum, bytes) => sum + bytes, 0);
@@ -262,6 +265,7 @@ export async function uploadFileParts(
   } finally {
     clearInterval(sample);
     clearTimeout(idleTimeout);
+    consent?.removeEventListener('abort', abort);
     options.signal.removeEventListener('abort', abort);
   }
 }

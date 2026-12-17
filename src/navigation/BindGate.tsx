@@ -5,7 +5,6 @@ import { ProgressPageHeader } from '@/features/history/ProgressPageHeader';
 import { elapsedLabel, UnboundShellContext, useWaitingTime } from './unbound-shell';
 import { t } from '@/i18n';
 
-import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
 import type { PropsWithChildren } from 'react';
 import { useCallback, useEffect, useState, useMemo, useRef } from 'react';
@@ -30,7 +29,6 @@ import {
   type OnboardingProfile,
 } from '@/api/domains';
 import { useSessionStore } from '@/api/session';
-import * as buildTrack from '@/config/build-track';
 import {
   AppButton,
   Card,
@@ -328,22 +326,6 @@ function EnterCodeView({
   const [submitting, setSubmitting] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
   const valid = isValidInviteCode(code) && displayName.trim().length > 0;
-  // Spec 093: China-track students arrive from an invite link or message; Global keeps iOS parity.
-  const offersPaste = buildTrack.BUILD_TRACK === 'china';
-
-  const paste = async () => {
-    let text = '';
-    try {
-      text = await Clipboard.getStringAsync();
-    } catch {
-      text = '';
-    }
-    const found = extractInviteCode(text);
-    if (found) {
-      setCode(found);
-      setBanner(null);
-    } else setBanner(t('student.inviteCode.pasteEmpty'));
-  };
 
   useEffect(() => {
     void screen(AnalyticsScreen.BindEnterCode);
@@ -419,9 +401,6 @@ function EnterCodeView({
         style={styles.codeInput}
         value={isValidInviteCode(code) ? groupedInviteCode(code) : code}
       />
-      {offersPaste ? (
-        <AppButton label={t('student.inviteCode.paste')} onPress={() => void paste()} variant="link" />
-      ) : null}
       <TextField
         maxLength={100}
         onChangeText={setDisplayName}

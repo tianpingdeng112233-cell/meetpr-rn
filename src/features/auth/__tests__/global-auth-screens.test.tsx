@@ -254,7 +254,8 @@ test('CN login route uses email validation and Chinese privacy URL without Googl
   china();
   act(() => { renderer = create(<LoginRoute />); });
   expect(copy()).not.toContain('Meet Your PR Here.');
-  expect(input('ACCOUNT').props.placeholder).toBe('Phone number / email');
+  expect(input('ACCOUNT').props.placeholder).toBe('Email');
+  act(() => input('PASSWORD').props.onChangeText('password8'));
   act(() => input('ACCOUNT').props.onChangeText('13800000000'));
   act(() => input('ACCOUNT').props.onBlur({}));
   expect(copy()).toContain(t('auth.invalidEmail'));
@@ -406,7 +407,7 @@ test.each(['zh', 'zh-Hant'] as const)('CN %s screens use localized copy and ligh
   china(); setLocaleOverride(locale);
   act(() => { renderer = create(<GlobalLoginScreen />); });
   expect(copy()).not.toContain('Meet Your PR Here.');
-  expect(input(t('auth.account')).props.placeholder).toBe(t('auth.accountPlaceholder'));
+  expect(input(t('auth.account')).props.placeholder).toBe(locale === 'zh' ? '邮箱' : '電子郵件');
   expect(button(t('auth.signIn'))).toBeDefined();
   act(() => renderer.update(<GlobalRegisterScreen />));
   const heading = renderer.root.findAllByType(Text).find(node => node.props.children === t('auth.registerTitle'))!;

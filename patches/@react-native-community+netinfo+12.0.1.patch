@@ -1,0 +1,151 @@
+diff --git a/node_modules/@react-native-community/netinfo/android/src/main/java/com/reactnativecommunity/netinfo/ConnectivityReceiver.java b/node_modules/@react-native-community/netinfo/android/src/main/java/com/reactnativecommunity/netinfo/ConnectivityReceiver.java
+index 591ddca..4d05af8 100644
+--- a/node_modules/@react-native-community/netinfo/android/src/main/java/com/reactnativecommunity/netinfo/ConnectivityReceiver.java
++++ b/node_modules/@react-native-community/netinfo/android/src/main/java/com/reactnativecommunity/netinfo/ConnectivityReceiver.java
+@@ -35,11 +35,12 @@ import javax.annotation.Nullable;
+
+ public abstract class ConnectivityReceiver {
+
++    final boolean minimal;
+     private final ConnectivityManager mConnectivityManager;
+     private final WifiManager mWifiManager;
+     private final TelephonyManager mTelephonyManager;
+     private final ReactApplicationContext mReactContext;
+-    public boolean hasListener = false;
++    public volatile boolean hasListener = false;
+
+     @Nonnull
+     private ConnectionType mConnectionType = ConnectionType.UNKNOWN;
+@@ -73,12 +74,14 @@ public abstract class ConnectivityReceiver {
+
+     ConnectivityReceiver(ReactApplicationContext reactContext) {
+         mReactContext = reactContext;
++        String name = reactContext.getPackageName();
++        minimal = name.equals("com.meetpr.app") || name.startsWith("com.meetpr.app.");
+         mConnectivityManager =
+                 (ConnectivityManager) reactContext.getSystemService(Context.CONNECTIVITY_SERVICE);
+-        mWifiManager =
++        mWifiManager = minimal ? null :
+                 (WifiManager)
+                         reactContext.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+-        mTelephonyManager =
++        mTelephonyManager = minimal ? null :
+                 (TelephonyManager) reactContext.getSystemService(Context.TELEPHONY_SERVICE);
+     }
+
+@@ -141,7 +144,7 @@ public abstract class ConnectivityReceiver {
+         WritableMap event = Arguments.createMap();
+
+         // Add if WiFi is ON or OFF
+-        if (NetInfoUtils.isAccessWifiStatePermissionGranted(getReactContext())) {
++        if (!minimal && NetInfoUtils.isAccessWifiStatePermissionGranted(getReactContext())) {
+             boolean isEnabled = false;
+             if (mWifiManager != null) {
+               isEnabled = mWifiManager.isWifiEnabled();
+@@ -163,6 +166,9 @@ public abstract class ConnectivityReceiver {
+                 "isInternetReachable",
+                 mIsInternetReachable && (requestedInterface == null || requestedInterface.equals(mConnectionType.label)));
+
++        // CN consumers only need type, isConnected and isInternetReachable.
++        if (minimal) return event;
++
+         // Add the details, if there are any
+         String detailsInterface = requestedInterface != null ? requestedInterface : mConnectionType.label;
+         WritableMap details = createDetailsMap(detailsInterface);
+diff --git a/node_modules/@react-native-community/netinfo/android/src/main/java/com/reactnativecommunity/netinfo/NetworkCallbackConnectivityReceiver.java b/node_modules/@react-native-community/netinfo/android/src/main/java/com/reactnativecommunity/netinfo/NetworkCallbackConnectivityReceiver.java
+index 252d1e7..4900590 100644
+--- a/node_modules/@react-native-community/netinfo/android/src/main/java/com/reactnativecommunity/netinfo/NetworkCallbackConnectivityReceiver.java
++++ b/node_modules/@react-native-community/netinfo/android/src/main/java/com/reactnativecommunity/netinfo/NetworkCallbackConnectivityReceiver.java
+@@ -101,7 +101,7 @@ public class NetworkCallbackConnectivityReceiver extends ConnectivityReceiver {
+                 connectionType = ConnectionType.VPN;
+             }
+
+-            if (network != null) {
++            if (network != null && (!minimal || Build.VERSION.SDK_INT < Build.VERSION_CODES.P)) {
+                 // This may return null per API docs, and is deprecated, but for older APIs (< VERSION_CODES.P)
+                 // we need it to test for suspended internet
+                 try {
+@@ -138,7 +138,7 @@ public class NetworkCallbackConnectivityReceiver extends ConnectivityReceiver {
+             }
+
+             // Get the cellular network type
+-            if (network != null && connectionType == ConnectionType.CELLULAR && isInternetReachable) {
++            if (!minimal && network != null && connectionType == ConnectionType.CELLULAR && isInternetReachable) {
+                 cellularGeneration = CellularGeneration.fromNetworkInfo(networkInfo);
+             }
+         } else {
+@@ -150,6 +150,7 @@ public class NetworkCallbackConnectivityReceiver extends ConnectivityReceiver {
+
+     private void asyncUpdateAndSend(int delay) {
+         new Handler(Looper.getMainLooper()).postDelayed(() -> {
++            if (minimal && !hasListener) return;
+             try {
+                 mCapabilities = getConnectivityManager().getNetworkCapabilities(mNetwork);
+                 updateAndSend();
+diff --git a/node_modules/@react-native-community/netinfo/android/src/main/java/com/reactnativecommunity/netinfo/NetInfoModuleImpl.java b/node_modules/@react-native-community/netinfo/android/src/main/java/com/reactnativecommunity/netinfo/NetInfoModuleImpl.java
+index a4a762d..ac8b9ec 100644
+--- a/node_modules/@react-native-community/netinfo/android/src/main/java/com/reactnativecommunity/netinfo/NetInfoModuleImpl.java
++++ b/node_modules/@react-native-community/netinfo/android/src/main/java/com/reactnativecommunity/netinfo/NetInfoModuleImpl.java
+@@ -34,6 +34,7 @@ public class NetInfoModuleImpl implements AmazonFireDeviceConnectivityPoller.Con
+
+
+     public void initialize() {
++        if (mConnectivityReceiver.minimal) return;
+         mConnectivityReceiver.register();
+         mAmazonConnectivityChecker.register();
+     }
+@@ -49,7 +50,7 @@ public class NetInfoModuleImpl implements AmazonFireDeviceConnectivityPoller.Con
+     // react-native >= 0.74, which would cause linting errors across versions
+     // once minimum supported react-native here is 0.74+, add the tag
+     public void invalidate() {
+-        mAmazonConnectivityChecker.unregister();
++        if (!mConnectivityReceiver.minimal) mAmazonConnectivityChecker.unregister();
+         mConnectivityReceiver.unregister();
+         mConnectivityReceiver.hasListener = false;
+     }
+@@ -69,6 +70,7 @@ public class NetInfoModuleImpl implements AmazonFireDeviceConnectivityPoller.Con
+     public void addListener(String eventName) {
+         numberOfListeners++;
+         mConnectivityReceiver.hasListener = true;
++        if (mConnectivityReceiver.minimal && numberOfListeners == 1) mConnectivityReceiver.register();
+     }
+
+
+@@ -76,6 +78,7 @@ public class NetInfoModuleImpl implements AmazonFireDeviceConnectivityPoller.Con
+         numberOfListeners -= count;
+         if (numberOfListeners == 0) {
+             mConnectivityReceiver.hasListener = false;
++            if (mConnectivityReceiver.minimal) mConnectivityReceiver.unregister();
+         }
+     }
+ }
+diff --git a/node_modules/@react-native-community/netinfo/src/index.ts b/node_modules/@react-native-community/netinfo/src/index.ts
+index 1d95d53..5db8bc2 100644
+--- a/node_modules/@react-native-community/netinfo/src/index.ts
++++ b/node_modules/@react-native-community/netinfo/src/index.ts
+@@ -108,15 +108,25 @@ export function refresh(): Promise<Types.NetInfoState> {
+  *
+  * @returns A function which can be called to unsubscribe.
+  */
++let activeListeners = 0;
+ export function addEventListener(
+   listener: Types.NetInfoChangeHandler,
++  releaseWhenIdle = false,
+ ): Types.NetInfoSubscription {
+   if (!_state) {
+     _state = createState();
+   }
+
++  let active = true;
++  if (releaseWhenIdle) activeListeners++;
+   _state.add(listener);
+   return (): void => {
++    if (releaseWhenIdle && !active) return;
+     _state && _state.remove(listener);
++    if (releaseWhenIdle && --activeListeners === 0) {
++      _state?.tearDown();
++      _state = null;
++    }
++    active = false;
+   };
+ }

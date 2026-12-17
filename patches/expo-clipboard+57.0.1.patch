@@ -1,0 +1,62 @@
+diff --git a/node_modules/expo-clipboard/android/shouldUsePublication.groovy b/node_modules/expo-clipboard/android/shouldUsePublication.groovy
+new file mode 100644
+index 0000000..c164ae6
+--- /dev/null
++++ b/node_modules/expo-clipboard/android/shouldUsePublication.groovy
+@@ -0,0 +1,2 @@
++// Apply privacy patches only in CN. Global keeps the published AAR.
++return providers.gradleProperty("meetpr.cnPrivacyFromSource").getOrElse("false") != "true"
+diff --git a/node_modules/expo-clipboard/android/src/main/java/expo/modules/clipboard/ClipboardModule.kt b/node_modules/expo-clipboard/android/src/main/java/expo/modules/clipboard/ClipboardModule.kt
+index aad412e..004a441 100644
+--- a/node_modules/expo-clipboard/android/src/main/java/expo/modules/clipboard/ClipboardModule.kt
++++ b/node_modules/expo-clipboard/android/src/main/java/expo/modules/clipboard/ClipboardModule.kt
+@@ -111,20 +111,23 @@ class ClipboardModule : Module() {
+     Events(CLIPBOARD_CHANGED_EVENT_NAME)
+
+     OnCreate {
+-      clipboardEventEmitter = ClipboardEventEmitter()
+-      clipboardEventEmitter.attachListener()
++      val name = context.packageName
++      if (name != "com.meetpr.app" && !name.startsWith("com.meetpr.app.")) {
++        clipboardEventEmitter = ClipboardEventEmitter()
++        clipboardEventEmitter?.attachListener()
++      }
+     }
+
+     OnDestroy {
+-      clipboardEventEmitter.detachListener()
++      clipboardEventEmitter?.detachListener()
+     }
+
+     OnActivityEntersBackground {
+-      clipboardEventEmitter.pauseListening()
++      clipboardEventEmitter?.pauseListening()
+     }
+
+     OnActivityEntersForeground {
+-      clipboardEventEmitter.resumeListening()
++      clipboardEventEmitter?.resumeListening()
+     }
+     // endregion
+   }
+@@ -143,7 +146,7 @@ class ClipboardModule : Module() {
+   }
+
+   // region Clipboard event emitter
+-  private lateinit var clipboardEventEmitter: ClipboardEventEmitter
++  private var clipboardEventEmitter: ClipboardEventEmitter? = null
+
+   private inner class ClipboardEventEmitter {
+     private var isListening = true
+diff --git a/node_modules/expo-clipboard/expo-module.config.json b/node_modules/expo-clipboard/expo-module.config.json
+index 1fe8288..bc0af7b 100644
+--- a/node_modules/expo-clipboard/expo-module.config.json
++++ b/node_modules/expo-clipboard/expo-module.config.json
+@@ -5,6 +5,7 @@
+   },
+   "android": {
+     "modules": ["expo.modules.clipboard.ClipboardModule"],
++    "shouldUsePublicationScriptPath": "android/shouldUsePublication.groovy",
+     "publication": {
+       "groupId": "host.exp.exponent",
+       "artifactId": "expo.modules.clipboard",

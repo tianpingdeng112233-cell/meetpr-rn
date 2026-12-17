@@ -1,3 +1,4 @@
+import { privacySignal } from './privacy-requests';
 import { getLocaleHeader } from '@/i18n';
 import { z } from 'zod';
 
@@ -53,6 +54,7 @@ function sleepUntilRetry(milliseconds: number, signal: AbortSignal): Promise<voi
 }
 
 export function createRealtimeClient({ baseUrl, accessToken, socketFactory = nativeSocket, sleep = sleepUntilRetry, jitter = maximum => Math.random() * maximum }: RealtimeOptions) {
+  const consent = privacySignal();
   let state: RealtimeState = 'disconnected';
   let generation = 0;
   let desired = false;
@@ -109,23 +111,26 @@ export function createRealtimeClient({ baseUrl, accessToken, socketFactory = nat
       maximum = Math.min(maximum * 2, 30000);
     }
   }
+  function disconnect() {
+    consent?.removeEventListener('abort', disconnect);
+    desired = false;
+    ++generation;
+    const previous = cancellation;
+    cancellation = undefined;
+    transition('disconnected');
+    previous?.abort();
+  }
   return {
     get state() { return state; },
     subscribe(listener: (event: RealtimeEvent) => void) { events.add(listener); return () => { events.delete(listener); }; },
     subscribeState(listener: (state: RealtimeState) => void) { states.add(listener); return () => { states.delete(listener); }; },
     connect() {
-      if (desired) return;
+      if (desired || consent?.aborted) return;
+      consent?.addEventListener('abort', disconnect);
       desired = true;
       cancellation = new AbortController();
       void run(++generation, cancellation.signal).catch(() => undefined);
     },
-    disconnect() {
-      desired = false;
-      ++generation;
-      const previous = cancellation;
-      cancellation = undefined;
-      transition('disconnected');
-      previous?.abort();
-    },
+    disconnect,
   };
 }

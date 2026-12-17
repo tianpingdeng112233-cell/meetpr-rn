@@ -69,6 +69,18 @@ test('an aborted startup does not offer an update even if the response arrives l
   await expect(checkForAndroidUpdate(installed, controller.signal)).resolves.toBeUndefined();
 });
 
+test('the update prompt uses the matching language from the release manifest', async () => {
+  const localized = { ...release, releaseNotesEn: 'Improved coach invitations', releaseNotesZhHant: '改善教練邀請流程' };
+  global.fetch = jest.fn<typeof fetch>().mockResolvedValue(response(localized));
+  const update = await checkForAndroidUpdate(installed);
+  setLocaleOverride('en');
+  expect(androidReleaseNotes(update!)).toBe('Improved coach invitations');
+  setLocaleOverride('zh-Hant');
+  expect(androidReleaseNotes(update!)).toBe('改善教練邀請流程');
+  setLocaleOverride('zh');
+  expect(androidReleaseNotes(update!)).toBe(release.releaseNotes);
+});
+
 test('legacy published release notes have a generated Traditional fallback; new manifests supply translated notes', () => {
   const legacy = { ...release, releaseNotes: '新增 App 内版本更新提醒，可查看更新内容并下载新版。' };
   setLocaleOverride('zh-Hant');

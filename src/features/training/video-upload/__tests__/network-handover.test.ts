@@ -1,3 +1,4 @@
+import * as buildTrack from '@/config/build-track';
 import { registerStudentTelemetry } from '@/analytics/student-action';
 // Diagnostic boundary simulation, NOT a recording of the Xiaomi native transport.
 import { z } from 'zod';
@@ -299,4 +300,28 @@ test('schema validation identifies malformed responses even inside the API clien
   const cause = z.string().safeParse(null).error!;
   expect(classifyUploadFailure(cause)).toBe('unknown');
   expect(classifyUploadFailure(new ApiError('network', '响应格式错误', { status: 200, cause }))).toBe('unknown');
+});
+
+test('CN initial UNKNOWN then wifi does not cancel or retry a pending upload', async () => {
+  const track = jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'china');
+  try {
+    mockUploadHangs = true;
+    mockCancelHangs = false;
+    dispose = videoUploadManager.start('student');
+    await flush();
+    const notifyManager = mockNetwork;
+    attaching = attachOnePart();
+    await flush();
+    expect(mockUpload).toHaveBeenCalledTimes(1);
+    notifyManager({ type: 'unknown', isConnected: false, isInternetReachable: false });
+    notifyManager({ type: 'wifi', isConnected: true, isInternetReachable: true });
+    await flush();
+    expect(mockCancel).not.toHaveBeenCalled();
+    expect(mockUpload).toHaveBeenCalledTimes(1);
+    mockUploadHangs = false;
+    notifyManager({ type: 'none', isConnected: false, isInternetReachable: false });
+    notifyManager({ type: 'wifi', isConnected: true, isInternetReachable: true });
+    await flush();
+    expect(mockUpload).toHaveBeenCalledTimes(2);
+  } finally { track.restore(); }
 });

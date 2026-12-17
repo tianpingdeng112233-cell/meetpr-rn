@@ -215,39 +215,15 @@ test('Global track has no paste button', async () => {
   expect(hasText(t('student.inviteCode.paste'))).toBe(false);
 });
 
-test('China track paste button fills the code from a copied invite message', async () => {
+test('CN has no paste button and extracts an invite from system-pasted text', async () => {
   jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'china');
-  jest.spyOn(Clipboard, 'getStringAsync').mockResolvedValue('安装：https://app.meetpr.cn/i/XK7MPQ2RVT —— 王教练');
+  const read = jest.spyOn(Clipboard, 'getStringAsync');
   await renderGate();
   await openDetails();
-  await act(async () => press(t('student.inviteCode.paste')));
+  expect(hasText(t('student.inviteCode.paste'))).toBe(false);
+  act(() => codeField().props.onChangeText('安装：https://app.meetpr.cn/i/XK7MPQ2RVT —— 王教练'));
   expect(codeField().props.value).toBe('XK7M PQ2 RVT');
-  expect(hasText(t('student.inviteCode.pasteEmpty'))).toBe(false);
-});
-
-test('China track paste button explains when the clipboard has no code', async () => {
-  jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'china');
-  jest.spyOn(Clipboard, 'getStringAsync').mockResolvedValue('明天见');
-  await renderGate();
-  await openDetails();
-  await act(async () => press(t('student.inviteCode.paste')));
-  expect(codeField().props.value).toBe('');
-  expect(hasText(t('student.inviteCode.pasteEmpty'))).toBe(true);
-});
-
-test.each([
-  ['typed code', 'XK7MPQ2RVT'],
-  ['native pasted invite', '安装：https://example.com/i/XK7MPQ2RVT\n教练邀请你加入'],
-])('entering a valid %s clears the earlier empty-clipboard notice', async (_kind, input) => {
-  jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'china');
-  jest.spyOn(Clipboard, 'getStringAsync').mockResolvedValue('明天见');
-  await renderGate();
-  await openDetails();
-  await act(async () => press(t('student.inviteCode.paste')));
-  expect(hasText(t('student.inviteCode.pasteEmpty'))).toBe(true);
-  act(() => codeField().props.onChangeText(input));
-  expect(codeField().props.value).toBe('XK7M PQ2 RVT');
-  expect(hasText(t('student.inviteCode.pasteEmpty'))).toBe(false);
+  expect(read).not.toHaveBeenCalled();
 });
 
 const newStudent = { binding_plan_count: 0, has_settled_day: false, first_plan: null };

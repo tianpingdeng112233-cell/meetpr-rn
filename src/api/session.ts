@@ -27,6 +27,7 @@ import {
   isAccountSuspended,
   type ApiRequestOptions,
 } from './client';
+import { privacySignal } from './privacy-requests';
 import * as tokenStore from './token-store';
 import { deviceTimezone, timezoneStore } from './timezone-store';
 
@@ -430,10 +431,12 @@ async function runBootstrap(
 
 /** Upload cleanup can outlive logout. Keep every request on the original account. */
 export async function captureSessionRequest() {
+  const consent = privacySignal();
   const capturedGeneration = generation;
   const accessToken = await getAccessToken();
   if (generation !== capturedGeneration) throw new StaleSessionError();
   return async <T = unknown>(path: string, options: Omit<ApiRequestOptions<T>, 'accessToken'> = {}) => {
+    if (consent?.aborted) throw new StaleSessionError();
     try {
       return await apiRequest(path, { ...options, accessToken });
     } catch (error) {

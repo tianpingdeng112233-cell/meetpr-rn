@@ -3,6 +3,8 @@ import NetInfo, { type NetInfoState } from '@react-native-community/netinfo';
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 import { AppState, type AppStateStatus } from 'react-native';
 
+import * as buildTrack from '@/config/build-track';
+import { withdrawPrivacyNotice } from '../client';
 import { operationId, studentAction } from '../student-action';
 import { LEGAL_VERSION } from '../legal';
 import { setLocaleOverride, type Locale } from '@/i18n';
@@ -877,4 +879,48 @@ test('the background confirmation flush cannot race the first signed event durin
   await first;
   await flushNow();
   expect(sent).toEqual(['Bearer token-signed']);
+});
+
+test('withdrawal clears the injected store even while initialization is waiting for the anonymous id', async () => {
+  jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'china');
+  const previous = ANALYTICS_QUEUE_KEY + '[prior owner]';
+  const values = new Map([[LEGAL_ACCEPTED_VERSION_KEY, LEGAL_VERSION], [previous, '[]'], ['training', 'keep']]);
+  let release!: (value: null) => void;
+  const stalled = new Promise<null>(resolve => { release = resolve; });
+  let started!: () => void;
+  const reading = new Promise<void>(resolve => { started = resolve; });
+  const storage = {
+    async getItem(key: string) {
+      if (key.startsWith('meetpr.analytics.anon_id')) { started(); return stalled; }
+      return values.get(key) ?? null;
+    },
+    async setItem(key: string, value: string) { values.set(key, value); },
+    async removeItem(key: string) { values.delete(key); },
+    async getAllKeys() { return [...values.keys()]; },
+    async multiRemove(keys: readonly string[]) { keys.forEach(key => values.delete(key)); },
+  };
+  const fetch = jest.fn<typeof globalThis.fetch>();
+  const subscribe = jest.spyOn(AppState, 'addEventListener');
+  const pending = configure({ storage, fetch, appVersion: '1', build: '27' });
+  await reading;
+  await withdrawPrivacyNotice();
+  release(null);
+  await pending;
+  expect([...values]).toEqual([['training', 'keep']]);
+  expect(subscribe).not.toHaveBeenCalled();
+  expect(mockedNetInfo.addEventListener).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test('a late CN configure during withdrawal cannot reopen listeners from stale disk consent', async () => {
+  jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'china');
+  storedValues.set(LEGAL_ACCEPTED_VERSION_KEY, LEGAL_VERSION);
+  const subscribe = jest.spyOn(AppState, 'addEventListener');
+  const fetch = jest.fn<typeof globalThis.fetch>().mockResolvedValue(response(204));
+  const withdrawal = withdrawPrivacyNotice();
+  const late = configure({ fetch, appVersion: '1', build: '27' });
+  await Promise.all([late, withdrawal]);
+  expect(subscribe).not.toHaveBeenCalled();
+  expect(mockedNetInfo.addEventListener).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
 });

@@ -2,7 +2,9 @@ import { UnbindCoachRow } from './UnbindCoachRow';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, ToastAndroid } from 'react-native';
 import { File, Paths } from 'expo-file-system';
-import * as Sharing from 'expo-sharing';
+import { BUILD_TRACK } from '@/config/build-track';
+import { shareGlobalCsv } from '../../../modules/global-sharing';
+import { systemDocuments } from './system-documents';
 import { useQueryClient } from '@tanstack/react-query';
 import { accountRepository } from '@/api/domains/account';
 import { setsRepository } from '@/api/domains/sets';
@@ -93,11 +95,16 @@ function ExportDataSheet({ studentId, onClose }: { studentId: string; onClose: (
   const share = async () => {
     if (!file.current || sharing) return;
     setSharing(true);
-    try { if (!(await Sharing.isAvailableAsync())) throw new Error('Sharing unavailable'); await Sharing.shareAsync(file.current.uri, { mimeType: 'text/csv', dialogTitle: t('student.exportDataSheet.copy007') }); }
+    try {
+      if (BUILD_TRACK === 'china') {
+        const saved = await systemDocuments().saveCsv(file.current.uri);
+        if (saved) ToastAndroid.show(t('compliance.csvSaved'), ToastAndroid.SHORT);
+      } else await shareGlobalCsv(file.current.uri, t('student.exportDataSheet.copy007'));
+    }
     catch { setState('failed'); }
     finally { setSharing(false); }
   };
   return <ProfileModal sheet title={t('student.exportDataSheet.copy007')} onClose={onClose} busy={sharing}>
-    {state === 'loading' ? <><ActivityIndicator /><ProfileText>{t('student.exportDataSheet.copy002')}</ProfileText></> : state === 'failed' ? <><ProfileText error>{t('student.exportDataSheet.copy001')}</ProfileText><AppButton label={t('student.exportDataSheet.copy003')} onPress={() => { setState('loading'); setAttempt((n) => n + 1); }} /></> : <><ProfileText>{t('student.exportDataSheet.copy004')}</ProfileText><ProfileText>{t('student.exportDataSheet.copy005')}</ProfileText><AppButton label={t('student.exportDataSheet.copy006')} disabled={sharing} onPress={() => void share()} /></>}
+    {state === 'loading' ? <><ActivityIndicator /><ProfileText>{t('student.exportDataSheet.copy002')}</ProfileText></> : state === 'failed' ? <><ProfileText error>{t('student.exportDataSheet.copy001')}</ProfileText><AppButton label={t('student.exportDataSheet.copy003')} onPress={() => { setState('loading'); setAttempt((n) => n + 1); }} /></> : <><ProfileText>{t('student.exportDataSheet.copy004')}</ProfileText><ProfileText>{t('student.exportDataSheet.copy005')}</ProfileText><AppButton label={t(BUILD_TRACK === 'china' ? 'compliance.saveCsv' : 'student.exportDataSheet.copy006')} disabled={sharing} onPress={() => void share()} /></>}
   </ProfileModal>;
 }

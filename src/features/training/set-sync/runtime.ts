@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import NetInfo from '@react-native-community/netinfo';
+import { listenForNetwork } from '@/api/network';
 import { Alert, AppState } from 'react-native';
 import { useMemo, useSyncExternalStore } from 'react';
 import { useSessionStore } from '@/api/session';
@@ -105,7 +105,7 @@ export function accountSetSync(studentId: string): AccountSync {
   };
   const stopVideos = useVideoUploadStore.subscribe(() => { void resumeGate().catch(() => {}); });
   const stopReceipts = queue.subscribe(() => { reconcileIds(); void resumeGate().catch(() => {}); });
-  const stopNetwork = NetInfo.addEventListener(state => {
+  const stopNetwork = listenForNetwork(state => {
     const wasOnline = online;
     // Platform internet probes can fail while our API remains reachable (for example on CN networks).
     online = state.isConnected !== false;

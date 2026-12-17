@@ -111,9 +111,14 @@ async function finishSplash() {
   expect(splash()).toHaveLength(0);
 }
 
-test('blocked coach returns to login without a privacy sheet or analytics upload', async () => {
-  await finishSplash();
-  expect(await isPrivacyNoticeConfirmed()).toBe(false);
+test('a blocked coach sees first-launch consent before the blocked login', async () => {
+  await act(async () => { tree = create(<RootLayout />); });
+  expect(tree.root.findAllByType(MockLoginRoute)).toHaveLength(0);
+  expect(globalThis.fetch).not.toHaveBeenCalled();
+  await act(async () => tree.root.findAllByProps({ accessibilityRole: 'button', accessibilityLabel: '同意' })[0].props.onPress());
+  await act(async () => { await jest.advanceTimersByTimeAsync(1700); });
+  expect(await isPrivacyNoticeConfirmed()).toBe(true);
+  expect(tree.root.findByProps({ accessibilityRole: 'checkbox' }).props.accessibilityState.checked).toBe(false);
   expect(agree()).toHaveLength(0);
   expect(Alert.alert).not.toHaveBeenCalled();
   expect(globalThis.fetch).not.toHaveBeenCalledWith(expect.stringMatching(/\/events$/), expect.objectContaining({ method: 'POST' }));
@@ -167,7 +172,8 @@ test.each([null, '2026-12-12', '2026-12-14'])('a restored student with acceptanc
   await act(async () => { await jest.advanceTimersByTimeAsync(1300); });
   await act(async () => { await jest.advanceTimersByTimeAsync(400); });
   expect(splash()).toHaveLength(0);
-  expect(useSessionStore.getState()).toMatchObject({ status:'authenticated', user:student });
+  expect(globalThis.fetch).not.toHaveBeenCalled();
+  expect(useSessionStore.getState().bootstrapped).toBe(false);
   const titles = () => tree.root.findAllByType(Text).filter(node => node.props.children === '隐私政策已更新');
   expect(titles()).toHaveLength(1);
   const firstButton = agree()[0];
@@ -181,6 +187,7 @@ test.each([null, '2026-12-12', '2026-12-14'])('a restored student with acceptanc
     key.startsWith(ANALYTICS_QUEUE_KEY) || key.startsWith(ANALYTICS_ANON_ID_KEY))).toEqual([]);
   expect(jest.mocked(globalThis.fetch).mock.calls.map(([url]) => String(url)).filter(url => url.includes('/events'))).toEqual([]);
   await act(async () => { await agree()[0].props.onPress(); });
+  expect(useSessionStore.getState()).toMatchObject({ status: 'authenticated', user: student });
   expect(await AsyncStorage.getItem('meetpr.legal.accepted_version')).toBe(LEGAL_VERSION);
   await track(AnalyticsEvent.AppOpen, {cold:false});
   await flushNow();

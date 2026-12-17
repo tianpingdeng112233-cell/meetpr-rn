@@ -6,6 +6,7 @@ import { isAllowedWebUrl } from '@/analytics/web-url';
 import { AppButton, Screen, spacing, useColors } from '@/design';
 import { ProgressPageHeader } from '@/features/history/ProgressPageHeader';
 import { t } from '@/i18n';
+import { BLOCK_WEB_SENSORS } from './block-web-sensors';
 
 function close() {
   if (router.canGoBack()) router.back();
@@ -24,9 +25,11 @@ export function WebPageModal() {
   return <Modal visible statusBarTranslucent onRequestClose={close}>
     <Screen>
       <ProgressPageHeader title={valid ? url.split('/')[2].split(/[?#]/)[0] : 'MeetPR'} onBack={close} />
-      {/* HTTP responses such as MIIT's 521 challenge need to run in the WebView. */}
       {valid && !failed ? <WebView
         source={{ uri: url }}
+        // The Android patch registers this for every frame before loading the URL.
+        injectedJavaScriptBeforeContentLoaded={BLOCK_WEB_SENSORS}
+        injectedJavaScriptBeforeContentLoadedForMainFrameOnly={false}
         startInLoadingState
         // The built-in whitelist sends rejected schemes to Linking.canOpenURL.
         // Handle every scheme here instead, including target="_blank" in this view.

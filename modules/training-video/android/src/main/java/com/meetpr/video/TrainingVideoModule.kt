@@ -40,8 +40,14 @@ class TrainingVideoModule : Module() {
     Events("onTrimDiagnostic")
     OnCreate {
       appContext.reactContext?.applicationContext?.let { context ->
-        Thread { runCatching { GalleryOrphans.clean(context) } }.start()
+        if (context.packageName == "com.meetpr.global" || context.packageName.startsWith("com.meetpr.global.")) {
+          Thread { runCatching { GalleryOrphans.clean(context) } }.start()
+        }
       }
+    }
+    AsyncFunction("cleanGalleryOrphans") Coroutine { ->
+      val context = requireNotNull(appContext.reactContext).applicationContext
+      withContext(Dispatchers.IO) { GalleryOrphans.clean(context) }
     }
     Class(GalleryReservation::class) {
       Constructor { -> throw IllegalStateException("Use reserveGalleryOriginal to stage a video") }
@@ -50,6 +56,13 @@ class TrainingVideoModule : Module() {
           try { reservation.publication.finish(replacement) }
           catch (e: Exception) { if (reservation.publication.discardUnpublished()) throw e else reservation.publication.finish(null) }
         }
+      }
+    }
+    AsyncFunction("saveToGallery") Coroutine { uri: String ->
+      withContext(Dispatchers.IO) {
+        val pending = PendingVideo.copy(requireNotNull(appContext.reactContext), uri)
+        try { pending.publish() }
+        catch (e: Exception) { pending.discard(); throw e }
       }
     }
     AsyncFunction("reserveGalleryOriginal") Coroutine { uri: String, timeoutMs: Long, jobId: String ->
