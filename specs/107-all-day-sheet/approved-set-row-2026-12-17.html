@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>组行圆圈挪到行首 · 屏幕稿</title>
+<style>
+  :root{
+    --bg:#F3F5F8; --ink:#16130F; --ink2:#5B6170; --ink3:#9AA0AC; --line:#E3E6EC;
+    --gold:#D9800F; --gold-text:#A85A06; --gold-soft:#F3E8DC;
+    --green:#1F7A3A; --red:#B3261E;
+    --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%}
+  body{font-family:-apple-system,"PingFang SC","Helvetica Neue",sans-serif;background:#E3E7ED;color:var(--ink)}
+  button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+
+  /* 演示控制条，不是界面 */
+  .ctl{position:sticky;top:0;z-index:50;background:#1d2230;color:#fff;padding:8px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px}
+  .ctl .now{font-weight:700;margin-right:auto}
+  .ctl button{background:#343b4d;color:#fff;border-radius:8px;padding:6px 10px;font-size:13px}
+  .ctl button.on{background:#D9800F}
+
+  .stage{display:flex;justify-content:center;padding:14px 0 30px}
+  .phone{box-sizing:content-box;width:390px;height:844px;background:var(--bg);border-radius:46px;border:10px solid #111;position:relative;overflow:hidden;display:flex;flex-direction:column;transition:width .2s}
+  body.narrow .phone{width:360px}
+  @media (max-width:520px){
+    .stage{padding:0}
+    .phone,body.narrow .phone{width:100%;height:calc(100dvh - 50px);border:0;border-radius:0}
+    #narrow{display:none}
+  }
+  .sb{height:40px;flex:none;display:flex;justify-content:space-between;align-items:center;padding:0 26px;font-size:14px;font-weight:700}
+  @media (max-width:520px){.sb{display:none}}
+  .scroll{flex:1;overflow-y:auto;padding:8px 18px 20px;scrollbar-width:none}
+  .scroll::-webkit-scrollbar{display:none}
+  .hd{display:flex;align-items:center;gap:8px}
+  .w{font-size:38px;font-weight:900;letter-spacing:-.02em}
+  .chip{font-size:13px;font-weight:700;color:var(--gold-text);background:var(--gold-soft);border-radius:999px;padding:5px 11px}
+  .sub{font-size:13px;color:var(--ink2);margin-top:2px}
+  .sec{font-size:17px;font-weight:800;margin:18px 0 10px}
+
+  .ex{display:flex;gap:12px}
+  .tl{width:18px;display:flex;flex-direction:column;align-items:center;padding-top:10px;flex:none}
+  .dot{width:18px;height:18px;border-radius:50%;background:#C5C9D2;flex:none}
+  .dot.cur{background:var(--gold);box-shadow:0 0 0 5px #F6DEC0}
+  .dot.done{background:var(--green);box-shadow:none}
+  .stem{flex:1;width:2px;background:#D5D9E0;margin-top:3px;min-height:20px}
+  .stem.cur{background:var(--gold)}
+  .stem.done{background:var(--green)}
+  .exb{flex:1;padding-bottom:12px;min-width:0}
+  .card{padding:8px 8px 8px 10px;border-radius:12px;border:1.5px solid transparent;display:flex;align-items:center;gap:8px}
+  .card.cur{background:var(--gold-soft);border-color:var(--gold)}
+  .card .info{flex:1;min-width:0}
+  .card .n{font-size:17px;font-weight:800}
+  .card .p{font-size:13px;margin-top:5px;display:flex;gap:18px;font-family:var(--mono)}
+  .card .p .rp{color:var(--gold-text)}
+  .chev{color:var(--ink2);font-size:12px}
+  .exring{width:30px;height:30px;border-radius:50%;border:1.5px solid var(--ink2);flex:none;display:flex;align-items:center;justify-content:center;color:#fff}
+  .exring.done{background:var(--green);border-color:var(--green)}
+  .exring svg{width:16px;height:16px;display:none}
+  .exring.done svg{display:block}
+
+  .tools{display:flex;align-items:center;justify-content:space-between;padding:6px 0 2px}
+  .add{font-size:13px;font-weight:600;color:var(--gold-text);height:40px;display:flex;align-items:center}
+  .note{width:44px;height:40px;display:flex;align-items:center;justify-content:center;color:var(--ink2)}
+  .note svg{width:20px;height:20px}
+
+  .sets{background:#fff;border-radius:12px;margin-top:4px;overflow:hidden}
+  .set{display:flex;align-items:center;border-bottom:1px solid #EEF0F3;user-select:none;-webkit-user-select:none}
+  .set:last-child{border-bottom:0}
+  .hit{position:relative}
+  body.hits .hit::after{content:"";position:absolute;inset:0;background:rgba(40,110,255,.13);outline:1px solid rgba(40,110,255,.55);outline-offset:-1px;pointer-events:none}
+  .flash{animation:flash .5s ease-out}
+  @keyframes flash{0%{background:var(--gold-soft)}100%{background:transparent}}
+
+  .kg{flex:1;min-width:0;display:flex;align-items:baseline;gap:4px;text-align:left}
+  .kg b{font:700 16px var(--mono)}
+  .kg i{font:normal 12px -apple-system,"PingFang SC",sans-serif;color:var(--ink3)}
+  .rep{font:600 15px var(--mono);display:flex;align-items:center}
+  .rpe{font:13px var(--mono);color:var(--ink2);display:flex;align-items:center}
+  .cam{display:flex;align-items:center;justify-content:center;color:var(--ink2);flex:none}
+  .cam svg{width:22px;height:22px}
+  .cam.up{color:var(--green)}
+
+  /* —— 改后：圆圈在行首，与组号合一 —— */
+  .new .set{height:48px}
+  .new .lead{width:48px;height:48px;flex:none;display:flex;align-items:center;justify-content:center}
+  .new .ring{width:28px;height:28px;border-radius:50%;border:1.8px solid #B9BEC7;display:flex;align-items:center;justify-content:center;font:600 12px var(--mono);color:var(--ink2)}
+  .new .ring svg{width:15px;height:15px}
+  .new .ring.s1{background:var(--green);border-color:var(--green);color:#fff}
+  .new .ring.s2{background:var(--red);border-color:var(--red);color:#fff}
+  .new .lead.txt{font:700 12px var(--mono)}
+  .new .lead.warm,.new .lead.extra{color:var(--gold-text)}
+  .new .kg{height:48px;align-items:center}
+  .new .kg span{display:flex;align-items:baseline;gap:4px}
+  .new .rep{width:52px;height:48px}
+  .new .rpe{width:64px;height:48px}
+  .new .cam{width:48px;height:48px}
+
+  /* —— 现在：圆圈夹在 RPE 与摄像机之间 —— */
+  .old .set{height:44px}
+  .old .lead{width:18px;margin-left:12px;font:12px var(--mono);color:var(--ink3);flex:none}
+  .old .lead.warm,.old .lead.extra{color:var(--gold-text);font-weight:700}
+  .old .kg{height:38px;align-items:center;padding-left:8px}
+  .old .kg span{display:flex;align-items:baseline;gap:4px}
+  .old .rep{height:38px;padding:0 4px}
+  .old .rpe{height:38px;padding:0 4px}
+  .old .st{width:44px;height:44px;flex:none;display:flex;align-items:center;justify-content:center;color:var(--ink3)}
+  .old .st svg{width:18px;height:18px}
+  .old .st.s1{color:var(--green)} .old .st.s2{color:var(--red)}
+  .old .st .o{width:15px;height:15px;border-radius:50%;border:1.6px solid var(--ink3)}
+  .old .gap{width:44px;flex:none}
+  .old .cam{width:40px;height:38px}
+
+  .rest{position:absolute;right:20px;bottom:150px;width:76px;height:76px;border-radius:50%;background:#EEF0F4;border:1.5px solid var(--gold);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font:700 14px var(--mono);color:var(--ink);z-index:5}
+  .rest svg{width:22px;height:22px;color:var(--gold)}
+  .foot{flex:none;padding:10px 18px;border-top:1px solid var(--line);background:var(--bg)}
+  .btn{height:54px;border-radius:999px;background:var(--ink);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:17px;width:100%}
+  .tabs{height:58px;flex:none;display:flex;justify-content:space-around;align-items:center;font-size:12px;color:var(--ink2);border-top:1px solid var(--line);background:#fff}
+  .tabs .on{color:var(--gold-text);font-weight:700}
+</style>
+</head>
+<body>
+
+<div class="ctl">
+  <span class="now" id="now">改后</span>
+  <button id="mode">看现在的</button>
+  <button id="hits">显示点按区</button>
+  <button id="narrow">窄屏 360</button>
+  <button id="reset">重置</button>
+</div>
+
+<div class="stage">
+  <div class="phone new" id="phone">
+    <div class="sb"><span>15:10</span><span>5G</span></div>
+    <div class="scroll">
+      <div class="hd"><span class="w">W1</span><span class="chip">整个周期 ›</span></div>
+      <div class="sub">新周期 · 共 12 周</div>
+      <div class="sec">今天 · 5 个动作</div>
+      <div id="list"></div>
+    </div>
+    <div class="rest">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4M9.5 3h5"/></svg>
+      3:00
+    </div>
+    <div class="foot"><div class="btn">长按全部完成</div></div>
+    <div class="tabs"><span class="on">训练</span><span>教练</span><span>成长</span><span>我的</span></div>
+  </div>
+</div>
+
+<script>
+const CHECK='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+const CROSS='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>';
+const CAM='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3" y="6.5" width="12.5" height="11" rx="2"/><path d="M15.5 10.5l5-2.8v8.6l-5-2.8z"/></svg>';
+const NOTE='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/></svg>';
+
+const fresh=()=>[
+  {n:1,kg:'165',reps:5,rpe:'—',st:1,v:0},
+  {n:2,kg:'170',reps:5,rpe:'—',st:1,v:0},
+  {n:3,kg:'175',reps:5,rpe:'—',st:1,v:0},
+  {n:4,kg:'180',reps:5,rpe:'—',st:0,v:0},
+];
+let sets=fresh(), mode='new';
+const rest=[
+  ['竞技卧推','4×5','107.5/110/112.5/115','RPE —'],
+  ['坐姿哑铃推举','4×12','—','RPE 7'],
+  ['高位下拉','4×12','—','RPE 7'],
+  ['绳索下压','3×15','—','RPE 8'],
+];
+
+function setRow(s,i){
+  const cam=`<button class="cam hit ${s.v?'up':''}" data-a="v" data-i="${i}" aria-label="拍视频">${CAM}</button>`;
+  const vals=`
+    <button class="kg hit" data-a="edit"><span><b>${s.kg}</b><i>kg</i></span></button>
+    <button class="rep hit" data-a="edit">×&nbsp;${s.reps}</button>
+    <button class="rpe hit" data-a="edit">RPE ${s.rpe}</button>`;
+  if(mode==='new'){
+    const lead = s.kind==='warm' ? `<span class="lead txt warm">热</span>`
+      : s.kind==='extra' ? `<span class="lead txt extra">${s.n}</span>`
+      : `<button class="lead hit" data-a="st" data-i="${i}" aria-label="第 ${s.n} 组"><span class="ring s${s.st}">${s.st===1?CHECK:s.st===2?CROSS:s.n}</span></button>`;
+    return `<div class="set">${lead}${vals}${s.kind==='warm'?'<span class="cam"></span>':cam}</div>`;
+  }
+  const lead=`<span class="lead ${s.kind||''}">${s.kind==='warm'?'热':s.n}</span>`;
+  const st = s.kind ? '<span class="gap"></span>'
+    : `<button class="st hit s${s.st}" data-a="st" data-i="${i}">${s.st===1?CHECK:s.st===2?CROSS:'<span class="o"></span>'}</button>`;
+  return `<div class="set">${lead}${vals}${st}${s.kind==='warm'?'<span class="cam"></span>':cam}</div>`;
+}
+
+function render(){
+  const allDone=sets.filter(s=>!s.kind).every(s=>s.st!==0);
+  let h=`<div class="ex">
+    <div class="tl"><span class="dot ${allDone?'done':'cur'}"></span><span class="stem ${allDone?'done':'cur'}"></span></div>
+    <div class="exb">
+      <div class="card cur">
+        <div class="info"><div class="n">低杠位深蹲</div>
+          <div class="p"><span>4×5</span><span>165/170/175/180</span><span class="rp">RPE —</span></div></div>
+        <span class="chev">︿</span><span class="exring ${allDone?'done':''}">${CHECK}</span>
+      </div>
+      <div class="tools"><button class="add" data-a="warm">＋ 加热身组</button><span class="note">${NOTE}</span></div>
+      <div class="sets">${sets.map(setRow).join('')}</div>
+      <div class="tools"><button class="add" data-a="extra">＋ 加一组</button></div>
+    </div></div>`;
+  rest.forEach((r,k)=>{
+    h+=`<div class="ex"><div class="tl"><span class="dot"></span>${k<rest.length-1?'<span class="stem"></span>':''}</div>
+      <div class="exb"><div class="card"><div class="info"><div class="n">${r[0]}</div>
+      <div class="p"><span>${r[1]}</span><span>${r[2]}</span><span class="rp">${r[3]}</span></div></div>
+      <span class="chev">﹀</span><span class="exring"></span></div></div></div>`;
+  });
+  document.getElementById('list').innerHTML=h;
+}
+
+document.getElementById('list').addEventListener('click',e=>{
+  const b=e.target.closest('[data-a]'); if(!b) return;
+  const a=b.dataset.a, i=+b.dataset.i;
+  if(a==='st'){ sets[i].st=(sets[i].st+1)%3; if(navigator.vibrate) navigator.vibrate(sets[i].st===1?15:sets[i].st===2?[0,20,25,20]:0); render(); }
+  else if(a==='v'){ sets[i].v^=1; render(); }
+  else if(a==='edit'){ b.classList.remove('flash'); void b.offsetWidth; b.classList.add('flash'); }
+  else if(a==='warm'){ if(sets.filter(s=>s.kind==='warm').length<5){ sets.unshift({kind:'warm',kg:'60',reps:5,rpe:'—',st:0,v:0}); render(); } }
+  else if(a==='extra'){ const last=sets[sets.length-1]; sets.push({kind:'extra',n:sets.filter(s=>s.kind!=='warm').length+1,kg:last.kg,reps:last.reps,rpe:'—',st:0,v:0}); render(); }
+});
+const $=id=>document.getElementById(id);
+$('mode').onclick=()=>{ mode=mode==='new'?'old':'new'; $('phone').className='phone '+mode; $('now').textContent=mode==='new'?'改后':'现在'; $('mode').textContent=mode==='new'?'看现在的':'看改后的'; render(); };
+$('hits').onclick=e=>{ e.target.classList.toggle('on',document.body.classList.toggle('hits')); };
+$('narrow').onclick=e=>{ e.target.classList.toggle('on',document.body.classList.toggle('narrow')); };
+$('reset').onclick=()=>{ sets=fresh(); render(); };
+render();
+</script>
+</body>
+</html>
