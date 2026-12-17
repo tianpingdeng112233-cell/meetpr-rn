@@ -1,0 +1,35 @@
+{
+  "student": "小林",
+  "coach": "陈教练",
+  "emailDomain": "示例.测试",
+  "plan": "力量周期",
+  "upcoming": "下一轮力量周期",
+  "injuryNotes": "大重量深蹲后左膝有点酸，热身会多做几组。",
+  "noteToCoach": "比赛前想把深蹲练稳，麻烦帮我看看起底。",
+  "exercises": {
+    "Squat": "深蹲",
+    "Bench Press": "卧推",
+    "Deadlift": "硬拉",
+    "Paused Squat": "暂停深蹲",
+    "Close-grip Bench Press": "窄握卧推",
+    "Paused Deadlift": "传统暂停硬拉",
+    "Leg Press": "腿举",
+    "Cable Row": "坐姿划船",
+    "Pull-up": "引体向上",
+    "Leg Curl": "腿弯举",
+    "Triceps Extension": "绳索三头下压",
+    "Plank": "平板支撑"
+  },
+  "squatNote": "每次下蹲前先吸气，撑住腰腹。上背全程收紧。",
+  "accessoryNote": "下放慢一点，别借力。",
+  "feedback": [
+    "深蹲每次都蹲到位了，出杠就按这个节奏来。",
+    "卧推下放很稳，推起来的时候脚别动。",
+    "这周练得不错，热身别赶。"
+  ],
+  "newWeek": "这周的训练给你排好了。",
+  "lastSession": "收到！上次练得挺顺的。",
+  "squatQuestion": "教练，今天深蹲就用这个重量吗？",
+  "squatReply": "对，上背收紧，别松。",
+  "warmup": "热完身跟我说说感觉。"
+}

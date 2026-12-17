@@ -9,6 +9,9 @@ import type { FeedbackItem } from '@/api/domains/feedback';
 import { toSetRefWire, type ChatSetRef, type Conversation, type SetRefWire } from '@/api/domains/chat';
 import { recommendedDate } from '@/domain/plan/sequence';
 import { canonicalBody } from '@/features/chat/set-ref';
+import { getLocale } from '@/i18n';
+import { isDemoMode } from './mode';
+import zh from './seed-zh.json';
 
 export const demoId = (number: number) => `de000000-0000-4000-8000-${number.toString(16).padStart(12, '0')}`;
 export function offsetDate(date: string, days: number): string {
@@ -24,12 +27,16 @@ export type DemoMessage = {
 
 /** Synthetic wire DTOs. Every date except the athlete's birthday follows the supplied local day. */
 export function buildDemoSeed(today: string) {
+  // The non-demo unbound preview translates the original English fixture itself.
+  const copy = isDemoMode() && getLocale() !== 'en' ? zh : null;
   let serial = 1;
   const id = () => demoId(serial++);
   const start = offsetDate(today, -21);
   const timestamp = `${start}T12:00:00Z`;
-  const user: User = { id: id(), phone: null, email: 'alex@example.test', name: 'Alex Chen', role: 'coached_student', created_at: timestamp };
-  const coach: User = { id: id(), phone: null, email: 'sam@example.test', name: 'Sam Carter', role: 'coach', created_at: timestamp };
+  const user: User = { id: id(), phone: null, email: copy ? `${copy.student}@${copy.emailDomain}` : 'alex@example.test',
+    name: copy?.student ?? 'Alex Chen', role: 'coached_student', created_at: timestamp };
+  const coach: User = { id: id(), phone: null, email: copy ? `${copy.coach}@${copy.emailDomain}` : 'sam@example.test',
+    name: copy?.coach ?? 'Sam Carter', role: 'coach', created_at: timestamp };
   const mode = process.env.EXPO_PUBLIC_DEMO_INJURY;
   const wizard = mode === 'wizard';
   const grant = wizard || mode === 'none' || mode === 'pending'
@@ -47,23 +54,23 @@ export function buildDemoSeed(today: string) {
     squat_stance: 'low_bar', deadlift_style: 'conventional', bench_grip: 'standard', squat_1rm_kg: '190', bench_1rm_kg: '115', deadlift_1rm_kg: '225',
     training_days: ['mon', 'wed', 'fri', 'sun'], gym_tier: 'professional', equipment_overrides: [], daily_life_intensity: 2, life_stress: 2,
     recovery_speed: 3, sleep_hours: 8, muscle_groups_to_strengthen: ['back'], injury_areas: mode === 'none' ? [] : ['knee'],
-    injury_notes: mode === 'none' ? null : 'Left knee gets sore after heavy squats, so I warm up longer', is_competing: true, competition_date: offsetDate(today, 37),
-    target_weight_class: 'IPF · 83 kg', note_to_coach: 'I would like to build confidence with my squat before the meet.',
+    injury_notes: mode === 'none' ? null : copy?.injuryNotes ?? 'Left knee gets sore after heavy squats, so I warm up longer', is_competing: true, competition_date: offsetDate(today, 37),
+    target_weight_class: 'IPF · 83 kg', note_to_coach: copy?.noteToCoach ?? 'I would like to build confidence with my squat before the meet.',
     completed_at: timestamp, created_at: timestamp, updated_at: timestamp, upload_attachment_ids: [],
   };
-  const catalog: [string, Exercise['main_lift_family'], string | null][] = [
+  const catalog: [keyof typeof zh.exercises, Exercise['main_lift_family'], string | null][] = [
     ['Squat', 'squat', 'low_bar'], ['Bench Press', 'bench', null], ['Deadlift', 'deadlift', 'conventional'],
     ['Paused Squat', 'squat', null], ['Close-grip Bench Press', 'bench', null], ['Paused Deadlift', 'deadlift', null],
     ['Leg Press', null, null], ['Cable Row', null, null], ['Pull-up', null, null],
     ['Leg Curl', null, null], ['Triceps Extension', null, null], ['Plank', null, null],
   ];
   const exercises: Exercise[] = catalog.map(([name, family, stance], index) => ({
-    id: id(), name, name_en: name, exercise_type: index < 3 ? 'main_lift' : index < 6 ? 'variation' : 'accessory',
+    id: id(), name: copy?.exercises[name] ?? name, name_en: name, exercise_type: index < 3 ? 'main_lift' : index < 6 ? 'variation' : 'accessory',
     main_lift_family: family, is_competition_lift: index < 3, competition_stance: stance,
     muscle_groups: [], equipment: index < 6 ? ['barbell'] : [], movement_pattern: [], created_by_coach_id: null, created_at: timestamp,
   }));
   const plan: PlanDetail = {
-    id: id(), coach_id: coach.id, trainee_id: user.id, name: 'Strength block', start_date: start, end_date: offsetDate(start, 41), plan_weeks: 6,
+    id: id(), coach_id: coach.id, trainee_id: user.id, name: copy?.plan ?? 'Strength block', start_date: start, end_date: offsetDate(start, 41), plan_weeks: 6,
     source: 'coach', source_template_id: null, status: 'published', kind: 'regular', published_at: timestamp,
     anchor_weekday: new Date(`${start}T12:00:00Z`).getUTCDay() || 7,
     created_at: timestamp, updated_at: timestamp, total_shift_days: 0, latest_shift_created_at: null, days: [],
@@ -88,7 +95,8 @@ export function buildDemoSeed(today: string) {
         const weight = main ? [130, 75, 160][index] + (week - 1) * 5 + slot * 2.5 : [170, 60, 0, 40, 25, 0][index - 6];
         const exercise: PlanExercise = {
           id: id(), plan_day_id: day.id, exercise_id: exercises[index].id, is_main_lift: main, sort_order: order,
-          notes: index === 0 ? 'Brace before each rep. Keep your upper back tight throughout the set.' : order === 2 ? 'Control the lowering phase and keep every rep smooth.' : null, sets: [],
+          notes: index === 0 ? copy?.squatNote ?? 'Brace before each rep. Keep your upper back tight throughout the set.'
+            : order === 2 ? copy?.accessoryNote ?? 'Control the lowering phase and keep every rep smooth.' : null, sets: [],
         };
         // The escaped coach-note token is fixture wire data matching the existing bodyweight parser.
         for (let setIndex = 0; setIndex < 3; setIndex++) {
@@ -112,19 +120,27 @@ export function buildDemoSeed(today: string) {
   }
   const binding: BindRequest = { id: id(), student_id: user.id, coach_id: coach.id, coach_display_name: coach.name!, invite_code_id: null,
     status: wizard ? 'cancelled' : 'accepted', submitted_at: timestamp, responded_at: timestamp, expired_at: `${offsetDate(today, 60)}T12:00:00Z`, skip_evaluation: true, skip_reason: null, ended_at: null };
-  const feedback: FeedbackItem[] = ['Your squat depth looks consistent. Keep the same setup.', 'Good control on the bench press. Keep your feet steady.', 'Strong work this week. Take your time with the warm-up.'].map((text, index) => ({
+  const feedback: FeedbackItem[] = (copy?.feedback ?? [
+    'Your squat depth looks consistent. Keep the same setup.',
+    'Good control on the bench press. Keep your feet steady.',
+    'Strong work this week. Take your time with the warm-up.',
+  ]).map((text, index) => ({
     id: id(), coach_id: coach.id, student_id: user.id, day_date: offsetDate(today, -6 + index * 2), plan_exercise_id: null, video_id: null,
     text, posted_at: `${offsetDate(today, -6 + index * 2)}T16:00:00Z`, read_at: index < 2 ? `${offsetDate(today, -5 + index * 2)}T12:00:00Z` : null,
   }));
   const conversationId = id();
   const current = plan.days.find(day => recommendedDate(plan, day) === today)!;
   const set = current.exercises[0].sets[0];
-  const sharedSet: ChatSetRef = { v: 1, source: 'planned', exerciseName: 'Squat', setNumber: set.set_number,
+  const sharedSet: ChatSetRef = { v: 1, source: 'planned', exerciseName: exercises[0].name, setNumber: set.set_number,
     setTotal: current.exercises[0].sets.length, weightKg: set.target_weight, reps: set.target_reps,
     repsMax: set.target_reps_max, rpe: null, dayDate: today, setLogId: null, planSetId: set.id };
-  const messages: DemoMessage[] = ['Your new training week is ready.', 'Thanks, the last session felt good.',
-    canonicalBody(sharedSet, 'Should I keep this weight for today’s squat?'),
-    'Yes. Focus on keeping your upper back tight.', 'Let me know how the warm-up feels.'].map((body, index) => ({
+  const messages: DemoMessage[] = [
+    copy?.newWeek ?? 'Your new training week is ready.',
+    copy?.lastSession ?? 'Thanks, the last session felt good.',
+    canonicalBody(sharedSet, copy?.squatQuestion ?? 'Should I keep this weight for today’s squat?'),
+    copy?.squatReply ?? 'Yes. Focus on keeping your upper back tight.',
+    copy?.warmup ?? 'Let me know how the warm-up feels.',
+  ].map((body, index) => ({
     id: id(), conversation_id: conversationId, seq: index + 1, sender_id: index === 1 || index === 2 ? user.id : coach.id,
     kind: 'text', body, client_id: `demo-seed-${index}`, created_at: `${today}T${String(7 + index).padStart(2, '0')}:00:00Z`,
     ...(index === 2 ? { set_ref: toSetRefWire(sharedSet) } : {}),
@@ -136,7 +152,7 @@ export function buildDemoSeed(today: string) {
   const bodyWeights: BodyWeightRecord[] = [84.2, 84.0, 84.1, 83.8, 83.9, 83.6, 83.7, 83.4, 83.6, 83.5].map((weight, index) => ({
     recorded_on: offsetDate(today, -29 + index * 3), weight_kg: weight.toFixed(2),
   }));
-  const upcoming: PlanDetail = { ...plan, id: id(), name: 'Next strength block', start_date: offsetDate(plan.end_date, 1), end_date: offsetDate(plan.end_date, 28), plan_weeks: 4, published_at: `${today}T12:00:00Z`, days: [] };
+  const upcoming: PlanDetail = { ...plan, id: id(), name: copy?.upcoming ?? 'Next strength block', start_date: offsetDate(plan.end_date, 1), end_date: offsetDate(plan.end_date, 28), plan_weeks: 4, published_at: `${today}T12:00:00Z`, days: [] };
   upcoming.days = plan.days.filter(day => day.week_number <= 4).map(day => {
     const dayId = id();
     return { ...day, id: dayId, plan_id: upcoming.id, completed_at: null, completion_source: null, shifted_to_date: null,

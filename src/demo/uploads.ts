@@ -58,7 +58,7 @@ export function demoVideos(logs: readonly SetLog[], exercises: readonly Exercise
     const log = logs.find(log => log.id === attachment.set_log_id);
     const exercise = exercises.find(exercise => exercise.id === log?.exercise_id);
     return { id: attachment.id, set_log_id: attachment.set_log_id, plan_exercise_id: log?.plan_exercise_id ?? null,
-      exercise_name: exercise?.name_en ?? exercise?.name ?? null, set_index: log?.set_index ?? null, weight_kg: log?.weight_kg ?? null,
+      exercise_name: exercise?.name ?? null, set_index: log?.set_index ?? null, weight_kg: log?.weight_kg ?? null,
       reps: log?.reps ?? null, rpe: log?.rpe ?? null, content_type: attachment.content_type, size_bytes: attachment.size_bytes,
       filename: attachment.filename, created_at: attachment.created_at, logged_at: log?.logged_at ?? null };
   });
