@@ -23,6 +23,8 @@ import { offsetDate } from '../seed';
 import { resetDemoBackend } from '../backend';
 import { gymDayToday } from '@/domain/plan/workout-date-policy';
 import { ChatSetCardPresentation } from '@/features/chat/set-ref';
+import { profileIdentity } from '@/features/profile/model';
+import { setLocaleOverride } from '@/i18n';
 
 jest.mock('expo-secure-store');
 jest.mock('expo-file-system/legacy', () => ({ createUploadTask: jest.fn() }));
@@ -40,8 +42,34 @@ beforeEach(() => {
   global.fetch = jest.fn<typeof fetch>().mockRejectedValue(new Error('Network forbidden'));
 });
 afterEach(() => {
+  setLocaleOverride(null);
   global.fetch = originalFetch;
   if (originalFlag === undefined) delete process.env.EXPO_PUBLIC_DEMO_MODE; else process.env.EXPO_PUBLIC_DEMO_MODE = originalFlag;
+});
+
+test('S4: a cached demo login follows the UI language on the next cold start', async () => {
+  for (const [locale, name, identity] of [
+    ['en', 'Alex Chen', 'alex@example.test'],
+    ['zh', '小林', '小林@示例.测试'],
+    ['en', 'Alex Chen', 'alex@example.test'],
+  ] as const) {
+    setLocaleOverride(locale);
+    resetDemoBackend();
+    resetSessionForTests();
+    await useSessionStore.getState().bootstrap();
+    const user = useSessionStore.getState().user;
+    expect(user?.name).toBe(name);
+    expect(profileIdentity(user)).toBe(identity);
+    if (locale === 'zh') {
+      const { conversations } = await chatRepository.list();
+      expect(conversations[0].other_party.display_name).toBe('陈教练');
+      const { messages } = await chatRepository.messages(conversations[0].id);
+      expect(ChatSetCardPresentation(messages[2])).toMatchObject({
+        setRef: { exerciseName: '深蹲' }, note: '教练，今天深蹲就用这个重量吗？',
+      });
+    }
+  }
+  expect(global.fetch).not.toHaveBeenCalled();
 });
 
 test('S1: existing student readers validate demo DTOs without fetch; unknown routes retain ApiError 404', async () => {
@@ -142,7 +170,12 @@ test('S1/S3: chat, feedback and readiness mutations survive their existing reade
   expect(global.fetch).not.toHaveBeenCalled();
 });
 
-test('S1/S3: uploaded video returns its local URI, appears in videos and supports markers without native upload', async () => {
+test.each([
+  { locale: 'en', exerciseName: 'Squat' },
+  { locale: 'zh', exerciseName: '深蹲' },
+] as const)('S1/S3: $locale video returns its local URI, localized exercise and markers without native upload', async ({ locale, exerciseName }) => {
+  setLocaleOverride(locale);
+  resetDemoBackend();
   await useSessionStore.getState().bootstrap();
   const student = useSessionStore.getState().user!.id;
   const plan = await plansRepository.detail((await plansRepository.list(student)).plans[0].id);
@@ -159,11 +192,11 @@ test('S1/S3: uploaded video returns its local URI, appears in videos and support
   expect(onPart).toHaveBeenCalledWith(parts[0]);
   expect((await uploadsRepository.complete(session.attachment_id, { parts })).status).toBe('ready');
   expect((await uploadsRepository.url(session.attachment_id)).url).toBe(uri);
-  expect((await videosRepository.list(student)).videos).toEqual([expect.objectContaining({ id: session.attachment_id, set_log_id: log.id, exercise_name: 'Squat' })]);
+  expect((await videosRepository.list(student)).videos).toEqual([expect.objectContaining({ id: session.attachment_id, set_log_id: log.id, exercise_name: exerciseName })]);
   const conversation = (await chatRepository.list()).conversations[0];
   const shared = await chatRepository.sendSetRef(conversation.id, {
     body: 'Here is my squat.', clientID: 'local-video-share', videoId: session.attachment_id,
-    setRef: { v: 1, source: 'logged', exerciseName: 'Squat', setNumber: 1, setTotal: 3, weightKg: '145', reps: 5, dayDate: gymDayToday(), setLogId: log.id },
+    setRef: { v: 1, source: 'logged', exerciseName, setNumber: 1, setTotal: 3, weightKg: '145', reps: 5, dayDate: gymDayToday(), setLogId: log.id },
   });
   expect(shared.message.video_url).toBe(uri);
   expect((await chatRepository.messages(conversation.id)).messages.find(message => message.id === shared.message.id)?.video_url).toBe(uri);

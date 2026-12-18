@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { ReadinessSubmitRequestSchema, type ReadinessCheckin } from '@/api/domains/readiness';
 import { toSetRefWire, ChatSetRefFromWireSchema } from '@/api/domains/chat';
 import type { ApiRequestOptions } from '@/api/client';
+import type { User } from '@/api/auth';
 import type { CompletionBody, PlanDay } from '@/api/domains/plans';
 import { decodePrescription } from '@/domain/plan/prescription';
 import { gymDayToday } from '@/domain/plan/workout-date-policy';
@@ -22,6 +23,11 @@ export function resetDemoBackend(today = gymDayToday()): void {
   serial = 100000;
   checkins = [];
   resetDemoUploads();
+}
+
+/** The demo session outlives the seed. Refresh only its display fields on restore. */
+export function restoreDemoIdentity(cached: User): User {
+  return cached.id === state.user.id ? { ...cached, name: state.user.name, email: state.user.email } : cached;
 }
 
 function messageWire(message: DemoMessage) {

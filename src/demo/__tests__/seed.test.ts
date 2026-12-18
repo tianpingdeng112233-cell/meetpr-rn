@@ -1,8 +1,82 @@
-import { expect, test } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
 import { buildDemoSeed } from '../seed';
 import { recommendedDate, currentWeekDays } from '@/domain/plan/sequence';
 import { buildGrowthCurves, growthSnapshot, buildTotalSeries } from '@/features/history/model';
 import type { LiftFamily } from '@/domain/e1rm';
+import { setLocaleOverride } from '@/i18n';
+import exerciseCatalog from '@/i18n/generated/exercise-names-zh-Hant.json';
+
+describe('offline demo language', () => {
+  const originalFlag = process.env.EXPO_PUBLIC_DEMO_MODE;
+  beforeEach(() => {
+    process.env.EXPO_PUBLIC_DEMO_MODE = '1';
+  });
+  afterEach(() => {
+    setLocaleOverride(null);
+    if (originalFlag === undefined) delete process.env.EXPO_PUBLIC_DEMO_MODE;
+    else process.env.EXPO_PUBLIC_DEMO_MODE = originalFlag;
+  });
+
+  test.each(['zh', 'zh-Hant'] as const)('%s uses Chinese samples for the athlete, both plans and the coach timeline', locale => {
+    setLocaleOverride(locale);
+    const seed = buildDemoSeed('2026-12-17');
+    const names = new Map(seed.exercises.map(exercise => [exercise.id, exercise.name]));
+    expect([...names.values()]).toEqual([
+      '深蹲', '卧推', '硬拉', '暂停深蹲', '窄握卧推', '传统暂停硬拉',
+      '腿举', '坐姿划船', '引体向上', '腿弯举', '绳索三头下压', '平板支撑',
+    ]);
+    for (const name of names.values()) expect(exerciseCatalog).toHaveProperty(name);
+    expect([seed.plan.name, seed.upcoming.name]).toEqual(['力量周期', '下一轮力量周期']);
+    for (const plan of [seed.plan, seed.upcoming]) {
+      for (const exercise of plan.days.flatMap(day => day.exercises)) {
+        expect(names.get(exercise.exercise_id)).toMatch(/\p{Script=Han}/u);
+        if (exercise.notes) expect(exercise.notes).toMatch(/\p{Script=Han}/u);
+      }
+    }
+    expect(seed.user.name).toBe('小林');
+    expect(seed.profile.injury_notes).toBe('大重量深蹲后左膝有点酸，热身会多做几组。');
+    expect(seed.profile.note_to_coach).toBe('比赛前想把深蹲练稳，麻烦帮我看看起底。');
+    expect(seed.coach.name).toBe('陈教练');
+    expect(seed.binding.coach_display_name).toBe('陈教练');
+    expect(seed.conversation.other_party.display_name).toBe('陈教练');
+    expect(seed.feedback[0].text).toBe('深蹲每次都蹲到位了，出杠就按这个节奏来。');
+    expect(seed.messages[2].set_ref?.exercise_name).toBe('深蹲');
+    expect(seed.messages[2].body).toContain('教练，今天深蹲就用这个重量吗？');
+    expect(seed.conversation.last_message?.preview).toBe('热完身跟我说说感觉。');
+    for (const { text } of seed.feedback) expect(text).toMatch(/\p{Script=Han}/u);
+    for (const { body } of seed.messages) expect(body).toMatch(/\p{Script=Han}/u);
+  });
+
+  test('seeding again in English restores the original samples', () => {
+    setLocaleOverride('zh');
+    const chinese = buildDemoSeed('2026-12-17');
+    setLocaleOverride('en');
+    const seed = buildDemoSeed('2026-12-17');
+    expect(seed.logs).toEqual(chinese.logs);
+    expect(seed.bodyWeights).toEqual(chinese.bodyWeights);
+    expect(seed.profile.competition_date).toBe(chinese.profile.competition_date);
+    expect(seed.profile.target_weight_class).toBe(chinese.profile.target_weight_class);
+    expect(seed.user).toMatchObject({ name: 'Alex Chen', email: 'alex@example.test' });
+    expect(seed.coach).toMatchObject({ name: 'Sam Carter', email: 'sam@example.test' });
+    expect([seed.plan.name, seed.upcoming.name]).toEqual(['Strength block', 'Next strength block']);
+    expect(seed.exercises.map(exercise => exercise.name)).toEqual([
+      'Squat', 'Bench Press', 'Deadlift', 'Paused Squat', 'Close-grip Bench Press', 'Paused Deadlift',
+      'Leg Press', 'Cable Row', 'Pull-up', 'Leg Curl', 'Triceps Extension', 'Plank',
+    ]);
+    expect(seed.plan.days[0].exercises[0].notes).toBe('Brace before each rep. Keep your upper back tight throughout the set.');
+    expect(seed.feedback[0].text).toBe('Your squat depth looks consistent. Keep the same setup.');
+    expect(seed.messages[2].body).toBe('[训练计划] Squat 第1组/3 计划 145kg×5 (2026-12-17)\nShould I keep this weight for today’s squat?');
+    expect(seed.conversation.last_message?.preview).toBe('Let me know how the warm-up feels.');
+  });
+
+  test('the non-demo unbound preview still receives the original fixture to translate itself', () => {
+    delete process.env.EXPO_PUBLIC_DEMO_MODE;
+    setLocaleOverride('zh');
+    const seed = buildDemoSeed('2026-12-17');
+    expect(seed.exercises[7].name).toBe('Cable Row');
+    expect(seed.plan.name).toBe('Strength block');
+  });
+});
 
 const dates = ['2026-10-05', '2026-10-06', '2026-10-07', '2026-10-08', '2026-10-09', '2026-10-10', '2026-10-11', '2026-01-31', '2026-12-31'];
 test.each(dates)('S2 rework 2: %s uses 2.5 kg steps for all prescribed and recorded weights', today => {

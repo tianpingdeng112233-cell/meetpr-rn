@@ -403,6 +403,10 @@ async function runBootstrap(
     try {
       await refreshAccessToken();
       if (capturedGeneration === generation) {
+        if (isDemoMode()) {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          cachedUser = (require('@/demo/backend') as typeof import('@/demo/backend')).restoreDemoIdentity(cachedUser);
+        }
         set({ status: 'authenticated', user: cachedUser });
       }
     } catch (error) {
