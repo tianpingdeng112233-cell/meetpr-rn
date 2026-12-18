@@ -195,21 +195,34 @@ const pressControl = async (testID: string) => {
   await act(async () => { control(testID).props.onPress(); });
 };
 
+const recordHaptics = () => {
+  const events: (Parameters<typeof Vibration.vibrate> | 'cancel')[] = [];
+  jest.spyOn(Vibration, 'vibrate').mockImplementation((...args) => { events.push(args); });
+  jest.spyOn(Vibration, 'cancel').mockImplementation(() => { events.push('cancel'); });
+  return events;
+};
+
 test('107 result cycles through complete, failed and pending with light, warning and silent feedback', async () => {
   const exercise = plan.days[0].exercises[0];
+  // Include the completion-only e1RM write, but keep the last-set reward out of this cycle.
+  client.setQueryData(['exercises'], { exercises: [{
+    id: exercise.exercise_id, name: 'Bench', name_en: 'Bench', exercise_type: 'main',
+    main_lift_family: 'bench', is_competition_lift: true, competition_stance: null,
+  }] });
   const second = { ...exercise.sets[0], id: '70000000-0000-4000-8000-000000000001', set_number: 2 };
   servedPlan = { ...plan, days: [{ ...plan.days[0], exercises: [{ ...exercise, sets: [...exercise.sets, second] }] }] };
   await mount(); await expandFirst();
-  const vibrate = jest.spyOn(Vibration, 'vibrate').mockImplementation(() => {}).mockClear();
+  const events = recordHaptics();
   const result = `all-day-result-${exercise.sets[0].id}`;
   const feedback = [];
   for (const status of ['complete', 'failed', 'pending']) {
     await pressControl(result);
+    // Observe delayed cancellations or replacement pulses through the next rest timer tick.
+    if (status === 'complete') await act(async () => { await new Promise(resolve => setTimeout(resolve, 240)); });
     expect(sheetRows()[0].status).toBe(status);
-    feedback.push(vibrate.mock.calls);
-    vibrate.mockClear();
+    feedback.push(events.splice(0));
   }
-  expect(feedback).toEqual([[[15]], [[[0, 20, 25, 20]]], []]);
+  expect(feedback).toEqual([[[30]], [[[0, 20, 25, 20]]], []]);
 });
 
 const serveTwoExercises = () => {
@@ -224,14 +237,13 @@ test('107 exercise check vibrates once on completion and stays silent on cancell
   const { first } = serveTwoExercises();
   await mount();
   const check = `all-day-check-${first.id}`;
-  const vibrate = jest.spyOn(Vibration, 'vibrate').mockImplementation(() => {}).mockClear();
+  const events = recordHaptics();
   await pressControl(check);
   expect(control(check).props.accessibilityState.checked).toBe(true);
-  expect(vibrate.mock.calls).toEqual([[15]]);
-  vibrate.mockClear();
+  expect(events).toEqual([[30]]);
   await pressControl(check);
   expect(control(check).props.accessibilityState.checked).toBe(false);
-  expect(vibrate).not.toHaveBeenCalled();
+  expect(events).toEqual([[30]]);
 });
 
 test.each(['result', 'check'])('107 a rejected local save leaves the %s silent', async target => {

@@ -80,6 +80,7 @@ import { TrainingActions } from './training-actions';
 import { trackTrainingTabVisit } from './training-analytics';
 
 const EMPTY_E1RM_BY_EXERCISE: Record<string, number | null> = {};
+const CHECK_VIBRATION_MS = 30;
 
 function useWorkoutHistory(day: PlanDay | null, logs: readonly SetLog[] | undefined, studentId: string, today: string) {
   const efforts = useMemo(() => historicalEffortChoices(logs ?? [], studentId, today), [logs, studentId, today]);
@@ -947,7 +948,7 @@ export function TodayWorkoutView() {
         await saveRow(row, request);
         if (row.status === 'pending') affected.push(row);
       }
-      if (exerciseCheckOperations.current[checkKey] === version) Vibration.vibrate(15);
+      if (exerciseCheckOperations.current[checkKey] === version) Vibration.vibrate(CHECK_VIBRATION_MS);
       if (exerciseCheckVersions.current[reviewKey] !== version) return;
       const index = sheet.exercises.findIndex(block => block.exercise.id === id);
       const following = index < 0 ? null : sheet.exercises[index + 1]?.exercise.id ?? null;
@@ -1093,7 +1094,7 @@ export function TodayWorkoutView() {
                 const request = { ...allDayLogRequest(row), completed: row.status === 'pending', failed: row.status === 'complete' };
                 void saveRow(row, request).then(() => {
                   recordSingle([row]);
-                  if (request.completed) Vibration.vibrate(15);
+                  if (request.completed) Vibration.vibrate(CHECK_VIBRATION_MS);
                   else if (request.failed) Vibration.vibrate([0, 20, 25, 20]);
                 }).catch(() => undefined);
               }}
