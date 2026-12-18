@@ -9,6 +9,7 @@ import {
   plateLoadout,
   gymDayText,
   historyRangeStart,
+  prescribedRestSeconds,
   resolveRestSeconds,
   currentRestExercise,
   rirCopy,
@@ -159,6 +160,17 @@ describe('suggested-weight selector', () => {
 });
 
 describe('rest, gym-day, and RIR policies', () => {
+  test('only standby looks for the first coach rest across sets', () => {
+    const first = planSet();
+    const second = planSet({ set_number: 2, rest_seconds: 75 });
+    const third = planSet({ set_number: 3, rest_seconds: 1200 });
+    const lift = { ...exercise, sets: [third, first, second] };
+    expect(prescribedRestSeconds(lift)).toBe(75);
+    expect(prescribedRestSeconds(lift, first)).toBeNull();
+    expect(prescribedRestSeconds(lift, second)).toBe(75);
+    expect(resolveRestSeconds({ prescribed: prescribedRestSeconds(lift, third), accessory: true })).toBe(900);
+  });
+
   test('coach duration wins over fixed main/accessory settings without RPE tiers', () => {
     const preference = { main: 210, accessory: 90, sound: true, vibration: true };
     expect(resolveRestSeconds({ prescribed: 75, preference, accessory: false })).toBe(75);

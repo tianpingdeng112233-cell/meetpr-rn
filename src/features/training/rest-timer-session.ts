@@ -44,6 +44,7 @@ export class RestTimerSession {
     this.listeners.forEach((listener) => listener(next));
   }
   private body = "";
+  private triggerSetId?: string;
   private endAt: number | null = null;
   private total = 0;
   private doneAt: number | null = null;
@@ -63,7 +64,14 @@ export class RestTimerSession {
     studentAction("timer", { ...this.telemetry.fields, stage, delta_sec: delta }, this.telemetry.owner);
     if (stage === "stop" || stage === "elapsed" || stage === "workout_end") this.telemetry = undefined;
   }
-  start(seconds: number, body = "", context: Omit<StudentProps<"timer">, "stage"> = {}) {
+  start(
+    seconds: number,
+    body = "",
+    context: Omit<StudentProps<"timer">, "stage"> = {},
+    triggerSetId?: string,
+  ) {
+    if (this.endAt !== null) this.stop();
+    this.triggerSetId = triggerSetId;
     this.body = body;
     this.total = Math.max(
       0,
@@ -76,11 +84,14 @@ export class RestTimerSession {
     }
     this.endAt = this.now() + this.total * 1_000;
     this.doneAt = null;
-    this.lastRemaining = this.total + 1;
+    // The check already vibrated. Short coach rests should pulse only as seconds elapse.
+    this.lastRemaining =
+      triggerSetId && this.total > 0 ? this.total : this.total + 1;
     this.sync();
     this.publish();
   }
   close() {
+    this.triggerSetId = undefined;
     this.endAt = null;
     this.doneAt = null;
     if (this.permitted) this.notifications.hide();
@@ -89,6 +100,9 @@ export class RestTimerSession {
   stop() {
     this.event("stop");
     this.close();
+  }
+  clearSet(setId: string) {
+    if (this.triggerSetId === setId) this.stop();
   }
   completeToday() {
     this.event("workout_end");

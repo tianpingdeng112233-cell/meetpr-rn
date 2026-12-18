@@ -37,6 +37,12 @@ export function daysBetween(start: string, end: string): number {
   return Math.round((endDate.getTime() - startDate.getTime()) / DAY_MS);
 }
 
+export function prescribedRestSeconds(exercise: PlanExercise, set?: PlanSet): number | null {
+  if (set) return set.rest_seconds;
+  return exercise.sets.slice().sort((a, b) => a.set_number - b.set_number)
+    .find(candidate => candidate.rest_seconds !== null)?.rest_seconds ?? null;
+}
+
 /** The exercise library classification is supplied by the caller; never use is_main_lift. */
 export function resolveRestSeconds({ prescribed, preference = defaultRestPreference, accessory }: {
   prescribed?: number | null; preference?: RestTimerPreference; accessory: boolean;

@@ -47,6 +47,56 @@ test("manual start runs to done, then returns to idle after three seconds or a t
   expect(session.snapshot().phase).toBe("idle");
 });
 
+test("restarting cancels the previous notification before scheduling the new rest", () => {
+  const { session, native, at } = setup();
+  session.start(30, "Bench");
+  session.setActive(false, true);
+  at(11_000);
+  session.start(75, "Row", {}, "row-1");
+  expect(native.hide).toHaveBeenCalledTimes(1);
+  expect(native.show).toHaveBeenCalledTimes(2);
+  expect(native.hide.mock.invocationCallOrder[0]).toBeLessThan(
+    native.show.mock.invocationCallOrder[1],
+  );
+  expect(native.show).toHaveBeenLastCalledWith(86_000, "Row", {
+    vibration: true,
+    sound: true,
+  });
+  at(31_000);
+  session.setActive(true, true);
+  expect(session.tick()).toEqual({ vibration: false, sound: false });
+  expect(session.snapshot()).toMatchObject({ remaining: 55, total: 75 });
+});
+
+test.each(["running", "done"])(
+  "only clearing the latest trigger stops a rest restarted from %s",
+  (phase) => {
+    const { session, native, at } = setup();
+    session.setActive(true, true);
+    session.start(30, "Bench", {}, "a");
+    at(phase === "done" ? 32_000 : 11_000);
+    session.tick();
+    expect(session.snapshot().phase).toBe(phase);
+    native.hide.mockClear();
+    session.start(60, "Bench", {}, "b");
+    expect(native.hide).toHaveBeenCalledTimes(1);
+    expect(session.snapshot()).toMatchObject({
+      phase: "running",
+      remaining: 60,
+    });
+    session.adjust(15);
+    session.clearSet("a");
+    expect(session.remainingSeconds()).toBe(75);
+    session.clearSet("b");
+    expect(native.hide).toHaveBeenCalledTimes(2);
+    expect(session.snapshot().phase).toBe("idle");
+    expect(session.tick()).toEqual({ vibration: false, sound: false });
+    session.start(45);
+    session.clearSet("b");
+    expect(session.remainingSeconds()).toBe(45);
+  },
+);
+
 test("±15 clamps to 0/900, stop and finishing today cancel silently", () => {
   const { session, native, at } = setup();
   session.setActive(true, true);
@@ -66,6 +116,17 @@ test("±15 clamps to 0/900, stop and finishing today cancel silently", () => {
   expect(session.tick()).toEqual({ vibration: false, sound: false });
   expect(session.snapshot().phase).toBe("idle");
   expect(native.hide).toHaveBeenCalled();
+});
+
+test("a short coach rest keeps check feedback alone until the first second elapses", () => {
+  const { session, at } = setup();
+  session.start(10, "Bench", {}, "bench-1");
+  at(1_200);
+  expect(session.tick()).toEqual({ vibration: false, sound: false });
+  at(2_000);
+  expect(session.tick()).toEqual({ vibration: true, sound: false });
+  at(11_000);
+  expect(session.tick()).toEqual({ vibration: true, sound: true });
 });
 
 test("last ten seconds vibrate once per second, then completion respects each switch", () => {
