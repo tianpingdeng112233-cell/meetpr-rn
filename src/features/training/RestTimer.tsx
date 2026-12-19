@@ -1,6 +1,14 @@
 import { studentAction } from "@/analytics/student-action";
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
-import { useContext, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import {
   Animated,
   AppState,
@@ -40,19 +48,34 @@ const POSITION_KEY = "meetpr.rest-ring.position.v1";
 const RING = 76;
 const EDGE = 16;
 type Position = { side: "left" | "right"; y: number | null };
-type Props = {
-  studentId: string;
+type RestTarget = {
   exerciseName: string;
   dayId?: string;
   exerciseId?: string;
   prescribed?: number | null;
   accessory: boolean;
+};
+export type RestTimerHandle = {
+  startForSet(target: RestTarget, setId: string): void;
+  clearSet(setId: string): void;
+};
+type Props = RestTarget & {
+  ref?: Ref<RestTimerHandle>;
+  studentId: string;
   visible: boolean;
   startupBlocked?: boolean;
   top?: number;
   bottom?: number;
   completionSignal?: number;
 };
+
+function timerContext({ dayId, exerciseId, accessory }: RestTarget) {
+  return {
+    plan_day_id: dayId,
+    exercise_id: exerciseId,
+    kind: accessory ? "accessory" : "main",
+  } as const;
+}
 
 function ProgressRing({
   size,
@@ -98,6 +121,7 @@ function ProgressRing({
 }
 
 export function RestTimer({
+  ref,
   studentId,
   exerciseName, dayId, exerciseId,
   prescribed,
@@ -284,11 +308,50 @@ export function RestTimer({
       session.close();
     };
   }, [session]);
+  // A local check can finish before the initial preference read.
+  const pendingCheck = useRef<{ target: RestTarget; setId: string } | null>(
+    null,
+  );
   useEffect(() => {
+    pendingCheck.current = null;
     session.completeToday();
   }, [completionSignal, session]);
 
-  const context = { plan_day_id: dayId, exercise_id: exerciseId, kind: accessory ? "accessory" as const : "main" as const };
+  const standby = { exerciseName, dayId, exerciseId, prescribed, accessory };
+  const context = timerContext(standby);
+  const start = useCallback(
+    (target: RestTarget, setId?: string) => {
+      if (!preference) {
+        if (setId) pendingCheck.current = { target, setId };
+        return;
+      }
+      pendingCheck.current = null;
+      const fields = timerContext(target);
+      setHint(false);
+      session.start(
+        resolveRestSeconds({ ...target, preference }),
+        target.exerciseName,
+        { ...fields, preset_sec: preference[fields.kind] },
+        setId,
+      );
+    },
+    [preference, session],
+  );
+  useEffect(() => {
+    const check = pendingCheck.current;
+    if (check && preference) start(check.target, check.setId);
+  }, [preference, start]);
+  useImperativeHandle(
+    ref,
+    () => ({
+      startForSet: start,
+      clearSet(setId) {
+        if (pendingCheck.current?.setId === setId) pendingCheck.current = null;
+        session.clearSet(setId);
+      },
+    }),
+    [session, start],
+  );
   const openSettings = () => {
     studentAction("timer", { ...context, stage: "open" });
     setHint(false);
@@ -312,11 +375,7 @@ export function RestTimer({
     const state = session.snapshot();
     if (state.phase === "running") { studentAction("timer", { ...context, stage: "open" }); setExpanded(true); }
     else if (state.phase === "done") session.close();
-    else
-      session.start(
-        resolveRestSeconds({ prescribed, preference, accessory }),
-        exerciseName, { ...context, preset_sec: preference[context.kind] },
-      );
+    else start(standby);
     setSnapshot(session.snapshot());
   };
   const adjust = (delta: number) => {
