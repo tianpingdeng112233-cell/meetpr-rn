@@ -38,7 +38,9 @@ import {
   UploadCancelledError,
   cleanInterruptedParts,
 } from './multipart';
-import { RestartPreparedUpload, sessionCannotComplete, hasAllVideoParts, runPreparedVideoUpload } from './upload-runner';
+import {
+  RestartPreparedUpload, sessionCannotComplete, partInvalidatesSession, hasAllVideoParts, runPreparedVideoUpload,
+} from './upload-runner';
 import { updateUploadMaintenance, useVideoUploadStore, flushVideoUploads, preserveVideoAttachment } from './store';
 import {
   UploadRetryScheduler,
@@ -89,7 +91,7 @@ function isKnownNonNetworkFailure(error: unknown): boolean {
 export function classifyUploadFailure(error: unknown): UploadFailure {
   if (error instanceof ApiError && error.status === 409 && error.envelope?.status === 'completing') return 'network';
   if (error instanceof ApiError && error.status === 400 && error.code === 'UPLOAD_INVALID_PARTS') return 'session';
-  if ((error instanceof PartUploadError && [403, 404].includes(error.status)) || sessionCannotComplete(error)) return 'session';
+  if (partInvalidatesSession(error) || sessionCannotComplete(error)) return 'session';
   if (error instanceof ApiError || error instanceof PartUploadError) {
     const status = error.status ?? 0;
     if (status === 408 || status === 429 || status >= 500) return 'network';

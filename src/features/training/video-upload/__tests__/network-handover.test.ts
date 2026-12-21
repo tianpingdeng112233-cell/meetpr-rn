@@ -7,8 +7,11 @@ import { videosRepository } from '@/api/domains/videos';
 import { redirectSystemPath } from '@/app/+native-intent';
 import { PartUploadError } from "../multipart";
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
+import * as analytics from '@/analytics/client';
+import { uploadsRepository } from '@/api/domains/uploads';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { classifyUploadFailure, videoUploadManager } from '../manager';
+import { EMPTY_VIDEO_UPLOAD } from '../model';
 import { flushVideoUploads, hydrateRemoteVideoAttachments, resetVideoUploadStoreForTests, useVideoUploadStore } from '../store';
 
 let mockNetwork: (state: { type: string; isConnected: boolean; isInternetReachable: boolean }) => void;
@@ -34,7 +37,7 @@ jest.mock('../native', () => ({
 }));
 jest.mock('@/api/domains/uploads', () => ({ uploadsRepository: {
   initiate: async () => ({ attachment_id: 'attachment', upload_id: 'upload', part_urls: [{ part_number: 1, url: mockPartUrl }] }),
-  complete: async () => ({ id: 'attachment' }), abort: async () => {}, remove: (id: string) => mockRemove(id),
+  complete: async (id: string) => ({ id }), abort: async () => {}, remove: (id: string) => mockRemove(id),
 } }));
 jest.mock('expo-file-system/legacy', () => ({ FileSystemUploadType: { BINARY_CONTENT: 0 }, createUploadTask: () => ({ uploadAsync: mockUpload, cancelAsync: mockCancel }) }));
 jest.mock('expo-file-system', () => ({
@@ -62,6 +65,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   dispose?.(); releaseCancel?.(); releaseUpload?.(); await attaching; await flushVideoUploads();
+  jest.restoreAllMocks();
   jest.useRealTimers();
 });
 test.each([
@@ -130,7 +134,10 @@ test('removing a video during network handover does not start a replacement uplo
   expect(mockRemove).toHaveBeenCalledWith('attachment');
 });
 
-test.each([[408,'network'], [429,'network'], [503,'network'], [403,'session'], [400,'deterministic']])('classifies OSS %s as %s', (status, kind) => {
+test.each([
+  [408, 'network'], [429, 'network'], [503, 'network'],
+  [400, 'session'], [403, 'session'], [404, 'session'], [401, 'deterministic'],
+])('classifies OSS %s as %s', (status, kind) => {
   expect(classifyUploadFailure(new PartUploadError(Number(status)))).toBe(kind);
 });
 
@@ -140,6 +147,115 @@ function attachOnePart() {
     mimeType: 'video/mp4', fileName: null, codec: null, rotationDegrees: 0,
   }, async () => 'set-log');
 }
+
+async function startWithPart400(failures: number) {
+  let sequence = 0;
+  const initiate = jest.spyOn(uploadsRepository, 'initiate').mockImplementation(async () => ({
+    attachment_id: `attachment-${++sequence}`, upload_id: `upload-${sequence}`,
+    part_urls: [{ part_number: 1, url: mockPartUrl }],
+  }));
+  const abort = jest.spyOn(uploadsRepository, 'abort');
+  for (let i = 0; i < failures; i++)
+    mockUpload.mockResolvedValueOnce({ status: 400, headers: { ETag: '' }, body: '' });
+  mockUpload.mockResolvedValue({ status: 200, headers: { ETag: 'ok' }, body: '' });
+  dispose = videoUploadManager.start('student');
+  await flush();
+  return { initiate, abort };
+}
+
+test('one part 400 retires the old session and delivers automatically without a failed state', async () => {
+  const { initiate, abort } = await startWithPart400(1);
+  const statuses: string[] = [];
+  const unsubscribe = useVideoUploadStore.subscribe(({ records }) => {
+    if (records['student:set']) statuses.push(records['student:set'].status);
+  });
+  registerStudentTelemetry({ scope: () => 'accepted', emit: () => {} });
+  const track = jest.spyOn(analytics, 'track');
+  try {
+    await attachOnePart();
+    expect(statuses).not.toContain('failed');
+    expect(abort.mock.calls).toEqual([['attachment-1']]);
+    expect(initiate).toHaveBeenCalledTimes(2);
+    expect(mockUpload).toHaveBeenCalledTimes(2);
+    expect(useVideoUploadStore.getState().records['student:set']).toMatchObject({
+      status: 'uploaded', attachmentId: 'attachment-2', setLogId: 'set-log',
+    });
+    expect(track.mock.calls.filter(([name]) => name === 'client_error').map(([, props]) => props?.code))
+      .toEqual(['video.upload.part_http400', 'video.upload.session_restart']);
+  } finally {
+    unsubscribe();
+    registerStudentTelemetry({ scope: () => undefined, emit: () => {} });
+  }
+});
+
+test('four consecutive part 400s exhaust three restarts and persist the last abort until it succeeds', async () => {
+  const { initiate, abort } = await startWithPart400(4);
+  abort.mockResolvedValueOnce().mockResolvedValueOnce().mockResolvedValueOnce()
+    .mockRejectedValueOnce(new TypeError('offline'));
+  await attachOnePart();
+  expect(initiate).toHaveBeenCalledTimes(4);
+  expect(abort.mock.calls.flat()).toEqual(['attachment-1', 'attachment-2', 'attachment-3', 'attachment-4']);
+  expect(useVideoUploadStore.getState().records['student:set']).toMatchObject({
+    status: 'failed', restarts: 3, session: null, localUri: 'file:///diagnose.mp4',
+  });
+  dispose?.();
+  resetVideoUploadStoreForTests();
+  await useVideoUploadStore.getState().hydrate();
+  expect(Object.keys(useVideoUploadStore.getState().abandoned)).toEqual(['attachment-4']);
+  dispose = videoUploadManager.start('student');
+  await jest.advanceTimersByTimeAsync(0);
+  expect(abort).toHaveBeenNthCalledWith(5, 'attachment-4');
+  expect(useVideoUploadStore.getState().abandoned).toEqual({});
+  expect(useVideoUploadStore.getState().records['student:set'].status).toBe('failed');
+  expect(initiate).toHaveBeenCalledTimes(4);
+});
+
+test('manual retry after part 400 exhaustion delivers the retained video in a new session', async () => {
+  const { initiate } = await startWithPart400(4);
+  await attachOnePart();
+  expect(useVideoUploadStore.getState().records['student:set'].status).toBe('failed');
+  await videoUploadManager.retry({ studentId: 'student', stableSetId: 'set' });
+  expect(useVideoUploadStore.getState().records['student:set']).toMatchObject({
+    status: 'uploaded', attachmentId: 'attachment-5', setLogId: 'set-log', localUri: 'file:///diagnose.mp4',
+  });
+  expect(initiate).toHaveBeenCalledTimes(5);
+});
+
+test('cold start between a part 400 and its replacement resumes the interrupted upload', async () => {
+  const { initiate, abort } = await startWithPart400(1);
+  abort.mockImplementationOnce(async () => { dispose?.(); });
+  await attachOnePart();
+  expect(initiate).toHaveBeenCalledTimes(1);
+  resetVideoUploadStoreForTests();
+  await useVideoUploadStore.getState().hydrate();
+  expect(useVideoUploadStore.getState().records['student:set']).toMatchObject({ restarts: 1, session: null });
+  dispose = videoUploadManager.start('student');
+  await jest.advanceTimersByTimeAsync(0);
+  expect(useVideoUploadStore.getState().records['student:set']).toMatchObject({
+    status: 'uploaded', attachmentId: 'attachment-2', setLogId: 'set-log',
+  });
+  expect(initiate).toHaveBeenCalledTimes(2);
+});
+
+test('a pre-upgrade failed part 400 waits for manual retry even with a saved diagnostic code', async () => {
+  await AsyncStorage.setItem('training.videoUploads.v1', JSON.stringify({ version: 2, records: {
+    'student:set': {
+      ...EMPTY_VIDEO_UPLOAD, status: 'failed', prepared: true, localUri: 'file:///diagnose.mp4', sizeBytes: 1,
+      setLogId: 'set-log', attachmentId: 'old', reportedCodes: ['video.upload.part_http400'],
+      session: { attachment_id: 'old', upload_id: 'upload', part_urls: [{ part_number: 1, url: mockPartUrl }] },
+      retry: { failure: 'deterministic', failureCount: 1, firstFailureAt: 0, lastFailureAt: 0 },
+    },
+  } }));
+  mockUpload.mockResolvedValue({ status: 200, headers: { ETag: 'ok' }, body: '' });
+  dispose = videoUploadManager.start('student');
+  await jest.advanceTimersByTimeAsync(0);
+  expect(useVideoUploadStore.getState().records['student:set'].status).toBe('failed');
+  expect(mockUpload).not.toHaveBeenCalled();
+  await videoUploadManager.retry({ studentId: 'student', stableSetId: 'set' });
+  expect(useVideoUploadStore.getState().records['student:set']).toMatchObject({
+    status: 'uploaded', setLogId: 'set-log', attachmentId: 'old',
+  });
+});
 
 test.each([503, 429, 408, 'timeout'] as const)(
   'persistent part %s respects PUT backoff through 600 seconds',
