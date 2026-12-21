@@ -45,6 +45,16 @@ export function resolveRestSeconds({ prescribed, preference = defaultRestPrefere
   return Math.max(0, Math.min(TRAINING_LIMITS.restMaximumSeconds, Number.isFinite(seconds) ? seconds : 180));
 }
 
+export function prescribedRestSeconds(exercise: PlanExercise | null, lastCompletedSetId: string | null) {
+  const checked = exercise?.sets.find((set) => set.id === lastCompletedSetId);
+  if (checked) return checked.rest_seconds;
+  // Before any result in this exercise, retain the existing manual timer preset.
+  return exercise?.sets
+    .slice()
+    .sort((a, b) => a.set_number - b.set_number)
+    .find((set) => set.rest_seconds !== null)?.rest_seconds;
+}
+
 export function currentRestExercise(blocks: readonly {
   exercise: PlanExercise; collapsed: boolean; node: 'complete' | 'current' | 'pending';
 }[]): PlanExercise | null {

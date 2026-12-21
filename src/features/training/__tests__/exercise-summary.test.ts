@@ -1,4 +1,5 @@
-import { describe, expect, test } from '@jest/globals';
+import { setLocaleOverride } from '@/i18n';
+import { afterEach, describe, expect, test } from '@jest/globals';
 import { set } from '@/domain/plan/test-fixtures';
 import type { PlanSet } from '@/api/domains/plans';
 import { summarizeExercise as summarize, type ExerciseSummaryOptions } from '../exercise-summary';
@@ -189,5 +190,64 @@ test('128 keeps varying ranges aligned by set when the summary columns are narro
     { setsReps: '3×5', load: '180–185', effort: 'RPE 6.5–7.5' },
     { setsReps: '', load: '180–185', effort: 'RPE 7.5–8' },
     { setsReps: '', load: '190–195', effort: 'RPE 8–9' },
+  ]);
+});
+
+afterEach(() => setLocaleOverride(null));
+
+test('129 groups adjacent prescriptions, shows the live top-set calculation and keeps checked loads', () => {
+  setLocaleOverride('zh');
+  const top = set({ id: 'top', target_reps: 3, load_mode: 'rpe', target_rpe: '8' });
+  const drops = sets(3, { load_mode: 'free_weight', top_set_drop_kg: '10.0' }).map((s) => ({
+    ...s,
+    set_number: s.set_number + 1,
+  }));
+  const planned = [top, ...drops];
+  expect(summarizeExercise(planned, [], [])).toMatchObject([
+    { setsReps: '1×3', load: '—', effort: 'RPE 8' },
+    { setsReps: '3×5', load: '顶组 −10', effort: 'RPE —' },
+  ]);
+  const suggestions = drops.map((s) => ({ plan_set_id: s.id, weight_kg: '195' }));
+  expect(
+    summarizeExercise(planned, [actual(0, '205', 3, '8'), actual(1, '190', 5)], suggestions),
+  ).toMatchObject([{ load: '205' }, { setsReps: '3×5', load: '190 / 195×2' }]);
+  const mixed = [
+    { ...top, target_reps: 5 },
+    ...drops.map((s, i) => ({ ...s, target_rpe: i === 1 ? '7' : null })),
+  ];
+  expect(summarizeExercise(mixed, [], []).map((s) => [s.setsReps, s.load, s.effort])).toEqual([
+    ['1×5', '—', 'RPE 8'],
+    ['1×5', '顶组 −10', 'RPE —'],
+    ['1×5', '顶组 −10', 'RPE 7'],
+    ['1×5', '顶组 −10', 'RPE —'],
+  ]);
+});
+
+test('129 adjacent varying drops share one weight column and retain their RIR target', () => {
+  const planned = sets(3, { load_mode: 'free_weight', rir_target: 2 }).map((s, i) => ({
+    ...s,
+    top_set_drop_kg: ['5.0', '7.5', '10.0'][i],
+  }));
+  setLocaleOverride('zh');
+  expect(summarizeExercise(planned, [], [])).toMatchObject([
+    { setsReps: '3×5', load: '顶组 −5/−7.5/−10', effort: 'RIR 2' },
+  ]);
+  const suggestions = planned.map((s, i) => ({ plan_set_id: s.id, weight_kg: ['95', '92.5', '90'][i] }));
+  expect(summarizeExercise(planned, [], suggestions)).toMatchObject([
+    { setsReps: '3×5', load: '95/92.5/90' },
+  ]);
+  setLocaleOverride('en');
+  expect(summarizeExercise(planned, [], [])[0].load).toBe('Top set −5/−7.5/−10');
+});
+
+test('129 an unchecked effort-only log keeps the suggested load in the summary', () => {
+  setLocaleOverride('en');
+  const planned = [set({ load_mode: 'free_weight', top_set_drop_kg: '10.0' })];
+  const edit = { ...actual(0, null, 5, '8'), completed: false, failed: false };
+  const suggestions = [{ plan_set_id: 'set', weight_kg: '195' }];
+  expect(summarizeExercise(planned, [edit], suggestions)).toMatchObject([{ load: '195', effort: 'RPE 8' }]);
+  expect(summarizeExercise(planned, [edit], [])).toMatchObject([{ load: 'Top set −10' }]);
+  expect(summarizeExercise(planned, [{ ...edit, completed: true }], suggestions)).toMatchObject([
+    { load: '—' },
   ]);
 });

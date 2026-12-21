@@ -94,3 +94,21 @@ test('112 repair 1: warm-ups never contribute to completion counts, volume, best
   expect(workoutCompletionPresentation({ ...input, drafts: [warmup, ...drafts] }))
     .toEqual(workoutCompletionPresentation(input));
 });
+
+test('129 compares paired actuals and RPE targets only, while the session average keeps every recorded RPE', () => {
+  const drop = set({ load_mode: 'free_weight', top_set_drop_kg: '10.0', target_rpe: '7' });
+  const result = workoutCompletionPresentation({
+    ...input,
+    drafts: [
+      { ...drafts[0], rpeText: '8' },
+      { ...drafts[1], planSet: drop, rpeText: '6' },
+      { ...drafts[1], planSet: { ...drop, target_rpe: null }, rpeText: '5' },
+      { ...drafts[1], planSet: { ...drop, target_rpe: '10' }, rpeText: '' },
+    ],
+  });
+  expect(result).toMatchObject({
+    mainRPEText: '7',
+    averageRPEText: '6.3',
+    planComparisonText: t('student.workoutCompletionPresentation.copy010'),
+  });
+});

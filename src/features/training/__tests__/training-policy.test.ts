@@ -11,6 +11,7 @@ import {
   historyRangeStart,
   resolveRestSeconds,
   currentRestExercise,
+  prescribedRestSeconds,
   rirCopy,
   selectWeightSuggestion,
 } from '../policy';
@@ -239,4 +240,21 @@ test('current rest exercise is expanded, then highlighted, then last when all co
   expect(currentRestExercise([{ ...first, collapsed: false }, second])).toEqual(first.exercise);
   expect(currentRestExercise([first, { ...second, node: 'complete' }])).toEqual(second.exercise);
   expect(currentRestExercise([])).toBeNull();
+});
+
+test('129 rest follows the checked row, including zero or a return to student defaults', () => {
+  const mixed = {
+    ...exercise,
+    sets: [
+      planSet({ id: 'top', rest_seconds: 240 }),
+      planSet({ id: 'backoff', set_number: 2, rest_seconds: 90 }),
+      planSet({ id: 'default', set_number: 3, rest_seconds: null }),
+      planSet({ id: 'none', set_number: 4, rest_seconds: 0 }),
+    ],
+  };
+  expect(prescribedRestSeconds(mixed, 'backoff')).toBe(90);
+  expect(prescribedRestSeconds(mixed, 'default')).toBeNull();
+  expect(prescribedRestSeconds(mixed, 'none')).toBe(0);
+  expect(prescribedRestSeconds(mixed, 'top')).toBe(240);
+  expect(prescribedRestSeconds(mixed, 'other-exercise')).toBe(240);
 });

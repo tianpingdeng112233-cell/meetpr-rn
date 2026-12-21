@@ -1,7 +1,14 @@
 import { setLocaleOverride } from '@/i18n';
 import { test, expect, beforeEach, afterEach } from '@jest/globals';
-import { weightSuggestionOutcome, entryPrefill } from '../suggestion-gating';
-import { set } from '@/domain/plan/test-fixtures';
+import {
+  weightSuggestionOutcome,
+  entryPrefill,
+  pendingEditWeight,
+  cycleDropResult,
+  prefillTopSetDrop,
+} from '../suggestion-gating';
+import { synthesizeDrafts } from '../drafts';
+import { day, set } from '@/domain/plan/test-fixtures';
 beforeEach(() => setLocaleOverride('en'));
 afterEach(() => setLocaleOverride(null));
 const input = {
@@ -128,4 +135,127 @@ test('128 a coach range disables a calculated weight even when handed an existin
   expect(weightSuggestionOutcome({ ...input, registeredOneRMKg: 250, planSet })).toEqual({ suggestion: null, reason: null });
   expect(entryPrefill(planSet, null, { weightKg: 200, label: '1RM' })).not.toBe('200');
   expect(entryPrefill(planSet, '192.5', null)).toBe('192.5');
+});
+
+const drop = set({
+  id: 'drop',
+  load_mode: 'free_weight',
+  set_number: 4,
+  top_set_drop_kg: '10.0',
+  target_rpe: '7',
+});
+const percent = set({
+  id: 'percent',
+  load_mode: 'pct',
+  pct_anchor: 'top_set',
+  target_pct: '90',
+  set_number: 3,
+});
+const exercise = {
+  ...input.exercise,
+  sets: [set({ id: 'top' }), { ...drop, id: 'first', set_number: 2 }, percent, drop],
+};
+const rows = synthesizeDrafts(day('day', { exercises: [exercise] }), []);
+const top = { ...rows[0], status: 'complete' as const, weightText: '200' };
+
+test('129 the same top set drives drops and percentages, ignoring warmups, extras and both reference types', () => {
+  const heavier = { ...top, weightText: '300' };
+  const priorDrafts = [
+    top,
+    { ...heavier, kind: 'extra' as const },
+    { ...heavier, kind: 'warmup' as const },
+    { ...heavier, planSet: set({ set_type: 'warmup' }) },
+    { ...heavier, planSet: rows[1].planSet },
+    { ...heavier, planSet: percent },
+  ];
+  const outcome = (planSet = drop) => weightSuggestionOutcome({ ...input, exercise, planSet, priorDrafts });
+  expect(weightSuggestionOutcome({ ...input, exercise, planSet: drop })).toEqual({
+    suggestion: null,
+    reason: 'Finish the top set first',
+  });
+  expect(outcome().suggestion).toMatchObject({ weightKg: 190, label: 'From top set 200 kg' });
+  expect(entryPrefill(drop, null, outcome().suggestion)).toBe('190');
+  expect(entryPrefill(drop, '188', outcome().suggestion)).toBe('188');
+  expect(outcome(percent).suggestion?.weightKg).toBe(180);
+  expect(
+    weightSuggestionOutcome({ ...input, exercise, planSet: drop, family: null, priorDrafts }).suggestion
+      ?.weightKg,
+  ).toBe(190);
+});
+
+test('129 pending drop rows follow edits and undo, while checked or manually edited loads stay put', () => {
+  const pending = rows[3];
+  const first = prefillTopSetDrop(pending, [top]);
+  expect(first).toMatchObject({ weightText: '190', dropHint: 'From top set 200 kg', rpeText: '7' });
+  const changed = [{ ...top, weightText: '205' }];
+  expect(prefillTopSetDrop(first, changed).weightText).toBe('195');
+  expect(prefillTopSetDrop({ ...first, status: 'complete' }, changed).weightText).toBe('190');
+  expect(prefillTopSetDrop({ ...first, weightText: '188', weightEdited: true }, changed).weightText).toBe(
+    '188',
+  );
+  setLocaleOverride('zh');
+  expect(prefillTopSetDrop(first, [{ ...top, status: 'pending' }])).toMatchObject({
+    weightText: '',
+    dropHint: '先完成顶组',
+  });
+  expect(prefillTopSetDrop(first, [{ ...top, weightText: '5' }])).toMatchObject({
+    weightText: '',
+    dropHint: '先完成顶组',
+  });
+  setLocaleOverride('zh-Hant');
+  expect(prefillTopSetDrop(first, changed).dropHint).toBe('按頂組 205 kg 換算');
+});
+
+test('129 an effort-only edit leaves pending weight live across save and reload', () => {
+  const log = {
+    id: 'edit',
+    student_id: 'student',
+    plan_exercise_id: exercise.id,
+    exercise_id: 'squat',
+    set_index: 3,
+    reps: 4,
+    weight_kg: null,
+    rpe: '8',
+    completed: false,
+    failed: false,
+    assumed: false,
+    adhoc: false,
+    logged_at: '2026-12-21T12:00:00Z',
+    logged_date: '2026-12-21',
+  };
+  const pending = synthesizeDrafts(day('day', { exercises: [exercise] }), [log])[3];
+  const first = prefillTopSetDrop(pending, [top]);
+  expect(first).toMatchObject({
+    weightText: '190',
+    repsText: '4',
+    rpeText: '8',
+    dropHint: 'From top set 200 kg',
+  });
+  expect(pendingEditWeight(first)).toBe('');
+  expect(pendingEditWeight({ ...first, weightText: '188', weightEdited: true })).toBe('188');
+  expect(prefillTopSetDrop(first, [{ ...top, weightText: '205' }]).weightText).toBe('195');
+  expect(prefillTopSetDrop(first, [])).toMatchObject({
+    weightText: '',
+    dropHint: 'Finish the top set first',
+  });
+  const manual = { ...pending, weightText: '188', sourceLog: { ...log, weight_kg: '188' } };
+  expect(prefillTopSetDrop(manual, [top]).weightText).toBe('188');
+});
+
+test('129 clearing a checked drop restores live suggestions without clearing a manual weight', () => {
+  const first = prefillTopSetDrop(rows[3], [top]);
+  const pending = { completed: false, failed: false };
+  expect(cycleDropResult(first, pending).originalWeightText).toBeUndefined();
+  const checked = cycleDropResult(first, { completed: true });
+  expect(checked.weightText).toBe('190');
+  const failed = cycleDropResult({ ...checked, status: 'complete' }, { completed: false, failed: true });
+  expect(failed.weightText).toBe('190');
+  const red = { ...failed, status: 'failed' as const };
+  expect(cycleDropResult(red, { completed: false, failed: true }).weightText).toBe('190');
+  const cleared = cycleDropResult(red, pending);
+  expect(cleared.weightText).toBe('');
+  expect(
+    prefillTopSetDrop({ ...cleared, status: 'pending' }, [{ ...top, weightText: '205' }]).weightText,
+  ).toBe('195');
+  expect(cycleDropResult({ ...red, weightText: '188' }, pending).weightText).toBe('188');
 });

@@ -1,5 +1,5 @@
 import type { PlanDay, PlanExercise, PlanSet, SetLog } from '@/api/domains';
-import { decodePrescription, intensityText } from '@/domain/plan/prescription';
+import { coachNoteWithoutDropHint, decodePrescription, intensityText } from '@/domain/plan/prescription';
 import { dayCode, recommendedDate } from '@/domain/plan/sequence';
 import { gymDayToday } from '@/domain/plan/workout-date-policy';
 import { summarizeExercise } from '@/features/training/exercise-summary';
@@ -122,7 +122,9 @@ function exerciseRows(day: PlanDay | undefined, logs: SetLog[], names: ReadonlyM
         labels: { bodyweight: t('loadTypes.bodyweight'), freeWeight: t('loadTypes.freeWeight'),
           topSet: t('training.allDay.topSet'), unrecorded: '—' },
       }).map(segment => ({ reps: segment.setsReps, weight: segment.intensityOnly && segment.load === '—' ? segment.effort : segment.load }));
-    const notes = [group.plan?.notes, ...plan.map(item => item.coach_note)].filter((note): note is string => Boolean(note));
+    const notes = [group.plan?.notes, ...plan.map(coachNoteWithoutDropHint)].filter((note): note is string =>
+      Boolean(note),
+    );
     return { id, name: names.get(group.exerciseId) ?? t('student.calendar.exercise'), added, sets, summary, notes: [...new Set(notes)] };
   });
 }
