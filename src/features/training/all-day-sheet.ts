@@ -2,7 +2,7 @@ import { withAccessoryWeightHistory, type AccessoryWeightHistory } from './acces
 import type { CompletionBody, PlanDay, PlanExercise } from '@/api/domains/plans';
 import { effortFields, emptyEffortKind, type EffortKind } from './actual-effort';
 import type { SetLog, SetLogUpsertRequest } from '@/api/domains/sets';
-import { decodePrescription } from '@/domain/plan/prescription';
+import { decodePrescription, hasCoachWeight } from '@/domain/plan/prescription';
 import { needsSetResult } from './exercise-progress';
 import { synthesizeDrafts, studentAddedDrafts } from './drafts';
 import type { WorkoutSetDraft } from './model';
@@ -25,12 +25,13 @@ export function buildAllDaySheet(planDay: PlanDay, logs: readonly SetLog[], sugg
     if (row.sourceLog || row.kind) return row;
     const prescription = decodePrescription(row.planSet);
     const effort = prescription.intensity;
-    const suggestion = prescription.weightKg == null && (effort?.kind === 'rpe' || effort?.kind === 'rpeRange')
+    const targetOnly = prescription.loadMode === 'weight_range' || row.planSet.load_mode === 'bodyweight';
+    const suggestion = !hasCoachWeight(prescription) && (effort?.kind === 'rpe' || effort?.kind === 'rpeRange')
       ? suggestions.find(item => item.plan_set_id === row.planSet.id) : undefined;
     return { ...row,
-      weightText: row.weightText || (prescription.intensity?.kind === 'weightRange' ? String(prescription.intensity.low) : suggestion ? String(Number(suggestion.weight_kg)) : ''),
+      weightText: row.weightText || (prescription.weightRange ? String(prescription.weightRange.low) : suggestion ? String(Number(suggestion.weight_kg)) : ''),
       effortKind: effort?.kind === 'rir' ? 'rir' as const : row.effortKind,
-      rpeText: row.rpeText || (effort?.kind === 'rir' ? String(effort.value) : effort?.kind === 'rpeRange' ? String(effort.low) : ''),
+      rpeText: row.rpeText || (targetOnly ? '' : effort?.kind === 'rir' ? String(effort.value) : effort?.kind === 'rpeRange' ? String(effort.low) : ''),
     };
   });
   let hasCurrent = false;

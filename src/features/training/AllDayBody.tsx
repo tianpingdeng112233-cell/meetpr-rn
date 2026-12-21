@@ -12,7 +12,7 @@ import { NumberPad, type NumberPadHandle } from '@/design/NumberPad';
 import { accessoryValue, settledAccessoryText, type NumberPadField } from '@/design/number-pad';
 import { t } from '@/i18n';
 import type { PlanExercise } from '@/api/domains/plans';
-import { decodePrescription } from '@/domain/plan/prescription';
+import { decodePrescription, prescriptionNote, targetIntensityText, type Prescription } from '@/domain/plan/prescription';
 import { rowContext, type TrainingActions } from './training-actions';
 import type { AllDaySheet } from './all-day-sheet';
 import type { WorkoutSetDraft } from './model';
@@ -28,6 +28,16 @@ const leadingCell = { ...cell, width: spacing.xxl, alignItems: 'center' } as con
 
 function displayWeight(text: string, unit: 'kg' | 'lb') {
   return text && unit === 'lb' ? metricDisplay(text, POUNDS_PER_KG) || '0' : text;
+}
+
+function setTarget(p: Prescription, unit: 'kg' | 'lb') {
+  const weight = (kg: number) => displayWeight(String(kg), unit);
+  const intensity = targetIntensityText(p);
+  if (p.loadMode === 'bodyweight') return [t('loadTypes.bodyweight'), intensity].filter(Boolean).join(' · ');
+  if (!intensity) return '';
+  if (p.weightRange) return `${weight(p.weightRange.low)}–${weight(p.weightRange.high)} ${unit} · ${intensity}`;
+  if (p.weightKg != null && p.intensity?.kind === 'pct') return `${weight(p.weightKg)} ${unit} · ${intensity}`;
+  return '';
 }
 
 function TimelineConnector({ exerciseId, current, color }: { exerciseId: string; current: boolean; color: string }) {
@@ -75,7 +85,7 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
       const summary = summarizeExercise(block.exercise.sets,
         workingRows.flatMap<ExerciseSummaryActual>(row => row.sourceLog ? [row.sourceLog] : row.kind && (row.weightText || row.repsText || row.rpeText) ? [allDayLogRequest(row)] : []),
         workingRows.filter(row => !row.sourceLog && row.weightText).map(row => ({ plan_set_id: row.planSet.id, weight_kg: row.weightText })),
-        { unit, effortKinds: Object.fromEntries(workingRows.map(row => [row.setIndex, row.effortKind ?? 'rpe'])), labels: { bodyweight: t('loadTypes.bodyweight'), freeWeight: t('training.allDay.freeWeight'), topSet: t('training.allDay.topSet'), unrecorded: t('training.allDay.unrecorded') } });
+        { unit, alignRangeSets: true, effortKinds: Object.fromEntries(workingRows.map(row => [row.setIndex, row.effortKind ?? 'rpe'])), labels: { bodyweight: t('loadTypes.bodyweight'), freeWeight: t('training.allDay.freeWeight'), topSet: t('training.allDay.topSet'), unrecorded: t('training.allDay.unrecorded') } });
       const toggleExpanded = () => { if (expanded) pad.current?.dismiss(); onExpand(block.exercise.id); };
       const content = <View key={block.exercise.id} style={{ flexDirection: 'row', gap: 12 }}>
         <View style={{ width: 22, alignItems: 'center' }}>
@@ -94,7 +104,7 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
               <View style={{ gap: 4, paddingRight: 44 }}>
                 {summary.map((segment, index) => <View key={index} testID={`all-day-summary-${block.exercise.id}-${index}`} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 4 }}>
                   <View style={{ flexBasis: 0, flexGrow: 0.87, minWidth: 0 }}>
-                    <Text testID={`all-day-reps-${block.exercise.id}-${index}`} style={{ ...font.body(13), fontVariant: ['tabular-nums'], color: segment.short ? colors.danger : segment.repsChanged ? colors.goldText : colors.textPrimary }}>{segment.setsReps || '—'}</Text>
+                    <Text testID={`all-day-reps-${block.exercise.id}-${index}`} style={{ ...font.body(13), fontVariant: ['tabular-nums'], color: segment.short ? colors.danger : segment.repsChanged ? colors.goldText : colors.textPrimary }}>{segment.setsReps}</Text>
                   </View>
                   <View style={{ flexBasis: 0, flexGrow: 1.79, minWidth: 0 }}>
                     <Text testID={`all-day-load-${block.exercise.id}-${index}`} style={{ ...font.body(13), fontVariant: ['tabular-nums'], color: colors.textPrimary }}>{segment.loadParts.map((part, partIndex) => <Text key={partIndex} style={{ color: part.changed ? colors.goldText : colors.textPrimary }}>{part.text.replace(/ \/ /g, '/')}</Text>)}</Text>
@@ -137,7 +147,9 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
                 };
                 const historyPrefill = Boolean(display.weightPrefilledFromHistory && !row.sourceLog);
                 const prescription = decodePrescription(row.planSet);
-                const percentage = prescription.intensity?.kind === 'pct' ? <Text style={{ ...font.body(11), color: colors.textSecondary, marginRight: 8 }}>{`${prescription.intensity.value}%`}</Text> : null;
+                const target = row.kind ? '' : setTarget(prescription, unit);
+                const note = prescriptionNote(row.planSet);
+                const percentage = !target && prescription.intensity?.kind === 'pct' ? <Text style={{ ...font.body(11), color: colors.textSecondary, marginRight: 8 }}>{`${prescription.intensity.value}%`}</Text> : null;
                 const short = !row.kind && Number(display.repsText) < prescription.reps;
                 const differences = row.kind ? (display.originalWeightText != null && display.originalWeightText !== display.weightText ? { weight: display.originalWeightText, reps: null, effort: null } : null) : prescriptionDifferences(allDayLogRequest(display), row.planSet);
                 const weightChanged = differences?.weight != null;
@@ -185,7 +197,7 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
                         <Text {...singleLine} testID={`all-day-weight-${row.stableSetId}`} style={{ ...font.mono(15, 'semibold'), flexShrink: 1, color: textColor }}>{displayWeight(display.weightText, unit) || '—'}</Text>
                         <Text style={{ ...font.body(12), color: colors.textMuted }}>{unit}</Text>
                       </View>
-                      {weightChanged && differences?.weight !== '—' ? <Text {...singleLine} style={{ ...font.body(10), color: colors.textMuted }}>{t('training.allDay.original', [unit === 'lb' ? differences!.weight!.replace(/\d+(?:\.\d+)?/g, value => displayWeight(value, unit)) : differences!.weight!])}</Text> : null}
+                      {!target && weightChanged && differences?.weight !== '—' ? <Text {...singleLine} style={{ ...font.body(10), color: colors.textMuted }}>{t('training.allDay.original', [unit === 'lb' ? differences!.weight!.replace(/\d+(?:\.\d+)?/g, value => displayWeight(value, unit)) : differences!.weight!])}</Text> : null}
                     </Pressable>
                     <Pressable testID={`all-day-edit-reps-${row.stableSetId}`} disabled={!editable} accessibilityRole="button" accessibilityLabel={t('student.accessory.pad.reps')} onPress={() => edit(row, 'reps')} style={{ ...cell, width: spacing.point52 }}>
                       <Text {...singleLine} style={{ ...font.mono(15, 'semibold'), color: short ? colors.danger : differences?.reps ? colors.goldText : colors.textPrimary }}>× {short ? `${display.repsText}/${prescription.reps}` : display.repsText || '—'}</Text>
@@ -193,7 +205,7 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
                     </Pressable>
                     <Pressable testID={`all-day-edit-effort-${row.stableSetId}`} disabled={!editable} accessibilityRole="button" accessibilityLabel={(display.effortKind ?? 'rpe').toUpperCase()} onPress={() => edit(row, display.effortKind ?? 'rpe')} style={{ ...cell, width: spacing.xxxl }}>
                       <Text {...singleLine} style={{ ...font.mono(13), color: differences?.effort ? colors.goldText : colors.textSecondary }}>{`${display.effortKind === 'rir' ? 'RIR' : 'RPE'} ${display.rpeText || '—'}`}</Text>
-                      {differences?.effort && differences.effort !== '—' ? <Text {...singleLine} style={{ ...font.body(10), color: colors.textMuted }}>{t('training.allDay.original', [differences.effort])}</Text> : null}
+                      {!target && differences?.effort && differences.effort !== '—' ? <Text {...singleLine} style={{ ...font.body(10), color: colors.textMuted }}>{t('training.allDay.original', [differences.effort])}</Text> : null}
                       {percentage}
                     </Pressable>
                   </>}
@@ -203,7 +215,8 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
                     badge={badge} />}
                   </View>
                   <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: spacing.point1, backgroundColor: colors.borderDefault }} />
-                  {row.planSet.coach_note ? <Text style={{ paddingHorizontal: 8, ...font.body(11), color: colors.goldText }}>{t('training.allDay.coachNote', [row.planSet.coach_note])}</Text> : null}
+                  {target ? <Text testID={`all-day-target-${row.stableSetId}`} style={{ marginLeft: spacing.xxl, paddingRight: 8, paddingBottom: 6, ...font.body(12), color: colors.textSecondary }}>{t('loadTypes.target', [target])}</Text> : null}
+                  {note ? <Text style={{ paddingHorizontal: 8, ...font.body(11), color: colors.goldText }}>{t('training.allDay.coachNote', [note])}</Text> : null}
                 </View>;
                 return editable && studentRow ? <AddedSetSwipeRow key={row.stableSetId} enabled={removable} rowId={row.stableSetId}
                   offer={swipeOffer?.rowId === row.stableSetId ? swipeOffer : null}

@@ -1,6 +1,6 @@
 import { operationId, studentAction, studentScope, type StudentProps } from '@/analytics/student-action';
 import type { NumberPadField } from '@/design/number-pad';
-import { decodePrescription } from '@/domain/plan/prescription';
+import { decodePrescription, hasCoachWeight } from '@/domain/plan/prescription';
 import type { WorkoutSetDraft as Row } from './model';
 
 export function rowContext(row: Row) {
@@ -17,9 +17,10 @@ function origin(row:Row, field:NumberPadField):StudentProps<'field_edit'>['sourc
   if (row.sourceLog) return 'restored';
   if (value(row,field) === null) return 'student';
   if (row.kind) return 'unknown';
-  const {weightKg,intensity} = decodePrescription(row.planSet);
+  const prescription = decodePrescription(row.planSet);
+  const { intensity } = prescription;
   if (field === 'weight') {
-    if (weightKg != null || intensity?.kind === 'weightRange') return 'coach';
+    if (hasCoachWeight(prescription)) return 'coach';
     if (intensity?.kind === 'pct' && !row.weightEdited) return 'calculated';
     return 'unknown';
   }

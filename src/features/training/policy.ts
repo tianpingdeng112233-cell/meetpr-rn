@@ -90,7 +90,7 @@ export function planSetPrescription(planSet: PlanSet): {
   rpe: number | null;
 } {
   const prescription = decodePrescription(planSet);
-  return { weightKg: prescription.weightKg ?? null, reps: prescription.reps, rpe: prescription.intensity?.kind === 'rpe' ? prescription.intensity.value : null };
+  return { weightKg: prescription.weightKg ?? null, reps: prescription.reps, rpe: prescription.loadMode !== 'weight_range' && planSet.load_mode !== 'bodyweight' && prescription.intensity?.kind === 'rpe' ? prescription.intensity.value : null };
 }
 
 function recentCompleted(

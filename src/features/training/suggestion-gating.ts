@@ -6,7 +6,7 @@ import {
   type PctAnchorReason,
   type PctAnchorResolution,
 } from '@/domain/e1rm/pct-anchor';
-import { decodePrescription } from '@/domain/plan/prescription';
+import { decodePrescription, hasCoachWeight } from '@/domain/plan/prescription';
 import { t } from '@/i18n';
 import type { WeightSuggestion, WorkoutSetDraft } from './model';
 import { formatWeight, selectWeightSuggestion } from './policy';
@@ -30,8 +30,7 @@ export function weightSuggestionOutcome(
 ): SuggestionOutcome {
   const p = decodePrescription(input.planSet);
   const empty = { suggestion: null, reason: null };
-  if (p.loadMode === 'free_weight' || p.loadMode === 'bodyweight') return empty;
-  if (p.weightKg !== undefined) return empty;
+  if (p.loadMode === 'free_weight' || hasCoachWeight(p)) return empty;
   if (p.intensity?.kind === 'pct') {
     const percentage = resolvePctAnchor({
       percentage: p.intensity.value,
@@ -122,6 +121,7 @@ export function entryPrefill(
   if (actualWeight !== null && actualWeight !== '') return actualWeight;
   if (p.loadMode === 'free_weight' || p.loadMode === 'bodyweight') return '';
   if (p.weightKg !== undefined) return formatWeight(p.weightKg);
+  if (p.loadMode === 'weight_range') return '';
   return p.intensity?.kind === 'pct' && suggestion
     ? formatWeight(suggestion.weightKg)
     : '';

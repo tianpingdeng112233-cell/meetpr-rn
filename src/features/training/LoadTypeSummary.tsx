@@ -1,6 +1,6 @@
 import { Text, View } from 'react-native';
 import type { PlanSet } from '@/api/domains/plans';
-import { decodePrescription, intensityText, prescribed } from '@/domain/plan/prescription';
+import { decodePrescription, targetIntensityText, prescribed } from '@/domain/plan/prescription';
 import { font, fontMetrics, radius, spacing, useColors } from '@/design';
 import { t } from '@/i18n';
 
@@ -24,7 +24,7 @@ export function LoadTypeSummary({ sets }: { sets: readonly PlanSet[] }) {
     const reps = p.reps === 0 || set.set_type === 'amrap' ? t('loadTypes.failure') : p.repsMax == null ? p.reps : `${p.reps}–${p.repsMax}`;
     return <View key={key} style={{ gap: spacing.sm }}>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs }}>
-        <Text style={{ ...font.body(fontMetrics.size13), color: colors.textSecondary }}>{`${count} × ${reps}${p.intensity ? ` · ${t('loadTypes.target', [intensityText(p.intensity)])}` : ''}`}</Text>
+        <Text style={{ ...font.body(fontMetrics.size13), color: colors.textSecondary }}>{`${count} × ${reps}${p.intensity ? ` · ${t('loadTypes.target', [targetIntensityText(p)])}` : ''}`}</Text>
         <Text style={{ ...font.body(fontMetrics.size12, 'semibold'), paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radius.inset, backgroundColor: bodyweight ? colors.surfaceRaised : colors.goldSoft, color: bodyweight ? colors.textSecondary : colors.goldText }}>{t(bodyweight ? 'loadTypes.bodyweight' : 'loadTypes.freeWeight')}</Text>
       </View>
       {!bodyweight ? <Text style={{ ...font.body(fontMetrics.size13), color: colors.textSecondary }}>{t('loadTypes.freeWeightHelp')}</Text> : null}
