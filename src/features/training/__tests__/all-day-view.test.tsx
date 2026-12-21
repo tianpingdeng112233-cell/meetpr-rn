@@ -1778,3 +1778,16 @@ test('an unreleased hold cannot disable undo after completion on another device'
   await mount();
   expect(copy()).toContain(t('student.todayWorkoutScreen.copy023'));
 });
+
+test('128 keeps both targets visible in the expanded set, including while editing', async () => {
+  serveAccessoryWeights();
+  const first = servedPlan.days[0].exercises[0].sets[0];
+  Object.assign(first, { load_mode: 'weight_range', target_rpe: null, weight_low: '190', weight_high: '195', rpe_low: '8', rpe_high: '9' });
+  await mount();
+  await expandFirst();
+  const target = () => renderer.root.findByProps({ testID: `all-day-target-${first.id}` }).props.children;
+  expect(target()).toContain('190–195 kg');
+  expect(target()).toContain('RPE 8–9');
+  await press('Edit set 1');
+  expect(target()).toContain('RPE 8–9');
+});

@@ -122,3 +122,10 @@ test('missing RPE and invalid reps have their own reasons; sub-6 RPE never estim
     }).suggestion,
   ).toBeNull();
 });
+
+test('128 a coach range disables a calculated weight even when handed an existing suggestion', () => {
+  const planSet = set({ load_mode: 'weight_range', weight_low: '190', weight_high: '195', target_pct: '80' });
+  expect(weightSuggestionOutcome({ ...input, registeredOneRMKg: 250, planSet })).toEqual({ suggestion: null, reason: null });
+  expect(entryPrefill(planSet, null, { weightKg: 200, label: '1RM' })).not.toBe('200');
+  expect(entryPrefill(planSet, '192.5', null)).toBe('192.5');
+});

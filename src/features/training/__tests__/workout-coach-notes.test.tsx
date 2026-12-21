@@ -112,3 +112,8 @@ test.each([true, false])('056 old bodyweight marker is a mode, never a visible c
   expect(copy).toContain('Keep control');
   expect(copy.join(' ')).toContain('Bodyweight');
 });
+
+test('128 formal bodyweight keeps a real coach note intact', async () => {
+  await renderNotes(null, 'Bodyweight Keep control', true, { load_mode: 'bodyweight', target_rpe: '8' });
+  expect(heroCopy()).toContain('Bodyweight Keep control');
+});

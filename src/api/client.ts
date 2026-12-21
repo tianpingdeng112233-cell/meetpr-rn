@@ -157,6 +157,9 @@ export async function apiRequest<T = unknown>(
     'X-MeetPR-Caps': 'set-weight-nullable',
   };
 
+  if (/^\/(?:plans|students\/[^/]+\/(?:plans|plan-handoff))(?:[/?]|$)/.test(path)) {
+    headers['X-MeetPR-Targets'] = '2';
+  }
   const multipart = options.body instanceof FormData ? options.body : undefined;
   if (options.body !== undefined && !multipart) {
     headers['content-type'] = 'application/json';

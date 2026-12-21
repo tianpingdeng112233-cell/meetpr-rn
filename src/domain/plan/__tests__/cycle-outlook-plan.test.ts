@@ -68,3 +68,15 @@ test('resolved percentage weeks never become fixed-weight M2 anchors for RPE-onl
   expect(cells[0].main).toBe('160');
   expect(cells[1]).toMatchObject({ main: '3 @8', sub: 'RPE', ratio: 0.6, isTop: false });
 });
+
+test('128 percentage estimates never replace bodyweight or a coach range in the cycle outlook', () => {
+  const i = input();
+  i.registeredOneRM = { squat: 250 };
+  const planned = set({ load_mode: 'weight_range', weight_low: '190', weight_high: '195', target_pct: '80' });
+  i.plan!.days = [day('d', { exercises: [{ ...exercise('a', 'd', 0), sets: [planned] }] })];
+  expect(cycleOutlook(i).rows[0].cells[0].main).toBe('195');
+  i.plan!.days[0].exercises[0].sets = [set({ load_mode: 'bodyweight', target_pct: '80' })];
+  const cell = cycleOutlook(i).rows[0].cells[0];
+  expect(cell.main).not.toBe('200');
+  expect([cell.main, cell.sub].join(' ')).toContain('80%');
+});

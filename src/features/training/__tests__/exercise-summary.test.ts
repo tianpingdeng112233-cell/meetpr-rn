@@ -153,3 +153,41 @@ test('empty recorded effort keeps the coach type without restoring the target', 
 test('an empty student-added exercise uses its remembered effort type in the summary', () => {
   expect(summarizeExercise([], [], [], { effortKinds: { 0: 'rir' } })).toMatchObject([{ effort: 'RIR —' }]);
 });
+
+test('128 pairs each set’s two ranges in order and compares their endpoints independently', () => {
+  const planned = [[180, 6.5, 7.5], [185, 7.5, 8], [190, 8, 9]].map(([kg, low, high], index) => set({
+    id: String(index), set_number: index + 1, load_mode: 'weight_range', weight_low: String(kg),
+    weight_high: String(kg + 5), rpe_low: String(low), rpe_high: String(high),
+  }));
+  expect(summarizeExercise(planned, [], [])).toMatchObject([{
+    load: '180–185 / 185–190 / 190–195', effort: 'RPE 6.5–7.5/7.5–8/8–9',
+  }]);
+  const logged = { set_index: 0, weight_kg: '185', rpe: '6.5', reps: 5 };
+  expect(summarizeExercise(planned, [logged], [])).toMatchObject([{ loadChanged: false, effortChanged: false }]);
+  expect(summarizeExercise(planned, [{ ...logged, rpe: '8' }], [])[0]).toMatchObject({
+    effortChanged: true, loadParts: [expect.objectContaining({ changed: false }), {}, {}, {}, {}],
+  });
+});
+
+test.each([
+  [{ load_mode: 'bodyweight' }, '自重'],
+  [{ load_mode: 'weight_range', weight_low: '190', weight_high: '195' }, '190–195'],
+  [{ load_mode: 'pct', target_weight: '192.5' }, '192.5'],
+] as [Partial<PlanSet>, string][])('128 prioritises %j over a resolved percentage', (fields, load) => {
+  const planned = sets(1, { ...fields, target_pct: '80' });
+  const result = summarizeExercise(planned, [], [{ plan_set_id: planned[0].id, weight_kg: '200' }])[0];
+  expect(result.load).toBe(load);
+  expect(result.effort).toMatch(/80%.*1RM/);
+});
+
+test('128 keeps varying ranges aligned by set when the summary columns are narrow', () => {
+  const planned = [[180, 6.5, 7.5], [180, 7.5, 8], [190, 8, 9]].map(([kg, low, high], index) => set({
+    id: String(index), set_number: index + 1, load_mode: 'weight_range', weight_low: String(kg),
+    weight_high: String(kg + 5), rpe_low: String(low), rpe_high: String(high),
+  }));
+  expect(summarizeExercise(planned, [], [], { alignRangeSets: true })).toMatchObject([
+    { setsReps: '3×5', load: '180–185', effort: 'RPE 6.5–7.5' },
+    { setsReps: '', load: '180–185', effort: 'RPE 7.5–8' },
+    { setsReps: '', load: '190–195', effort: 'RPE 8–9' },
+  ]);
+});

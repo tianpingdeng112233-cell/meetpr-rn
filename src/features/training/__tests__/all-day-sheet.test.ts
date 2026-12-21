@@ -209,3 +209,26 @@ test.each([1000, 10000, 50000])('109 twelve accessory rows read %i historical lo
   ]);
   expect(reads).toBeLessThanOrEqual(count);
 });
+
+test.each([{ target_rpe: '9' }, { rir_target: 0 }, { rpe_low: '8', rpe_high: '9' }, { target_pct: '80' }])(
+  '128 explicit ranges beat suggestions without recording %j as actual effort', effort => {
+    const planned = day('day', { exercises: [{ ...exercise, sets: [set({
+      id: 'one', load_mode: 'weight_range', weight_low: '190', weight_high: '195', ...effort,
+    })] }] });
+    const suggestion = { plan_set_id: 'one', weight_kg: '200', source_set_log_id: 'prior', source_logged_date: '2026-11-03' };
+    const sheet = buildAllDaySheet(planned, [], [suggestion]);
+    expect(sheet.exercises[0].rows[0]).toMatchObject({ weightText: '190', rpeText: '' });
+    expect(completionWrites(sheet, 'exercise')[0].request).toMatchObject({ weight_kg: '190', rpe: null });
+    const recorded = buildAllDaySheet(planned, [{ ...log, weight_kg: '192.5', rpe: '7' }], [suggestion]);
+    expect(recorded.exercises[0].rows[0]).toMatchObject({ weightText: '192.5', rpeText: '7' });
+  },
+);
+
+test.each([{ target_rpe: '9' }, { rir_target: 0 }, { rpe_low: '8', rpe_high: '9' }])(
+  '128 bodyweight shows the target and leaves actual effort empty %j', effort => {
+    const planned = day('day', { exercises: [{ ...exercise, sets: [set({ id: 'one', load_mode: 'bodyweight', ...effort })] }] });
+    const sheet = buildAllDaySheet(planned, [], [{ plan_set_id: 'one', weight_kg: '200', source_set_log_id: 'prior', source_logged_date: '2026-11-03' }]);
+    expect(sheet.exercises[0].rows[0]).toMatchObject({ weightText: '', rpeText: '' });
+    expect(completionWrites(sheet, 'exercise')[0].request).toMatchObject({ weight_kg: null, rpe: null, actual_rir: null });
+  },
+);

@@ -21,7 +21,7 @@ import { AppButton, Card, GradientFill, font, fontMetrics, motion, radius, spaci
 import {
   decodePrescription,
   effectiveLoadMode,
-  withoutBodyweightMarker,
+  prescriptionNote,
   intensityText,
   percentageAnchorText,
   prescribed,
@@ -175,7 +175,7 @@ export function WorkoutBody({
   const lastHistory = [...relevantHistory].sort((a, b) => b.logged_at.localeCompare(a.logged_at))[0];
   const previousLogs = lastHistory ? relevantHistory.filter(log => log.logged_date === lastHistory.logged_date && log.plan_exercise_id === lastHistory.plan_exercise_id) : [];
   const p = active ? decodePrescription(active.planSet) : null;
-  const coachNotes = workoutCoachNotes(active && effectiveLoadMode(active.planSet) === 'bodyweight' ? withoutBodyweightMarker(active?.planSet.coach_note) : active?.planSet.coach_note, active?.exercise.notes);
+  const coachNotes = workoutCoachNotes(active ? prescriptionNote(active.planSet) : null, active?.exercise.notes);
   const lowerNote = coachNotes.setNote ?? (editable ? null : coachNotes.exerciseNote);
   const outcome = active ? suggestionForDraft(active) : null;
   const actualWeight =
@@ -191,7 +191,7 @@ export function WorkoutBody({
         outcome?.percentage?.resolvedKg != null
         ? t('student.todayWorkoutTypes.copy019', [targetWeight])
         : String(targetWeight)
-      : intensityText(p?.intensity) || '—';
+      : p?.weightRange ? `${p.weightRange.low}–${p.weightRange.high}kg` : intensityText(p?.intensity) || '—';
   const previousFor = (exercise: PlanExercise) => {
     const relevant = historyLogs.filter(log => log.exercise_id === exercise.exercise_id && log.plan_exercise_id !== exercise.id && log.plan_day_id !== exercise.plan_day_id && log.completed && !log.failed && !log.assumed);
     const last = [...relevant].sort((a, b) => b.logged_at.localeCompare(a.logged_at))[0];

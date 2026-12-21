@@ -6,9 +6,10 @@ import type {
 import { t } from '@/i18n';
 export type Intensity =
   | { kind: 'pct' | 'rpe' | 'rir'; value: number }
-  | { kind: 'rpeRange' | 'weightRange'; low: number; high: number };
+  | { kind: 'rpeRange'; low: number; high: number };
 export type Prescription = {
   weightKg?: number;
+  weightRange?: { low: number; high: number };
   intensity?: Intensity;
   percentageAnchor?: PercentageAnchor;
   loadMode?: NonNullable<PlanSet['load_mode']>;
@@ -21,10 +22,11 @@ const numeric = (
   value == null || value === '' || !Number.isFinite(Number(value))
     ? undefined
     : Number(value);
+const bodyweightMarker = /(^|\s)(自重|bodyweight)(\s|$)/i;
 /** The backend's legacy bodyweight projection has all four fields together. */
 export function isLegacyBodyweightProjection(set: PlanSet): boolean {
   return set.load_mode == null && set.intensity_mode === 'rpe' &&
-    Number(set.target_value) === 10 && /自重|bodyweight/i.test(set.coach_note ?? '');
+    Number(set.target_value) === 10 && bodyweightMarker.test(set.coach_note ?? '');
 }
 
 /** Explicit wire modes take precedence over the legacy projection. */
@@ -32,8 +34,10 @@ export function effectiveLoadMode(set: PlanSet): PlanSet['load_mode'] {
   return set.load_mode ?? (isLegacyBodyweightProjection(set) ? 'bodyweight' : undefined);
 }
 
-export function withoutBodyweightMarker(note: string | null | undefined): string | null {
-  return note?.replace(/自重|bodyweight/gi, '').trim() || null;
+export function prescriptionNote(set: PlanSet): string | null {
+  return isLegacyBodyweightProjection(set)
+    ? set.coach_note?.replace(bodyweightMarker, '$1$3').trim() || null
+    : set.coach_note;
 }
 
 export function decodePrescription(set: PlanSet): Prescription {
@@ -42,9 +46,14 @@ export function decodePrescription(set: PlanSet): Prescription {
     repsMax: set.target_reps_max ?? undefined,
   };
   const mode = effectiveLoadMode(set);
-  if (mode === 'bodyweight' || mode === 'free_weight') {
+  if (mode === 'bodyweight' || mode === 'free_weight' || mode === 'weight_range') {
     result.loadMode = mode;
     if (mode === 'bodyweight') result.weightKg = numeric(set.target_weight);
+    if (mode === 'weight_range') {
+      const low = numeric(set.weight_low);
+      const high = numeric(set.weight_high);
+      if (low !== undefined && high !== undefined) result.weightRange = { low, high };
+    }
     for (const [kind, raw] of [['rpe', set.target_rpe], ['rir', set.rir_target], ['pct', set.target_pct]] as const) {
       const value = numeric(raw);
       if (value !== undefined) { result.intensity = { kind, value }; break; }
@@ -84,22 +93,11 @@ export function decodePrescription(set: PlanSet): Prescription {
   ) {
     const value = numeric(single[set.load_mode]);
     if (value !== undefined) result.intensity = { kind: set.load_mode, value };
-  } else if (
-    set.load_mode === 'weight_range' ||
-    set.load_mode === 'rpe_range'
-  ) {
-    const low = numeric(
-      set.load_mode === 'weight_range' ? set.weight_low : set.rpe_low,
-    );
-    const high = numeric(
-      set.load_mode === 'weight_range' ? set.weight_high : set.rpe_high,
-    );
+  } else if (set.load_mode === 'rpe_range') {
+    const low = numeric(set.rpe_low);
+    const high = numeric(set.rpe_high);
     if (low !== undefined && high !== undefined)
-      result.intensity = {
-        kind: set.load_mode === 'weight_range' ? 'weightRange' : 'rpeRange',
-        low,
-        high,
-      };
+      result.intensity = { kind: 'rpeRange', low, high };
   }
   if (set.load_mode === 'fixed_weight') {
     const rpe = numeric(set.target_rpe);
@@ -120,10 +118,18 @@ export function intensityText(intensity?: Intensity, inline = false): string {
       return `RIR ${intensity.value}`;
     case 'rpeRange':
       return `${inline ? '' : 'RPE '}${intensity.low}–${intensity.high}`;
-    case 'weightRange':
-      return `${intensity.low}–${intensity.high}kg`;
   }
 }
+export function hasCoachWeight(p: Prescription): boolean {
+  return p.weightKg != null || p.loadMode === 'weight_range' || p.loadMode === 'bodyweight';
+}
+
+export function targetIntensityText(p: Prescription, inline = false): string {
+  return p.intensity?.kind === 'pct' && hasCoachWeight(p)
+    ? percentageAnchorText(p)
+    : intensityText(p.intensity, inline);
+}
+
 export function percentageAnchorText(
   p: Prescription,
   resolution?: PctAnchorResolution,
@@ -151,11 +157,13 @@ export function prescribed(
       ? `${p.reps}`
       : `${p.reps}${p.loadMode ? '–' : '-'}${p.repsMax}`;
   if (p.loadMode === 'free_weight' || p.loadMode === 'bodyweight')
-    return `${reps}${p.intensity ? ` · ${intensityText(p.intensity)}` : ''} · ${t(p.loadMode === 'bodyweight' ? 'loadTypes.bodyweight' : 'loadTypes.freeWeight')}`;
+    return `${reps}${p.intensity ? ` · ${targetIntensityText(p)}` : ''} · ${t(p.loadMode === 'bodyweight' ? 'loadTypes.bodyweight' : 'loadTypes.freeWeight')}`;
   if (!p.loadMode && p.weightKg !== undefined)
     return `${p.weightKg}kg x ${reps}`;
-  if (p.intensity?.kind === 'weightRange')
-    return `${intensityText(p.intensity)} × ${reps}`;
+  if (p.weightRange || p.weightKg !== undefined) {
+    const kg = p.weightRange ? `${p.weightRange.low}–${p.weightRange.high}` : p.weightKg;
+    return `${kg}kg × ${reps}${p.intensity ? ` @${targetIntensityText(p, true)}` : ''}`;
+  }
   if (p.intensity?.kind === 'pct' && resolution) {
     const anchor = percentageAnchorText(p, resolution);
     const display =
@@ -171,8 +179,6 @@ export function prescribed(
             : intensityText(p.intensity);
     return `${display} × ${reps}`;
   }
-  if (p.weightKg !== undefined)
-    return `${p.weightKg}kg × ${reps}${p.intensity ? ` @${intensityText(p.intensity, true)}` : ''}`;
   return `${p.intensity ? `${intensityText(p.intensity)} ` : ''}× ${reps}`;
 }
 export function prescriptionRestRPE(set: PlanSet): number | null {

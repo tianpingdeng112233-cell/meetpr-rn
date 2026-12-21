@@ -128,3 +128,11 @@ test('056 explicit bodyweight does not require a legacy projection or marker', (
   expect(p.intensity).toBeUndefined();
   expect(p.weightKg).toBeUndefined();
 });
+
+test('128 keeps weight bounds and effort independent on each set', () => {
+  const base = { load_mode: 'weight_range', weight_low: '190.00', weight_high: '195.00', target_value: '190.00' } as const;
+  const p = decodePrescription(set({ ...base, target_rpe: '9.0' }));
+  expect(prescribed(p)).toBe('190–195kg × 5 @9');
+  expect(prescribed(decodePrescription(set({ ...base, rir_target: 0 })))).toBe('190–195kg × 5 @RIR 0');
+  expect(prescribed(decodePrescription(set({ ...base, rpe_low: '6.5', rpe_high: '7.5' })))).toBe('190–195kg × 5 @6.5–7.5');
+});

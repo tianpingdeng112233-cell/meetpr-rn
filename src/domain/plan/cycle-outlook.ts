@@ -5,19 +5,21 @@ import { E1RM_MATH } from '@/domain/e1rm/constants';
 import { resolvePctAnchor, type PercentageAnchor } from '@/domain/e1rm/pct-anchor';
 import type { LiftFamily } from '@/domain/e1rm/types';
 import { metricDisplay, POUNDS_PER_KG } from '@/domain/measurement';
+import { t } from '@/i18n';
 import { decodePrescription } from './prescription';
 
 export const OUTLOOK_MATH = Object.freeze({ weightExponent: 2, repBonus: 0.03, coachRpePenalty: 0.03, floorOfTop: 0.85, equalRatio: 0.6, epsilon: 1e-9 });
 export const OUTLOOK_FAMILIES: readonly LiftFamily[] = ['squat', 'bench', 'deadlift'];
 export type OutlookCopy = { approximate: string; skipped: string; unscheduled: string; notTrained: string };
 type Load = { kg: number | null; source: 'coach' | 'e1rm' | 'pct' | 'actual' | null };
-export type OutlookSet = { kg: number | null; reps: number; minimumReps?: number; rpe: number | null; pct?: number | null; e1rmKg?: number; anchor?: PercentageAnchor };
+export type OutlookSet = { kg: number | null; reps: number; minimumReps?: number; rpe: number | null; pct?: number | null; e1rmKg?: number; anchor?: PercentageAnchor; bodyweight?: boolean };
 export type OutlookWeek = { state: 'unscheduled' | 'notTrained' | 'scheduled'; plan?: OutlookSet; actual?: OutlookSet | 'skipped' | null; done?: boolean; dayId?: string; actualDayId?: string; actualPlan?: OutlookSet; resolvedLoad?: Load };
 export type OutlookCell = { state: OutlookWeek['state']; week: number; isCurrent: boolean; done?: boolean; skipped?: boolean; short?: boolean; shortReps?: string; main: string; sub: string; ratio?: number; isTop?: boolean; dayId: string | null };
 type RowContext = { e1rmKg?: number | null; oneRmKg?: number | null; currentWeekIndex?: number; unit: 'kg' | 'lb'; copy: OutlookCopy; family?: LiftFamily; planEstimateKg?: number | null };
 
 function resolveLoad(set: OutlookSet, ctx: RowContext): Load {
   if (set.kg != null) return { kg: set.kg, source: 'coach' };
+  if (set.bodyweight) return { kg: null, source: 'coach' };
   if (set.e1rmKg != null) return { kg: set.e1rmKg, source: 'e1rm' };
   if (set.pct != null) return { kg: resolvePctAnchor({ percentage: set.pct, anchor: set.anchor ?? 'registered_1rm', family: ctx.family ?? 'squat', registeredOneRMKg: ctx.oneRmKg ?? null, currentE1RMKg: ctx.e1rmKg ?? null, exerciseId: '', sortOrder: 0, sameDaySets: [] }).resolvedKg, source: 'pct' };
   const e = ctx.e1rmKg ?? ctx.planEstimateKg;
@@ -49,6 +51,9 @@ export function cycleOutlookRow(weeks: readonly OutlookWeek[], context: RowConte
     cell.dayId = actual ? w.actualDayId ?? cell.dayId : cell.dayId;
     if (w.done && w.actual === 'skipped') {
       cell.skipped = true; cell.main = ctx.copy.skipped;
+    } else if (set.bodyweight && load.kg == null) {
+      cell.main = t('loadTypes.bodyweight');
+      cell.sub = `×${set.reps}${set.pct != null ? ` · ${set.pct}%` : set.rpe != null ? ` @${set.rpe}` : ''}`;
     } else if (load.kg == null) {
       cell.main = set.pct != null ? `${set.pct}%` : set.rpe != null ? `${set.reps} @${set.rpe}` : '—';
       cell.sub = set.pct != null ? `×${set.reps}` : set.rpe != null ? 'RPE' : '';
@@ -85,10 +90,8 @@ export type OutlookInput = {
 export type CycleOutlook = { visible: boolean; name: string; totalWeeks: number; scheduledWeeks: number; rows: { family: LiftFamily; name: string; cells: OutlookCell[] }[] };
 function prescription(set: PlanSet): OutlookSet {
   const p = decodePrescription(set), intensity = p.intensity;
-  const rangeRPE = set.rpe_high ?? set.target_rpe;
-  const fixedRangeRPE = rangeRPE != null && rangeRPE !== '' && Number.isFinite(Number(rangeRPE)) ? Number(rangeRPE) : null;
-  return { kg: intensity?.kind === 'weightRange' ? intensity.high : p.weightKg ?? null,
-    reps: p.repsMax ?? p.reps, minimumReps: p.reps, rpe: intensity?.kind === 'rpeRange' ? intensity.high : intensity?.kind === 'rpe' ? intensity.value : intensity?.kind === 'rir' ? E1RM_MATH.maximumRPE - intensity.value : intensity?.kind === 'weightRange' ? fixedRangeRPE : null,
+  return { kg: p.weightRange?.high ?? p.weightKg ?? null, bodyweight: p.loadMode === 'bodyweight',
+    reps: p.repsMax ?? p.reps, minimumReps: p.reps, rpe: intensity?.kind === 'rpeRange' ? intensity.high : intensity?.kind === 'rpe' ? intensity.value : intensity?.kind === 'rir' ? E1RM_MATH.maximumRPE - intensity.value : null,
     pct: intensity?.kind === 'pct' ? intensity.value : null, anchor: p.percentageAnchor };
 }
 /** Catalog resolution stays at the existing competition-lift boundary, never the plan's main-lift flag. */

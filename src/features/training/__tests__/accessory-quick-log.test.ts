@@ -78,8 +78,8 @@ test.each<[Partial<PlanSet>, boolean, string, string, string | null]>([
   [{ intensity_mode: 'weight', target_value: '135.00' }, false, '135', '', '自重'],
   [{ intensity_mode: 'rpe', target_value: '8' }, false, '', '8', '自重'],
   [{ intensity_mode: 'rpe', target_value: '10.00' }, true, '0', '', null],
-  [{ load_mode: 'bodyweight', intensity_mode: null, target_value: null }, true, '0', '', null],
-])('056 preserves real targets and strips notes only for effective bodyweight: %j', (fields, isBodyweight, weightText, rpePlaceholder, extraNote) => {
+  [{ load_mode: 'bodyweight', intensity_mode: null, target_value: null }, true, '0', '', '自重'],
+])('056 preserves real targets and strips only a legacy marker: %j', (fields, isBodyweight, weightText, rpePlaceholder, extraNote) => {
   const [row] = accessoryRows({ drafts: drafts([{ load_mode: null, coach_note: '自重', ...fields }]), previousLogs: [], unit: 'kg' });
   expect(row).toMatchObject({ isBodyweight, weightText, rpePlaceholder, extraNote });
 });

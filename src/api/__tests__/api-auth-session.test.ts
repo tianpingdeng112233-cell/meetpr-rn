@@ -882,3 +882,11 @@ test('CN withdrawal aborts live upload requests and permits no fetch from late c
     expect(fetch).toHaveBeenCalledTimes(1);
   } finally { track.restore(); jest.restoreAllMocks(); }
 });
+
+test('128 requests structured independent targets on plan routes only', async () => {
+  jest.mocked(fetch).mockResolvedValue(mockResponse(200, {}));
+  for (const path of ['/plans/id', '/students/id/plans?include_all=true', '/students/id/plan-handoff', '/me']) {
+    await apiRequest(path);
+    expect(requestHeaders(jest.mocked(fetch).mock.calls.at(-1)![1])['X-MeetPR-Targets']).toBe(path === '/me' ? undefined : '2');
+  }
+});
