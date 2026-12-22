@@ -43,7 +43,7 @@ export function summarizeExercise(sets: readonly PlanSet[], logs: readonly Exerc
   if (!indices.length) return [{ setsReps: '—', load: labels.unrecorded, effort: `${(options.effortKinds?.[0] ?? 'rpe').toUpperCase()} —`, effortChanged: false, repsChanged: false, short: false, loadChanged: false, intensityOnly: false, loadParts: [{ text: labels.unrecorded, changed: false }] }];
   // Keep the legacy compression for plans without an in-exercise top-set reference.
   const segmented =
-    ordered.some((set) => set.top_set_drop_kg != null) ||
+    ordered.some((set) => set.top_set_drop_kg != null || set.ref_row_key != null) ||
     (ordered.some((set) => set.pct_anchor === 'top_set') && ordered.some((set) => set.pct_anchor !== 'top_set'));
   const groups: {
     section: string;
@@ -68,20 +68,23 @@ export function summarizeExercise(sets: readonly PlanSet[], logs: readonly Exerc
     let reps = `${p.reps}${set?.set_type === 'amrap' ? '+' : p.repsMax == null ? '' : `–${p.repsMax}`}`;
     let effort = p.intensity?.kind === 'pct' && !hasCoachWeight(p) ? '' : targetIntensityText(p);
     let load = p.loadMode === 'bodyweight' ? `${labels.bodyweight}${Number(set.target_weight) > 0 ? `+${weight(set.target_weight!)}` : ''}`
-      : p.loadMode === 'free_weight' ? labels.freeWeight
+      : p.loadMode === 'free_weight' && p.weightKg == null ? labels.freeWeight
       : p.weightRange ? `${weight(p.weightRange.low)}–${weight(p.weightRange.high)}` : p.weightKg == null ? '' : weight(p.weightKg);
-    let intensityOnly = !load || p.loadMode === 'free_weight';
-    const pendingDrop =
-      p.topSetDropKg != null && actual?.completed === false && !actual.failed && actual.weight_kg == null;
+    let intensityOnly = !load || (p.loadMode === 'free_weight' && p.weightKg == null);
+    const pendingCalculation =
+      (p.topSetDropKg != null || (p.reference && !hasCoachWeight(p))) &&
+      actual?.completed === false && !actual.failed && actual.weight_kg == null;
+    const drop = p.reference && p.topSetDropKg != null ? Number(weight(p.topSetDropKg)) : p.topSetDropKg;
     if (p.topSetDropKg != null) {
       const resolved = suggestions.find(suggestion => suggestion.plan_set_id === set.id)?.weight_kg;
-      load = resolved == null ? t('training.allDay.topSetDrop', [p.topSetDropKg]) : weight(resolved);
+      load = resolved != null ? weight(resolved)
+        : p.reference ? `−${drop}` : t('training.allDay.topSetDrop', [p.topSetDropKg]);
       intensityOnly = resolved == null;
     } else if (p.intensity?.kind === 'pct' && !hasCoachWeight(p)) {
       const resolved = suggestions.find(suggestion => suggestion.plan_set_id === set?.id)?.weight_kg;
       const percentage = `${p.intensity.value}%`;
       load = resolved != null ? weight(resolved)
-        : `${percentage}${p.percentageAnchor === 'top_set' ? ` ${labels.topSet}` : ''}`;
+        : `${percentage}${!p.reference && p.percentageAnchor === 'top_set' ? ` ${labels.topSet}` : ''}`;
       intensityOnly = resolved == null;
     }
     const differences = actual && set ? prescriptionDifferences(actual, set) : null;
@@ -90,7 +93,7 @@ export function summarizeExercise(sets: readonly PlanSet[], logs: readonly Exerc
     const loadChanged = differences?.weight != null || differences?.effort != null;
     if (actual) {
       reps = short ? `${actual.reps}/${p.reps}` : String(actual.reps);
-      if (!pendingDrop) {
+      if (!pendingCalculation) {
         load = actual.weight_kg == null ? '—' : weight(actual.weight_kg);
         intensityOnly = false;
       }
@@ -101,7 +104,7 @@ export function summarizeExercise(sets: readonly PlanSet[], logs: readonly Exerc
     const align = Boolean(options.alignRangeSets && !actual && p.weightRange && p.intensity);
     const last = groups.at(-1);
     if (last?.reps === reps && last.section === section) {
-      last.drops.push(p.topSetDropKg);
+      last.drops.push(drop);
       last.align ||= align;
       last.loads.push(load || '—');
       last.intensityOnly &&= intensityOnly;
@@ -113,7 +116,7 @@ export function summarizeExercise(sets: readonly PlanSet[], logs: readonly Exerc
     } else
       groups.push({
         section,
-        drops: [p.topSetDropKg],
+        drops: [drop],
         align,
         reps,
         loads: [load || '—'],

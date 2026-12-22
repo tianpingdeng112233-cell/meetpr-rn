@@ -1,4 +1,4 @@
-import { setLocaleOverride } from '@/i18n';
+import { setLocaleOverride, type Locale } from '@/i18n';
 import { test, expect, beforeEach, afterEach } from '@jest/globals';
 import {
   weightSuggestionOutcome,
@@ -8,7 +8,7 @@ import {
   prefillTopSetDrop,
 } from '../suggestion-gating';
 import { synthesizeDrafts } from '../drafts';
-import { day, set } from '@/domain/plan/test-fixtures';
+import { day, plan, set } from '@/domain/plan/test-fixtures';
 beforeEach(() => setLocaleOverride('en'));
 afterEach(() => setLocaleOverride(null));
 const input = {
@@ -258,4 +258,84 @@ test('129 clearing a checked drop restores live suggestions without clearing a m
     prefillTopSetDrop({ ...cleared, status: 'pending' }, [{ ...top, weightText: '205' }]).weightText,
   ).toBe('195');
   expect(cycleDropResult({ ...red, weightText: '188' }, pending).weightText).toBe('188');
+});
+
+const ref = { ref_row_key: 'sumo', ref_set_number: 1, ref_actual_kg: '300' };
+const referenced = { ...percent, ...ref, target_pct: '92' };
+const sumo = { ...top, exercise: { ...exercise, row_key: 'sumo', exercise_id: 'custom' }, weightText: '190' };
+
+test('130 explicit references accept system fills, but never override a coach load or borrow another set', () => {
+  const filled = { ...sumo, planSet: { ...sumo.planSet, filled_by: 'silent' as const } };
+  const resolve = (planSet: typeof percent = referenced, target: (typeof rows)[number] = filled) =>
+    weightSuggestionOutcome({ ...input, family: null, planSet, priorDrafts: [target] }).suggestion?.weightKg;
+  expect(resolve()).toBe(172.5);
+  expect(resolve({ ...drop, ...ref })).toBe(180);
+  expect(resolve(drop)).toBeUndefined();
+  expect(resolve(referenced, { ...filled, status: 'failed' })).toBeUndefined();
+  expect(resolve(referenced, { ...filled, status: 'pending' })).toBeUndefined();
+  expect(resolve({ ...referenced, target_weight: '100' })).toBeUndefined();
+  expect(resolve({ ...referenced, load_mode: 'weight_range', weight_low: '50', weight_high: '60' })).toBeUndefined();
+  expect(resolve({ ...referenced, load_mode: 'bodyweight' })).toBeUndefined();
+  expect(resolve({ ...drop, ...ref, target_weight: '100' })).toBeUndefined();
+});
+
+test('130 names a previous day, an exact local set or no target, and converts the anchor only for display', () => {
+  const source = { ...sumo.exercise, id: 'other', plan_day_id: 'last', sets: [sumo.planSet, percent] };
+  const display = { planDays: [day('last', { exercises: [source] })], exerciseName: () => '相扑硬拉' };
+  const pending = { ...rows[2], planSet: { ...referenced, ref_actual_kg: null } };
+  setLocaleOverride('zh');
+  expect(prefillTopSetDrop(pending, [], display)).toMatchObject({
+    weightText: '', dropHint: '先完成 W1 周一 相扑硬拉 第 1 组',
+  });
+  const previous = { ...pending, planSet: { ...referenced, ref_actual_kg: '190' } };
+  expect(prefillTopSetDrop(previous, [], { ...display, unit: 'lb' })).toMatchObject({
+    weightText: '172.5', dropHint: '按 W1 周一 相扑硬拉 第 1 组 418.9 lb 换算',
+  });
+  expect(prefillTopSetDrop(pending, [], { planDays: [] }).dropHint).toBeNull();
+  setLocaleOverride('zh-Hant');
+  const local = { planDays: [day('day', { exercises: [sumo.exercise] })] };
+  const auto = prefillTopSetDrop(pending, [sumo], local);
+  expect(auto.dropHint).toBe('按 第 1 組 190 kg 換算');
+  expect(pendingEditWeight(auto)).toBe('');
+  expect(prefillTopSetDrop(auto, [{ ...sumo, status: 'pending' }], local)).toMatchObject({
+    weightText: '', dropHint: '先完成 第 1 組',
+  });
+  const checked = cycleDropResult(auto, { completed: true });
+  expect(cycleDropResult({ ...checked, status: 'failed' }, { completed: false }).weightText).toBe('');
+  const manual = { ...auto, weightEdited: true, weightText: '180' };
+  expect(prefillTopSetDrop(manual, [], local).weightText).toBe('180');
+});
+
+test.each<[Locale, string, string, string, string]>([
+  ['zh', '周一', '周二', '先完成 W1 {day} 相扑硬拉 第 2 组', '按 W1 {day} 相扑硬拉 第 2 组 170 kg 换算'],
+  ['zh-Hant', '週一', '週二', '先完成 W1 {day} 相撲硬拉 第 2 組', '按 W1 {day} 相撲硬拉 第 2 組 170 kg 換算'],
+  ['en', 'Mon', 'Tue', 'Finish W1 {day} Sumo set 2 first', 'From W1 {day} Sumo set 2, 170 kg'],
+])('130 cross-day reference follows the shifted weekday in %s', (locale, monday, tuesday, waiting, from) => {
+  setLocaleOverride(locale);
+  const source = { ...sumo.exercise, id: 'other', plan_day_id: 'last', sets: [sumo.planSet, set({ set_number: 2 })] };
+  const exerciseName = () => ({ zh: '相扑硬拉', 'zh-Hant': '相撲硬拉', en: 'Sumo' })[locale];
+  for (const [shifted_to_date, weekday] of [[null, monday], ['2026-09-08', tuesday]] as const) {
+    const target = day('last', { day_of_week: 1, shifted_to_date, exercises: [source] });
+    const schedule = plan([target]);
+    const display = { plan: schedule, planDays: schedule.days, exerciseName };
+    const row = (ref_actual_kg: string | null) => prefillTopSetDrop({
+      ...rows[2], planSet: { ...referenced, ref_set_number: 2, ref_actual_kg },
+    }, [], display);
+    expect(row(null)).toMatchObject({ weightText: '', dropHint: waiting.replace('{day}', weekday) });
+    expect(row('170')).toMatchObject({ weightText: '155', dropHint: from.replace('{day}', weekday) });
+  }
+});
+
+test('130 a named 1RM with free weight and a percentage still gives a load in the selected unit', () => {
+  const planSet = set({ load_mode: 'free_weight', target_pct: '75', pct_lift: 'deadlift' });
+  const { suggestion } = weightSuggestionOutcome({ ...input, family: null, planSet, unit: 'lb' });
+  expect(suggestion?.label).toBe('From Deadlift 1RM of 440.9 lb');
+  expect(entryPrefill(planSet, null, suggestion)).toBe('150');
+  expect(weightSuggestionOutcome({ ...input, planSet: { ...planSet, pct_lift: null } }).suggestion).toBeNull();
+});
+
+test('130 a named e1RM label rounds only for display, never before plate rounding', () => {
+  const planSet = set({ load_mode: 'pct', target_pct: '75', pct_lift: 'bench', pct_anchor: 'e1rm' });
+  const { suggestion } = weightSuggestionOutcome({ ...input, planSet, e1RMKg: 199.987654 });
+  expect(suggestion).toMatchObject({ label: 'From Bench e1RM of 200 kg', weightKg: 147.5 });
 });

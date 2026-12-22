@@ -251,3 +251,18 @@ test('129 an unchecked effort-only log keeps the suggested load in the summary',
     { load: '—' },
   ]);
 });
+
+test('130 the header shows reference expressions or computed loads even after a reps-only edit', () => {
+  const ref = { ref_row_key: 'a', ref_set_number: 1 };
+  const planned = [
+    set({ ...ref, load_mode: 'pct', pct_anchor: 'top_set', target_pct: '92' }),
+    set({ ...ref, id: 'drop', set_number: 2, load_mode: 'free_weight', top_set_drop_kg: '10' }),
+    set({ ...ref, id: 'last', set_number: 3, load_mode: 'free_weight', top_set_drop_kg: '5' }),
+  ];
+  const pending = [{ ...actual(0, null, 5), completed: false }];
+  expect(summarizeExercise(planned, pending, []).map(s => s.load)).toEqual(['92%', '−10/−5']);
+  expect(summarizeExercise(planned, [], [], { unit: 'lb' }).map(s => s.load)).toEqual(['92%', '−22/−11']);
+  const weights = planned.map((s, i) => ({ plan_set_id: s.id, weight_kg: ['172.5', '180', '185'][i] }));
+  expect(summarizeExercise(planned, pending, weights).map(s => s.load)).toEqual(['172.5', '180/185']);
+  expect(summarizeExercise(planned, [actual(0, '170', 5)], weights)[0].load).toBe('170');
+});

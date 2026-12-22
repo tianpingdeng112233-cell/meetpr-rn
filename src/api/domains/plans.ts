@@ -55,6 +55,10 @@ export const PlanSetSchema = z.object({
     .optional(),
   target_pct: DecimalStringSchema.nullable().optional(),
   top_set_drop_kg: DecimalStringSchema.nullish(),
+  ref_row_key: UuidSchema.nullish(),
+  ref_set_number: z.number().int().positive().nullish(),
+  ref_actual_kg: DecimalStringSchema.nullish(),
+  pct_lift: z.enum(['squat', 'bench', 'deadlift']).nullish().catch(null),
   target_rpe: DecimalStringSchema.nullable().optional(),
   rir_target: z.number().int().nullable().optional(),
   rpe_low: DecimalStringSchema.nullable().optional(),
@@ -73,6 +77,7 @@ export const PlanSetSchema = z.object({
 
 export const PlanExerciseSchema = z.object({
   id: UuidSchema,
+  row_key: UuidSchema.nullish(),
   plan_day_id: UuidSchema,
   exercise_id: UuidSchema,
   is_main_lift: z.boolean(),

@@ -1,5 +1,6 @@
 import type { PlanSet } from '@/api/domains/plans';
 import type {
+  PctAnchorInput,
   PctAnchorResolution,
   PercentageAnchor,
 } from '@/domain/e1rm/pct-anchor';
@@ -10,6 +11,7 @@ export type Intensity =
 export type Prescription = {
   weightKg?: number;
   topSetDropKg?: number;
+  reference?: PctAnchorInput['reference'];
   weightRange?: { low: number; high: number };
   intensity?: Intensity;
   percentageAnchor?: PercentageAnchor;
@@ -52,9 +54,18 @@ export function decodePrescription(set: PlanSet): Prescription {
     repsMax: set.target_reps_max ?? undefined,
   };
   const mode = effectiveLoadMode(set);
+  if (set.ref_row_key && set.ref_set_number != null) {
+    result.reference = {
+      rowKey: set.ref_row_key,
+      setNumber: set.ref_set_number,
+      actualKg: numeric(set.ref_actual_kg) ?? null,
+    };
+    result.weightKg = numeric(set.target_weight);
+  }
   if (mode === 'bodyweight' || mode === 'free_weight' || mode === 'weight_range') {
     result.loadMode = mode;
-    if (set.top_set_drop_kg != null) result.topSetDropKg = numeric(set.top_set_drop_kg);
+    if (set.top_set_drop_kg != null && (!result.reference || !hasCoachWeight(result)))
+      result.topSetDropKg = numeric(set.top_set_drop_kg);
     if (mode === 'bodyweight') result.weightKg = numeric(set.target_weight);
     if (mode === 'weight_range') {
       const low = numeric(set.weight_low);
@@ -147,6 +158,7 @@ export function percentageAnchorText(
   resolution?: PctAnchorResolution,
 ): string {
   if (p.intensity?.kind !== 'pct') return '';
+  if (p.reference) return intensityText(p.intensity);
   const source =
     resolution?.source === 'unresolved'
       ? p.percentageAnchor
@@ -168,6 +180,8 @@ export function prescribed(
     p.repsMax == null
       ? `${p.reps}`
       : `${p.reps}${p.loadMode ? '–' : '-'}${p.repsMax}`;
+  if (p.reference && p.topSetDropKg != null)
+    return `${reps}${p.intensity ? ` · ${targetIntensityText(p)}` : ''} · −${p.topSetDropKg} kg`;
   if (p.topSetDropKg != null)
     return `${reps}${p.intensity ? ` · ${targetIntensityText(p)}` : ''} · ${t('training.allDay.topSetDrop', [p.topSetDropKg])}`;
   if (p.loadMode === 'free_weight' || p.loadMode === 'bodyweight')
@@ -186,7 +200,7 @@ export function prescribed(
             resolution.resolvedKg,
             anchor,
           ])
-        : resolution.reason === 'topSetNotCompleted'
+        : resolution.reason === 'topSetNotCompleted' && !p.reference
           ? t('student.todayWorkoutTypes.copy018', [anchor])
           : resolution.reason === 'missingRegisteredOneRM'
             ? anchor

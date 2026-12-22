@@ -126,3 +126,24 @@ test('129 subtracts each drop without plate rounding and withholds nonpositive r
   expect(resolve(10, 10)).toBeNull();
   expect(resolveTopSetDrop({ ...current, sameDaySets: [previous] }, 10)?.resolvedKg).toBe(240);
 });
+
+test('130 only the named set supplies a reference, even without a lift family', () => {
+  const target = { ...top, rowKey: 'custom', exerciseId: 'accessory', setNumber: 2, weightKg: 190 };
+  const reference = { rowKey: 'custom', setNumber: 2, actualKg: 210 };
+  const resolve = (changes: Partial<typeof target>) => ({
+    ...current, family: null, percentage: 92, reference,
+    sameDaySets: [previous, { ...target, setNumber: 1, weightKg: 270 }, { ...target, ...changes },
+      { ...target, setNumber: 5, weightKg: 220 }, { ...target, setNumber: 7, weightKg: 240 }],
+  });
+  expect(resolvePctAnchor(resolve({}))).toMatchObject({ anchorKg: 190, resolvedKg: 172.5 });
+  expect(resolveTopSetDrop(resolve({ weightKg: 190.25 }), 10)?.resolvedKg).toBe(180.25);
+  expect(resolveTopSetDrop(resolve({ weightKg: 10 }), 10)).toBeNull();
+  for (const changes of [{ completed: false }, { failed: true }, { reps: 0 }, { weightKg: 0 }, { setNumber: 3 }]) {
+    expect(resolvePctAnchor(resolve(changes)).resolvedKg).toBeNull();
+    expect(resolveTopSetDrop(resolve(changes), 10)).toBeNull();
+  }
+  const otherDay = { ...resolve({}), sameDaySets: [previous] };
+  expect(resolvePctAnchor(otherDay).resolvedKg).toBe(192.5);
+  expect(resolveTopSetDrop(otherDay, 10)?.resolvedKg).toBe(200);
+  expect(resolveTopSetDrop({ ...otherDay, reference: { ...reference, actualKg: null } }, 10)).toBeNull();
+});

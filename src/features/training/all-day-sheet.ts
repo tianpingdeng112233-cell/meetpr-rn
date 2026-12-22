@@ -1,4 +1,4 @@
-import { prefillTopSetDrop } from './suggestion-gating';
+import { prefillTopSetDrop, usesLiveWeight, type ReferenceDisplay } from './suggestion-gating';
 import { withAccessoryWeightHistory, type AccessoryWeightHistory } from './accessory-history-weight';
 import type { CompletionBody, PlanDay, PlanExercise } from '@/api/domains/plans';
 import { effortFields, emptyEffortKind, type EffortKind } from './actual-effort';
@@ -18,12 +18,18 @@ export type AllDayExercise = {
 export type AllDaySheet = { exercises: AllDayExercise[] };
 
 export function buildAllDaySheet(planDay: PlanDay, logs: readonly SetLog[], suggestions: readonly AllDayWeightSuggestion[],
-  options: { accessoryHistory?: AccessoryWeightHistory; effortPreferences?: Readonly<Record<string, EffortKind>>; drafts?: readonly WorkoutSetDraft[]; exerciseChecks?: Readonly<Record<string, boolean>>; expandedExerciseId?: string | null } = {}): AllDaySheet {
+  options: ReferenceDisplay & { accessoryHistory?: AccessoryWeightHistory; effortPreferences?: Readonly<Record<string, EffortKind>>; drafts?: readonly WorkoutSetDraft[]; exerciseChecks?: Readonly<Record<string, boolean>>; expandedExerciseId?: string | null } = {}): AllDaySheet {
   const drafts = options.drafts ?? [...synthesizeDrafts(planDay, logs), ...studentAddedDrafts(planDay.id, logs)];
+  const display = {
+    plan: options.plan,
+    planDays: options.planDays ?? [planDay],
+    exerciseName: options.exerciseName,
+    unit: options.unit,
+  };
   const rows = drafts.map(row => {
-    row = row.planSet.top_set_drop_kg == null
-      ? withAccessoryWeightHistory(row, options.accessoryHistory)
-      : prefillTopSetDrop(row, drafts);
+    row = usesLiveWeight(row.planSet)
+      ? prefillTopSetDrop(row, drafts, display)
+      : withAccessoryWeightHistory(row, options.accessoryHistory);
     const kind = row.rpeText ? row.effortKind : row.kind === 'warmup' ? row.effortKind : emptyEffortKind(row.planSet, options.effortPreferences?.[row.exercise.exercise_id]);
     row = { ...row, effortKind: kind, status: row.sourceLog?.assumed && !row.sourceLog.filled_by ? 'pending' : row.status };
     if (row.sourceLog || row.kind) return row;
