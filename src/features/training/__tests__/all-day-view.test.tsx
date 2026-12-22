@@ -1,3 +1,4 @@
+import { trainingE1RMRepository } from '../storage';
 import { writeEffortChoice } from '../effort-preferences';
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import { resetDemoBackend, demoResponse } from '@/demo/backend';
@@ -1790,4 +1791,57 @@ test('128 keeps both targets visible in the expanded set, including while editin
   expect(target()).toContain('RPE 8–9');
   await press('Edit set 1');
   expect(target()).toContain('RPE 8–9');
+});
+
+test('130 expanded rows replace reference formulas after checking and restore them on failure', async () => {
+  const day = plan.days[0];
+  const exercise = day.exercises[0];
+  const first = { ...exercise.sets[0], target_value: '190' };
+  const ref = { ...first, ref_row_key: exercise.id, ref_set_number: 1, target_value: null };
+  const sets = [
+    first,
+    { ...ref, id: 'pct', set_number: 2, load_mode: 'pct' as const, pct_anchor: 'top_set' as const, target_pct: '92' },
+    { ...ref, id: 'drop', set_number: 3, load_mode: 'free_weight' as const, top_set_drop_kg: '10' },
+  ];
+  servedPlan = { ...plan, days: [{ ...day, exercises: [{ ...exercise, row_key: exercise.id, sets }] }] };
+  await mount();
+  await expandFirst();
+  const weights = () => renderer.root.findAllByType(Text)
+    .filter(node => node.props.testID?.startsWith('all-day-weight-')).map(node => node.props.children);
+  expect(weights()).toEqual(['190', '92%', '−10 kg']);
+  expect(copy()).toContain('Finish set 1 first');
+  await pressControl(`all-day-result-${first.id}`);
+  expect(weights()).toEqual(['190', '172.5', '180']);
+  expect(copy()).toContain('From set 1, 190 kg');
+  await pressControl(`all-day-result-${first.id}`);
+  expect(weights()).toEqual(['190', '92%', '−10 kg']);
+});
+
+test('130 a custom lift uses the named competition estimate even when absent from today, then registered fallback', async () => {
+  setLocaleOverride('zh');
+  const day = plan.days[0];
+  const exercise = day.exercises[0];
+  const pct = { ...exercise.sets[0], load_mode: 'pct' as const, target_pct: '75', pct_lift: 'squat' as const };
+  const sets = [
+    pct,
+    { ...pct, id: 'estimated', set_number: 2, pct_anchor: 'e1rm' as const },
+    { ...pct, id: 'fallback', set_number: 3, pct_anchor: 'e1rm' as const, pct_lift: 'bench' as const },
+  ];
+  servedPlan = { ...plan, days: [{ ...day, exercises: [{ ...exercise, sets }] }] };
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path.endsWith('/onboarding')) return { squat_1rm_kg: '200', bench_1rm_kg: '125' } as never;
+    if (path === '/exercises') return { exercises: [
+      { id: 'competition', name: '深蹲', main_lift_family: 'squat', is_competition_lift: true },
+    ] } as never;
+    return original(path, options);
+  });
+  await trainingE1RMRepository.replaceHistory(studentId, [{
+    id: 'point', exerciseId: 'competition', studentId, computedAt: new Date(), setLogId: 'logged',
+    e1RMKg: 220, sourceWeightKg: 220, sourceReps: 1, sourceRPE: null, confidence: 'normal', origin: 'imported',
+  }]);
+  await mount();
+  await expandFirst();
+  expect(sheetRows().map(row => row.weightText)).toEqual(['150', '165', '92.5']);
+  expect(copy()).toEqual(expect.arrayContaining(['按深蹲 1RM 200 kg 换算', '按深蹲 e1RM 220 kg 换算', '按卧推 1RM 125 kg 换算']));
 });

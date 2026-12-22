@@ -20,7 +20,9 @@ export type PctAnchorInput = {
   sortOrder: number;
   planExerciseId?: string;
   setNumber?: number;
+  reference?: { rowKey: string; setNumber: number; actualKg: number | null };
   sameDaySets: readonly {
+    rowKey?: string | null;
     exerciseId: string;
     sortOrder: number;
     planExerciseId?: string;
@@ -34,10 +36,18 @@ export type PctAnchorInput = {
 };
 type TopSetInput = Pick<
   PctAnchorInput,
-  'exerciseId' | 'sortOrder' | 'planExerciseId' | 'setNumber' | 'sameDaySets'
+  'exerciseId' | 'sortOrder' | 'planExerciseId' | 'setNumber' | 'sameDaySets' | 'reference'
 >;
 
 function topSetWeight(input: TopSetInput): number | null {
+  const ref = input.reference;
+  if (ref) {
+    const local = input.sameDaySets.filter(set => set.rowKey === ref.rowKey);
+    const target = local.find(set => set.setNumber === ref.setNumber);
+    const kg = !local.length ? ref.actualKg
+      : target?.completed && !target.failed && target.reps >= 1 ? target.weightKg : null;
+    return kg != null && Number.isFinite(kg) && kg > 0 ? kg : null;
+  }
   // Choose the prescription scope before checking results. An unchecked local
   // top set must never borrow a weight from an earlier exercise.
   const local = input.sameDaySets.filter(
@@ -68,7 +78,8 @@ export function resolvePctAnchor(input: PctAnchorInput): PctAnchorResolution {
     source: 'unresolved',
     reason,
   });
-  if (!input.family) return unresolved('unsupportedExercise');
+  if (!input.family && !(input.anchor === 'top_set' && input.reference))
+    return unresolved('unsupportedExercise');
   let anchorKg: number | null = null;
   let source: PctAnchorResolution['source'] = input.anchor;
   if (input.anchor === 'top_set') {

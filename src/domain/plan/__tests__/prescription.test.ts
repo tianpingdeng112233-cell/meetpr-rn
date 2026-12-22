@@ -136,3 +136,11 @@ test('128 keeps weight bounds and effort independent on each set', () => {
   expect(prescribed(decodePrescription(set({ ...base, rir_target: 0 })))).toBe('190–195kg × 5 @RIR 0');
   expect(prescribed(decodePrescription(set({ ...base, rpe_low: '6.5', rpe_high: '7.5' })))).toBe('190–195kg × 5 @6.5–7.5');
 });
+
+test('130 an unresolved reference never instructs the student to finish a top set', () => {
+  const p = decodePrescription(set({
+    load_mode: 'pct', pct_anchor: 'top_set', target_pct: '92', ref_row_key: 'missing', ref_set_number: 1,
+  }));
+  expect(prescribed(p, { resolvedKg: null, source: 'unresolved', reason: 'topSetNotCompleted' }))
+    .toBe('92% × 5');
+});

@@ -2,10 +2,11 @@ import { studentScope, studentAction } from '@/analytics/student-action';
 import { meetListKey } from '@/api/domains/meet-results';
 import { MeetReminder } from '@/features/meet-results/MeetEntries';
 import { CycleOutlookSheet } from './CycleOutlookSheet';
+import { useCurrentE1RM } from './use-current-e1rm';
 import { indexAccessoryWeights } from './accessory-history-weight';
 import { useEffortChoices, historicalEffortChoices } from './effort-preferences';
 import { decodePrescription } from '@/domain/plan/prescription';
-import { cycleDropResult, pendingEditWeight, weightSuggestionOutcome } from './suggestion-gating';
+import { cycleDropResult, pendingEditWeight, usesLiveWeight, weightSuggestionOutcome } from './suggestion-gating';
 import { useMineBindRequest } from '@/api/domains/bind';
 import { useExerciseCatalog } from '@/api/domains/exercises';
 import { useOnboardingProfile } from '@/api/domains/onboarding';
@@ -332,6 +333,15 @@ export function TodayWorkoutView() {
   const e1rmKey = `${studentId}:${planDay?.id ?? ''}`;
   const e1rmByExercise =
     e1rmState.key === e1rmKey ? e1rmState.values : EMPTY_E1RM_BY_EXERCISE;
+  // A variant can use a competition lift that isn't programmed today.
+  const lifts = new Set(planDay?.exercises.flatMap(ex => ex.sets.flatMap(set =>
+    set.pct_anchor === 'e1rm' && set.pct_lift ? [set.pct_lift] : [])));
+  const catalog = catalogQuery.data?.exercises ?? savedWorkout.snapshot?.exercises ?? [];
+  const estimateIds = lifts.size ? catalog
+    .filter(ex => ex.main_lift_family && lifts.has(ex.main_lift_family) && resolveE1RMFamily(ex.id))
+    .map(ex => ex.id) : [];
+  const estimates = useCurrentE1RM(estimateIds.length ? studentId : '', estimateIds, resolveExerciseMetadata, 'always');
+  const unit = workoutProfile?.unit_preference === 'lb' ? 'lb' : 'kg';
   // The queue owns optimistic removals and can restore a rejected DELETE.
   const availableLogs = logs;
   const removalRevision = Object.values(syncSnapshot.confirmed).filter(item => item.remove).map(item => item.id).join(',');
@@ -353,14 +363,17 @@ export function TodayWorkoutView() {
   const suggestionsQuery = useWeightSuggestions(studentId, selectedDayID ?? '', HISTORY_WEIGHT_PREFILL_ENABLED && editable);
   const prefilledDrafts = baseDrafts.map(draft => {
     const prescription = decodePrescription(draft.planSet);
-    if (draft.sourceLog || draft.kind || draft.weightText || prescription.intensity?.kind !== 'pct') return draft;
-    const family = resolveExerciseMetadata(draft.exercise.exercise_id)?.competitionFamily ?? null;
+    if (prescription.reference || draft.sourceLog || draft.kind || draft.weightText || prescription.intensity?.kind !== 'pct') return draft;
+    const lift = draft.planSet.pct_lift;
+    const family = lift ?? resolveE1RMFamily(draft.exercise.exercise_id);
     const registered = family ? workoutProfile?.[`${family}_1rm_kg`] : null;
     const outcome = weightSuggestionOutcome({ planSet: draft.planSet, exercise: draft.exercise,
       priorDrafts: baseDrafts.slice(0, baseDrafts.indexOf(draft)), sameDayLogs: availableLogs,
-      historyLogs: historyQuery.data?.logs ?? [], e1RMKg: e1rmByExercise[draft.exercise.exercise_id] ?? null,
+      historyLogs: historyQuery.data?.logs ?? [], unit,
+      e1RMKg: (lift ? estimates.data?.byFamily[lift] : e1rmByExercise[draft.exercise.exercise_id]) ?? null,
       registeredOneRMKg: registered == null ? null : Number(registered), family });
-    return outcome.suggestion ? { ...draft, weightText: String(outcome.suggestion.weightKg) } : draft;
+    return outcome.suggestion ? { ...draft, weightText: String(outcome.suggestion.weightKg),
+      ...(lift ? { dropHint: outcome.suggestion.label } : {}) } : draft;
   });
   const gateIntent = selectedDayID ? completionIntents[selectedDayID] : undefined;
   const localHold = planDay?.completed_at && heldDay?.owner === studentId && heldDay.dayId === selectedDayID ? heldDay : undefined;
@@ -378,6 +391,8 @@ export function TodayWorkoutView() {
     return { ...row, weightText: sourceLog.weight_kg ?? '', repsText: String(sourceLog.reps), status: 'complete' as const, sourceLog };
   });
   const sheet = planDay ? buildAllDaySheet(planDay, availableLogs, HISTORY_WEIGHT_PREFILL_ENABLED ? suggestionsQuery.data?.suggestions ?? [] : [], {
+    planDays: orderedDays, exerciseName: id => resolveExerciseMetadata(id)?.name,
+    unit,
     effortPreferences: { ...history.efforts, ...effortChoices.choices },
     accessoryHistory: history.weights ? { weights: history.weights,
       isAccessory: id => resolveExerciseMetadata(id)?.exerciseType === 'accessory' } : undefined,
@@ -591,6 +606,7 @@ export function TodayWorkoutView() {
   const removeRecordedE1RM = async (draft: WorkoutSetDraft, setLogId: string) => {
     await trainingE1RMRepository.removeSetLog(studentId, setLogId);
     const exerciseId = draft.exercise.exercise_id;
+    if (estimateIds.includes(exerciseId)) void estimates.refetch();
     const history = await trainingE1RMRepository.fetchHistory(studentId, exerciseId);
     const metadata = resolveExerciseMetadata(exerciseId);
     const value = metadata ? buildE1RMSeries(history, metadata.competitionFamily).currentKg : null;
@@ -780,7 +796,7 @@ export function TodayWorkoutView() {
             draft.stableSetId,
             logDate,
             input.originalWeightText,
-            draft.planSet.top_set_drop_kg != null ? 'latest' : 'first',
+            usesLiveWeight(draft.planSet) ? 'latest' : 'first',
           );
         }
         const response = input.quickLogDate ? await upsert.mutateAsync(request) : await setSyncQueue.enqueue({
@@ -869,6 +885,7 @@ export function TodayWorkoutView() {
           const confirmedId = setSyncQueue.snapshot().confirmed[draft.stableSetId]?.log.id;
           if (confirmedId && !input.quickLogDate) await trainingE1RMRepository.resolveSetLogId(studentId, `local:${draft.stableSetId}`, confirmedId);
           if (e1rm.refreshed) {
+            if (estimateIds.includes(draft.exercise.exercise_id)) void estimates.refetch();
             setE1rmState((current) => ({
               key: e1rmKey,
               values: {

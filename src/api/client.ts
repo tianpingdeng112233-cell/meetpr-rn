@@ -158,7 +158,7 @@ export async function apiRequest<T = unknown>(
   };
 
   if (/^\/(?:plans|students\/[^/]+\/(?:plans|plan-handoff))(?:[/?]|$)/.test(path)) {
-    headers['X-MeetPR-Targets'] = '2';
+    headers['X-MeetPR-Targets'] = '3';
   }
   const multipart = options.body instanceof FormData ? options.body : undefined;
   if (options.body !== undefined && !multipart) {

@@ -232,3 +232,27 @@ test.each([{ target_rpe: '9' }, { rir_target: 0 }, { rpe_low: '8', rpe_high: '9'
     expect(completionWrites(sheet, 'exercise')[0].request).toMatchObject({ weight_kg: null, rpe: null, actual_rir: null });
   },
 );
+
+test('130 each 92% link waits for a completed set and follows only its own reference', () => {
+  const first = { ...exercise, row_key: 'a', sets: [set({ id: 'top', target_reps: 2, set_number: 4 })] };
+  const pct = set({ id: 'second', load_mode: 'pct', pct_anchor: 'top_set', target_pct: '92',
+    ref_row_key: 'a', ref_set_number: 4 });
+  const second = { ...exercise, id: 'second', row_key: 'b', sets: [pct] };
+  const third = { ...exercise, id: 'third', exercise_id: 'custom', is_main_lift: false, sets: [1, 2].map(n =>
+    ({ ...pct, id: 'third' + n, set_number: n, target_reps: 6, ref_row_key: 'b', ref_set_number: 1 })) };
+  const today = day('day', { exercises: [first, second, third] });
+  const rows = (...logs: SetLog[]) => buildAllDaySheet(today, logs, [], {
+    exerciseName: id => id === 'squat' ? 'Sumo' : 'Beltless',
+  }).exercises.flatMap(block => block.rows);
+  const a = { ...log, weight_kg: '190', assumed: true, filled_by: 'hold' as const };
+  const b = { ...log, plan_exercise_id: 'second', weight_kg: '172.5' };
+  expect(rows(a).map(row => row.weightText)).toEqual(['190', '172.5', '', '']);
+  expect(rows(a)[1].dropHint).toBe('From Sumo 1×2, 190 kg');
+  expect(rows(a)[2].dropHint).toBe('Finish Sumo 1×5 first');
+  expect(rows(a, b).map(row => row.weightText)).toEqual(['190', '172.5', '157.5', '157.5']);
+  expect(rows({ ...a, weight_kg: '200' })[1].weightText).toBe('182.5');
+  expect(rows({ ...a, weight_kg: '200' }, b)[1].weightText).toBe('172.5');
+  expect(rows({ ...a, completed: false, assumed: false, filled_by: null })[1].weightText).toBe('');
+  expect(rows(a, { ...b, completed: false, weight_kg: '188' })[1].weightText).toBe('188');
+  expect(rows(a, { ...b, completed: false, weight_kg: null })[1].weightText).toBe('172.5');
+});

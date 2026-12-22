@@ -488,3 +488,25 @@ test('121 a past training day with a partial record opens the next plan; its fir
   expect(renderer.root.findAllByType(WorkoutCompletionFlowView)).toHaveLength(0);
   expect(jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path.endsWith('/complete'))).toHaveLength(0);
 });
+
+test('130 offline snapshots read CN27 plans and preserve reference fields despite an unknown lift', async () => {
+  await saveWorkoutSnapshot(studentId, plan);
+  expect((await readWorkoutSnapshot(studentId))?.plan).toEqual(plan);
+
+  const day = plan.days[0];
+  const exercise = day.exercises[0];
+  const original = exercise.sets[0];
+  const reference = { ref_row_key: upcoming.days[0].exercises[0].id, ref_set_number: 4, ref_actual_kg: '190.25' };
+  const sets = [
+    { ...original, ...reference, pct_lift: null },
+    { ...original, pct_lift: 'squat' as const },
+    { ...original, pct_lift: 'future' as never },
+  ];
+  await saveWorkoutSnapshot(studentId, {
+    ...plan, days: [{ ...day, exercises: [{ ...exercise, row_key: exercise.id, sets }] }],
+  });
+  expect((await readWorkoutSnapshot(studentId))?.plan.days[0].exercises[0]).toMatchObject({
+    row_key: exercise.id,
+    sets: [{ ...reference, pct_lift: null }, { pct_lift: 'squat' }, { pct_lift: null }],
+  });
+});
