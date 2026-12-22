@@ -7,6 +7,7 @@ import { toSetRefWire, ChatSetRefFromWireSchema } from '@/api/domains/chat';
 import type { ApiRequestOptions } from '@/api/client';
 import type { CompletionBody, PlanDay } from '@/api/domains/plans';
 import { decodePrescription } from '@/domain/plan/prescription';
+import { recommendedDate, scheduledDate } from '@/domain/plan/sequence';
 import { gymDayToday } from '@/domain/plan/workout-date-policy';
 import { buildDemoSeed, demoId, type DemoMessage } from './seed';
 import { SetLogUpsertRequestSchema, type SetLog } from '@/api/domains/sets';
@@ -14,12 +15,14 @@ import { OnboardingUpsertRequestSchema } from '@/api/domains/onboarding';
 
 export { uploadDemoParts } from './uploads';
 
+const intros = new Set<string>();
 let checkins: ReadinessCheckin[] = [];
 let serial = 100000;
 let state = buildDemoSeed(gymDayToday());
 export function resetDemoBackend(today = gymDayToday()): void {
   state = buildDemoSeed(today);
   serial = 100000;
+  intros.clear();
   checkins = [];
   resetDemoUploads();
 }
@@ -95,6 +98,23 @@ export async function demoResponse(path: string, options: ApiRequestOptions<unkn
   else if (method === 'GET' && route === `${student}/plan-handoff`) payload = state.binding.status !== 'accepted' ? { current_plan_id: null, plans: [] } : {
     current_plan_id: current.id, plans: plans.map(plan => ({ ...plan, completed_training_days: plan.days.filter(day => day.completed_at).length, total_training_days: plan.days.length, handoff_status: plan.id === current.id ? 'current' : plan.id === state.upcoming.id ? 'upcoming' : 'past' })),
   };
+  else if (method === 'GET' && route === '/me/intros') payload = { seen: [...intros] };
+  else if (method === 'PUT' && route === '/me/intros/student_week_dates') {
+    intros.add('student_week_dates');
+    status = 204;
+  } else if (method === 'PUT' && route === `/plans/${state.plan.id}/weeks/4/dates` && state.plan.week_date_options) {
+    const { days } = z.object({ days: z.array(z.object({ day_id: z.string(), to_date: z.string() })) }).parse(options.body);
+    const week = state.plan.days.filter(day => day.week_number === 4);
+    for (const day of week) {
+      const target = days.find(change => change.day_id === day.id)?.to_date;
+      if (!target || day.completed_at) continue;
+      const original = day.coach_date ?? recommendedDate(state.plan, day);
+      day.coach_date = original === target ? null : original;
+      day.shifted_to_date = scheduledDate(state.plan, day) === target ? null : target;
+    }
+    payload = { week_number: 4, week_date_options: state.plan.week_date_options,
+      days: week.map(day => ({ day_id: day.id, date: recommendedDate(state.plan, day), coach_date: day.coach_date ?? null })) };
+  }
   else if (method === 'GET' && route === `${student}/plans`) payload = { plans: url.searchParams.get('include_all') === 'true' || current.id === state.upcoming.id ? plans : [state.plan] };
   else if (method === 'GET' && plans.some(plan => route === `/plans/${plan.id}`)) payload = { ...plans.find(plan => route === `/plans/${plan.id}`), actual_completion_date_enabled: true };
   else if (method === 'GET' && route === `${student}/sets`) payload = { logs: state.logs.filter(log => log.logged_date >= (url.searchParams.get('from') ?? '') && log.logged_date < (url.searchParams.get('to') ?? '9999')) };

@@ -1,6 +1,6 @@
 import { expect, jest, test } from '@jest/globals';
 import { day, plan } from '../test-fixtures';
-import { trainingWeekStrip } from '../week-strip';
+import { moveWeekDay, trainingWeekStrip } from '../week-strip';
 
 const done = '2026-09-07T12:00:00Z';
 const days = [
@@ -171,4 +171,37 @@ test('the default today follows the local 4am gym-day boundary', () => {
     jest.setSystemTime(new Date(2026, 8, 8, 4));
     expect(trainingWeekStrip(plan([day('current')]))).toMatchObject({ daysBehind: 1, week: { cells: [{ isBehind: true }] } });
   } finally { jest.useRealTimers(); }
+});
+
+test('moving D1 past a completed D2 keeps the coach span and leaves an empty original circle', () => {
+  const strip = trainingWeekStrip(plan([
+    day('d1', { coach_date: '2026-09-07', shifted_to_date: '2026-09-11' }),
+    day('done', { day_of_week: 3, completed_at: done }),
+    day('d3', { day_of_week: 5, coach_date: '2026-09-15', shifted_to_date: '2026-09-12' }),
+  ]));
+  expect(strip.week?.calendarCells).toHaveLength(9);
+  expect(strip.week?.calendarCells[0]).toMatchObject({ date: '2026-09-07', kind: 'rest', original: true });
+  expect(strip.week?.calendarCells[2]).toMatchObject({ day: { id: 'done' } });
+  expect(strip.week?.calendarCells[4]).toMatchObject({ day: { id: 'd1' }, isSelected: true });
+});
+
+const adjustable = plan([
+  day('d1', { completed_at: done }), day('d2', { day_of_week: 3 }), day('d3', { day_of_week: 5 }),
+], { week_date_options: [{ week_number: 1, dates: ['2026-09-07', '2026-09-09', '2026-09-10', '2026-09-11', '2026-09-12'] }] });
+
+test('only unoccupied dates explicitly offered for the displayed week are destinations', () => {
+  expect(trainingWeekStrip(adjustable).week?.destinations).toEqual(['2026-09-10', '2026-09-12']);
+  expect(trainingWeekStrip(plan(adjustable.days)).week?.destinations).toEqual([]);
+  expect(trainingWeekStrip({ ...adjustable, week_date_options: [{ week_number: 2, dates: ['2026-09-10'] }] }).week?.destinations).toEqual([]);
+});
+
+test('moving overdue D2 beyond D3 redistributes only unfinished dates in D order', () => {
+  const week = trainingWeekStrip(adjustable, 'd2', '2026-09-14').week!;
+  expect(moveWeekDay(week, 'd2', '2026-09-12')).toMatchObject([
+    { day_id: 'd2', ordinal: 2, from_date: '2026-09-09', to_date: '2026-09-11' },
+    { day_id: 'd3', ordinal: 3, from_date: '2026-09-11', to_date: '2026-09-12' },
+  ]);
+  expect(moveWeekDay(week, 'd2', '2026-09-11')).toEqual([]);
+  expect(moveWeekDay(week, 'd1', '2026-09-10')).toEqual([]);
+  expect(moveWeekDay(week, 'd2', '2026-09-08')).toEqual([]);
 });

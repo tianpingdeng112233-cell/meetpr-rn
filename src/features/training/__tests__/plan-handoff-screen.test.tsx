@@ -14,6 +14,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { authenticatedRequest, useSessionStore } from '@/api/session';
 import { useStudentTabsStore } from '@/features/student-tabs';
 import { WorkoutCompletionFlowView } from '../CompletionControls';
+import { WeekDateSession } from '../week-dates';
 import { TodayWorkoutView } from '../TodayWorkoutView';
 import { planKeys, type PlanDetail } from '@/api/domains/plans';
 import { setLocaleOverride, t } from '@/i18n';
@@ -509,4 +510,54 @@ test('130 offline snapshots read CN27 plans and preserve reference fields despit
     row_key: exercise.id,
     sets: [{ ...reference, pct_lift: null }, { pct_lift: 'squat' }, { pct_lift: null }],
   });
+});
+
+test('workout snapshot reads CN27 and preserves coach dates and available dates after upgrade', async () => {
+  await saveWorkoutSnapshot(studentId, plan);
+  expect((await readWorkoutSnapshot(studentId))?.plan).toEqual(plan);
+  const adjusted = { ...plan, week_date_options: [{ week_number: 1, dates: ['2026-09-01', '2026-09-02'] }],
+    days: [{ ...plan.days[0], coach_date: '2026-09-01', shifted_to_date: '2026-09-02' }] };
+  await saveWorkoutSnapshot(studentId, adjusted);
+  expect((await readWorkoutSnapshot(studentId))?.plan).toEqual(adjusted);
+});
+
+test('131 active plan shows the introduction, accepts an accessible move and undoes it locally', async () => {
+  servedPlan = { ...plan, week_date_options: [{ week_number: 1, dates: ['2026-09-01', '2026-09-02'] }] };
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path === '/me/intros') return { seen: [] } as never;
+    if (path === '/me/intros/student_week_dates') return undefined as never;
+    return original(path, options);
+  });
+  await mount();
+  await settle();
+  expect(copy()).toContain('You can move training days');
+  await press('Got it');
+  await act(async () => renderer.root.findAllByProps({ testID: 'week-cell-2026-09-01' })[0]
+    .props.onAccessibilityAction({ nativeEvent: { actionName: '2026-09-02' } }));
+  expect(copy()).toContain('Tue → Wed');
+  await press('Undo');
+  expect(copy()).not.toContain('Tue → Wed');
+  expect(jest.mocked(authenticatedRequest).mock.calls.some(([path]) => path.endsWith('/weeks/1/dates'))).toBe(false);
+});
+
+test('131 a cold PUT before the initial plan query updates both the offline snapshot and the first view', async () => {
+  await saveWorkoutSnapshot(studentId, plan);
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  const change = { day_id: plan.days[0].id, from_date: '2026-09-01', to_date: '2026-09-02', ordinal: 1, coach_date: '2026-09-01' };
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path.endsWith('/weeks/1/dates')) return { week_number: 1, week_date_options: [],
+      days: [{ day_id: change.day_id, date: change.to_date, coach_date: change.from_date }] } as never;
+    return original(path, options);
+  });
+  const first = new WeekDateSession(studentId, client);
+  jest.useFakeTimers();
+  await first.change(plan, 1, [change]);
+  jest.clearAllTimers();
+  jest.useRealTimers();
+  const session = new WeekDateSession(studentId, client);
+  await session.restore();
+  await session.flush();
+  expect((await readWorkoutSnapshot(studentId))?.plan.days[0].shifted_to_date).toBe(change.to_date);
+  expect(client.getQueryData(planKeys.detail(plan.id))).toMatchObject({ days: [{ shifted_to_date: change.to_date }] });
 });

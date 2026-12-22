@@ -160,3 +160,8 @@ test('unsaved reminders follow recommended calendar weekdays in the cursor week,
   const saved = { enabled: false, weekdays: [], hour: 7, minute: 45 };
   expect(defaultReminderSettings(['mon'], current, saved)).toEqual(saved);
 });
+
+test('moving a coach Wednesday to Thursday leaves the default reminder on Wednesday', () => {
+  const adjusted = plan([day('d1', { coach_date: '2026-09-09', shifted_to_date: '2026-09-10' })]);
+  expect(defaultReminderSettings(null, adjusted).weekdays).toEqual([4]);
+});

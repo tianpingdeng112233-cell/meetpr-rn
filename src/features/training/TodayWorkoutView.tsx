@@ -22,7 +22,11 @@ import {
   sequenceDays,
   workoutDayState,
 } from '@/domain/plan/sequence';
-import { trainingWeekStrip } from '@/domain/plan/week-strip';
+import { useStore } from 'zustand';
+import { weekDatesFor } from './week-dates';
+import { weekDateLabel } from './week-date-label';
+import { WeekDateIntro, WeekDatePill, useWeekDateIntro } from './WeekDateControls';
+import { moveWeekDay, trainingWeekStrip } from '@/domain/plan/week-strip';
 import { dayRange, localDateText } from '@/domain/plan/workout-date-policy';
 import { ExerciseNoteSheet } from '@/features/chat/ExerciseNoteSheet';
 import { StudentEmptyState } from './StudentEmptyState';
@@ -253,7 +257,11 @@ export function TodayWorkoutView() {
   }
   const planQuery = usePlan(selectedPlan?.id ?? '');
   const savedPlan = savedWorkout.snapshot?.plan.id === selectedPlan?.id ? savedWorkout.snapshot : null;
-  const plan = editingPlan && editingPlan.id === selectedPlan?.id ? editingPlan : planQuery.data ?? savedPlan?.plan;
+  const dates = weekDatesFor(studentId, queryClient);
+  const [dragLocked, setDragLocked] = useState(false);
+  const sourcePlan = editingPlan && editingPlan.id === selectedPlan?.id ? editingPlan : planQuery.data ?? savedPlan?.plan;
+  const pendingDates = useStore(dates.state, state => state.pending);
+  const plan = useMemo(() => dates.preview(sourcePlan, pendingDates), [dates, sourcePlan, pendingDates]);
   const outlookKey = `${studentId}:${plan?.id}`;
   const outlookOpen = outlookOwner === outlookKey;
   const hasOutlook = !upcoming && plan?.status === 'published' && plan.days.some(day => day.week_number >= 1 && day.week_number <= plan.plan_weeks && day.exercises.some(exercise => resolveExerciseMetadata(exercise.exercise_id)?.competitionFamily && exercise.sets.some(set => set.set_type !== 'warmup')));
@@ -292,6 +300,10 @@ export function TodayWorkoutView() {
   }
   const weekStrip = trainingWeekStrip(plan ? { ...plan, days: orderedDays } : undefined, requestedDayID ?? initialDayID, today, cursor);
   const viewedWeek = weekStrip.week;
+  useEffect(() => {
+    const item = dates.state.getState().undoable;
+    if (item && (item.planId !== plan?.id || item.week !== viewedWeek?.number)) void dates.flush();
+  }, [dates, plan?.id, viewedWeek?.number]);
   const planDay = weekStrip.selectedDay;
   const selectedDayID = planDay?.id ?? null;
   const dayState = planDay
@@ -522,12 +534,13 @@ export function TodayWorkoutView() {
       void refreshRef.current(throttle.current.refreshWhenReturning()).then(() => { if (active) enterPlan.current(); });
       return () => {
         active = false;
+        void dates.flush();
         setTrainingVisible(false);
         setSwipeOffer(null);
         setOutlookOwner(null);
         setRequestedDayID(null);
       };
-    }, [setRequestedDayID]),
+    }, [dates, setRequestedDayID]),
   );
   useEffect(() => {
     const listener = AppState.addEventListener('change', (state) => {
@@ -1055,6 +1068,10 @@ export function TodayWorkoutView() {
     if (transitionLocked(Boolean(outlookOpen && dayId))) return;
     editor.close(); setEditingPlan(null); setRequestedDayID(dayId); setBrowsing({ summary, edge });
   };
+  const canMove = !upcoming && !!viewedWeek?.destinations.length && viewedWeek.cells.some(cell => cell.status !== 'done');
+  const intro = useWeekDateIntro(dates, canMove && trainingVisible && foreground && state.kind === 'loaded' &&
+    !showEmpty && !trainingModalVisible && !outlookOpen && !completionPhase && !editor.editing && !noteRow &&
+    !pickerVisible && phase !== 'during' && !dragLocked && !pendingDates.length);
   const backToCurrent = () => { editor.close(); if (currentSummary) setRetained({ owner: studentId, summary: currentSummary }); setBrowsing(null); setEditingPlan(null); setRequestedDayID(null); };
   return (
     <Screen style={styles.screen} onTouchStart={swipeOffer?.dismiss}>
@@ -1067,7 +1084,7 @@ export function TodayWorkoutView() {
           <Text style={{ ...font.body(13, 'semibold'), color: colors.textPrimary }}>{t('training.handoff.back')}</Text>
         </Pressable> : null}
       </View>
-      <View style={{ flex: 1 }} onTouchEnd={() => editor.pad.current?.dismiss()}><ScrollView key={`${studentId}:${plan?.id}:${selectedDayID}`} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refreshToday()} tintColor={colors.gold500} />} ref={workoutScroll} innerViewRef={workoutContent}
+      <View style={{ flex: 1 }} onTouchEnd={() => editor.pad.current?.dismiss()}><ScrollView key={`${studentId}:${plan?.id}:${selectedDayID}`} scrollEnabled={!dragLocked} refreshControl={<RefreshControl enabled={!dragLocked} refreshing={refreshing} onRefresh={() => void refreshToday()} tintColor={colors.gold500} />} ref={workoutScroll} innerViewRef={workoutContent}
         onScrollBeginDrag={() => { setSwipeOffer(null); userScrolling.current = true; completedRowToReveal.current = null; }}
         onScrollEndDrag={() => { userScrolling.current = false; measureNoteEntries(); }}
         onMomentumScrollBegin={() => { userScrolling.current = true; completedRowToReveal.current = null; }}
@@ -1079,6 +1096,10 @@ export function TodayWorkoutView() {
         <MeetWeightStrip onEditingChange={onWeightEditing} studentId={studentId} profile={profileQuery.data} today={localDateText(clockNow)} />
         {state.kind !== 'loading' && !showEmpty && plan ? (
           <View style={{ marginHorizontal: -spacing.base }} onLayout={event => setRestTop(event.nativeEvent.layout.y + event.nativeEvent.layout.height + 12)}><TrainingWeekStrip plan={plan} strip={weekStrip} onSelect={selectDay}
+            onLock={setDragLocked} onHold={held => dates.hold(held)}
+            onMove={canMove && viewedWeek ? (id, target) => {
+              void dates.change(plan, viewedWeek.number, moveWeekDay(viewedWeek, id, target));
+            } : undefined}
             onPreviousPlan={previousPlan ? () => browsePlan(previousPlan, 'last') : undefined}
             onNextPlan={nextPlan ? () => browsePlan(nextPlan, 'first') : undefined} /></View>
         ) : null}
@@ -1110,7 +1131,7 @@ export function TodayWorkoutView() {
         {state.kind === 'loaded' && !showEmpty ? (
           <>
             <AllDayBody swipeOffer={swipeOffer} onVideoActivity={onVideoActivity} key={startKey} sheet={sheet} editable={editable} studentId={studentId} unit={workoutProfile?.unit_preference === 'lb' ? 'lb' : 'kg'}
-              title={planDay && (upcoming || planDay.id !== cursor?.id) && recommendedDate(plan!, planDay) !== today ? dayCode(planDay, orderedDays) : t('training.allDay.today')}
+              title={planDay && (upcoming || planDay.id !== cursor?.id) && recommendedDate(plan!, planDay) !== today ? (planDay.coach_date ? weekDateLabel(recommendedDate(plan!, planDay)) : dayCode(planDay, orderedDays)) : t('training.allDay.today')}
               exerciseName={id => exerciseTitle(resolveExerciseMetadata(id))}
               allowsRIR={id => isAccessoryExercise(resolveExerciseMetadata(id)?.exerciseType)}
               editor={editor}
@@ -1154,10 +1175,12 @@ export function TodayWorkoutView() {
       <RestTimer key={studentId} dayId={selectedDayID ?? undefined} exerciseId={restExercise?.exercise_id} studentId={studentId} exerciseName={restExercise ? exerciseTitle(resolveExerciseMetadata(restExercise.exercise_id)) : ''}
         prescribed={prescribedRestSeconds(restExercise, lastCompletedSetId)}
         accessory={isAccessoryExercise(restExercise ? resolveExerciseMetadata(restExercise.exercise_id)?.exerciseType : undefined)}
-        startupBlocked={outlookOpen || trainingModalVisible}
+        startupBlocked={outlookOpen || trainingModalVisible || intro.visible}
         visible={trainingVisible && editable && state.kind === 'loaded' && !showEmpty && Boolean(restExercise) && !editor.editing && !completionPhase && !pickerVisible && !noteRow}
         top={restTop} bottom={completionDockHeight - spacing.md} completionSignal={restCompletionSignal} />
       </View>
+      <WeekDatePill session={dates} bottom={completionDockHeight + 12} />
+      {intro.visible && <WeekDateIntro dismiss={intro.dismiss} />}
       {stickyCompletion && !editor.editing ? <View testID="workout-completion-dock"
         onLayout={event => setCompletionDockHeight(event.nativeEvent.layout.height)}
         style={{ position: 'absolute', left: 0, right: 0, bottom: 0,
