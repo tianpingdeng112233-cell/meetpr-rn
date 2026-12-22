@@ -73,7 +73,7 @@ function SampleContent({ page, seed, day, today }: { page: Page; seed: Seed; day
   const dateLabel = (date: string) => new Intl.DateTimeFormat(getLocale(), { month: 'short', day: 'numeric', weekday: 'short', timeZone: 'UTC' }).format(new Date(date + 'T12:00:00Z'));
   if (page === 'training') return <>
     <TrainingWeekStrip plan={seed.plan} strip={trainingWeekStrip(seed.plan, day.id, today)} readOnly onSelect={ignorePress} />
-    <PlanPreviewBody day={day} title={dateLabel(today)} unit="kg"
+    <PlanPreviewBody day={day} title={dateLabel(recommendedDate(seed.plan, day))} unit="kg"
       exerciseName={exerciseName} />
   </>;
   if (page === 'chat') {
@@ -123,7 +123,7 @@ export function ShellPreview({ page }: { page: Page }) {
   const router = useRouter();
   const today = localDateText(new Date());
   const seed = useMemo(() => buildDemoSeed(today), [today]);
-  const day = seed.plan.days.find(item => recommendedDate(seed.plan, item) === today)!;
+  const day = seed.plan.days.find(item => !item.completed_at)!;
   const badge = <ExampleBadge />;
   return <Screen edges={['top', 'left', 'right']}>
     {page === 'chat' ? <StudentCoachHeader name={previewTitle(page)} badge={badge} /> :

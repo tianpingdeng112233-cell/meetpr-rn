@@ -9,9 +9,9 @@ import { scheduledDate } from '@/domain/plan/sequence';
 import { updateSnapshotPlan } from './set-sync/workout-snapshot';
 import { storageQueue } from './set-sync/queue';
 import { createUUID } from '@/analytics/uuid';
-import { planKeys, plansRepository, type PlanDetail, type WeekDates } from '@/api/domains/plans';
+import { planKeys, plansRepository, type PlanDetail, type TrainingDates } from '@/api/domains/plans';
 import { useSessionStore } from '@/api/session';
-import type { WeekDateChange } from '@/domain/plan/week-strip';
+import type { CalendarPage, WeekDateChange } from '@/domain/plan/week-strip';
 import { enqueueWeekDateMessage } from '@/features/chat/exercise-note-outbox';
 import { weekDateLabel } from './week-date-label';
 import { t } from '@/i18n';
@@ -20,7 +20,7 @@ const storage = isDemoMode() ? memoryStorage : AsyncStorage;
 
 type Adjustment = {
   planId: string;
-  week: number;
+  origin?: CalendarPage;
   coachId: string | null;
   clientID: string;
   changes: WeekDateChange[];
@@ -28,14 +28,29 @@ type Adjustment = {
   saved?: boolean;
 };
 
-function message(week: number, changes: WeekDateChange[]) {
-  return [t('weekDates.message', [week]), ...changes.map(day =>
-    `D${day.ordinal} ${weekDateLabel(day.from_date)} → ${weekDateLabel(day.to_date)}`)].join('\n');
+type LegacyAdjustment = Omit<Adjustment, 'changes'> & {
+  week: number;
+  changes: Omit<WeekDateChange, 'week'>[];
+};
+
+function restoreAdjustment(item: LegacyAdjustment | Adjustment): Adjustment {
+  if (!('week' in item)) return item;
+  const { week, changes, ...rest } = item;
+  return { ...rest, changes: changes.map(change => ({ ...change, week })) };
 }
 
-function applyResult(plan: PlanDetail, result: WeekDates): PlanDetail {
-  return { ...plan, week_date_options: result.week_date_options, days: plan.days.map(day => {
-    const saved = result.days.find(item => item.day_id === day.id);
+function message(changes: WeekDateChange[]) {
+  const week = changes[0].week;
+  const single = changes.every(day => day.week === week);
+  const title = single ? t('weekDates.message', [week]) : t('weekDates.multiWeek');
+  return [title, ...changes.map(day =>
+    `${single ? '' : 'W' + day.week}D${day.ordinal} ${weekDateLabel(day.from_date)} → ${weekDateLabel(day.to_date)}`)].join('\n');
+}
+
+function applyResult(plan: PlanDetail, result: TrainingDates): PlanDetail {
+  const byID = new Map(result.days.map(day => [day.day_id, day]));
+  return { ...plan, date_window: result.date_window, days: plan.days.map(day => {
+    const saved = byID.get(day.id);
     return saved ? { ...day, shifted_to_date: saved.date === scheduledDate(plan, day) ? null : saved.date, coach_date: saved.coach_date } : day;
   }) };
 }
@@ -94,9 +109,9 @@ export class WeekDateSession {
       }).catch(() => {});
       const raw = await storage.getItem(this.key);
       if (!raw || !this.active()) return;
-      const pending: Adjustment[] = JSON.parse(raw);
+      const pending: (LegacyAdjustment | Adjustment)[] = JSON.parse(raw);
       if (!Array.isArray(pending) || !pending.length) return;
-      this.state.setState({ pending });
+      this.state.setState({ pending: pending.map(restoreAdjustment) });
       void this.flush();
     }).catch(() => {});
   }
@@ -141,21 +156,21 @@ export class WeekDateSession {
     }) }), plan);
   }
 
-  async change(plan: PlanDetail, week: number, changes: WeekDateChange[]) {
+  async change(plan: PlanDetail, changes: WeekDateChange[], origin?: CalendarPage) {
     if (!changes.length || !this.active()) return;
     const previous = this.state.getState().undoable;
-    const sameWeek = previous?.planId === plan.id && previous.week === week;
-    if (previous && !sameWeek) void this.flush();
-    const base = sameWeek ? previous : undefined;
+    const samePlan = previous?.planId === plan.id;
+    if (previous && !samePlan) void this.flush();
+    const base = samePlan ? previous : undefined;
     const merged = new Map(base?.changes.map(day => [day.day_id, day]));
     for (const change of changes) {
       const first = merged.get(change.day_id) ?? change;
       merged.set(change.day_id, { ...first, to_date: change.to_date });
     }
-    const days = [...merged.values()].filter(day => day.from_date !== day.to_date).sort((a, b) => a.ordinal - b.ordinal);
+    const days = [...merged.values()].filter(day => day.from_date !== day.to_date).sort((a, b) => a.week - b.week || a.ordinal - b.ordinal);
     if (!days.length) return this.undo();
-    const item = { planId: plan.id, week, coachId: plan.coach_id, clientID: base?.clientID ?? createUUID(),
-      changes: days, message: message(week, days) };
+    const item = { planId: plan.id, origin: base?.origin ?? origin, coachId: plan.coach_id, clientID: base?.clientID ?? createUUID(),
+      changes: days, message: message(days) };
     this.state.setState(state => ({ pending: [...state.pending.filter(entry => entry !== base), item], undoable: item, receipt: undefined }));
     this.remaining = 5000;
     this.hold(false);
@@ -202,9 +217,9 @@ export class WeekDateSession {
     if (!this.active()) return;
     if (item.saved) return item;
     const queryKey = planKeys.detail(item.planId);
-    let result: WeekDates;
+    let result: TrainingDates;
     try {
-      const send = () => plansRepository.updateWeekDates(item.planId, item.week, item.changes);
+      const send = () => plansRepository.updateTrainingDates(item.planId, item.changes);
       result = await send().catch(error => {
         if (!this.active() || !(error instanceof ApiError && error.kind === 'network' && (!error.status || error.status === 408))) throw error;
         return send();

@@ -1,6 +1,7 @@
 import * as SecureStore from 'expo-secure-store';
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 
+import { plan } from '@/domain/plan/test-fixtures';
 import { plansRepository } from '../plans';
 import { onboardingRepository } from '../onboarding';
 import { setsRepository } from '../sets';
@@ -133,14 +134,24 @@ describe('domain repositories through authenticatedRequest', () => {
   });
 });
 
-test('week dates PUT sends only changed day wire fields and returns the authoritative week', async () => {
-  const result = { week_number: 4, days: [{ day_id: SET_ID, date: '2026-12-24', coach_date: '2026-12-23' }],
-    week_date_options: [{ week_number: 4, dates: ['2026-12-23', '2026-12-24'] }] };
-  jest.mocked(fetch).mockResolvedValueOnce(mockResponse(200, result));
+test('plan details accept an absent or open date window and ignore legacy options', async () => {
+  const fixture = plan([], { id: BATCH_ID, trainee_id: STUDENT_ID });
+  const date_window = { from: '2026-12-21', to: null };
+  jest.mocked(fetch).mockResolvedValueOnce(mockResponse(200, { ...fixture, week_date_options: [] }))
+    .mockResolvedValueOnce(mockResponse(200, { ...fixture, date_window }));
+  await expect(plansRepository.detail(BATCH_ID)).resolves.toEqual(fixture);
+  await expect(plansRepository.detail(BATCH_ID)).resolves.toEqual({ ...fixture, date_window });
+});
+
+test('training dates PUT sends only changed day wire fields and reads the whole plan', async () => {
+  const result = { date_window: { from: '2026-12-21', to: '2027-01-05' },
+    days: [{ day_id: SET_ID, date: '2026-12-24', coach_date: '2026-12-23' },
+      { day_id: PLAN_EXERCISE_ID, date: '2026-12-30', coach_date: null }] };
+  jest.mocked(fetch).mockResolvedValueOnce(mockResponse(200, { ...result, week_date_options: [] }));
   const change = { day_id: SET_ID, from_date: '2026-12-23', to_date: '2026-12-24' };
-  await expect(plansRepository.updateWeekDates(BATCH_ID, 4, [{ ...change, ordinal: 2, coach_date: change.from_date }])).resolves.toEqual(result);
+  await expect(plansRepository.updateTrainingDates(BATCH_ID, [{ ...change, week: 4, ordinal: 2, coach_date: change.from_date }])).resolves.toEqual(result);
   const [url, init] = jest.mocked(fetch).mock.calls[0];
-  expect(String(url)).toContain(`/plans/${BATCH_ID}/weeks/4/dates`);
+  expect(String(url)).toContain(`/plans/${BATCH_ID}/training-dates`);
   expect(init?.method).toBe('PUT');
   expect(requestBody(init)).toEqual({ days: [change] });
 });
