@@ -25,7 +25,7 @@ export function MyProfileScreen({ editSection, onEditClose }: { editSection?: 'b
   const colors = useColors();
   const blank = !profile.data && (profile.isPending || profile.isError);
   const values = !blank && profile.data ? profileMenuValues(profile.data) : { about: '', health: '' };
-  const coachLabel = shell ? (shell.pending ? t('shell.pendingCoach', [shellCoachName(shell.pending)]) : t('shell.code'))
+  const coachLabel = shell ? (shell.pending ? t('shell.pendingCoach', [shellCoachName(shell.pending)]) : t('shell.profileConnect'))
     : binding.isPending || binding.isError ? '' : profileCoachName(binding.data?.bind_request);
   return <Screen edges={['top']}><ScrollView contentContainerStyle={{ padding: spacing.pageHorizontal, gap: spacing.base, paddingBottom: spacing.xl }} refreshControl={<RefreshControl tintColor={colors.gold500} refreshing={profile.isRefetching} onRefresh={() => void profile.refetch()} />}>
     <MyProfileHeader />

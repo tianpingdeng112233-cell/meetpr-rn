@@ -1,11 +1,12 @@
-import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { Alert, Text } from 'react-native';
 import { onboardingRepository, OnboardingProfileSchema, type OnboardingProfile } from '@/api/domains/onboarding';
 import { bindRepository } from '@/api/domains/bind';
 import { useSessionStore } from '@/api/session';
-import { setLocaleOverride, t } from '@/i18n';
+import { setLocaleOverride, t, type Locale } from '@/i18n';
+import { BindGate } from '@/navigation/BindGate';
 import { MyProfileScreen } from '../MyProfileScreen';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { resolveColors } from '@/design';
@@ -70,6 +71,39 @@ test.each(['pending', 'error', 'empty'] as const)('Settings remains available wh
 test('training grid opens the unchanged 1RM explanation', async () => {
   const alert = jest.spyOn(Alert, 'alert'); await mount(); await press('Training 1RM in kg · set by your coach');
   expect(alert).toHaveBeenCalledWith(t('student.myProfileView.copy019'), t('student.myProfileView.copy020'));
+});
+
+describe.each<[Locale, string, string]>([
+  ['zh', '去绑定', 'Alex · 等待确认'],
+  ['en', 'Connect', 'Alex · Awaiting confirmation'],
+  ['zh-Hant', '去繫結', 'Alex · 等待確認'],
+])('unbound profile in %s', (locale, connect, waiting) => {
+  async function mountInShell() {
+    setLocaleOverride(locale);
+    await act(async () => {
+      renderer = create(<QueryClientProvider client={client}><BindGate client={client}><MyProfileScreen /></BindGate></QueryClientProvider>);
+    });
+  }
+
+  test('the coach row opens the invite code page', async () => {
+    await mountInShell();
+    expect(texts()).toContain(connect);
+    await press(connect);
+    expect(renderer.root.findByProps({ placeholder: 'XXXXXXXXXX' })).toBeDefined();
+  });
+
+  test('a pending request keeps the coach name and opens waiting details', async () => {
+    jest.mocked(bindRepository.mine).mockResolvedValue({ bind_request: {
+      id: '10000000-0000-4000-8000-000000000001', student_id: studentId,
+      coach_id: '10000000-0000-4000-8000-000000000002', coach_display_name: 'Alex',
+      status: 'pending', submitted_at: profile.created_at, expired_at: '2026-09-08T00:00:00Z',
+      responded_at: null, ended_at: null, invite_code_id: null, skip_evaluation: true, skip_reason: null,
+    } });
+    await mountInShell();
+    expect(texts()).not.toContain(connect);
+    await press(waiting);
+    expect(texts()).toContain(t('student.pendingBindView.copy001'));
+  });
 });
 
 test.each(['pending', 'accepted', 'empty', 'failed'] as const)('identity exposes only a named accepted coach (%s) and no avatar action', async state => {
