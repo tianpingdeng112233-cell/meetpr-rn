@@ -1,4 +1,4 @@
-import { setLocaleOverride } from '@/i18n';
+import { setLocaleOverride, type Locale } from '@/i18n';
 import { test, expect, beforeEach, afterEach } from '@jest/globals';
 import {
   weightSuggestionOutcome,
@@ -8,7 +8,7 @@ import {
   prefillTopSetDrop,
 } from '../suggestion-gating';
 import { synthesizeDrafts } from '../drafts';
-import { day, set } from '@/domain/plan/test-fixtures';
+import { day, plan, set } from '@/domain/plan/test-fixtures';
 beforeEach(() => setLocaleOverride('en'));
 afterEach(() => setLocaleOverride(null));
 const input = {
@@ -304,6 +304,26 @@ test('130 names a previous day, an exact local set or no target, and converts th
   expect(cycleDropResult({ ...checked, status: 'failed' }, { completed: false }).weightText).toBe('');
   const manual = { ...auto, weightEdited: true, weightText: '180' };
   expect(prefillTopSetDrop(manual, [], local).weightText).toBe('180');
+});
+
+test.each<[Locale, string, string, string, string]>([
+  ['zh', '周一', '周二', '先完成 W1 {day} 相扑硬拉 第 2 组', '按 W1 {day} 相扑硬拉 第 2 组 170 kg 换算'],
+  ['zh-Hant', '週一', '週二', '先完成 W1 {day} 相撲硬拉 第 2 組', '按 W1 {day} 相撲硬拉 第 2 組 170 kg 換算'],
+  ['en', 'Mon', 'Tue', 'Finish W1 {day} Sumo set 2 first', 'From W1 {day} Sumo set 2, 170 kg'],
+])('130 cross-day reference follows the shifted weekday in %s', (locale, monday, tuesday, waiting, from) => {
+  setLocaleOverride(locale);
+  const source = { ...sumo.exercise, id: 'other', plan_day_id: 'last', sets: [sumo.planSet, set({ set_number: 2 })] };
+  const exerciseName = () => ({ zh: '相扑硬拉', 'zh-Hant': '相撲硬拉', en: 'Sumo' })[locale];
+  for (const [shifted_to_date, weekday] of [[null, monday], ['2026-09-08', tuesday]] as const) {
+    const target = day('last', { day_of_week: 1, shifted_to_date, exercises: [source] });
+    const schedule = plan([target]);
+    const display = { plan: schedule, planDays: schedule.days, exerciseName };
+    const row = (ref_actual_kg: string | null) => prefillTopSetDrop({
+      ...rows[2], planSet: { ...referenced, ref_set_number: 2, ref_actual_kg },
+    }, [], display);
+    expect(row(null)).toMatchObject({ weightText: '', dropHint: waiting.replace('{day}', weekday) });
+    expect(row('170')).toMatchObject({ weightText: '155', dropHint: from.replace('{day}', weekday) });
+  }
 });
 
 test('130 a named 1RM with free weight and a percentage still gives a load in the selected unit', () => {

@@ -403,7 +403,7 @@ export function TodayWorkoutView() {
     return { ...row, weightText: sourceLog.weight_kg ?? '', repsText: String(sourceLog.reps), status: 'complete' as const, sourceLog };
   });
   const sheet = planDay ? buildAllDaySheet(planDay, availableLogs, HISTORY_WEIGHT_PREFILL_ENABLED ? suggestionsQuery.data?.suggestions ?? [] : [], {
-    planDays: orderedDays, exerciseName: id => resolveExerciseMetadata(id)?.name,
+    plan: plan ?? undefined, planDays: orderedDays, exerciseName: id => resolveExerciseMetadata(id)?.name,
     unit,
     effortPreferences: { ...history.efforts, ...effortChoices.choices },
     accessoryHistory: history.weights ? { weights: history.weights,

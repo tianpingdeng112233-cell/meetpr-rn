@@ -21,6 +21,7 @@ export function buildAllDaySheet(planDay: PlanDay, logs: readonly SetLog[], sugg
   options: ReferenceDisplay & { accessoryHistory?: AccessoryWeightHistory; effortPreferences?: Readonly<Record<string, EffortKind>>; drafts?: readonly WorkoutSetDraft[]; exerciseChecks?: Readonly<Record<string, boolean>>; expandedExerciseId?: string | null } = {}): AllDaySheet {
   const drafts = options.drafts ?? [...synthesizeDrafts(planDay, logs), ...studentAddedDrafts(planDay.id, logs)];
   const display = {
+    plan: options.plan,
     planDays: options.planDays ?? [planDay],
     exerciseName: options.exerciseName,
     unit: options.unit,

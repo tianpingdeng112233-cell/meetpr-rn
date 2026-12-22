@@ -1,4 +1,4 @@
-import type { PlanDay, PlanExercise, PlanSet } from '@/api/domains/plans';
+import type { PlanDay, PlanExercise, PlanSet, PlanSummary } from '@/api/domains/plans';
 import type { SetLog } from '@/api/domains/sets';
 import { metricDisplay, POUNDS_PER_KG } from '@/domain/measurement';
 import type { LiftFamily } from '@/domain/e1rm';
@@ -9,16 +9,19 @@ import {
   type PctAnchorResolution,
 } from '@/domain/e1rm/pct-anchor';
 import { decodePrescription, hasCoachWeight, type Prescription } from '@/domain/plan/prescription';
+import { recommendedDate } from '@/domain/plan/sequence';
 import { t } from '@/i18n';
 import { TRAINING_DAYS, TRAINING_DAY_LABELS } from '@/features/onboarding/catalog';
 import type { WeightSuggestion, WorkoutSetDraft } from './model';
 import { formatWeight, selectWeightSuggestion } from './policy';
+import { weekDateLabel } from './week-date-label';
 export type SuggestionOutcome = {
   suggestion: WeightSuggestion;
   reason: string | null;
   percentage?: PctAnchorResolution;
 };
 export type ReferenceDisplay = {
+  plan?: Pick<PlanSummary, 'start_date' | 'anchor_weekday'>;
   planDays?: readonly PlanDay[];
   exerciseName?: (id: string) => string | undefined;
   unit?: 'kg' | 'lb';
@@ -75,8 +78,12 @@ function referenceName(input: AnchorInput, ref: NonNullable<Prescription['refere
   if (!name) return null;
   const repeated = day.exercises.some(ex => ex.id !== target.id && input.exerciseName?.(ex.exercise_id) === name);
   const count = repeated ? `${target.sets.length}×${set.target_reps}` : '';
-  const when = day.id === input.exercise.plan_day_id ? ''
-    : `W${day.week_number} ${TRAINING_DAY_LABELS[TRAINING_DAYS[day.day_of_week - 1]]}`;
+  let when = '';
+  if (day.id !== input.exercise.plan_day_id) {
+    const date = input.plan ? recommendedDate(input.plan, day) : day.shifted_to_date;
+    const weekday = date ? weekDateLabel(date, true) : TRAINING_DAY_LABELS[TRAINING_DAYS[day.day_of_week - 1]];
+    when = `W${day.week_number} ${weekday}`;
+  }
   return [when, name, count, target.sets.length > 1 ? ordinal : ''].filter(Boolean).join(' ');
 }
 
