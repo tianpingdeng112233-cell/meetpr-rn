@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>学员调整训练日期 · 跨周可交互稿</title><style>
+:root{--bg:#F5F6F8;--txt:#111827;--sec:#4B5563;--mut:#5C6371;--dis:#9CA3AF;--ghost:#D1D5DB;--line:#E9EBEE;--bd:#E5E7EB;--g5:#D97706;--g2:#FEF3C7;--g9:#7A4E0E;--gt:#9A4A06;--gs:rgba(217,119,6,.14);--ok:#15803D;
+--sans:"IBM Plex Sans","PingFang SC",-apple-system,sans-serif;--mono:"IBM Plex Mono","SF Mono",ui-monospace,Menlo,"PingFang SC",monospace}
+*{box-sizing:border-box}body{margin:0;background:#E6E8EB;color:var(--txt);font:14px/1.4 var(--sans);padding:40px 44px 90px;-webkit-font-smoothing:antialiased}
+h1{font-size:24px;margin:0 0 34px;font-weight:600}h2{font-size:17px;font-weight:600;margin:0 0 18px}
+section{margin-bottom:60px}.row{display:flex;flex-wrap:wrap;gap:40px 36px}
+figure{margin:0}figcaption{font-size:14px;font-weight:600;margin:0 0 12px 6px}
+.ph{width:375px;height:780px;background:var(--bg);border-radius:44px;box-shadow:0 0 0 8px #16181d,0 26px 50px -20px rgb(17 24 39/45%);position:relative;overflow:hidden;margin:8px;display:flex;flex-direction:column}
+.sb{height:46px;flex:none;display:flex;justify-content:space-between;align-items:center;padding:8px 26px 0 32px;font-weight:600;font-size:15px}
+.sb i{width:23px;height:11px;border-radius:3.5px;background:var(--txt)}
+.nav{display:flex;align-items:center;justify-content:space-between;padding:8px 18px 0 20px;flex:none}
+.wk{font:900 32px/1.1 ArchivoX;font-stretch:112%;letter-spacing:-.5px}
+.lt{display:flex;align-items:center;gap:9px}
+.pill{border-radius:99px;background:var(--gs);color:var(--gt);font-size:12px;font-weight:600;padding:4px 10px;white-space:nowrap}
+.adj{display:flex;align-items:center;gap:5px;height:32px;padding:0 11px 0 9px;border-radius:99px;border:1px solid var(--ghost);background:#fff;font-size:13px;font-weight:600}
+.adj svg{width:16px;height:16px}.adj.on{border-color:var(--g5);background:var(--g2);color:var(--g9)}
+.sub{font-size:13px;color:var(--sec);padding:3px 20px 0}
+.strip{display:flex;align-items:center;padding:20px 0 0;flex:none}.ar{width:40px;text-align:center;color:var(--txt);font-size:24px;line-height:1;padding-top:18px}
+.days{flex:1;display:grid;grid-template-columns:repeat(7,1fr)}
+.d{display:flex;flex-direction:column;align-items:center;gap:5px;font-size:11px;letter-spacing:.6px;color:var(--mut)}
+.c{width:33px;height:33px;border-radius:50%;display:grid;place-items:center;font:500 14px var(--mono);letter-spacing:0;color:var(--mut);position:relative;margin:4px}
+.tr .c{background:var(--g2);color:var(--g9);font-weight:600}
+.cur{color:var(--gt);font-weight:700}.cur .c::after{content:"";position:absolute;inset:-4px;border:2px solid var(--g5);border-radius:50%}
+.tick{position:absolute;right:-3px;bottom:-3px;width:16px;height:16px;border-radius:50%;background:var(--ok);border:2px solid var(--bg);display:grid;place-items:center}
+.tick svg{width:9px;height:9px}
+.tt{font-size:16px;font-weight:600;padding:24px 20px 10px}
+.exs{padding:0 18px 0 20px;flex:1;overflow:hidden}
+.ex{position:relative;padding:0 0 9px 32px}.ex::before{content:"";position:absolute;left:8px;top:14px;bottom:-14px;width:3px;background:var(--ghost)}.ex:last-child::before{display:none}
+.ex::after{content:"";position:absolute;left:0;top:12px;width:19px;height:19px;border-radius:50%;background:#D1D5DB}
+.ex.a::after{background:linear-gradient(#D97706,#F5B93C);box-shadow:0 0 0 4px var(--gs)}
+.bx{padding:10px 12px;border-radius:12px;border:1px solid transparent;position:relative}.a .bx{background:#F2E4D7;border-color:var(--g5)}
+.bx b{font-size:15px;font-weight:600}.bx p{margin:5px 0 0;display:grid;grid-template-columns:62px 100px 1fr;font-size:13px}.bx p em{font-style:normal;color:var(--gt)}
+.bx u{position:absolute;right:9px;top:9px;width:28px;height:28px;border:1.5px solid var(--sec);border-radius:50%}
+.rest{position:absolute;right:16px;bottom:160px;width:70px;height:70px;border-radius:50%;background:#ECECEF;border:1.5px solid var(--g5);display:flex;flex-direction:column;align-items:center;justify-content:center;font:600 13px var(--mono);color:var(--txt)}.rest svg{width:23px;height:23px;color:var(--g5)}
+.bx .cv{position:absolute;right:48px;top:17px;width:13px;height:13px;color:var(--sec)}
+.dock{flex:none;padding:11px 18px;border-top:1px solid var(--line)}.hold{height:52px;border-radius:99px;background:#17120A;border:1px solid var(--g5);color:#fff;display:grid;place-items:center;font-weight:600;font-size:16px}
+.tab{flex:none;height:74px;background:#fff;border-top:1px solid var(--bd);display:grid;grid-template-columns:repeat(4,1fr);padding-top:9px;text-align:center;font-size:11px;color:var(--mut)}
+.tab svg{width:23px;height:23px;display:block;margin:0 auto 2px}.tab .s{color:var(--gt);font-weight:600}
+svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+/* chat */
+.ch{display:flex;gap:12px;align-items:center;padding:10px 18px 13px;border-bottom:1px solid var(--bd)}.av{width:38px;height:38px;border-radius:50%;background:#EA920D;display:grid;place-items:center;font-weight:600;font-size:16px}
+.ch b{font-size:19px;font-weight:600;display:block;line-height:1.2}.ch small{color:var(--mut);font-size:11.5px}
+.ms{flex:1;padding:14px 17px;display:flex;flex-direction:column;gap:10px;justify-content:flex-end}
+.tm{align-self:center;color:var(--mut);font-size:11.5px;margin:4px 0}
+.me{align-self:flex-end;max-width:285px;background:#EBE2DC;border-radius:16px 16px 4px 16px;padding:11px 14px;font-size:15px;line-height:1.55;white-space:pre-line}
+.co{align-self:flex-start;max-width:285px;background:#fff;border-radius:16px;padding:11px 14px;font-size:15px;line-height:1.5}
+.inp{display:flex;gap:9px;padding:11px 15px;border-top:1px solid var(--bd)}.inp i{width:41px;height:41px;border-radius:50%;background:#fff;display:grid;place-items:center;font-size:24px;font-style:normal;font-weight:300}.inp span{flex:1;border:1px solid var(--ghost);border-radius:99px;background:#fff;padding:0 16px;display:flex;align-items:center;color:var(--dis)}
+/* web */
+.web{width:1580px;background:#F6F6F5;border-radius:12px;overflow:hidden;box-shadow:0 0 0 1px #d4d7dc,0 26px 50px -24px rgb(17 24 39/40%);margin:8px 0}
+.wt{height:48px;background:#fff;border-bottom:1px solid var(--bd);display:flex;align-items:center;gap:12px;padding:0 14px;font-size:12px;color:var(--mut)}
+.wt b{color:var(--txt);font-size:13px}.wt .bx2{border:1px solid var(--bd);border-radius:7px;padding:6px 10px}.wt .r{margin-left:auto;display:flex;gap:12px;align-items:center}.wt .dk{background:#111827;color:#fff;border-radius:99px;padding:8px 14px;font-weight:600}.wt .ot{border:1px solid #111827;border-radius:99px;padding:6px 12px;color:var(--txt);font-weight:600}
+.wb{display:grid;grid-template-columns:1fr 300px}.gr{padding:12px 0 14px 14px;overflow:hidden}
+.wr{display:grid;grid-template-columns:44px repeat(6,190px);gap:9px;margin-bottom:10px}.wr.hd{font-size:12px;color:var(--sec);margin-bottom:9px}
+.wl{font:11px var(--mono);color:var(--mut);padding-top:8px;display:grid;gap:4px;align-content:start}.wl b{font-size:13px;color:var(--txt)}.wl mark{background:var(--g2);border-radius:4px;padding:2px 3px;font:11px var(--sans);width:max-content}
+.cell{background:#fff;border:1px solid #e4e5e4;border-radius:14px;padding:9px 10px;min-height:138px;box-shadow:0 10px 22px -20px rgb(40 40 40/55%)}
+.cell.rs{background:#F9FAFC;border-style:dashed;box-shadow:none}.cell.rs p{text-align:center;color:var(--mut);margin:26px 0 0;font-size:12px}
+.dt{display:flex;align-items:center;gap:6px;font:11px var(--mono);color:var(--mut);margin-bottom:7px;height:18px}
+.dt .z{margin-left:auto;letter-spacing:1px}
+.dt .sa{font:600 10px/1 var(--sans);background:var(--g2);color:#7A4E0E;border-radius:99px;padding:4px 7px}
+.dt .fl{font:600 10px/1 var(--sans);background:#E3F1E7;color:var(--ok);border-radius:99px;padding:4px 7px;margin-left:auto}
+.bk{display:flex;justify-content:space-between;background:#F3F4F3;border-radius:8px;height:25px;align-items:center;padding:0 8px;margin-bottom:3px;font-size:12px;font-weight:500}.bk code{font:11px var(--mono)}.bk.x{color:var(--sec);font-weight:400}
+.tip{position:relative}.tip::after{content:"教练原排 周三 12/23";position:absolute;left:0;top:23px;background:#111827;color:#fff;font:12px/1 var(--sans);border-radius:5px;padding:7px 9px;white-space:nowrap;z-index:3}
+.side{background:#fff;border-left:1px solid var(--bd);display:flex;flex-direction:column}.tabs{display:flex;gap:20px;padding:13px 14px 0;border-bottom:1px solid var(--bd);font-size:13px;color:var(--sec)}.tabs b{color:var(--txt);border-bottom:2px solid #111827;padding-bottom:10px}
+.sm{padding:14px;display:flex;flex-direction:column;gap:7px;font-size:12.5px;flex:1}.sm small{color:var(--dis);font-size:11px}.sm .c1{align-self:center;color:var(--mut);margin:8px 0}
+.sm div.b{background:#F1F1F0;border-radius:14px;padding:9px 12px;line-height:1.65;white-space:pre-line;width:max-content;max-width:262px}
+.sm .rt{align-self:flex-end;text-align:right}
+.ft{border-top:1px solid var(--bd);padding:12px 14px;display:flex;justify-content:space-between;align-items:flex-end;height:82px;color:var(--dis);font-size:12.5px}.ft span:first-child{align-self:flex-start}.ft .dk{background:#111827;color:#fff;border-radius:99px;padding:8px 14px;font-weight:600}
+
+.live{display:flex;gap:44px;flex-wrap:wrap}
+.strip{user-select:none;-webkit-user-select:none;touch-action:none;position:relative}.d.tr .c{cursor:grab}
+.d .c{transition:background .15s}
+.d.orig .c{box-shadow:inset 0 0 0 1.5px var(--ghost);border-radius:50%}
+.dragging .d.free .c{box-shadow:inset 0 0 0 1.5px #E3B277}
+.dragging .d.over .c{background:var(--g2);box-shadow:0 0 0 2px var(--g5);color:var(--g9);font-weight:600}
+.dragging .d.from .c{background:none;color:var(--dis)}.dragging .d.from .c::after{display:none}
+.fly{position:absolute;width:46px;height:46px;border-radius:50%;background:var(--g2);border:2px solid var(--g5);color:var(--g9);display:grid;place-items:center;font:700 14px var(--mono);box-shadow:0 10px 20px -5px rgb(122 78 14/55%);pointer-events:none;z-index:6}
+
+.toast{position:absolute;left:50%;transform:translateX(-50%);bottom:163px;height:34px;padding:0 14px;border-radius:99px;background:#111827;color:#fff;display:flex;align-items:center;gap:10px;font-size:13px;font-weight:500;white-space:nowrap;z-index:5;box-shadow:0 4px 12px rgb(17 24 39/18%)}
+.toast a{color:#FFD470;font-weight:600;cursor:pointer;padding:12px 14px;margin:-12px -14px -12px -4px}
+/* 更新弹窗 */
+.pop{position:absolute;left:28px;right:28px;top:50%;transform:translateY(-50%);background:#fff;border-radius:24px;padding:22px 20px 20px;z-index:9;text-align:center}
+.pop h3{font-size:19px;font-weight:600;margin:20px 0 6px}.pop p{margin:0 0 20px;font-size:15px;color:var(--sec);line-height:1.5}
+.pop .ok{height:50px;border-radius:99px;background:#111827;color:#fff;display:grid;place-items:center;font-size:16px;font-weight:600;cursor:pointer}
+.demo{background:var(--bg);border-radius:16px;padding:16px 10px 20px;position:relative;display:grid;grid-template-columns:repeat(5,1fr);overflow:hidden}
+.demo .d{width:auto}.demo .c.g{background:var(--g2);color:var(--g9);font-weight:600}
+.demo .kn{position:absolute;width:41px;height:41px;border-radius:50%;background:var(--g2);border:2px solid var(--g5);left:50%;margin-left:-73.5px;top:36px;animation:kn 3s ease-in-out infinite}
+.demo .fg{position:absolute;left:50%;margin-left:-56px;top:62px;width:30px;height:34px;color:var(--txt);animation:kn 3s ease-in-out infinite}.demo .fg svg{width:30px;height:34px;fill:#fff;stroke-width:1.5}
+.demo .n1,.demo .n2{position:absolute;inset:0;display:grid;place-items:center;font:600 14px var(--mono);color:var(--g9)}.demo .n1{animation:n1 3s infinite}.demo .n2{animation:n2 3s infinite}
+@keyframes kn{0%,22%{transform:none}30%{transform:scale(1.1)}58%,92%{transform:translateX(53px)}100%{transform:none}}
+@keyframes n1{0%,50%{opacity:1}56%,96%{opacity:0}100%{opacity:1}}@keyframes n2{0%,50%{opacity:0}56%,96%{opacity:1}100%{opacity:0}}
+.still .kn,.still .fg{animation:none;transform:translateX(26px)}.still .n1,.still .n2{animation:none}.still .n2{opacity:0}
+.bad{animation:sh .28s}@keyframes sh{25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+.tab div{cursor:pointer}.tab div{position:relative}.dot{position:absolute;left:50%;margin-left:6px;top:-3px;width:9px;height:9px;border-radius:50%;background:#C0343A}
+
+/* 可交互稿 */
+html,body{height:100%}body{padding:26px 30px}
+.top{display:flex;align-items:center;gap:16px;margin-bottom:20px}.top h1{margin:0;font-size:21px}.top button{font:600 13px var(--sans);border:1px solid var(--ghost);background:#fff;border-radius:99px;padding:7px 15px;cursor:pointer;color:var(--txt)}
+.stage{display:flex;gap:40px;align-items:flex-start}.ph{flex:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
+.webbox{flex:1;min-width:0;margin-top:8px}.web{margin:0;transform-origin:0 0}
+.exs{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;padding-top:4px;padding-bottom:90px}.exs::-webkit-scrollbar{display:none}
+.ar{cursor:pointer;align-self:stretch;display:grid;place-items:center;flex:none}.ar.no{color:var(--ghost)}
+.sel{color:var(--gt);font-weight:700}.sel .c::after{content:"";position:absolute;inset:-4px;border:2px solid var(--g5);border-radius:50%}
+.cur{color:inherit;font-weight:inherit}.cur:not(.sel) .c::after{display:none}.sel.cur{color:var(--gt);font-weight:700}
+.dragging .d.sel.from .c::after{display:none}
+.fly.back{transition:left .18s,top .18s}
+.toast{animation:up .18s ease-out}.toast.st{animation:none}@keyframes up{from{opacity:0;transform:translate(-50%,8px)}}
+.ms{overflow-y:auto;justify-content:flex-start}.ms>:first-child{margin-top:auto}
+.sm{height:330px;flex:none;overflow-y:auto}.ft{margin-top:auto}
+.cell.hit{animation:hit 1.4s}@keyframes hit{0%,60%{box-shadow:0 0 0 2px var(--g5)}}
+.tip::after{display:none;content:attr(data-t)}.tip:hover::after{display:block}.tip{cursor:default}
+.ph .empty{flex:1;display:grid;place-items:center;color:var(--mut)}
+.done-day .bx u{background:var(--ok);border-color:var(--ok)}.done-day .bx u::after{content:"";position:absolute;left:9px;top:5px;width:6px;height:11px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
+@media(max-width:760px){body{padding:0;overflow:hidden;position:fixed;inset:0;background:var(--bg)}.top,.webbox,.sb{display:none}.stage{display:block;height:100%}
+.ph{width:100%;height:100%;margin:0;border-radius:0;box-shadow:none;padding-top:max(10px,env(safe-area-inset-top))}.tab{height:calc(64px + env(safe-area-inset-bottom))}
+.rest,.toast{margin-bottom:calc(env(safe-area-inset-bottom) - 10px)}.pop{max-width:340px;margin:0 auto}}
+@media(prefers-reduced-motion:reduce){.kn,.fg,.n1,.n2,.cell.hit{animation:none!important}.n2{opacity:0}.toast{animation:none}}
+
+/* 跨周 */
+.days.old{position:absolute;visibility:hidden;pointer-events:none;inset:0}
+.days.r{animation:pr .2s ease-out}.days.l{animation:pl .2s ease-out}@keyframes pr{from{opacity:.2;transform:translateX(26px)}}@keyframes pl{from{opacity:.2;transform:translateX(-26px)}}
+.ar{position:relative;isolation:isolate}.ar::before{content:"";position:absolute;z-index:-1;left:50%;top:50%;width:34px;height:34px;margin:-8px 0 0 -17px;border-radius:50%}
+.ar.hot{color:var(--g9)}.ar.hot::before{background:var(--g2);box-shadow:0 0 0 1.5px #E3B277}
+.ar.on::before{box-shadow:0 0 0 2px var(--g5);animation:arm .45s linear forwards}@keyframes arm{to{background:#F5C76B;transform:scale(1.14)}}
+.dragging .ar:not(.hot){color:var(--ghost)}
+.dragging .d.no{opacity:.45}
+.dragging .d.pv .c{background:var(--g2);color:var(--g9);font-weight:600}.dragging .d.gone:not(.over) .c{background:none;color:var(--dis)}
+.dragging .d.over .c{background:var(--g2);box-shadow:0 0 0 2px var(--g5)!important;color:var(--g9)}
+.dt{white-space:nowrap}.wr{grid-template-columns:44px repeat(7,160px)}.gr{padding-right:12px}.bk{white-space:nowrap;overflow:hidden}.bk code{font-size:10.5px}
+@media(prefers-reduced-motion:reduce){.days.r,.days.l,.ar.on::before{animation:none}}
+</style></head><body>
+<div class="top"><h1>学员调整训练日期 · 跨周</h1><button id="reset">重来</button></div>
+<div class="stage"><div class="ph" id="L"></div><div class="webbox" id="B"><div class="web" id="w"></div></div></div>
+<script>
+const tick='<span class="tick"><svg viewBox="0 0 10 10" style="stroke:#fff;stroke-width:2"><path d="M2 5.3 4.2 7.4 8 3"/></svg></span>';
+const ic=['<path d="M3 9v6M6 7v10M18 7v10M21 9v6M6 12h12"/>','<path d="M4 5h16v12H9l-5 4z"/>','<path d="M4 4v16h16M8 14l4-4 3 3 5-6"/>','<circle cx="12" cy="8" r="4"/><path d="M5 21v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1"/>'];
+
+const W=['周一','周二','周三','周四','周五','周六','周日'],PAGES=6,END=PAGES*7-1,HOLD=450;
+const E={
+ D1:[['竞技深蹲',[['4×4','135','7.5']],'4×4 · 135'],['暂停深蹲',[['3×5','120','7']],'3×5 · 120'],['腿举',[['3×12','190','8']],'3×12 · 190',1]],
+ D2:[['竞技卧推',[['1×3','95','8'],['3×5','顶组 −10','7']],'1×3 · 95'],['暂停卧推',[['3×5','82.5','7']],'3×5 · 82.5'],['杠铃划船',[['4×8','70','8']],'4×8 · 70',1]],
+ D3:[['相扑硬拉',[['4×3','170','7.5']],'4×3 · 170'],['高位下拉',[['4×10','60','8']],'4×10 · 60',1]]};
+/* 第 0 天 = 12/7 周一；计划 12/9 周三开始，所以计划周和日历周错开 */
+const SLOT=[[1,2,4,6],[2,12,13,15],[3,16,18,20],[4,23,25,27],[5,30,32,34],[6,37,39]];
+const DAYS=SLOT.flatMap(([n,...a])=>a.map((c,i)=>({id:`W${n}D${i+1}`,n,k:`D${i+1}`,c,done:c<14})));
+const TODAY=15,CUR='W2D3',LAST=Math.max(...DAYS.filter(d=>d.done).map(d=>d.c));
+const day=id=>DAYS.find(d=>d.id===id),pg=a=>Math.floor(a/7),wd=a=>W[a%7];
+const num=a=>{const d=new Date(Date.UTC(2026,11,7+a));return[d.getUTCMonth()+1,d.getUTCDate()]};
+const md=a=>num(a).join('/'),dd=a=>wd(a)+' '+md(a);
+const coach=()=>Object.fromEntries(DAYS.map(d=>[d.id,d.c]));
+const fresh=()=>({page:2,sel:CUR,tab:0,m:coach(),pend:null,note:'',msgs:[]});
+let S=fresh(),sent=coach(),timer,hold,arm=null,drag=null,swipe=null,hit=[];
+const at=a=>DAYS.find(d=>S.m[d.id]===a),diff=(a,b)=>DAYS.filter(d=>a[d.id]!==b[d.id]).map(d=>d.id);
+/* 放到空日子：没练的按先后重新落位。放到有训练的日子：从那天起往后挤，碰到休息日为止。先后始终不变 */
+const place=(id,to)=>{const f=DAYS.filter(d=>!d.done),occ=new Set(DAYS.filter(d=>d.id!==id).map(d=>S.m[d.id]));let c=to;while(occ.has(c))c++;
+ const ds=f.filter(d=>d.id!==id).map(d=>S.m[d.id]).concat(c).sort((a,b)=>a-b),m={...S.m};f.forEach((d,i)=>m[d.id]=ds[i]);return m};
+/* 能放：最后练完那天之后、起手那一周的前后各一周内、放了确实有变化 */
+const can=(id,to,home)=>{if(to<=LAST||to>END||Math.abs(pg(to)-home)>1||to===S.m[id])return false;const o=at(to);if(o?.done)return false;const m=place(id,to);return Math.max(...Object.values(m))<=END&&diff(S.m,m).length>0};
+const tabs=i=>'<div class="tab">'+['训练','教练','成长','我的'].map((t,k)=>`<div data-tab="${k}" class="${k==i?'s':''}"><svg viewBox="0 0 24 24">${ic[k]}</svg>${t}</div>`).join('')+'</div>';
+const sb='<div class="sb"><span>13:26</span><i></i></div>';
+const cells=p=>{const ds=[0,1,2,3,4,5,6].map(i=>p*7+i);
+ return ds.map(a=>{const d=at(a),o=!d&&DAYS.some(x=>x.c===a);
+ return`<div data-a="${a}" class="d ${d?'tr':'free'} ${d&&d.id===S.sel?'sel':''} ${o?'orig':''} ${drag&&S.m[drag.id]===a?'from':''} ${drag&&!can(drag.id,a,drag.home)&&S.m[drag.id]!==a?'no':''}">${wd(a)}<div class="c">${num(a)[1]}${d?.done?tick:''}</div></div>`}).join('')};
+const strip=()=>`<div class="strip"><div class="ar ${S.page?'':'no'}" data-go="-1">‹</div><div class="days">${cells(S.page)}</div><div class="ar ${S.page<PAGES-1?'':'no'}" data-go="1">›</div></div>`;
+const train=()=>{const d=day(S.sel),cur=d.id===CUR,x=E[d.k];
+ return sb+`<div class="nav"><div class="lt"><span class="wk">W${d.n}</span><span class="pill">整个周期 ›</span></div></div><div class="sub">冬季力量期 · 6 周</div>${strip()}<div class="tt">${cur?'今天':d.id} · ${x.length} 个动作</div><div class="exs ${d.done?'done-day':''}">`+x.map((e,i)=>`<div class="ex ${cur&&!i?'a':''}"><div class="bx"><b>${e[0]}</b><svg class="cv" viewBox="0 0 12 12"><path d="M2 4l4 4 4-4"/></svg><u></u>${e[1].map(r=>`<p><span>${r[0]}</span><span>${r[1]}</span><em>RPE ${r[2]}</em></p>`).join('')}</div></div>`).join('')+'</div>'+(cur?'<div class="rest"><svg viewBox="0 0 24 24"><circle cx="12" cy="13.5" r="7.5"/><path d="M12 13.5V9.5M9.5 3h5"/></svg>3:00</div><div class="dock"><div class="hold">长按全部完成</div></div>':'')+S.note+tabs(0)};
+const chat=()=>sb+'<div class="ch"><div class="av">陈</div><div><b>陈教练</b><small>反馈、留言和计划通知都在这里</small></div></div><div class="ms"><div class="tm">昨天 21:40</div><div class="co">深蹲第三组很稳，下周加 2.5。</div><div class="me">收到。</div>'+(S.msgs.length?'<div class="tm">今天 13:26</div>':'')+S.msgs.map(t=>`<div class="me">${t}</div>`).join('')+'</div><div class="inp"><i>+</i><span>发消息给陈教练</span></div>'+tabs(1);
+const phone=()=>{const y=L.querySelector('.exs')?.scrollTop||0;L.innerHTML=S.tab===1?chat():S.tab?sb+'<div class="empty"></div>'+tabs(S.tab):train();const e=L.querySelector('.exs');if(e)e.scrollTop=y;const ms=L.querySelector('.ms');if(ms)ms.scrollTop=1e5};
+/* 教练网页：格子留在教练原来排的位置，只看已发出的结果 */
+const web=()=>{const row=(n,tag)=>{const s=2+(n-1)*7;return`<div class="wr"><div class="wl"><b>W${n}</b>${md(s)}${tag}</div>`+[0,1,2,3,4,5,6].map(i=>{const d=DAYS.find(x=>x.c===s+i);
+  if(!d)return`<div class="cell rs"><div class="dt">${md(s+i)}<span class="z">···</span></div><p>—<br>休息日</p></div>`;const a=sent[d.id];
+  return`<div class="cell ${hit.includes(d.id)?'hit':''}"><div class="dt">${d.k} · ${md(a)}${a!==d.c?`<span class="sa tip" data-t="教练原排 ${dd(d.c)}">学员调整</span>`:''}${d.done?'<span class="fl">全部完成</span>':'<span class="z">···</span>'}</div>${E[d.k].map(e=>`<div class="bk ${e[3]?'x':''}">${e[0]}<code>${e[2]}</code></div>`).join('')}</div>`}).join('')+'</div>'};
+ w.innerHTML='<div class="wt">学员 <b>林可</b><span class="bx2">周期 <b>冬季力量期 · 6 周</b></span><span class="bx2">回到今日</span><span class="r"><span class="ot">反馈</span><span>已发布给 林可</span><span class="dk">更新计划</span></span></div><div class="wb"><div class="gr"><div class="wr hd"><span></span>'+[2,3,4,5,6,0,1].map(i=>`<span>${W[i]}</span>`).join('')+'</div>'+row(2,'<mark>当前周</mark>')+row(3,'')+row(4,'')+'</div><div class="side"><div class="tabs"><b>沟通</b><span>历史</span><span>模板</span></div><div class="sm"><span class="c1">12-21 周一</span><div class="b rt" style="text-align:left">深蹲第三组很稳，下周加 2.5。</div><small>林可 21:41</small><div class="b">收到。</div>'+(S.msgs.length?'<span class="c1">12-22 周二</span>':'')+S.msgs.map(t=>`<small>林可 13:26</small><div class="b">${t}</div>`).join('')+'</div><div class="ft"><span>发消息…</span><span class="dk">发送</span></div></div></div>';
+ w.querySelector('.sm').scrollTop=1e5;fit()};
+const fit=()=>{const z=Math.min(1,B.clientWidth/1580);w.style.transform=`scale(${z})`;B.style.height=w.offsetHeight*z+'px'};
+const pill=(t,u,st)=>`<div class="toast ${st?'st':''}"><span>${t}</span>${u?'<a data-undo>撤销</a>':''}</div>`;
+const rel=(a,b)=>(pg(b)>pg(a)?'下':pg(b)<pg(a)?'上':'')+wd(b);
+const flush=()=>{clearTimeout(timer);const p=S.pend;if(!p)return;S.pend=null;const ids=diff(p.from,S.m),ns=new Set(ids.map(i=>day(i).n)),one=ns.size===1;
+ S.msgs.push(`我调整了${one?` W${[...ns][0]} 的`:''}训练日期\n`+ids.map(i=>`${one?day(i).k:i} ${dd(p.from[i])} → ${dd(S.m[i])}`).join('\n'));
+ sent={...S.m};hit=ids;web();hit=[];S.note=pill('✓ 已告诉陈教练');timer=setTimeout(()=>{S.note='';phone()},1800)};
+const change=(id,to)=>{clearTimeout(timer);const had=!!S.pend;S.pend??={from:{...S.m},page:drag0.home,sel:S.sel};S.m=place(id,to);S.sel=id;S.page=pg(S.m[id]);const ids=diff(S.pend.from,S.m);
+ if(!ids.length){S.pend=null;S.note='';return}
+ S.note=pill(ids.length>1?`已调整 ${ids.length} 天`:`${wd(S.pend.from[ids[0]])} → ${rel(S.pend.from[ids[0]],S.m[ids[0]])}`,1,had);wait()};
+const wait=()=>{clearTimeout(timer);if(S.pend)timer=setTimeout(()=>{flush();phone()},5000);else if(S.note)timer=setTimeout(()=>{S.note='';phone()},900)};
+const go=n=>{const t=S.page+n;if(t<0||t>=PAGES)return;if(S.pend)flush();S.page=t;const on=DAYS.filter(d=>pg(S.m[d.id])===t);S.sel=(on.find(d=>d.id===CUR)||on.find(d=>!d.done)||on[0])?.id??S.sel;phone()};
+let drag0={home:2};
+const hasDrop=p=>p>=0&&p<PAGES&&[0,1,2,3,4,5,6].some(i=>can(drag.id,p*7+i,drag.home));
+const arrows=()=>drag.st.querySelectorAll('.ar').forEach(a=>{a.classList.toggle('hot',S.page+ +a.dataset.go===drag.home||hasDrop(S.page+ +a.dataset.go))});
+const live=()=>drag.st.querySelector('.days:not(.old)');
+/* 旧的一页留在页面里不删：手指按着的那个格子被删掉，手机会丢掉后续的移动事件 */
+const flip=n=>{const o=live(),e=document.createElement('div');S.page+=n;e.className='days '+(n>0?'r':'l');e.innerHTML=cells(S.page);o.before(e);o.classList.add('old');navigator.vibrate?.(10);arrows();drag.lock=true;drag.over=null;track(drag.x,drag.y)};
+const track=(x,y)=>{const r=drag.st.getBoundingClientRect(),g=live(),b=g.getBoundingClientRect();drag.x=x;drag.y=y;
+ drag.f.style.left=Math.max(20,Math.min(r.width-20,x-r.left))-23+'px';drag.f.style.top=Math.max(-26,Math.min(20,y-r.top-68))+'px';
+ const near=y>r.top-70&&y<r.bottom+70,side=!near?0:x<r.left+40?-1:x>r.right-40?1:0,ar=side&&drag.st.querySelector(`.ar[data-go="${side}"]`);
+ if(!side)drag.lock=false;
+ if(side&&!drag.lock&&ar.classList.contains('hot')){if(drag.side!==side){clearTimeout(drag.t);drag.side=side;ar.classList.add('on');drag.t=setTimeout(()=>{if(!drag)return;drag.side=0;ar.classList.remove('on');flip(side)},HOLD)}}
+ else if(drag.side){clearTimeout(drag.t);drag.side=0;drag.st.querySelectorAll('.ar').forEach(a=>a.classList.remove('on'))}
+ const i=near&&!side?Math.floor((x-r.left-40)/((r.width-80)/7)):-1,a=i>=0&&i<7?S.page*7+i:null,ov=a!=null&&can(drag.id,a,drag.home)?a:null;
+ if(ov===drag.over&&!drag.lock)return;drag.over=ov;const m=ov!=null?place(drag.id,ov):S.m,now=new Set(Object.values(S.m)),nx=new Set(Object.values(m));
+ g.querySelectorAll('.d').forEach(e=>{const k=+e.dataset.a;e.classList.toggle('over',k===ov);e.classList.toggle('pv',ov!=null&&nx.has(k)&&!now.has(k));e.classList.toggle('gone',ov!=null&&now.has(k)&&!nx.has(k))})};
+const lift=(c,id,a,x,y)=>{hold=null;arm=null;swipe=null;if(day(id).done){c.classList.add('bad');setTimeout(()=>c.classList.remove('bad'),300);return}
+ navigator.vibrate?.(15);const st=L.querySelector('.strip'),f=document.createElement('div');f.className='fly';f.textContent=num(a)[1];
+ drag={id,a,f,st,over:null,home:pg(a),side:0,lock:false,x,y};drag0=drag;st.classList.add('dragging');c.classList.add('from');
+ st.querySelectorAll('.d').forEach(e=>e.classList.toggle('no',+e.dataset.a!==a&&!can(id,+e.dataset.a,drag.home)));st.append(f);arrows();track(x,y)};
+L.addEventListener('pointerdown',e=>{if(!e.isPrimary)return;const st=e.target.closest('.strip');if(!st)return;clearTimeout(timer);swipe={x:e.clientX,y:e.clientY};const c=e.target.closest('.d.tr');if(!c)return;
+ const a=+c.dataset.a,id=at(a).id;arm={x:e.clientX,y:e.clientY,id,c,a,mv:!day(id).done,last:{x:e.clientX,y:e.clientY}};hold=setTimeout(()=>lift(c,id,a,arm.last.x,arm.last.y),220)});
+addEventListener('pointermove',e=>{if(!e.isPrimary)return;if(drag)return track(e.clientX,e.clientY);if(arm){arm.last={x:e.clientX,y:e.clientY};if(Math.hypot(e.clientX-arm.x,e.clientY-arm.y)>6){clearTimeout(hold);if(arm.mv)lift(arm.c,arm.id,arm.a,e.clientX,e.clientY);else arm=null}}});
+const endDrag=()=>{const g=drag;clearTimeout(g.t);drag=null;return g};
+addEventListener('pointerup',e=>{if(!e.isPrimary)return;clearTimeout(hold);if(swipe||drag||arm)wait();
+ if(drag){const g=endDrag();if(g.over!=null){change(g.id,g.over);phone();return}
+  const back=S.page===g.home&&g.st.querySelector(`.days:not(.old) .d[data-a="${g.a}"] .c`);S.page=g.home;if(!back)return phone();
+  const c=back.getBoundingClientRect(),r=g.st.getBoundingClientRect();g.f.classList.add('back');g.f.style.left=c.left-r.left+c.width/2-23+'px';g.f.style.top=c.top-r.top+c.height/2-23+'px';setTimeout(phone,190);return}
+ if(arm){S.sel=arm.id;arm=null;swipe=null;return phone()}
+ if(swipe){const dx=e.clientX-swipe.x,dy=e.clientY-swipe.y;swipe=null;if(Math.abs(dx)>=44&&Math.abs(dx)>Math.abs(dy)*1.5)go(dx<0?1:-1)}});
+addEventListener('pointercancel',()=>{clearTimeout(hold);arm=swipe=null;wait();if(drag){S.page=endDrag().home;phone()}});
+L.addEventListener('click',e=>{const q=s=>e.target.closest(s);
+ if(q('[data-undo]')){clearTimeout(timer);S.m={...S.pend.from};S.page=S.pend.page;S.sel=S.pend.sel;S.pend=null;S.note='';return phone()}
+ const a=q('[data-go]');if(a)return go(+a.dataset.go);
+ const t=q('[data-tab]');if(t){if(S.pend)flush();S.tab=+t.dataset.tab;phone()}});
+L.addEventListener('contextmenu',e=>e.preventDefault());
+document.addEventListener('touchmove',e=>{if(drag||e.target.closest?.('.strip'))e.preventDefault()},{passive:false});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&S.pend){flush();phone()}});
+reset.onclick=()=>{clearTimeout(timer);S=fresh();sent=coach();phone();web()};
+addEventListener('resize',fit);phone();web();
+</script></body></html>
