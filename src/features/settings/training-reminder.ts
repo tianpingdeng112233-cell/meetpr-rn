@@ -46,7 +46,7 @@ export function defaultReminderSettings(
   if (saved) return saved;
   if (plan?.status === 'published') {
     const weekdays = currentWeekDays(plan.days).map(day =>
-      new Date(`${recommendedDate(plan, day)}T00:00:00Z`).getUTCDay() + 1);
+      new Date(`${day.coach_date ?? recommendedDate(plan, day)}T00:00:00Z`).getUTCDay() + 1);
     if (weekdays.length) return { enabled: false, weekdays: [...new Set(weekdays)], hour: 20, minute: 0 };
   }
   const weekdays = (trainingDays ?? []).flatMap((day) => { const index = TRAINING_DAYS.findIndex((token) => token === day); return index < 0 ? [] : [(index + 1) % 7 + 1]; });

@@ -4,7 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ApiError } from '@/api/client';
 import { chatRepository, type Conversation } from '@/api/domains/chat';
 import { useSessionStore } from '@/api/session';
-import { blockedExerciseDraft, enqueueExerciseNote, flushExerciseNotes, useExerciseNoteOutbox } from '../exercise-note-outbox';
+import { enqueueWeekDateMessage, blockedExerciseDraft, enqueueExerciseNote, flushExerciseNotes, useExerciseNoteOutbox } from '../exercise-note-outbox';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -45,6 +45,22 @@ test('note confirms once, retries after transport failure and reports a server r
     expect(events.map(event => event.stage)).toEqual(['confirm','failed','retry','accepted']);
     expect(events.at(-1)).toMatchObject({kind:'note',phase:'during',message_id:id,client_id:events[0].client_id});
     expect(JSON.stringify(events)).not.toMatch(/Private|Secret|squat/);
+  } finally {
+    jest.restoreAllMocks(); useSessionStore.setState({ user: null }); await AsyncStorage.clear();
+  }
+});
+
+test('date notices use ordinary text and keep the same client id through outbox retries', async () => {
+  useSessionStore.setState({ user: { id: 'student', role: 'coached_student', phone: null, created_at: '' } });
+  jest.spyOn(chatRepository, 'open').mockResolvedValue({ conversation: { id: 'conversation', other_party: { display_name: 'Sam' } } as Conversation });
+  const send = jest.spyOn(chatRepository, 'send').mockRejectedValueOnce(new ApiError('network', 'offline'))
+    .mockResolvedValue({ message: { id: 'sent' } } as Awaited<ReturnType<typeof chatRepository.send>>);
+  try {
+    await enqueueWeekDateMessage('student', 'coach', 'fixed-id', 'W4 changed');
+    await flushExerciseNotes('student');
+    await flushExerciseNotes('student');
+    expect(send.mock.calls).toEqual(Array(2).fill(['conversation', 'W4 changed', 'fixed-id']));
+    expect(useExerciseNoteOutbox.getState().notes).toEqual([]);
   } finally {
     jest.restoreAllMocks(); useSessionStore.setState({ user: null }); await AsyncStorage.clear();
   }

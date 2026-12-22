@@ -80,3 +80,82 @@ test('date circles shrink to fit a 360dp screen and the selection ring takes no 
   expect(rings).toHaveLength(1);
   expect(StyleSheet.flatten(rings[0].props.style).position).toBe('absolute');
 });
+
+test('rest and training dates reserve the same circle height on regular and scrolling weeks', () => {
+  const fixture = plan([
+    day('first'), day('second', { week_number: 2 }),
+    day('last', { week_number: 2, day_of_week: 7, shifted_to_date: '2026-09-22' }),
+  ]);
+  const renderWeek = (id: string) => <TrainingWeekStrip plan={fixture} strip={trainingWeekStrip(fixture, id)} onSelect={jest.fn()} />;
+  act(() => { renderer = create(renderWeek('first')); });
+  for (const [id, restDate, width] of [['first', 8, 272], ['second', 15, 305]] as const) {
+    act(() => renderer.update(renderWeek(id)));
+    act(() => renderer.root.findByProps({ testID: 'week-calendar' }).props.onLayout({ nativeEvent: { layout: { width, height: 70 } } }));
+    const circle = renderer.root.findByProps({ testID: 'week-day-circle-' + id });
+    const rest = renderer.root.findAllByType(Text).find(node => node.props.children === restDate)!;
+    const height = StyleSheet.flatten(circle.parent!.props.style).height;
+    expect(height).toBe(StyleSheet.flatten(circle.props.style).height + 8);
+    expect(StyleSheet.flatten(rest.parent!.props.style).height).toBe(height);
+  }
+});
+
+function adjustableStrip() {
+  const fixture = plan([
+    day('done', { completed_at: '2026-09-07T12:00:00Z' }), day('lift', { day_of_week: 3 }),
+    day('next', { week_number: 2 }),
+  ], { week_date_options: [{ week_number: 1, dates: ['2026-09-07', '2026-09-09', '2026-09-10'] }] });
+  const select = jest.fn(), move = jest.fn();
+  act(() => { renderer = create(<TrainingWeekStrip plan={fixture} strip={trainingWeekStrip(fixture, null, '2026-09-08')}
+    onSelect={select} onMove={move} />); });
+  act(() => renderer.root.findAllByProps({ testID: 'week-calendar' })[0].props.onLayout({ nativeEvent: { layout: { width: 292, height: 70 } } }));
+  const touch = (date: string, dx: number, dy = 0) => {
+    const cell = () => renderer.root.findAllByProps({ testID: 'week-cell-' + date })[0].props;
+    const event = (x: number, y: number, timestamp: number) => ({ nativeEvent: { pageX: 140 + x, pageY: 230 + y, locationX: 20 + x, locationY: 46 + y, timestamp } });
+    act(() => cell().onResponderGrant(event(0, 0, 0)));
+    act(() => cell().onResponderMove(event(dx, dy, 28)));
+    act(() => cell().onResponderRelease(event(dx, dy, 55)));
+  };
+  return { select, move, touch };
+}
+
+test('a 28ms move from an unfinished date drags, even beyond swipe distance, and never changes weeks', () => {
+  const { select, move, touch } = adjustableStrip();
+  touch('2026-09-09', 47);
+  expect(move).toHaveBeenCalledWith('lift', '2026-09-10');
+  expect(select).not.toHaveBeenCalled();
+});
+
+test('a tap and up to six points of jitter still select the same training day', () => {
+  const { select, move, touch } = adjustableStrip();
+  touch('2026-09-09', 6);
+  expect(select).toHaveBeenCalledWith('lift');
+  expect(move).not.toHaveBeenCalled();
+});
+
+test.each(['2026-09-07', '2026-09-08'])('a horizontal swipe starting on a completed or blank date %s changes weeks', date => {
+  const { select, move, touch } = adjustableStrip();
+  touch(date, -55);
+  expect(select).toHaveBeenCalledWith('next');
+  expect(move).not.toHaveBeenCalled();
+});
+
+test('accessible moves list only permitted destinations and follow the same drop path', () => {
+  const { move } = adjustableStrip();
+  const cell = renderer.root.findAllByProps({ testID: 'week-cell-2026-09-09' })[0];
+  expect(cell.props.accessibilityActions).toContainEqual({ name: '2026-09-10', label: 'Move to Thu 9/10' });
+  expect(cell.props.accessibilityActions).toHaveLength(2);
+  act(() => cell.props.onAccessibilityAction({ nativeEvent: { actionName: '2026-09-10' } }));
+  expect(move).toHaveBeenCalledWith('lift', '2026-09-10');
+});
+
+test('only a permitted cell lights up and dropping outside cancels the drag', () => {
+  const { select, move } = adjustableStrip();
+  const cell = () => renderer.root.findAllByProps({ testID: 'week-cell-2026-09-09' })[0].props;
+  const event = (pageX: number, pageY: number) => ({ nativeEvent: { pageX, pageY, locationX: 20, locationY: 46 } });
+  act(() => cell().onResponderGrant(event(140, 230)));
+  act(() => cell().onResponderMove(event(182, 230)));
+  expect(renderer.root.findAllByProps({ testID: 'week-over-2026-09-10' }).length).toBeGreaterThan(0);
+  act(() => cell().onResponderRelease(event(182, 500)));
+  expect(select).not.toHaveBeenCalled();
+  expect(move).not.toHaveBeenCalled();
+});

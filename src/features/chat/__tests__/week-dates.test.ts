@@ -1,0 +1,248 @@
+import { ApiError } from '@/api/client';
+import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { QueryClient } from '@tanstack/react-query';
+import { chatRepository, type Conversation } from '@/api/domains/chat';
+import { planKeys, plansRepository } from '@/api/domains/plans';
+import { useSessionStore } from '@/api/session';
+import { day, plan } from '@/domain/plan/test-fixtures';
+import { setLocaleOverride } from '@/i18n';
+import { WeekDateSession } from '@/features/training/week-dates';
+
+jest.mock('@react-native-async-storage/async-storage', () =>
+  jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
+jest.mock('@react-native-community/netinfo', () =>
+  jest.requireActual('@react-native-community/netinfo/jest/netinfo-mock'));
+
+const original = plan([day('d2', { shifted_to_date: '2026-12-23', week_number: 4 })], { coach_id: 'coach' });
+const move = { day_id: 'd2', ordinal: 2, from_date: '2026-12-23', to_date: '2026-12-24', coach_date: '2026-12-23' };
+const result = { week_number: 4, days: [{ day_id: 'd2', date: '2026-12-24', coach_date: '2026-12-23' }], week_date_options: [] };
+const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
+const key = planKeys.detail(original.id);
+beforeEach(() => {
+  setLocaleOverride('zh');
+  useSessionStore.setState({ user: { id: 'student', role: 'coached_student', phone: null, created_at: '' } });
+  client.setQueryData(key, original);
+  jest.spyOn(plansRepository, 'updateWeekDates').mockResolvedValue(result);
+  jest.spyOn(chatRepository, 'open').mockResolvedValue({ conversation: { id: 'chat', other_party: { display_name: '陈教练' } } as Conversation });
+  jest.spyOn(chatRepository, 'send').mockResolvedValue({ message: { id: 'sent' } } as Awaited<ReturnType<typeof chatRepository.send>>);
+});
+afterEach(async () => {
+  jest.restoreAllMocks();
+  jest.useRealTimers();
+  useSessionStore.setState({ user: null });
+  setLocaleOverride(null);
+  client.clear();
+  await AsyncStorage.clear();
+});
+
+test('release previews immediately, saves once before telling the coach and updates the shared plan', async () => {
+  const session = new WeekDateSession('student', client);
+  await session.change(original, 4, [move]);
+  expect(session.preview(original)?.days[0].shifted_to_date).toBe('2026-12-24');
+  expect(chatRepository.send).not.toHaveBeenCalled();
+  await Promise.all([session.flush(), session.flush()]);
+  expect(plansRepository.updateWeekDates).toHaveBeenCalledTimes(1);
+  expect(chatRepository.send).toHaveBeenCalledTimes(1);
+  expect(chatRepository.send).toHaveBeenCalledWith('chat', '我调整了 W4 的训练日期\nD2 周三 12/23 → 周四 12/24', expect.any(String));
+  expect(client.getQueryData(key)).toMatchObject({ days: [{ shifted_to_date: '2026-12-24', coach_date: '2026-12-23' }] });
+});
+
+test('a second move resets five seconds, holding pauses and the message compares with the first date', async () => {
+  jest.useFakeTimers();
+  const session = new WeekDateSession('student', client);
+  await session.change(original, 4, [move]);
+  await jest.advanceTimersByTimeAsync(4500);
+  session.hold(true);
+  await jest.advanceTimersByTimeAsync(5000);
+  session.hold(false);
+  await session.change(original, 4, [{ ...move, from_date: move.to_date, to_date: '2026-12-26' }]);
+  await jest.advanceTimersByTimeAsync(4999);
+  expect(plansRepository.updateWeekDates).not.toHaveBeenCalled();
+  await jest.advanceTimersByTimeAsync(1);
+  expect(plansRepository.updateWeekDates).toHaveBeenCalledWith('plan', 4, [{ ...move, to_date: '2026-12-26' }]);
+  expect(chatRepository.send).toHaveBeenCalledTimes(1);
+});
+
+test.each(['undo', 'move back'])('%s cancels all local changes without sending anything', async action => {
+  const session = new WeekDateSession('student', client);
+  await session.change(original, 4, [move]);
+  if (action === 'undo') await session.undo();
+  else await session.change(original, 4, [{ ...move, from_date: move.to_date, to_date: move.from_date }]);
+  expect(session.preview(original)).toEqual(original);
+  expect(session.state.getState().undoable).toBeUndefined();
+  await session.flush();
+  expect(plansRepository.updateWeekDates).not.toHaveBeenCalled();
+  expect(chatRepository.send).not.toHaveBeenCalled();
+});
+
+test('409 rolls back and invalidates the plan without retrying or sending chat', async () => {
+  jest.mocked(plansRepository.updateWeekDates).mockRejectedValue(new ApiError('network', 'changed', { status: 409 }));
+  const session = new WeekDateSession('student', client);
+  await session.change(original, 4, [move]);
+  await session.flush();
+  expect(session.preview(original)).toEqual(original);
+  expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+  expect(plansRepository.updateWeekDates).toHaveBeenCalledTimes(1);
+  expect(chatRepository.send).not.toHaveBeenCalled();
+});
+
+test.each([true, false])('one retry with identical dates after transport failure, recovered=%s', async recovered => {
+  const update = jest.mocked(plansRepository.updateWeekDates).mockRejectedValueOnce(new ApiError('network', 'timeout'));
+  if (!recovered) update.mockRejectedValueOnce(new ApiError('network', 'offline'));
+  const session = new WeekDateSession('student', client);
+  await session.change(original, 4, [move]);
+  await session.flush();
+  expect(update.mock.calls).toEqual(Array(2).fill(['plan', 4, [move]]));
+  expect(chatRepository.send).toHaveBeenCalledTimes(recovered ? 1 : 0);
+  if (!recovered) expect(session.preview(original)).toEqual(original);
+});
+
+test('a cold session restores the preview without undo and submits immediately, scoped to its owner', async () => {
+  jest.useFakeTimers();
+  const first = new WeekDateSession('student', client);
+  await first.change(original, 4, [move]);
+  const clientID = first.state.getState().undoable!.clientID;
+  jest.clearAllTimers();
+  const other = new WeekDateSession('other', client);
+  await other.restore();
+  expect(other.preview(original)).toBe(original);
+  const next = new WeekDateSession('student', client);
+  let finish!: (response: typeof result) => void;
+  jest.mocked(plansRepository.updateWeekDates).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await next.restore();
+  expect(next.state.getState().undoable).toBeUndefined();
+  expect(next.preview(original)?.days[0].shifted_to_date).toBe('2026-12-24');
+  expect(plansRepository.updateWeekDates).toHaveBeenCalledTimes(1);
+  finish(result);
+  await next.flush();
+  expect(chatRepository.send).toHaveBeenCalledWith('chat', expect.any(String), clientID);
+  await new WeekDateSession('student', client).restore();
+  expect(plansRepository.updateWeekDates).toHaveBeenCalledTimes(1);
+});
+
+test('after PUT succeeded, a restart during chat sends the stored text without repeating PUT', async () => {
+  const first = new WeekDateSession('student', client);
+  let started!: () => void;
+  const sending = new Promise<void>(resolve => { started = resolve; });
+  let finish!: () => void;
+  jest.mocked(chatRepository.send).mockImplementationOnce(() => new Promise(resolve => {
+    started();
+    finish = () => resolve({ message: { id: 'sent' } } as Awaited<ReturnType<typeof chatRepository.send>>);
+  }));
+  await first.change(original, 4, [move]);
+  const initial = first.flush();
+  await sending;
+  const next = new WeekDateSession('student', client);
+  await next.restore();
+  finish();
+  await Promise.all([initial, next.flush()]);
+  expect(plansRepository.updateWeekDates).toHaveBeenCalledTimes(1);
+  expect(chatRepository.send).toHaveBeenCalledTimes(1);
+});
+
+test('intro stays hidden when unreadable, remembers acknowledgement locally and retries a failed write on restart', async () => {
+  const get = jest.spyOn(plansRepository, 'seenIntros').mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ seen: ['student_week_dates'] }).mockResolvedValue({ seen: [] });
+  const put = jest.spyOn(plansRepository, 'acknowledgeWeekDates').mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined);
+  const session = new WeekDateSession('student', client);
+  expect(await session.shouldIntroduce()).toBe(false);
+  expect(await session.shouldIntroduce()).toBe(false);
+  expect(await session.shouldIntroduce()).toBe(true);
+  await session.acknowledge();
+  expect(await session.shouldIntroduce()).toBe(false);
+  const next = new WeekDateSession('student', client);
+  await next.restore();
+  expect(put).toHaveBeenCalledTimes(2);
+  expect(get).toHaveBeenCalledTimes(3);
+});
+
+test('unbound student keeps the successful change and receives a date-only receipt', async () => {
+  jest.mocked(chatRepository.open).mockRejectedValue(new ApiError('backend', 'unbound', { status: 403, code: 'CHAT_BIND_REQUIRED' }));
+  const session = new WeekDateSession('student', client);
+  await session.change(original, 4, [move]);
+  await session.flush();
+  expect(session.state.getState().receipt).toBe('已调整');
+  expect(chatRepository.send).not.toHaveBeenCalled();
+  expect(client.getQueryData(key)).toMatchObject({ days: [{ shifted_to_date: move.to_date }] });
+});
+
+test('a later batch from the same week waits for the first PUT and wins the cache', async () => {
+  const session = new WeekDateSession('student', client);
+  let release!: () => void;
+  const first = new Promise<typeof result>(resolve => { release = () => resolve(result); });
+  const update = jest.mocked(plansRepository.updateWeekDates).mockReturnValueOnce(first)
+    .mockResolvedValue({ ...result, days: [{ ...result.days[0], date: '2026-12-26' }] });
+  await session.change(original, 4, [move]);
+  const saving = session.flush();
+  await session.change(original, 4, [{ ...move, from_date: move.to_date, to_date: '2026-12-26' }]);
+  const second = session.flush();
+  const early = update.mock.calls.length;
+  release();
+  await Promise.all([saving, second]);
+  expect(early).toBe(1);
+  expect(client.getQueryData(key)).toMatchObject({ days: [{ shifted_to_date: '2026-12-26' }] });
+});
+
+test('a transient local write failure during undo cannot resurrect a cancelled adjustment on relaunch', async () => {
+  const session = new WeekDateSession('student', client);
+  await session.change(original, 4, [move]);
+  jest.mocked(AsyncStorage.setItem).mockRejectedValueOnce(new Error('write failed'));
+  await session.undo();
+  const next = new WeekDateSession('student', client);
+  await next.restore();
+  await next.flush();
+  expect(plansRepository.updateWeekDates).not.toHaveBeenCalled();
+});
+
+test('logout waits for the date save but a stalled chat cannot block sign-out', async () => {
+  const session = new WeekDateSession('student', client);
+  let release!: () => void;
+  jest.mocked(chatRepository.open).mockReturnValueOnce(new Promise(resolve => {
+    release = () => resolve({ conversation: { id: 'chat', other_party: { display_name: 'Sam' } } as Conversation });
+  }));
+  await session.change(original, 4, [move]);
+  await session.beforeLogout();
+  expect(plansRepository.updateWeekDates).toHaveBeenCalledTimes(1);
+  expect(client.getQueryData(key)).toMatchObject({ days: [{ shifted_to_date: move.to_date }] });
+  release();
+  await session.flush();
+});
+
+test('undo clears the durable entry even when both local writes fail', async () => {
+  const session = new WeekDateSession('student', client);
+  await session.change(original, 4, [move]);
+  jest.mocked(AsyncStorage.setItem).mockRejectedValueOnce(new Error('full')).mockRejectedValueOnce(new Error('full'));
+  await session.undo();
+  const next = new WeekDateSession('student', client);
+  await next.restore();
+  await next.flush();
+  expect(plansRepository.updateWeekDates).not.toHaveBeenCalled();
+});
+
+test('a chat reply from the previous login cannot erase the same student’s newer release', async () => {
+  jest.useFakeTimers();
+  const previous = new WeekDateSession('student', client);
+  let started!: () => void, release!: () => void;
+  const sending = new Promise<void>(resolve => { started = resolve; });
+  jest.mocked(chatRepository.send).mockImplementationOnce(() => new Promise(resolve => {
+    started();
+    release = () => resolve({ message: { id: 'late' } } as Awaited<ReturnType<typeof chatRepository.send>>);
+  }));
+  await previous.change(original, 4, [move]);
+  const oldFlight = previous.flush();
+  await sending;
+  const user = useSessionStore.getState().user!;
+  useSessionStore.setState({ user: null });
+  useSessionStore.setState({ user: { ...user } });
+  const current = new WeekDateSession('student', client);
+  const later = { ...move, from_date: move.to_date, to_date: '2026-12-26' };
+  await current.change(original, 4, [later]);
+  jest.clearAllTimers();
+  release();
+  await oldFlight;
+  const reopened = new WeekDateSession('student', client);
+  await reopened.restore();
+  await reopened.flush();
+  expect(plansRepository.updateWeekDates).toHaveBeenLastCalledWith('plan', 4, [later]);
+});

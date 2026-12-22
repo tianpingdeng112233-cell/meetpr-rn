@@ -26,7 +26,8 @@ export type DemoMessage = {
 export function buildDemoSeed(today: string) {
   let serial = 1;
   const id = () => demoId(serial++);
-  const start = offsetDate(today, -21);
+  const weekDates = process.env.EXPO_PUBLIC_DEMO_WEEK_DATES === '1';
+  const start = offsetDate(today, weekDates ? -23 : -21);
   const timestamp = `${start}T12:00:00Z`;
   const user: User = { id: id(), phone: null, email: 'alex@example.test', name: 'Alex Chen', role: 'coached_student', created_at: timestamp };
   const coach: User = { id: id(), phone: null, email: 'sam@example.test', name: 'Sam Carter', role: 'coach', created_at: timestamp };
@@ -77,6 +78,7 @@ export function buildDemoSeed(today: string) {
   const accessoryEfforts = [6.5, 7.5, 8, 7, 8.5, 9];
   for (let week = 1; week <= 6; week++) {
     for (let slot = 0; slot < 4; slot++) {
+      if (weekDates && week === 4 && slot === 3) continue;
       const day = { id: id(), plan_id: plan.id, day_of_week: slot * 2 + 1, week_number: week, sort_order: slot,
         shifted_to_date: null, completed_at: null as string | null, completion_source: null as 'manual' | null, exercises: [] as PlanExercise[] };
       const date = recommendedDate(plan, day);
@@ -119,7 +121,7 @@ export function buildDemoSeed(today: string) {
   const conversationId = id();
   const current = plan.days.find(day => recommendedDate(plan, day) === today)!;
   const set = current.exercises[0].sets[0];
-  const sharedSet: ChatSetRef = { v: 1, source: 'planned', exerciseName: 'Squat', setNumber: set.set_number,
+  const sharedSet: ChatSetRef = { v: 1, source: 'planned', exerciseName: exercises.find(item => item.id === current.exercises[0].exercise_id)!.name, setNumber: set.set_number,
     setTotal: current.exercises[0].sets.length, weightKg: set.target_weight, reps: set.target_reps,
     repsMax: set.target_reps_max, rpe: null, dayDate: today, setLogId: null, planSetId: set.id };
   const messages: DemoMessage[] = ['Your new training week is ready.', 'Thanks, the last session felt good.',
@@ -145,5 +147,8 @@ export function buildDemoSeed(today: string) {
         return { ...exercise, id: exerciseId, plan_day_id: dayId, sets: exercise.sets.map(set => ({ ...set, id: id(), plan_exercise_id: exerciseId })) };
       }) };
   });
+  if (weekDates) plan.week_date_options = [{
+    week_number: 4, dates: Array.from({ length: 7 }, (_, index) => offsetDate(today, index - 2)),
+  }];
   return { user, coach, profile, grant, exercises, plan, upcoming, logs, binding, feedback, conversation, messages, bodyWeights };
 }
