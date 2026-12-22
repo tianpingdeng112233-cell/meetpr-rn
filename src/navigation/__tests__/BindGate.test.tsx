@@ -1,6 +1,6 @@
 import { setLocaleOverride, t, type Locale } from '@/i18n';
 
-import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 import * as analytics from '@/analytics/client';
 import { AnalyticsEvent } from '@/analytics/types';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -497,15 +497,32 @@ test('unbound first-run with a stash keeps retry state when profile transport fa
   expect(hasText('tabs')).toBe(false);
 });
 
-test.each(['training', 'chat', 'history', 'e1rm', 'intensity'] as const)('the %s preview renders from the local seed and returns from invite details', async page => {
-  await act(async () => { renderer = create(<BindGate studentId={STUDENT_ID}><ShellPreview page={page} /></BindGate>); });
-  expect(hasText(t('shell.example'))).toBe(true);
-  expect(hasText(t(`shell.${page}`))).toBe(true);
-  await act(async () => press(t('shell.code')));
-  expect(codeField()).toBeDefined();
-  await act(async () => renderer.root.findByType(Modal).props.onRequestClose());
-  expect(hasText(t('shell.code'))).toBe(true);
-  expect(renderer.root.findAllByType(TextInput)).toHaveLength(0);
+describe.each<[Locale, string, string]>([
+  ['zh', '绑定教练', '等待Alex确认'],
+  ['en', 'Connect with a coach', 'Waiting for Alex to confirm'],
+  ['zh-Hant', '繫結教練', '等待Alex確認'],
+])('unbound previews in %s', (locale, label, waiting) => {
+  test.each(['training', 'chat', 'history', 'e1rm', 'intensity'] as const)('the %s preview renders from the local seed and returns from invite details', async page => {
+    setLocaleOverride(locale);
+    await act(async () => { renderer = create(<BindGate studentId={STUDENT_ID}><ShellPreview page={page} /></BindGate>); });
+    expect(hasText(t('shell.example'))).toBe(true);
+    expect(hasText(t(`shell.${page}`))).toBe(true);
+    expect(renderer.root.findAllByType(Text).map(node => node.props.children)).toContain(label);
+    await act(async () => press(label));
+    expect(codeField()).toBeDefined();
+    await act(async () => renderer.root.findByType(Modal).props.onRequestClose());
+    expect(hasText(label)).toBe(true);
+    expect(renderer.root.findAllByType(TextInput)).toHaveLength(0);
+  });
+
+  test('a pending request replaces the button with a card that opens waiting details', async () => {
+    setLocaleOverride(locale);
+    jest.mocked(bindRepository.mine).mockResolvedValue({ bind_request: pendingRequest });
+    await act(async () => { renderer = create(<BindGate studentId={STUDENT_ID}><ShellPreview page="training" /></BindGate>); });
+    expect(hasText(label)).toBe(false);
+    await act(async () => press(waiting));
+    expect(hasText(t('student.pendingBindView.copy001'))).toBe(true);
+  });
 });
 
 test('a completed profile can submit, leave and reopen pending details, then cancel back to the shell', async () => {
