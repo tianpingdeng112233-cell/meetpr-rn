@@ -8,6 +8,7 @@ import {
   type LiftFamily,
   type E1RMHistoryPoint,
 } from '@/domain/e1rm';
+import { coachNoteWithoutDropHint } from '@/domain/plan/prescription';
 import { scheduledDate } from '@/domain/plan/sequence';
 import {
   formatKg,
@@ -226,7 +227,7 @@ export function historyWeekNumber(startDate: string, dateText: string): number {
 function notesForExercise(exercise: PlanDetail['days'][number]['exercises'][number]) {
   const values = [
     exercise.notes,
-    ...exercise.sets.map((set) => set.coach_note),
+    ...exercise.sets.map(coachNoteWithoutDropHint),
   ].filter((value): value is string => Boolean(value?.trim()));
   return [...new Set(values)];
 }

@@ -199,9 +199,14 @@ export class SetSyncQueue {
     return { id: log.id, logged_at: log.logged_at };
   }
   /** Display provenance outlives acknowledged receipts and never enters an API request. */
-  async rememberOriginalWeight(stableSetId: string, loggedDate: string, weightText: string) {
+  async rememberOriginalWeight(stableSetId: string, loggedDate: string, weightText: string, keep: 'first' | 'latest' = 'first') {
     await this.ready;
-    if (this.disposed || this.state.originalWeights?.[stableSetId]?.loggedDate === loggedDate) return;
+    const previous = this.state.originalWeights?.[stableSetId];
+    if (
+      this.disposed ||
+      (previous?.loggedDate === loggedDate && (keep === 'first' || previous.weightText === weightText))
+    )
+      return;
     this.state = { ...this.state, originalWeights: { ...this.state.originalWeights, [stableSetId]: { weightText, loggedDate } } };
     this.emit(); await this.persist();
   }

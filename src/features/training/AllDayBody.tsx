@@ -1,3 +1,4 @@
+import { hasLiveDrop } from './suggestion-gating';
 import { allowsHistoricalWeight } from './accessory-history-weight';
 import { EffortHelpButton } from './EffortHelpButton';
 import { prescriptionDifferences } from '@/domain/plan/prescription-result';
@@ -84,7 +85,7 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
       const warmups = block.rows.filter(row => row.kind === 'warmup');
       const summary = summarizeExercise(block.exercise.sets,
         workingRows.flatMap<ExerciseSummaryActual>(row => row.sourceLog ? [row.sourceLog] : row.kind && (row.weightText || row.repsText || row.rpeText) ? [allDayLogRequest(row)] : []),
-        workingRows.filter(row => !row.sourceLog && row.weightText).map(row => ({ plan_set_id: row.planSet.id, weight_kg: row.weightText })),
+        workingRows.filter(row => (!row.sourceLog || hasLiveDrop(row)) && row.weightText).map(row => ({ plan_set_id: row.planSet.id, weight_kg: row.weightText })),
         { unit, alignRangeSets: true, effortKinds: Object.fromEntries(workingRows.map(row => [row.setIndex, row.effortKind ?? 'rpe'])), labels: { bodyweight: t('loadTypes.bodyweight'), freeWeight: t('training.allDay.freeWeight'), topSet: t('training.allDay.topSet'), unrecorded: t('training.allDay.unrecorded') } });
       const toggleExpanded = () => { if (expanded) pad.current?.dismiss(); onExpand(block.exercise.id); };
       const content = <View key={block.exercise.id} style={{ flexDirection: 'row', gap: 12 }}>
@@ -147,6 +148,10 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
                 };
                 const historyPrefill = Boolean(display.weightPrefilledFromHistory && !row.sourceLog);
                 const prescription = decodePrescription(row.planSet);
+                const waitingLoad =
+                  prescription.topSetDropKg != null && !display.weightText && row.status === 'pending'
+                    ? t('training.allDay.topSetDrop', [prescription.topSetDropKg])
+                    : null;
                 const target = row.kind ? '' : setTarget(prescription, unit);
                 const note = prescriptionNote(row.planSet);
                 const percentage = !target && prescription.intensity?.kind === 'pct' ? <Text style={{ ...font.body(11), color: colors.textSecondary, marginRight: 8 }}>{`${prescription.intensity.value}%`}</Text> : null;
@@ -194,9 +199,10 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
                       onAccessibilityAction={event => { if (removable && event.nativeEvent.actionName === 'remove') onRemoveSet(row); }}
                       onPress={() => edit(row)} style={{ ...cell, flex: 1 }}>
                       <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: spacing.xs }}>
-                        <Text {...singleLine} testID={`all-day-weight-${row.stableSetId}`} style={{ ...font.mono(15, 'semibold'), flexShrink: 1, color: textColor }}>{displayWeight(display.weightText, unit) || '—'}</Text>
-                        <Text style={{ ...font.body(12), color: colors.textMuted }}>{unit}</Text>
+                        <Text {...singleLine} testID={`all-day-weight-${row.stableSetId}`} style={{ ...font.mono(15, 'semibold'), flexShrink: 1, color: waitingLoad ? colors.textMuted : textColor }}>{waitingLoad ?? (displayWeight(display.weightText, unit) || '—')}</Text>
+                        {!waitingLoad && <Text style={{ ...font.body(12), color: colors.textMuted }}>{unit}</Text>}
                       </View>
+                      {display.dropHint && <Text {...singleLine} style={{ ...font.body(10), color: colors.goldText }}>{display.dropHint}</Text>}
                       {!target && weightChanged && differences?.weight !== '—' ? <Text {...singleLine} style={{ ...font.body(10), color: colors.textMuted }}>{t('training.allDay.original', [unit === 'lb' ? differences!.weight!.replace(/\d+(?:\.\d+)?/g, value => displayWeight(value, unit)) : differences!.weight!])}</Text> : null}
                     </Pressable>
                     <Pressable testID={`all-day-edit-reps-${row.stableSetId}`} disabled={!editable} accessibilityRole="button" accessibilityLabel={t('student.accessory.pad.reps')} onPress={() => edit(row, 'reps')} style={{ ...cell, width: spacing.point52 }}>

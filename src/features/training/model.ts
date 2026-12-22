@@ -32,6 +32,7 @@ export type WorkoutSetDraft = {
   effortKind?: 'rpe' | 'rir';
   sourceLog: SetLog | null;
   /** Local display provenance; absent in older persisted drafts and never sent to the API. */
+  dropHint?: string | null;
   previousWeightKg?: number | null;
   weightPrefilledFromHistory?: boolean;
   weightEdited?: boolean;

@@ -5,7 +5,7 @@ import { CycleOutlookSheet } from './CycleOutlookSheet';
 import { indexAccessoryWeights } from './accessory-history-weight';
 import { useEffortChoices, historicalEffortChoices } from './effort-preferences';
 import { decodePrescription } from '@/domain/plan/prescription';
-import { weightSuggestionOutcome } from './suggestion-gating';
+import { cycleDropResult, pendingEditWeight, weightSuggestionOutcome } from './suggestion-gating';
 import { useMineBindRequest } from '@/api/domains/bind';
 import { useExerciseCatalog } from '@/api/domains/exercises';
 import { useOnboardingProfile } from '@/api/domains/onboarding';
@@ -72,7 +72,7 @@ import { createExerciseMetadataResolver, exerciseTitle } from './exercise-metada
 import { LoadGeneration } from './load-generation';
 import type { SessionReview, TrainingLoadState, WorkoutSetDraft } from './model';
 import { RestTimer } from './RestTimer';
-import { currentRestExercise, gymDayText, parseFiniteDecimal } from './policy';
+import { currentRestExercise, gymDayText, parseFiniteDecimal, prescribedRestSeconds } from './policy';
 import { saveErrorCopy } from './save-errors';
 import { SerialTaskQueue } from './serial-task-queue';
 import { readReview, trainingE1RMRepository, writeReview } from './storage';
@@ -93,6 +93,7 @@ export function TodayWorkoutView() {
   const workoutScroll = useRef<ScrollView>(null);
   const [outlookOwner, setOutlookOwner] = useState<string | null>(null);
   const [restTop, setRestTop] = useState(160);
+  const [lastCompletedSetId, setLastCompletedSetId] = useState<string | null>(null);
   const [restCompletionSignal, setRestCompletionSignal] = useState(0);
   const accessoryPad = useRef<{ row: View; top: number } | null>(null);
   const workoutContent = useRef<View>(null!);
@@ -775,7 +776,12 @@ export function TodayWorkoutView() {
           failed: input.failed,
         };
         if (!input.quickLogDate && input.originalWeightText != null) {
-          await setSyncQueue.rememberOriginalWeight(draft.stableSetId, logDate, input.originalWeightText);
+          await setSyncQueue.rememberOriginalWeight(
+            draft.stableSetId,
+            logDate,
+            input.originalWeightText,
+            draft.planSet.top_set_drop_kg != null ? 'latest' : 'first',
+          );
         }
         const response = input.quickLogDate ? await upsert.mutateAsync(request) : await setSyncQueue.enqueue({
           stableSetId: draft.stableSetId, dayId: draft.exercise.plan_day_id, exerciseId: draft.exercise.exercise_id, loggedDate: logDate,
@@ -896,9 +902,11 @@ export function TodayWorkoutView() {
       await setSyncQueue.saveDraft(row);
       return `local:${row.stableSetId}`;
     }
-    const id = await commit({ stableSetId: row.stableSetId, weightText: row.weightText, repsText: row.repsText,
+    const next = cycleDropResult(row, request);
+    if (next.weightText !== row.weightText) request = { ...request, weight_kg: null };
+    const id = await commit({ stableSetId: row.stableSetId, weightText: next.weightText, repsText: row.repsText,
       rpeText: row.rpeText, effortKind: row.effortKind, failed: Boolean(request.failed), completed: request.completed,
-      originalWeightText: row.originalWeightText, accessory: { request, mode: 'all' } });
+      originalWeightText: next.originalWeightText, accessory: { request, mode: 'all' } });
     if (!id) throw new Error('Set unavailable');
     return id;
   };
@@ -922,7 +930,10 @@ export function TodayWorkoutView() {
   };
   const saveEditedRow = (row: WorkoutSetDraft) => {
     const completed = Boolean(row.kind || row.status === 'complete');
-    void saveRow(row, { ...allDayLogRequest(row), completed, failed: row.status === 'failed' }).catch(() => undefined);
+    const edited = { ...row, weightText: pendingEditWeight(row) };
+    void saveRow(edited, { ...allDayLogRequest(edited), completed, failed: row.status === 'failed' }).catch(
+      () => undefined,
+    );
   };
   const editor = useAllDayEditor(saveEditedRow, id => exerciseTitle(resolveExerciseMetadata(id)), onAccessoryPadLayout, `${reviewKey}:${trainingVisible}:${editable}:${workoutProfile?.unit_preference}`, workoutProfile?.unit_preference === 'lb' ? 'lb' : 'kg', rememberEffort, liveDrafts, addSet, trainingActions);
   const toggleExercise = async (id: string) => {
@@ -1093,8 +1104,13 @@ export function TodayWorkoutView() {
                 const request = { ...allDayLogRequest(row), completed: row.status === 'pending', failed: row.status === 'complete' };
                 void saveRow(row, request).then(() => {
                   recordSingle([row]);
-                  if (request.completed) Vibration.vibrate(15);
-                  else if (request.failed) Vibration.vibrate([0, 20, 25, 20]);
+                  if (request.completed) {
+                    setLastCompletedSetId(row.planSet.id);
+                    Vibration.vibrate(15);
+                  } else {
+                    setLastCompletedSetId((id) => (id === row.planSet.id ? null : id));
+                    if (request.failed) Vibration.vibrate([0, 20, 25, 20]);
+                  }
                 }).catch(() => undefined);
               }}
               onExpand={id => { setSwipeOffer(null); setExpandedExercises(current => ({ ...current, [reviewKey]: sheet.exercises.find(block => block.exercise.id === id)?.collapsed ? id : null })); }}
@@ -1119,7 +1135,7 @@ export function TodayWorkoutView() {
         ) : null}
       </ScrollView>
       <RestTimer key={studentId} dayId={selectedDayID ?? undefined} exerciseId={restExercise?.exercise_id} studentId={studentId} exerciseName={restExercise ? exerciseTitle(resolveExerciseMetadata(restExercise.exercise_id)) : ''}
-        prescribed={restExercise?.sets.slice().sort((a, b) => a.set_number - b.set_number).find(set => set.rest_seconds !== null)?.rest_seconds}
+        prescribed={prescribedRestSeconds(restExercise, lastCompletedSetId)}
         accessory={isAccessoryExercise(restExercise ? resolveExerciseMetadata(restExercise.exercise_id)?.exerciseType : undefined)}
         startupBlocked={outlookOpen || trainingModalVisible}
         visible={trainingVisible && editable && state.kind === 'loaded' && !showEmpty && Boolean(restExercise) && !editor.editing && !completionPhase && !pickerVisible && !noteRow}

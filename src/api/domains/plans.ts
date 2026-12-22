@@ -53,6 +53,7 @@ export const PlanSetSchema = z.object({
     .nullable()
     .optional(),
   target_pct: DecimalStringSchema.nullable().optional(),
+  top_set_drop_kg: DecimalStringSchema.nullish(),
   target_rpe: DecimalStringSchema.nullable().optional(),
   rir_target: z.number().int().nullable().optional(),
   rpe_low: DecimalStringSchema.nullable().optional(),

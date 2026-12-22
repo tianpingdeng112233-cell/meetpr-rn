@@ -1,3 +1,4 @@
+import { prefillTopSetDrop } from './suggestion-gating';
 import { withAccessoryWeightHistory, type AccessoryWeightHistory } from './accessory-history-weight';
 import type { CompletionBody, PlanDay, PlanExercise } from '@/api/domains/plans';
 import { effortFields, emptyEffortKind, type EffortKind } from './actual-effort';
@@ -18,8 +19,11 @@ export type AllDaySheet = { exercises: AllDayExercise[] };
 
 export function buildAllDaySheet(planDay: PlanDay, logs: readonly SetLog[], suggestions: readonly AllDayWeightSuggestion[],
   options: { accessoryHistory?: AccessoryWeightHistory; effortPreferences?: Readonly<Record<string, EffortKind>>; drafts?: readonly WorkoutSetDraft[]; exerciseChecks?: Readonly<Record<string, boolean>>; expandedExerciseId?: string | null } = {}): AllDaySheet {
-  const rows = (options.drafts ?? [...synthesizeDrafts(planDay, logs), ...studentAddedDrafts(planDay.id, logs)]).map(row => {
-    row = withAccessoryWeightHistory(row, options.accessoryHistory);
+  const drafts = options.drafts ?? [...synthesizeDrafts(planDay, logs), ...studentAddedDrafts(planDay.id, logs)];
+  const rows = drafts.map(row => {
+    row = row.planSet.top_set_drop_kg == null
+      ? withAccessoryWeightHistory(row, options.accessoryHistory)
+      : prefillTopSetDrop(row, drafts);
     const kind = row.rpeText ? row.effortKind : row.kind === 'warmup' ? row.effortKind : emptyEffortKind(row.planSet, options.effortPreferences?.[row.exercise.exercise_id]);
     row = { ...row, effortKind: kind, status: row.sourceLog?.assumed && !row.sourceLog.filled_by ? 'pending' : row.status };
     if (row.sourceLog || row.kind) return row;

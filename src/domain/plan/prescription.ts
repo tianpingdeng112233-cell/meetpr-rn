@@ -9,6 +9,7 @@ export type Intensity =
   | { kind: 'rpeRange'; low: number; high: number };
 export type Prescription = {
   weightKg?: number;
+  topSetDropKg?: number;
   weightRange?: { low: number; high: number };
   intensity?: Intensity;
   percentageAnchor?: PercentageAnchor;
@@ -34,10 +35,15 @@ export function effectiveLoadMode(set: PlanSet): PlanSet['load_mode'] {
   return set.load_mode ?? (isLegacyBodyweightProjection(set) ? 'bodyweight' : undefined);
 }
 
+export function coachNoteWithoutDropHint(set: PlanSet): string | null {
+  if (set.top_set_drop_kg == null) return set.coach_note;
+  return set.coach_note?.replace(/(?:^|\r?\n)顶组 -\d+(?:\.5)? kg$/, '') || null;
+}
+
 export function prescriptionNote(set: PlanSet): string | null {
   return isLegacyBodyweightProjection(set)
     ? set.coach_note?.replace(bodyweightMarker, '$1$3').trim() || null
-    : set.coach_note;
+    : coachNoteWithoutDropHint(set);
 }
 
 export function decodePrescription(set: PlanSet): Prescription {
@@ -48,6 +54,7 @@ export function decodePrescription(set: PlanSet): Prescription {
   const mode = effectiveLoadMode(set);
   if (mode === 'bodyweight' || mode === 'free_weight' || mode === 'weight_range') {
     result.loadMode = mode;
+    if (set.top_set_drop_kg != null) result.topSetDropKg = numeric(set.top_set_drop_kg);
     if (mode === 'bodyweight') result.weightKg = numeric(set.target_weight);
     if (mode === 'weight_range') {
       const low = numeric(set.weight_low);
@@ -121,7 +128,12 @@ export function intensityText(intensity?: Intensity, inline = false): string {
   }
 }
 export function hasCoachWeight(p: Prescription): boolean {
-  return p.weightKg != null || p.loadMode === 'weight_range' || p.loadMode === 'bodyweight';
+  return (
+    p.topSetDropKg != null ||
+    p.weightKg != null ||
+    p.loadMode === 'weight_range' ||
+    p.loadMode === 'bodyweight'
+  );
 }
 
 export function targetIntensityText(p: Prescription, inline = false): string {
@@ -156,6 +168,8 @@ export function prescribed(
     p.repsMax == null
       ? `${p.reps}`
       : `${p.reps}${p.loadMode ? '–' : '-'}${p.repsMax}`;
+  if (p.topSetDropKg != null)
+    return `${reps}${p.intensity ? ` · ${targetIntensityText(p)}` : ''} · ${t('training.allDay.topSetDrop', [p.topSetDropKg])}`;
   if (p.loadMode === 'free_weight' || p.loadMode === 'bodyweight')
     return `${reps}${p.intensity ? ` · ${targetIntensityText(p)}` : ''} · ${t(p.loadMode === 'bodyweight' ? 'loadTypes.bodyweight' : 'loadTypes.freeWeight')}`;
   if (!p.loadMode && p.weightKg !== undefined)
