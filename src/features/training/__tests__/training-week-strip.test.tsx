@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { StyleSheet, Text } from 'react-native';
+import { Toast } from '@/design/Toast';
 import { day, plan } from '@/domain/plan/test-fixtures';
 import { trainingWeekStrip } from '@/domain/plan/week-strip';
 import { setLocaleOverride } from '@/i18n';
 import { TrainingWeekStrip } from '../TrainingWeekStrip';
 
+jest.mock('react-native-safe-area-context', () =>
+  (jest.requireActual('react-native-safe-area-context/jest/mock') as { default: unknown }).default);
 jest.mock('@react-native-async-storage/async-storage', () =>
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   require('@react-native-async-storage/async-storage/jest/async-storage-mock'));
@@ -81,7 +84,7 @@ test('date circles shrink to fit a 360dp screen and the selection ring takes no 
   expect(StyleSheet.flatten(rings[0].props.style).position).toBe('absolute');
 });
 
-test('rest and training dates reserve the same circle height on regular and scrolling weeks', () => {
+test('rest and training dates reserve the same circle height on narrow and wide calendar pages', () => {
   const fixture = plan([
     day('first'), day('second', { week_number: 2 }),
     day('last', { week_number: 2, day_of_week: 7, shifted_to_date: '2026-09-22' }),
@@ -103,7 +106,7 @@ function adjustableStrip() {
   const fixture = plan([
     day('done', { completed_at: '2026-09-07T12:00:00Z' }), day('lift', { day_of_week: 3 }),
     day('next', { week_number: 2 }),
-  ], { week_date_options: [{ week_number: 1, dates: ['2026-09-07', '2026-09-09', '2026-09-10'] }] });
+  ], { date_window: { from: '2026-09-09', to: '2026-09-14' } });
   const select = jest.fn(), move = jest.fn();
   act(() => { renderer = create(<TrainingWeekStrip plan={fixture} strip={trainingWeekStrip(fixture, null, '2026-09-08')}
     onSelect={select} onMove={move} />); });
@@ -143,7 +146,7 @@ test('accessible moves list only permitted destinations and follow the same drop
   const { move } = adjustableStrip();
   const cell = renderer.root.findAllByProps({ testID: 'week-cell-2026-09-09' })[0];
   expect(cell.props.accessibilityActions).toContainEqual({ name: '2026-09-10', label: 'Move to Thu 9/10' });
-  expect(cell.props.accessibilityActions).toHaveLength(2);
+  expect(cell.props.accessibilityActions).toHaveLength(5);
   act(() => cell.props.onAccessibilityAction({ nativeEvent: { actionName: '2026-09-10' } }));
   expect(move).toHaveBeenCalledWith('lift', '2026-09-10');
 });
@@ -158,4 +161,146 @@ test('only a permitted cell lights up and dropping outside cancels the drag', ()
   act(() => cell().onResponderRelease(event(182, 500)));
   expect(select).not.toHaveBeenCalled();
   expect(move).not.toHaveBeenCalled();
+});
+
+test('the original responder keeps dragging Sunday after a 450ms arrow turn and drops on Monday', () => {
+  jest.useFakeTimers();
+  try {
+    const fixture = plan([day('first'), day('sun', { day_of_week: 7 }), day('wed', { week_number: 2, day_of_week: 3 })],
+      { date_window: { from: '2026-09-07', to: null } });
+    const move = jest.fn(), select = jest.fn(), lock = jest.fn();
+    act(() => { renderer = create(<TrainingWeekStrip plan={fixture} strip={trainingWeekStrip(fixture)}
+      onSelect={select} onMove={move} onLock={lock} />); });
+    act(() => renderer.root.findByProps({ testID: 'week-calendar' }).props.onLayout({ nativeEvent: { layout: { width: 292, height: 70 } } }));
+    const source = renderer.root.findByProps({ testID: 'week-cell-2026-09-13' });
+    const event = (pageX: number) => ({ nativeEvent: { pageX, pageY: 220, locationX: 20, locationY: 46 } });
+    act(() => source.props.onResponderGrant(event(316)));
+    act(() => source.props.onResponderMove(event(360)));
+    act(() => { jest.advanceTimersByTime(449); });
+    expect(copy()).not.toContain('14');
+    act(() => { jest.advanceTimersByTime(1); });
+    expect(copy()).toContain('14');
+    expect(lock).toHaveBeenLastCalledWith(true);
+    expect(select).not.toHaveBeenCalled();
+    act(() => source.props.onResponderMove(event(64)));
+    expect(renderer.root.findByProps({ testID: 'week-over-2026-09-14' })).toBeTruthy();
+    act(() => source.props.onResponderRelease(event(64)));
+    expect(move).toHaveBeenCalledWith('sun', '2026-09-14');
+    expect(lock).toHaveBeenLastCalledWith(false);
+  } finally { jest.useRealTimers(); }
+});
+
+function edgeDrag(to: string | null = null, mondayDone = false) {
+  const fixture = plan([day('tue', { day_of_week: 2 }), day('wed', { day_of_week: 3 }), day('sun', { day_of_week: 7 }),
+    ...(mondayDone ? [day('done', { week_number: 2, completed_at: '2026-09-14T10:00:00Z' })] : [])],
+    { date_window: { from: '2026-09-07', to } });
+  const move = jest.fn(), next = jest.fn();
+  act(() => { renderer = create(<><TrainingWeekStrip plan={fixture} strip={trainingWeekStrip(fixture)}
+    onSelect={jest.fn()} onMove={move} onNextPlan={next} /><Toast /></>); });
+  act(() => renderer.root.findByProps({ testID: 'week-calendar' }).props.onLayout({ nativeEvent: { layout: { width: 292, height: 70 } } }));
+  const source = renderer.root.findByProps({ testID: 'week-cell-2026-09-08' });
+  const event = (pageX: number) => ({ nativeEvent: { pageX, pageY: 220, locationX: 20, locationY: 46 } });
+  act(() => source.props.onResponderGrant(event(106)));
+  return {
+    move, next, source,
+    track: (x: number) => act(() => source.props.onResponderMove(event(x))),
+    release: (x: number) => act(() => source.props.onResponderRelease(event(x))),
+  };
+}
+
+test('hovering over training previews the new training date and offers the same adjacent dates to TalkBack', () => {
+  const { track, release, move, source } = edgeDrag();
+  expect(source.props.accessibilityActions).toContainEqual({ name: '2026-09-14', label: 'Move to Mon 9/14' });
+  track(148);
+  expect(renderer.root.findByProps({ testID: 'week-over-2026-09-09' })).toBeTruthy();
+  expect(renderer.root.findByProps({ testID: 'week-preview-2026-09-10' })).toBeTruthy();
+  release(148);
+  expect(move).toHaveBeenCalledWith('tue', '2026-09-09');
+});
+
+test('edge turns stay within one week, can return and cancel on the arrow without leaving this plan', () => {
+  jest.useFakeTimers();
+  try {
+    const { track, release, move, next } = edgeDrag();
+    const wait = (ms: number) => act(() => { jest.advanceTimersByTime(ms); });
+    track(20); wait(500);
+    expect(copy()).toContain('7');
+    track(360); wait(300); track(300); wait(200);
+    expect(copy()).toContain('7');
+    track(360); wait(450);
+    expect(copy()).toContain('14');
+    expect(renderer.root.findByProps({ testID: 'week-turn-left' })).toBeTruthy();
+    track(361); wait(950);
+    expect(copy()).toContain('14');
+    track(200); track(20); wait(450);
+    expect(copy()).toContain('7');
+    track(200); track(360); wait(450);
+    expect(copy()).toContain('14');
+    release(360);
+    expect(copy()).toContain('7');
+    expect(move).not.toHaveBeenCalled();
+    expect(next).not.toHaveBeenCalled();
+  } finally { jest.useRealTimers(); }
+});
+
+test('a following plan keeps the right edge dark even with an ordinary next-plan arrow', () => {
+  jest.useFakeTimers();
+  try {
+    const { track, release, move, next } = edgeDrag('2026-09-13');
+    track(365);
+    expect(renderer.root.findAllByProps({ testID: 'week-turn-right' })).toHaveLength(0);
+    act(() => { jest.advanceTimersByTime(500); });
+    expect(copy()).not.toContain('14');
+    release(365);
+    expect(next).not.toHaveBeenCalled();
+    expect(move).not.toHaveBeenCalled();
+  } finally { jest.useRealTimers(); }
+});
+
+test('moving outside the strip cancels a charging arrow', () => {
+  jest.useFakeTimers();
+  try {
+    const { track, release } = edgeDrag();
+    track(360); track(395);
+    act(() => { jest.advanceTimersByTime(500); });
+    expect(copy()).not.toContain('14');
+    release(395);
+  } finally { jest.useRealTimers(); }
+});
+
+test('an already completed Monday does not hide the next-plan limit on the rest of that week', () => {
+  const { track, release } = edgeDrag('2026-09-14', true);
+  track(360);
+  release(360);
+  expect(copy()).toContain('Any later would overlap your next plan.');
+});
+
+test('same-date workouts from older plans stay reachable inside a single weekday slot', () => {
+  const fixture = plan([
+    day('first', { day_of_week: 2, shifted_to_date: '2026-09-10', completed_at: '2026-09-07T12:00:00Z' }),
+    day('second', { day_of_week: 4 }),
+  ]);
+  const select = jest.fn();
+  act(() => { renderer = create(<TrainingWeekStrip plan={fixture} strip={trainingWeekStrip(fixture, 'first')} onSelect={select} />); });
+  const second = renderer.root.findAll(node => node.props.onPress && node.props.accessibilityLabel?.startsWith('W1D2,'))[0];
+  expect(second).toBeDefined();
+  act(() => second.props.onPress());
+  expect(select).toHaveBeenCalledWith('second');
+  expect(copy().filter(value => value === 'Thu')).toHaveLength(1);
+});
+
+test('an unfinished second workout at a shared date can be dragged and has the same TalkBack actions', () => {
+  const fixture = plan([day('first', { day_of_week: 2, completed_at: '2026-09-08T12:00:00Z' }),
+    day('second', { day_of_week: 3, shifted_to_date: '2026-09-08' })], { date_window: { from: '2026-09-07', to: null } });
+  const move = jest.fn();
+  act(() => { renderer = create(<TrainingWeekStrip plan={fixture} strip={trainingWeekStrip(fixture, 'first')}
+    onSelect={jest.fn()} onMove={move} />); });
+  act(() => renderer.root.findByProps({ testID: 'week-calendar' }).props.onLayout({ nativeEvent: { layout: { width: 292, height: 114 } } }));
+  const second = renderer.root.findAll(node => node.props.accessibilityLabel?.startsWith('W1D2,'))[0];
+  expect(second.props.accessibilityActions).toContainEqual({ name: '2026-09-14', label: 'Move to Mon 9/14' });
+  const touch = (pageX: number) => ({ nativeEvent: { pageX, pageY: 200, locationX: 20, locationY: 22 } });
+  act(() => second.props.onResponderGrant(touch(106)));
+  act(() => second.props.onResponderMove(touch(148)));
+  act(() => second.props.onResponderRelease(touch(148)));
+  expect(move).toHaveBeenCalledWith('second', '2026-09-09');
 });

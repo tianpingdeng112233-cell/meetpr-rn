@@ -1,18 +1,37 @@
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Vibration, type GestureResponderEvent } from 'react-native';
-import type { TrainingCalendarCell, TrainingWeek } from '@/domain/plan/week-strip';
+import { showToast } from '@/design/Toast';
+import { t } from '@/i18n';
+import { mondayOf, offsetDate, type TrainingCalendarCell, type TrainingDateTargets } from '@/domain/plan/week-strip';
 
+type Side = -1 | 1;
 type Touch = {
-  index: number; startX: number; startY: number; localX: number; localY: number;
-  movable: boolean; lifted: boolean; moved: boolean;
+  index: number; startX: number; startY: number; localX: number; localY: number; rowTop: number;
+  source: TrainingCalendarCell; targets?: TrainingDateTargets; page: string;
+  blocked?: boolean; unlock?: () => void;
+  lifted: boolean; moved: boolean; side?: Side; turned?: Side;
 };
+export const TURN_MS = 450;
+export const ARROW_WIDTH = 44;
+const EDGE = 40;
 
-export function useWeekDrag(week: TrainingWeek | null, width: number, step: number,
-  onSelect: (id: string) => void, swipe: (dx: number, dy: number) => void, onMove?: (day: string, date: string) => void, onLock?: (locked: boolean) => void) {
-  const enabled = !!(onMove && week?.destinations.length && week.cells.some(cell => cell.status !== 'done'));
+function pageContains(dates: Iterable<string>, monday: string) {
+  const end = offsetDate(monday, 7);
+  for (const date of dates) if (date >= monday && date < end) return true;
+  return false;
+}
+
+function canTurn(touch: Touch, side: Side) {
+  const page = offsetDate(touch.page, side * 7);
+  return page === mondayOf(touch.source.date) || !!touch.targets && pageContains(touch.targets.moves.keys(), page);
+}
+
+export function useWeekDrag(width: number, step: number, onSelect: (id: string) => void,
+  swipe: (dx: number, dy: number) => void, onMove?: (day: string, date: string) => void, onLock?: (locked: boolean) => void) {
   const [shake] = useState(() => new Animated.Value(0));
   const [shaking, setShaking] = useState<number>();
   const holdTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const turnTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const wobble = (index: number) => {
     setShaking(index);
     Animated.sequence([-4, 4, 0].map(toValue => Animated.timing(shake, {
@@ -20,43 +39,60 @@ export function useWeekDrag(week: TrainingWeek | null, width: number, step: numb
     }))).start(() => setShaking(undefined));
   };
   const gesture = useRef<Touch | null>(null);
-  const scroll = useRef(0);
   const height = useRef(70);
   const [position] = useState(() => new Animated.ValueXY());
-  const [locked, setLocked] = useState(false);
   const [floating, setFloating] = useState<TrainingCalendarCell>();
+  const [drag, setDrag] = useState<Touch>();
   const [over, setOver] = useState<string>();
-
-  function lock(value: boolean) {
-    setLocked(value);
-    onLock?.(value);
-  }
 
   useEffect(() => () => {
     clearTimeout(holdTimer.current);
-    if (gesture.current?.movable) onLock?.(false);
+    clearTimeout(turnTimer.current);
+    gesture.current?.unlock?.();
     gesture.current = null;
-  }, [onLock, week?.number]);
+  }, []);
+
+  function arm(touch: Touch, side?: Side) {
+    if (touch.turned !== side) touch.turned = undefined;
+    if (touch.side === side) return;
+    clearTimeout(turnTimer.current);
+    touch.side = side;
+    setDrag({ ...touch });
+    if (!side || touch.turned || !canTurn(touch, side)) return;
+    turnTimer.current = setTimeout(() => {
+      touch.page = offsetDate(touch.page, side * 7);
+      touch.turned = side;
+      setDrag({ ...touch });
+      Vibration.vibrate(10);
+    }, TURN_MS);
+  }
 
   function track(touch: Touch, event: GestureResponderEvent) {
     const dx = event.nativeEvent.pageX - touch.startX;
     const dy = event.nativeEvent.pageY - touch.startY;
     if (Math.hypot(dx, dy) > 6) touch.moved = true;
     if (touch.moved) clearTimeout(holdTimer.current);
-    const cell = week?.calendarCells[touch.index];
-    if (!touch.movable || !touch.moved || !cell) return;
+    if (!touch.targets || !touch.moved) return;
     if (!touch.lifted) {
       touch.lifted = true;
       Vibration.vibrate(15);
-      setFloating(cell);
+      setFloating(touch.source);
+      setDrag({ ...touch });
     }
-    const x = touch.index * step + touch.localX + dx;
-    const y = touch.localY + dy;
-    const left = x - scroll.current;
-    position.setValue({ x: left - 23, y: Math.max(-26, Math.min(20, y - 68)) });
-    const target = week.calendarCells[Math.floor((x + 1) / step)];
-    const date = left >= 0 && left < width && y > -70 && y < height.current + 70 &&
-      target && week.destinations.includes(target.date) ? target.date : undefined;
+    const stripWidth = width + ARROW_WIDTH * 2;
+    const x = ARROW_WIDTH + touch.index * step + touch.localX + dx;
+    const y = touch.rowTop + touch.localY + dy;
+    const near = x >= 0 && x <= stripWidth && y > -70 && y < height.current + 70;
+    const side = !near ? undefined : x < EDGE ? -1 : x >= stripWidth - EDGE ? 1 : undefined;
+    const center = Math.max(EDGE / 2, Math.min(stripWidth - EDGE / 2, x));
+    position.setValue({ x: center - ARROW_WIDTH - 23, y: Math.max(-26, Math.min(20, y - 68)) });
+    arm(touch, side);
+    const index = Math.floor((x - EDGE) * 7 / (stripWidth - 2 * EDGE));
+    const target = near && !side ? offsetDate(touch.page, index) : undefined;
+    const date = target && touch.targets.moves.has(target) ? target : undefined;
+    touch.blocked = target ? touch.targets.blockedByNextPlan.has(target)
+      : side === 1 && !touch.turned && !canTurn(touch, side) &&
+        pageContains(touch.targets.blockedByNextPlan, offsetDate(touch.page, 7));
     setOver(date);
     return date;
   }
@@ -65,48 +101,55 @@ export function useWeekDrag(week: TrainingWeek | null, width: number, step: numb
     const touch = gesture.current;
     if (!touch) return;
     gesture.current = null;
-    clearTimeout(holdTimer.current);
-    if (touch.movable) lock(false);
-    else if (event) swipe(event.nativeEvent.pageX - touch.startX, event.nativeEvent.pageY - touch.startY);
     const date = event && track(touch, event);
+    clearTimeout(holdTimer.current);
+    clearTimeout(turnTimer.current);
+    if (touch.targets) touch.unlock?.();
+    else if (event) swipe(event.nativeEvent.pageX - touch.startX, event.nativeEvent.pageY - touch.startY);
     setOver(undefined);
-    const source = week?.calendarCells[touch.index];
-    if (event && source?.kind === 'training' && !touch.moved) onSelect(source.day.id);
-    if (source?.kind !== 'training' || !touch.lifted) return;
+    setDrag(undefined);
+    const { source } = touch;
+    if (event && source.kind === 'training' && !touch.moved) onSelect(source.day.id);
+    if (source.kind !== 'training' || !touch.lifted) return;
     if (date && onMove) {
       setFloating(undefined);
       onMove(source.day.id, date);
     } else {
-      Animated.timing(position, { toValue: { x: (touch.index + 0.5) * step - 24 - scroll.current,
-        y: height.current / 2 - 13 }, duration: 180, useNativeDriver: true })
+      if (event && touch.blocked) showToast(t('weekDates.nextPlan'), 'notice');
+      Animated.timing(position, { toValue: { x: (touch.index + 0.5) * step - 24,
+        y: touch.rowTop ? touch.rowTop : 20 }, duration: 180, useNativeDriver: true })
         .start(({ finished }) => { if (finished) setFloating(undefined); });
     }
   }
 
-  function handlers(index: number, cell: TrainingCalendarCell) {
-    const movable = cell.kind === 'training' && cell.status !== 'done';
+  function handlers(index: number, cell: TrainingCalendarCell, targets?: TrainingDateTargets, rowTop = 0) {
     return {
-      testID: 'week-cell-' + cell.date,
+      testID: 'week-cell-' + cell.date + (rowTop ? '-' + rowTop : ''),
       onStartShouldSetResponder: () => true,
       onResponderGrant: ({ nativeEvent: e }: GestureResponderEvent) => {
         position.stopAnimation();
         setFloating(undefined);
-        gesture.current = { index, startX: e.pageX, startY: e.pageY, localX: e.locationX, localY: e.locationY,
-          movable, lifted: false, moved: false };
-        if (movable) lock(true);
-        else if (cell.kind === 'training') holdTimer.current = setTimeout(() => {
+        gesture.current = { index, rowTop, startX: e.pageX, startY: e.pageY, localX: e.locationX, localY: e.locationY,
+          source: cell, targets, page: mondayOf(cell.date), lifted: false, moved: false };
+        if (targets) {
+          gesture.current.unlock = () => onLock?.(false);
+          onLock?.(true);
+        } else if (cell.kind === 'training') holdTimer.current = setTimeout(() => {
           if (gesture.current) gesture.current.moved = true;
           wobble(index);
         }, 220);
-        return movable;
+        return !!targets;
       },
       onResponderMove: (event: GestureResponderEvent) => { if (gesture.current) track(gesture.current, event); },
-      onResponderTerminationRequest: () => !movable,
+      onResponderTerminationRequest: () => !gesture.current?.targets,
       onResponderTerminate: () => finish(),
       onResponderRelease: finish,
     };
   }
   const setHeight = (value: number) => { height.current = value; };
-  const setOffset = (value: number) => { scroll.current = value; };
-  return { enabled, shake, shaking, wobble, handlers, locked, floating, position, over, setHeight, setOffset };
+  return {
+    shake, shaking, handlers, active: drag, floating, position, over, setHeight,
+    hot: (side: Side) => !!drag && canTurn(drag, side),
+    charging: (side: Side) => drag?.side === side && !drag.turned && canTurn(drag, side),
+  };
 }

@@ -7,6 +7,7 @@ import type { OnboardingProfile } from '@/api/domains/onboarding';
 import type { BindRequest } from '@/api/domains/bind';
 import type { FeedbackItem } from '@/api/domains/feedback';
 import { toSetRefWire, type ChatSetRef, type Conversation, type SetRefWire } from '@/api/domains/chat';
+import { mondayOf } from '@/domain/plan/week-strip';
 import { recommendedDate } from '@/domain/plan/sequence';
 import { canonicalBody } from '@/features/chat/set-ref';
 
@@ -27,7 +28,8 @@ export function buildDemoSeed(today: string) {
   let serial = 1;
   const id = () => demoId(serial++);
   const weekDates = process.env.EXPO_PUBLIC_DEMO_WEEK_DATES === '1';
-  const start = offsetDate(today, weekDates ? -23 : -21);
+  const cutoff = weekDates ? mondayOf(today) : today;
+  const start = offsetDate(cutoff, weekDates ? -12 : -21);
   const timestamp = `${start}T12:00:00Z`;
   const user: User = { id: id(), phone: null, email: 'alex@example.test', name: 'Alex Chen', role: 'coached_student', created_at: timestamp };
   const coach: User = { id: id(), phone: null, email: 'sam@example.test', name: 'Sam Carter', role: 'coach', created_at: timestamp };
@@ -77,12 +79,13 @@ export function buildDemoSeed(today: string) {
   const mainEfforts = [[7.5, 8, 8.5], [8, 7.5, 9], [7.5, 8.5, 8], [8, 8.5, 7.5]];
   const accessoryEfforts = [6.5, 7.5, 8, 7, 8.5, 9];
   for (let week = 1; week <= 6; week++) {
-    for (let slot = 0; slot < 4; slot++) {
-      if (weekDates && week === 4 && slot === 3) continue;
-      const day = { id: id(), plan_id: plan.id, day_of_week: slot * 2 + 1, week_number: week, sort_order: slot,
+    // The date-adjustment demo starts on Wednesday. W2 ends on this week's Tuesday.
+    const slots = weekDates ? (week === 2 ? [4, 5, 7] : [1, 3, 5]) : [1, 3, 5, 7];
+    for (const [slot, weekday] of slots.entries()) {
+      const day = { id: id(), plan_id: plan.id, day_of_week: weekday, week_number: week, sort_order: slot,
         shifted_to_date: null, completed_at: null as string | null, completion_source: null as 'manual' | null, exercises: [] as PlanExercise[] };
       const date = recommendedDate(plan, day);
-      if (date < today) { day.completed_at = `${date}T15:00:00Z`; day.completion_source = 'manual'; }
+      if (date < cutoff) { day.completed_at = `${date}T15:00:00Z`; day.completion_source = 'manual'; }
       const indexes = [...mainPairs[slot], ...(slot % 2 === 0 ? [6, 7, 8] : [9, 10, 11])];
       indexes.forEach((index, order) => {
         const main = index < 3;
@@ -99,7 +102,7 @@ export function buildDemoSeed(today: string) {
             target_rpe: mode === 'rpe' ? '8' : null, rir_target: mode === 'rir' ? 2 : null,
             intensity_mode: mode === 'fixed_weight' ? 'weight' : 'rpe', target_value: mode === 'fixed_weight' ? String(weight) : '8',
             set_type: 'working', rest_seconds: main ? 180 : null, coach_note: mode === 'rir' ? '\u81ea\u91cd' : null, created_at: timestamp });
-          if (date < today) logs.push({ id: id(), student_id: user.id, plan_exercise_id: exercise.id, exercise_id: exercise.exercise_id,
+          if (date < cutoff) logs.push({ id: id(), student_id: user.id, plan_exercise_id: exercise.id, exercise_id: exercise.exercise_id,
             set_index: setIndex, weight_kg: String(main ? [130, 75, 160][index] + mainHistoryIncreases[mainAppearances[index]] : weight),
             reps: main ? 5 : 10 - (setIndex === 2 && (week + slot + order) % 7 === 0 ? 1 + (week + slot) % 2 : 0),
             rpe: String(main ? mainEfforts[mainAppearances[index] % mainEfforts.length][setIndex]
@@ -107,7 +110,7 @@ export function buildDemoSeed(today: string) {
             completed: true, failed: false, assumed: false, adhoc: false, logged_date: date, logged_at: `${date}T12:00:00Z` });
         }
         day.exercises.push(exercise);
-        if (main && date < today) mainAppearances[index]++;
+        if (main && date < cutoff) mainAppearances[index]++;
       });
       plan.days.push(day);
     }
@@ -119,11 +122,11 @@ export function buildDemoSeed(today: string) {
     text, posted_at: `${offsetDate(today, -6 + index * 2)}T16:00:00Z`, read_at: index < 2 ? `${offsetDate(today, -5 + index * 2)}T12:00:00Z` : null,
   }));
   const conversationId = id();
-  const current = plan.days.find(day => recommendedDate(plan, day) === today)!;
+  const current = plan.days.find(day => !day.completed_at)!;
   const set = current.exercises[0].sets[0];
   const sharedSet: ChatSetRef = { v: 1, source: 'planned', exerciseName: exercises.find(item => item.id === current.exercises[0].exercise_id)!.name, setNumber: set.set_number,
     setTotal: current.exercises[0].sets.length, weightKg: set.target_weight, reps: set.target_reps,
-    repsMax: set.target_reps_max, rpe: null, dayDate: today, setLogId: null, planSetId: set.id };
+    repsMax: set.target_reps_max, rpe: null, dayDate: recommendedDate(plan, current), setLogId: null, planSetId: set.id };
   const messages: DemoMessage[] = ['Your new training week is ready.', 'Thanks, the last session felt good.',
     canonicalBody(sharedSet, 'Should I keep this weight for today’s squat?'),
     'Yes. Focus on keeping your upper back tight.', 'Let me know how the warm-up feels.'].map((body, index) => ({
@@ -147,8 +150,6 @@ export function buildDemoSeed(today: string) {
         return { ...exercise, id: exerciseId, plan_day_id: dayId, sets: exercise.sets.map(set => ({ ...set, id: id(), plan_exercise_id: exerciseId })) };
       }) };
   });
-  if (weekDates) plan.week_date_options = [{
-    week_number: 4, dates: Array.from({ length: 7 }, (_, index) => offsetDate(today, index - 2)),
-  }];
+  if (weekDates) plan.date_window = { from: cutoff, to: plan.end_date };
   return { user, coach, profile, grant, exercises, plan, upcoming, logs, binding, feedback, conversation, messages, bodyWeights };
 }

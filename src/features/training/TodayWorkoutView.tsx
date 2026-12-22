@@ -26,7 +26,7 @@ import { useStore } from 'zustand';
 import { weekDatesFor } from './week-dates';
 import { weekDateLabel } from './week-date-label';
 import { WeekDateIntro, WeekDatePill, useWeekDateIntro } from './WeekDateControls';
-import { moveWeekDay, trainingWeekStrip } from '@/domain/plan/week-strip';
+import { mondayOf, trainingDateTargets, trainingWeekStrip, type CalendarPage } from '@/domain/plan/week-strip';
 import { dayRange, localDateText } from '@/domain/plan/workout-date-policy';
 import { ExerciseNoteSheet } from '@/features/chat/ExerciseNoteSheet';
 import { StudentEmptyState } from './StudentEmptyState';
@@ -139,9 +139,14 @@ export function TodayWorkoutView() {
   const [clockNow, setClockNow] = useState(() => new Date());
   const today = gymDayText(clockNow);
   const handoff = useStudentTabsStore((state) => state.trainingHandoff);
-  const [requestedDayID, setRequestedDayID] = useState<string | null>(() =>
+  const [requestedDayID, requestDay] = useState<string | null>(() =>
     handoff?.plan.trainee_id === studentId ? handoff.dayID : null,
   );
+  const [calendarMonday, setCalendarMonday] = useState<string>();
+  const setRequestedDayID = useCallback((id: string | null) => {
+    requestDay(id);
+    setCalendarMonday(undefined);
+  }, []);
   const [entryDay, setEntryDay] = useState(() => gymDayText(new Date()));
   const [foreground, setForeground] = useState(AppState.currentState !== 'background');
   const notificationDay = useStudentTabsStore(store => store.videoNotificationDay);
@@ -151,7 +156,7 @@ export function TodayWorkoutView() {
       setRequestedDayID(notificationDay.dayId);
       useStudentTabsStore.setState({ videoNotificationDay: null });
     });
-  }, [notificationDay, studentId]);
+  }, [notificationDay, studentId, setRequestedDayID]);
   const throttle = useRef(new StudentTodayRefreshThrottle());
   const bumpCompletion = useStudentTabsStore(
     (state) => state.bumpCompletionRevision,
@@ -298,12 +303,13 @@ export function TodayWorkoutView() {
     if (defaultEntry && !cursor && nextPlan && !pendingSync && !uploadsIn(['preparing', 'uploading'])) setBrowsing({ summary: nextPlan, edge: 'default' });
     else if (initialDayID && (!defaultEntry || orderedDays.some(day => !day.completed_at) || completedToday(orderedDays, clockNow))) setRequestedDayID(initialDayID);
   }
-  const weekStrip = trainingWeekStrip(plan ? { ...plan, days: orderedDays } : undefined, requestedDayID ?? initialDayID, today, cursor);
+  const weekStrip = trainingWeekStrip(plan ? { ...plan, days: orderedDays } : undefined,
+    requestedDayID ?? initialDayID, today, cursor, calendarMonday);
   const viewedWeek = weekStrip.week;
   useEffect(() => {
     const item = dates.state.getState().undoable;
-    if (item && (item.planId !== plan?.id || item.week !== viewedWeek?.number)) void dates.flush();
-  }, [dates, plan?.id, viewedWeek?.number]);
+    if (item && item.planId !== plan?.id) void dates.flush();
+  }, [dates, plan?.id]);
   const planDay = weekStrip.selectedDay;
   const selectedDayID = planDay?.id ?? null;
   const dayState = planDay
@@ -575,7 +581,7 @@ export function TodayWorkoutView() {
       setEditingPlan(handoff?.plan.trainee_id === studentId ? handoff.plan : null);
       void refreshRef.current(throttle.current.refreshWhenReturning());
     });
-  }, [handoff, jumpToken, queryClient, studentId]);
+  }, [handoff, jumpToken, queryClient, studentId, setRequestedDayID]);
   useEffect(() => {
     if (planRevision === previousRevision.current) return;
     previousRevision.current = planRevision;
@@ -1066,9 +1072,14 @@ export function TodayWorkoutView() {
   });
   const browsePlan = (summary: PlanSummary, edge: 'first' | 'last', dayId: string | null = null) => {
     if (transitionLocked(Boolean(outlookOpen && dayId))) return;
+    void dates.flush();
     editor.close(); setEditingPlan(null); setRequestedDayID(dayId); setBrowsing({ summary, edge });
   };
-  const canMove = !upcoming && !!viewedWeek?.destinations.length && viewedWeek.cells.some(cell => cell.status !== 'done');
+  const canMove = !otherPlan && !!plan?.date_window && !!viewedWeek?.cells.some(cell => cell.status !== 'done');
+  const goToPage = ({ monday, dayID }: CalendarPage) => {
+    if (dayID) selectDay(dayID);
+    setCalendarMonday(monday);
+  };
   const intro = useWeekDateIntro(dates, canMove && trainingVisible && foreground && state.kind === 'loaded' &&
     !showEmpty && !trainingModalVisible && !outlookOpen && !completionPhase && !editor.editing && !noteRow &&
     !pickerVisible && phase !== 'during' && !dragLocked && !pendingDates.length);
@@ -1076,7 +1087,7 @@ export function TodayWorkoutView() {
   return (
     <Screen style={styles.screen} onTouchStart={swipeOffer?.dismiss}>
       <View style={[styles.nav, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }]}>
-        <View style={{ flex: 1, gap: spacing.xs }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}><Text style={{ ...font.display(30), color: colors.textPrimary }}>{showEmpty ? emptyState?.kind === 'next' ? `W${emptyState.week}` : t('student.studentRootView.copy002') : `W${viewedWeek?.number ?? '—'}`}</Text>{hasOutlook ? <Pressable testID="cycle-outlook-entry" accessibilityRole="button" accessibilityLabel={t('cycleOutlook.title')} onPress={() => { editor.close(); setOutlookOwner(outlookKey); }} hitSlop={8} style={{ flexShrink: 1, borderRadius: radius.pill, backgroundColor: colors.goldSoft, paddingHorizontal: spacing.sm, paddingVertical: spacing.point2 }}><Text numberOfLines={1} adjustsFontSizeToFit style={{ ...font.body(12, 'semibold'), color: colors.goldText }}>{t('cycleOutlook.title')} ›</Text></Pressable> : null}{upcoming ? <Text style={styles.weekBadge}>{t('training.handoff.newCycle')}</Text> : null}</View>
+        <View style={{ flex: 1, gap: spacing.xs }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}><Text style={{ ...font.display(30), color: colors.textPrimary }}>{showEmpty ? emptyState?.kind === 'next' ? `W${emptyState.week}` : t('student.studentRootView.copy002') : `W${planDay?.week_number ?? '—'}`}</Text>{hasOutlook ? <Pressable testID="cycle-outlook-entry" accessibilityRole="button" accessibilityLabel={t('cycleOutlook.title')} onPress={() => { editor.close(); setOutlookOwner(outlookKey); }} hitSlop={8} style={{ flexShrink: 1, borderRadius: radius.pill, backgroundColor: colors.goldSoft, paddingHorizontal: spacing.sm, paddingVertical: spacing.point2 }}><Text numberOfLines={1} adjustsFontSizeToFit style={{ ...font.body(12, 'semibold'), color: colors.goldText }}>{t('cycleOutlook.title')} ›</Text></Pressable> : null}{upcoming ? <Text style={styles.weekBadge}>{t('training.handoff.newCycle')}</Text> : null}</View>
         {plan ? <Text style={{ ...font.body(13), color: colors.textSecondary }}>{t('training.handoff.subtitle', [plan.name, plan.plan_weeks])}</Text> : null}</View>
 
         {otherPlan ? <Pressable accessibilityRole="button" accessibilityLabel={t('training.handoff.back')} onPress={backToCurrent}
@@ -1097,8 +1108,20 @@ export function TodayWorkoutView() {
         {state.kind !== 'loading' && !showEmpty && plan ? (
           <View style={{ marginHorizontal: -spacing.base }} onLayout={event => setRestTop(event.nativeEvent.layout.y + event.nativeEvent.layout.height + 12)}><TrainingWeekStrip plan={plan} strip={weekStrip} onSelect={selectDay}
             onLock={setDragLocked} onHold={held => dates.hold(held)}
+            onPage={page => { void dates.flush(); goToPage(page); }}
             onMove={canMove && viewedWeek ? (id, target) => {
-              void dates.change(plan, viewedWeek.number, moveWeekDay(viewedWeek, id, target));
+              const changes = trainingDateTargets(weekStrip, id).moves.get(target);
+              if (!changes) return;
+              const landedDate = changes.find(change => change.day_id === id)?.to_date
+                ?? viewedWeek.cells.find(cell => cell.day.id === id)?.date;
+              if (!landedDate) return;
+              // A handoff is a snapshot. Follow the query again for the authoritative PUT or conflict refresh.
+              if (editingPlan) {
+                if (!planQuery.data) queryClient.setQueryData(planKeys.detail(plan.id), editingPlan);
+                setEditingPlan(null);
+              }
+              void dates.change(plan, changes, { monday: viewedWeek.monday, dayID: selectedDayID });
+              goToPage({ monday: mondayOf(landedDate), dayID: phase === 'during' || interactionLocked() ? null : id });
             } : undefined}
             onPreviousPlan={previousPlan ? () => browsePlan(previousPlan, 'last') : undefined}
             onNextPlan={nextPlan ? () => browsePlan(nextPlan, 'first') : undefined} /></View>
@@ -1179,7 +1202,7 @@ export function TodayWorkoutView() {
         visible={trainingVisible && editable && state.kind === 'loaded' && !showEmpty && Boolean(restExercise) && !editor.editing && !completionPhase && !pickerVisible && !noteRow}
         top={restTop} bottom={completionDockHeight - spacing.md} completionSignal={restCompletionSignal} />
       </View>
-      <WeekDatePill session={dates} bottom={completionDockHeight + 12} />
+      <WeekDatePill session={dates} onUndo={goToPage} bottom={completionDockHeight + 12} />
       {intro.visible && <WeekDateIntro dismiss={intro.dismiss} />}
       {stickyCompletion && !editor.editing ? <View testID="workout-completion-dock"
         onLayout={event => setCompletionDockHeight(event.nativeEvent.layout.height)}

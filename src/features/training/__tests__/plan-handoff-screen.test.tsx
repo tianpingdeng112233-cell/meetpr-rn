@@ -14,7 +14,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { authenticatedRequest, useSessionStore } from '@/api/session';
 import { useStudentTabsStore } from '@/features/student-tabs';
 import { WorkoutCompletionFlowView } from '../CompletionControls';
-import { WeekDateSession } from '../week-dates';
+import { WeekDateSession, weekDatesFor } from '../week-dates';
 import { TodayWorkoutView } from '../TodayWorkoutView';
 import { planKeys, type PlanDetail } from '@/api/domains/plans';
 import { setLocaleOverride, t } from '@/i18n';
@@ -512,17 +512,21 @@ test('130 offline snapshots read CN27 plans and preserve reference fields despit
   });
 });
 
-test('workout snapshot reads CN27 and preserves coach dates and available dates after upgrade', async () => {
+test('CN28 snapshot keeps old days and coach dates and the new snapshot keeps the date window', async () => {
   await saveWorkoutSnapshot(studentId, plan);
   expect((await readWorkoutSnapshot(studentId))?.plan).toEqual(plan);
   const adjusted = { ...plan, week_date_options: [{ week_number: 1, dates: ['2026-09-01', '2026-09-02'] }],
     days: [{ ...plan.days[0], coach_date: '2026-09-01', shifted_to_date: '2026-09-02' }] };
   await saveWorkoutSnapshot(studentId, adjusted);
-  expect((await readWorkoutSnapshot(studentId))?.plan).toEqual(adjusted);
+  const upgraded = { ...plan, days: adjusted.days };
+  expect((await readWorkoutSnapshot(studentId))?.plan).toEqual(upgraded);
+  const current = { ...upgraded, date_window: { from: '2026-08-31', to: null } };
+  await saveWorkoutSnapshot(studentId, current);
+  expect((await readWorkoutSnapshot(studentId))?.plan).toEqual(current);
 });
 
-test('131 active plan shows the introduction, accepts an accessible move and undoes it locally', async () => {
-  servedPlan = { ...plan, week_date_options: [{ week_number: 1, dates: ['2026-09-01', '2026-09-02'] }] };
+test('132 active plan shows the introduction, accepts an accessible move and undoes it locally', async () => {
+  servedPlan = { ...plan, date_window: { from: '2026-09-01', to: null } };
   const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
   jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
     if (path === '/me/intros') return { seen: [] } as never;
@@ -532,27 +536,28 @@ test('131 active plan shows the introduction, accepts an accessible move and und
   await mount();
   await settle();
   expect(copy()).toContain('You can move training days');
+  expect(copy().join(' ')).toContain('Drag to an arrow to change weeks.');
   await press('Got it');
   await act(async () => renderer.root.findAllByProps({ testID: 'week-cell-2026-09-01' })[0]
     .props.onAccessibilityAction({ nativeEvent: { actionName: '2026-09-02' } }));
   expect(copy()).toContain('Tue → Wed');
   await press('Undo');
   expect(copy()).not.toContain('Tue → Wed');
-  expect(jest.mocked(authenticatedRequest).mock.calls.some(([path]) => path.endsWith('/weeks/1/dates'))).toBe(false);
+  expect(jest.mocked(authenticatedRequest).mock.calls.some(([path]) => path.endsWith('/training-dates'))).toBe(false);
 });
 
 test('131 a cold PUT before the initial plan query updates both the offline snapshot and the first view', async () => {
   await saveWorkoutSnapshot(studentId, plan);
   const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
-  const change = { day_id: plan.days[0].id, from_date: '2026-09-01', to_date: '2026-09-02', ordinal: 1, coach_date: '2026-09-01' };
+  const change = { week: 1, day_id: plan.days[0].id, from_date: '2026-09-01', to_date: '2026-09-02', ordinal: 1, coach_date: '2026-09-01' };
   jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
-    if (path.endsWith('/weeks/1/dates')) return { week_number: 1, week_date_options: [],
+    if (path.endsWith('/training-dates')) return { date_window: { from: '2026-08-31', to: null },
       days: [{ day_id: change.day_id, date: change.to_date, coach_date: change.from_date }] } as never;
     return original(path, options);
   });
   const first = new WeekDateSession(studentId, client);
   jest.useFakeTimers();
-  await first.change(plan, 1, [change]);
+  await first.change(plan, [change]);
   jest.clearAllTimers();
   jest.useRealTimers();
   const session = new WeekDateSession(studentId, client);
@@ -560,4 +565,146 @@ test('131 a cold PUT before the initial plan query updates both the offline snap
   await session.flush();
   expect((await readWorkoutSnapshot(studentId))?.plan.days[0].shifted_to_date).toBe(change.to_date);
   expect(client.getQueryData(planKeys.detail(plan.id))).toMatchObject({ days: [{ shifted_to_date: change.to_date }] });
+});
+
+test('132 paging through a blank week keeps the workout without adding a Back to today link', async () => {
+  servedPlan = { ...plan, days: [...plan.days, { ...plan.days[0], week_number: 3, id: 'w3' }] };
+  await mount(); await settle();
+  await press('Next week');
+  expect(copy()).toContain('W1');
+  expect(copy()).toContain('13');
+  expect(copy()).not.toContain('Back to today');
+  await press('Previous week');
+  expect(copy()).toContain('31');
+  await press('Next week'); await press('Next week');
+  expect(copy()).toContain('W3');
+  expect(copy()).not.toContain('Back to today');
+  expect(copy()).not.toContain('New cycle');
+});
+
+test('132 moving Sunday across a plan week selects it, undo returns to Tuesday and normal paging flushes once', async () => {
+  const sunday = { ...plan.days[0], week_number: 2, id: 'sun', shifted_to_date: '2026-09-06' };
+  servedPlan = { ...plan, days: [...plan.days, sunday], date_window: { from: '2026-09-01', to: null } };
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path === '/me/intros') return { seen: ['student_week_dates'] } as never;
+    if (path.endsWith('/training-dates')) return { date_window: servedPlan.date_window, days: [
+      { day_id: sunday.id, date: '2026-09-07', coach_date: '2026-09-06' },
+      { day_id: plan.days[0].id, date: '2026-09-01', coach_date: null },
+    ] } as never;
+    return original(path, options);
+  });
+  const move = () => act(async () => renderer.root.findByProps({ testID: 'week-cell-2026-09-06' })
+    .props.onAccessibilityAction({ nativeEvent: { actionName: '2026-09-07' } }));
+  const puts = () => jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path.endsWith('/training-dates'));
+  await mount(); await settle();
+  await move();
+  expect(copy()).toContain('W2');
+  expect(copy()).toContain('Sun → next Mon');
+  expect(renderer.root.findByProps({ testID: 'week-cell-2026-09-07' }).props.accessibilityState.selected).toBe(true);
+  await press('Undo');
+  expect(copy()).toContain('W1');
+  expect(renderer.root.findByProps({ testID: 'week-cell-2026-09-01' }).props.accessibilityState.selected).toBe(true);
+  expect(puts()).toHaveLength(0);
+  await move();
+  await press('Previous week');
+  expect(puts()).toHaveLength(1);
+  expect(copy()).not.toContain('Undo');
+});
+
+test('132 dragging Tuesday 22 to Monday 28 selects the held workout on Wednesday 23 in the original week', async () => {
+  const tuesday = { ...plan.days[0], day_of_week: 7 };
+  servedPlan = { ...plan, start_date: '2026-12-16', end_date: '2027-01-12', date_window: { from: '2026-12-21', to: null },
+    days: [tuesday, ...[1, 3, 5].map(day_of_week => ({ ...tuesday, id: 'w2-' + day_of_week, week_number: 2, day_of_week }))] };
+  await mount(); await settle();
+  const cell = (date: string) => renderer.root.findByProps({ testID: 'week-cell-' + date });
+  await act(async () => cell('2026-12-23').props.onAccessibilityAction({ nativeEvent: { actionName: 'activate' } }));
+  expect(copy()).toContain('W2');
+  act(() => renderer.root.findByProps({ testID: 'week-calendar' }).props.onLayout({ nativeEvent: { layout: { width: 292, height: 70 } } }));
+  const start = cell('2026-12-22');
+  const touch = (pageX: number) => ({ nativeEvent: { pageX, pageY: 200, locationX: 20, locationY: 46 } });
+  jest.useFakeTimers();
+  act(() => start.props.onResponderGrant(touch(106)));
+  act(() => start.props.onResponderMove(touch(360)));
+  act(() => { jest.advanceTimersByTime(450); });
+  expect(cell('2026-12-28')).toBeTruthy();
+  act(() => start.props.onResponderMove(touch(64)));
+  act(() => start.props.onResponderRelease(touch(64)));
+  expect(copy()).toContain('W1');
+  // Moving the last workout extends the log query range. Let the refreshed strip render.
+  await act(async () => { await jest.advanceTimersByTimeAsync(35); });
+  expect(copy()).toContain('21');
+  expect(cell('2026-12-23').props.accessibilityState.selected).toBe(true);
+  expect(cell('2026-12-23').props.accessibilityLabel).toContain('W1D1');
+  expect(cell('2026-12-27')).toBeTruthy();
+  await press('Undo');
+});
+
+test('132 a held workout missing from the changes stays selected on its original date', async () => {
+  const sharedDate = { ...plan.days[0], id: 'second', day_of_week: 2, shifted_to_date: '2026-09-01' };
+  servedPlan = { ...plan, days: [...plan.days, sharedDate], date_window: { from: '2026-09-01', to: null } };
+  await mount(); await settle();
+  const first = () => renderer.root.findByProps({ testID: 'week-cell-2026-09-01' });
+  await act(async () => first().props.onAccessibilityAction({ nativeEvent: { actionName: '2026-09-07' } }));
+  expect(copy()).toContain('Tue → next Mon');
+  expect(first().props.accessibilityState.selected).toBe(true);
+  expect(first().props.accessibilityLabel).toContain('W1D1');
+  await press('Undo');
+});
+
+test('132 a continuous drag in the workout stays on the original selection until release and preserves an open editor', async () => {
+  const sunday = { ...plan.days[0], week_number: 2, id: 'sun', shifted_to_date: '2026-09-06' };
+  servedPlan = { ...plan, days: [...plan.days, sunday], date_window: { from: '2026-09-01', to: null } };
+  await mount(); await settle();
+  await expandFirst();
+  await press('Edit set 1');
+  const calendar = renderer.root.findByProps({ testID: 'week-calendar' });
+  act(() => calendar.props.onLayout({ nativeEvent: { layout: { width: 292, height: 70 } } }));
+  const start = renderer.root.findByProps({ testID: 'week-cell-2026-09-06' });
+  const touch = (x: number) => ({ nativeEvent: { pageX: x, pageY: 200, locationX: 20, locationY: 46 } });
+  jest.useFakeTimers();
+  act(() => start.props.onResponderGrant(touch(316)));
+  act(() => start.props.onResponderMove(touch(360)));
+  act(() => { jest.advanceTimersByTime(450); });
+  expect(copy()).toContain('W1');
+  expect(copy()).not.toContain('Undo');
+  act(() => start.props.onResponderMove(touch(64)));
+  act(() => start.props.onResponderRelease(touch(64)));
+  expect(copy()).toContain('Sun → next Mon');
+  expect(copy()).toContain('W1');
+  expect(renderer.root.findByProps({ testID: 'week-cell-2026-09-07' }).props.accessibilityState.selected).toBe(false);
+  expect(renderer.root.findAllByType(NumberPad)).toHaveLength(1);
+  await press('Undo');
+});
+
+test('132 a CN28 plan without a date window has calendar paging but no introduction or moves', async () => {
+  const legacy = { ...plan, week_date_options: [{ week_number: 1, dates: ['2026-09-01', '2026-09-02'] }] };
+  servedPlan = legacy;
+  await mount(); await settle();
+  expect(copy()).toContain('31');
+  expect(copy()).toContain('6');
+  expect(jest.mocked(authenticatedRequest).mock.calls.some(([path]) => path === '/me/intros')).toBe(false);
+  expect(renderer.root.findAll(node => node.props.accessibilityActions?.some((a: { name: string }) => a.name === '2026-09-02'))).toHaveLength(0);
+});
+
+test('132 a deep-linked workout reflects the entire saved plan and loss of a date window', async () => {
+  servedPlan = { ...plan, date_window: { from: '2026-08-31', to: null },
+    days: [...plan.days, { ...plan.days[0], id: 'wed', day_of_week: 2 }] };
+  useStudentTabsStore.setState({ trainingHandoff: { plan: servedPlan, dayID: servedPlan.days[0].id, existingLogs: [] } });
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path === '/me/intros') return { seen: ['student_week_dates'] } as never;
+    if (path.endsWith('/training-dates')) return { days: [
+      { day_id: plan.days[0].id, date: '2026-08-31', coach_date: '2026-09-01' },
+      { day_id: 'wed', date: '2026-09-04', coach_date: null },
+    ] } as never;
+    return original(path, options);
+  });
+  await mount(); await settle();
+  await act(async () => renderer.root.findByProps({ testID: 'week-cell-2026-09-01' })
+    .props.onAccessibilityAction({ nativeEvent: { actionName: '2026-08-31' } }));
+  await act(async () => { await weekDatesFor(studentId, client).flush(); });
+  await settle();
+  expect(renderer.root.findAll(node => node.props.accessibilityActions?.some((a: { name: string }) => a.name === '2026-09-01'))).toHaveLength(0);
+  expect(renderer.root.findAll(node => node.props.accessibilityLabel?.startsWith('W1D2, Fri')).length).toBeGreaterThan(0);
 });

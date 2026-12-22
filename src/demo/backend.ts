@@ -102,18 +102,33 @@ export async function demoResponse(path: string, options: ApiRequestOptions<unkn
   else if (method === 'PUT' && route === '/me/intros/student_week_dates') {
     intros.add('student_week_dates');
     status = 204;
-  } else if (method === 'PUT' && route === `/plans/${state.plan.id}/weeks/4/dates` && state.plan.week_date_options) {
-    const { days } = z.object({ days: z.array(z.object({ day_id: z.string(), to_date: z.string() })) }).parse(options.body);
-    const week = state.plan.days.filter(day => day.week_number === 4);
-    for (const day of week) {
-      const target = days.find(change => change.day_id === day.id)?.to_date;
-      if (!target || day.completed_at) continue;
-      const original = day.coach_date ?? recommendedDate(state.plan, day);
-      day.coach_date = original === target ? null : original;
-      day.shifted_to_date = scheduledDate(state.plan, day) === target ? null : target;
+  } else if (method === 'PUT' && route === `/plans/${state.plan.id}/training-dates`) {
+    const plan = state.plan;
+    const window = plan.date_window;
+    const { days } = z.object({ days: z.array(z.object({
+      day_id: z.string(), from_date: z.iso.date(), to_date: z.iso.date(),
+    })) }).parse(options.body);
+    const changes = days.map(change => ({ ...change, day: plan.days.find(day => day.id === change.day_id) }));
+    const repeated = changes.every(({ day, to_date }) => day && recommendedDate(plan, day) === to_date);
+    let conflict: string | undefined;
+    if (current !== plan) conflict = 'PLAN_NOT_ACTIVE';
+    else if (!window) conflict = 'STUDENT_WEEK_DATES_DISABLED';
+    else if (changes.some(({ day }) => day?.completed_at)) conflict = 'DAY_COMPLETED';
+    else if (!repeated && changes.some(({ day, from_date }) => !day || recommendedDate(plan, day) !== from_date)) conflict = 'WEEK_DATES_CHANGED';
+    else if (changes.some(({ to_date }) => to_date < window.from || (window.to && to_date > window.to))) conflict = 'DATE_NOT_ALLOWED';
+    if (conflict) {
+      status = 409;
+      payload = { error: conflict };
+    } else {
+      for (const { day, to_date } of changes) {
+        if (!day || repeated) continue;
+        const original = day.coach_date ?? recommendedDate(plan, day);
+        day.coach_date = original === to_date ? null : original;
+        day.shifted_to_date = scheduledDate(plan, day) === to_date ? null : to_date;
+      }
+      payload = { date_window: window, week_date_options: [],
+        days: plan.days.map(day => ({ day_id: day.id, date: recommendedDate(plan, day), coach_date: day.coach_date ?? null })) };
     }
-    payload = { week_number: 4, week_date_options: state.plan.week_date_options,
-      days: week.map(day => ({ day_id: day.id, date: recommendedDate(state.plan, day), coach_date: day.coach_date ?? null })) };
   }
   else if (method === 'GET' && route === `${student}/plans`) payload = { plans: url.searchParams.get('include_all') === 'true' || current.id === state.upcoming.id ? plans : [state.plan] };
   else if (method === 'GET' && plans.some(plan => route === `/plans/${plan.id}`)) payload = { ...plans.find(plan => route === `/plans/${plan.id}`), actual_completion_date_enabled: true };

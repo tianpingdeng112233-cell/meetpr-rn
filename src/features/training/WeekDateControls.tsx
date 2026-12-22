@@ -7,7 +7,8 @@ import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import { useReducedMotion } from '@/design/useReducedMotion';
 import { t } from '@/i18n';
 import { StartupOverlayContext } from '@/navigation/startup-overlay';
-import { weekDateLabel } from './week-date-label';
+import type { CalendarPage } from '@/domain/plan/week-strip';
+import { weekDateLabel, weekMoveLabel } from './week-date-label';
 import type { WeekDateSession } from './week-dates';
 
 export function useWeekDateIntro(session: WeekDateSession, eligible: boolean) {
@@ -79,7 +80,7 @@ export function WeekDateIntro({ dismiss }: { dismiss: () => void }) {
         <ScrollView contentContainerStyle={{ padding: 20, paddingTop: 22 }}>
           <Demonstration />
           <Text accessibilityRole="header" style={{ ...font.body(19, 'semibold'), color: colors.textPrimary, marginTop: 20, marginBottom: 6, textAlign: 'center' }}>{t('weekDates.title')}</Text>
-          <Text style={{ ...font.body(15), lineHeight: 23, textAlign: 'center', color: colors.textSecondary }}>{t('weekDates.body')}{'\n'}{t('weekDates.coach')}</Text>
+          <Text style={{ ...font.body(15), lineHeight: 23, textAlign: 'center', color: colors.textSecondary }}>{t('weekDates.body')}{'\n'}{t('weekDates.arrows')}{'\n'}{t('weekDates.coach')}</Text>
           <Pressable accessibilityRole="button" accessibilityLabel={t('weekDates.ok')} onPress={dismiss}
             style={{ marginTop: 20, minHeight: 50, justifyContent: 'center', alignItems: 'center', borderRadius: radius.pill, backgroundColor: colors.textPrimary }}>
             <Text style={{ ...font.body(16, 'semibold'), color: colors.surfaceCard }}>{t('weekDates.ok')}</Text>
@@ -90,7 +91,7 @@ export function WeekDateIntro({ dismiss }: { dismiss: () => void }) {
   </Modal>;
 }
 
-export function WeekDatePill({ session, bottom }: { session: WeekDateSession; bottom: number }) {
+export function WeekDatePill({ session, bottom, onUndo }: { session: WeekDateSession; bottom: number; onUndo: (origin: CalendarPage) => void }) {
   const colors = useColors();
   const { undoable, receipt } = useStore(session.state);
   useEffect(() => {
@@ -101,14 +102,14 @@ export function WeekDatePill({ session, bottom }: { session: WeekDateSession; bo
   const changes = undoable?.changes;
   if (!receipt && !changes) return null;
   const label = changes ? changes.length > 1 ? t('weekDates.count', [changes.length])
-    : weekDateLabel(changes[0].from_date, true) + ' → ' + weekDateLabel(changes[0].to_date, true) : receipt;
+    : weekMoveLabel(changes[0].from_date, changes[0].to_date) : receipt;
   // Leave room for the 76dp timer on either edge, including its 16dp inset.
   return <View pointerEvents="box-none" style={{ position: 'absolute', bottom, left: 96, right: 96, alignItems: 'center' }}>
     <View style={{ maxWidth: '100%', flexDirection: 'row', minHeight: 34, alignItems: 'center', paddingHorizontal: 12,
       backgroundColor: colors.ctaFill, borderRadius: radius.pill, elevation: 4 }}>
       <Text accessibilityLiveRegion="polite" style={{ ...font.body(13, 'medium'), color: colors.inkOnCTAFill, flexShrink: 1, paddingVertical: 6 }}>{label}</Text>
       {changes && <Pressable accessibilityRole="button" accessibilityLabel={t('weekDates.undo')}
-        onPress={() => void session.undo()} onPressIn={() => session.hold(true)} onPressOut={() => session.hold(false)}
+        onPress={() => { void session.undo(); if (undoable?.origin) onUndo(undoable.origin); }} onPressIn={() => session.hold(true)} onPressOut={() => session.hold(false)}
         style={{ minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center', marginRight: -6, marginLeft: 4 }}>
         <Text style={{ ...font.body(13, 'semibold'), color: colors.gold300 }}>{t('weekDates.undo')}</Text>
       </Pressable>}
