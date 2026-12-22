@@ -48,6 +48,7 @@ export function TrainingWeekStrip({ plan, strip, onSelect, onMove, onLock, onHol
   // The inline arrows take 2 × 28dp from the row, so narrow screens get a smaller circle; the ring
   // (4dp outside the circle) must still clear the neighbouring cell.
   const circle = Math.max(24, Math.min(36, Math.floor(unitWidth - 5)));
+  const dateArea = { height: circle + 8, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' } as const;
   const calendar = week.calendarCells.map((cell, index) => {
     const dateValue = new Date(`${cell.date}T00:00:00Z`);
     const weekday = weekdayFormatter.format(dateValue);
@@ -61,9 +62,9 @@ export function TrainingWeekStrip({ plan, strip, onSelect, onMove, onLock, onHol
       const original = cell.original && drag.enabled;
       return <View key={`rest-${cell.date}`} accessible {...(drag.enabled && !overflow ? drag.handlers(index, cell) : {})}
         accessibilityLabel={original ? t('weekDates.original', [weekday]) : t('student.trainingWeekStrip.restAccessibility', [weekday])}
-        style={[styles.day, styles.restDay, size]}>
+        style={[styles.day, size]}>
         {weekdayText}
-        <View style={{ alignSelf: 'stretch', justifyContent: 'center', alignItems: 'center' }}>
+        <View style={dateArea}>
           {available || original ? <View pointerEvents="none" testID={over ? 'week-over-' + cell.date : undefined}
             style={{ position: 'absolute', width: circle, height: circle, borderRadius: circle / 2,
               borderWidth: over ? 2 : 1.5, borderColor: available ? colors.gold500 : colors.textGhost,
@@ -100,7 +101,7 @@ export function TrainingWeekStrip({ plan, strip, onSelect, onMove, onLock, onHol
       <Animated.View pointerEvents={custom ? 'none' : 'auto'} style={{ alignItems: 'center', gap: spacing.point2,
         transform: [{ translateX: drag.shaking === index ? drag.shake : 0 }] }}>
         {weekdayText}
-        <View style={{ height: circle + 8, justifyContent: 'center' }}>
+        <View style={dateArea}>
           <View testID={`week-day-circle-${day.id}`} style={{ width: circle, height: circle, borderRadius: circle / 2, alignItems: 'center', justifyContent: 'center', backgroundColor: lifted ? 'transparent' : scheme === 'dark' ? colors.textPrimary : colors.gold200 }}>
             {isSelected && !lifted ? <View testID="week-day-ring" pointerEvents="none" style={{ position: 'absolute', top: -4, right: -4, bottom: -4, left: -4, borderRadius: circle / 2 + 4, borderWidth: 2, borderColor: colors.gold500 }} /> : null}
             <Text style={{ ...font.mono(circle >= 30 ? 15 : 13, 'semibold'), color: lifted ? colors.textDisabled : scheme === 'dark' ? colors.bgBase : colors.gold900 }}>{dateValue.getUTCDate()}</Text>
@@ -151,13 +152,12 @@ const createStyles = (colors: Colors) => StyleSheet.create({
   days: { flexDirection: 'row', gap: spacing.point2 },
   day: { flex: 1, minWidth: 0, minHeight: spacing.xxxl, paddingHorizontal: spacing.zero, paddingVertical: spacing.xs, gap: spacing.point2, alignItems: 'center', justifyContent: 'center', borderRadius: radius.control, backgroundColor: colors.bgBase },
   statusSlot: { height: spacing.base, alignItems: 'center', justifyContent: 'center' },
-  restDay: { backgroundColor: colors.bgBase, borderWidth: 0, paddingVertical: spacing.sm, gap: spacing.xs },
   restLabel: { ...font.body(10), color: colors.textMuted, textAlign: 'center', alignSelf: 'stretch' },
   currentDay: { backgroundColor: colors.goldSoft },
   selectedDay: { borderColor: colors.textPrimary },
   shortDate: { ...font.mono(11), color: colors.textPrimary, textAlign: 'center', alignSelf: 'stretch' },
   behind: { ...font.mono(10), color: colors.goldText },
-  date: { ...font.body(11), letterSpacing: 0.7, color: colors.textMuted, textAlign: 'center', alignSelf: 'stretch' },
+  date: { ...font.body(11), lineHeight: 16, letterSpacing: 0.7, color: colors.textMuted, textAlign: 'center', alignSelf: 'stretch' },
   currentDate: { color: colors.goldText },
   currentWeekday: { ...font.body(10, 'bold'), color: colors.goldText },
 });

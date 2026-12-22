@@ -81,6 +81,24 @@ test('date circles shrink to fit a 360dp screen and the selection ring takes no 
   expect(StyleSheet.flatten(rings[0].props.style).position).toBe('absolute');
 });
 
+test('rest and training dates reserve the same circle height on regular and scrolling weeks', () => {
+  const fixture = plan([
+    day('first'), day('second', { week_number: 2 }),
+    day('last', { week_number: 2, day_of_week: 7, shifted_to_date: '2026-09-22' }),
+  ]);
+  const renderWeek = (id: string) => <TrainingWeekStrip plan={fixture} strip={trainingWeekStrip(fixture, id)} onSelect={jest.fn()} />;
+  act(() => { renderer = create(renderWeek('first')); });
+  for (const [id, restDate, width] of [['first', 8, 272], ['second', 15, 305]] as const) {
+    act(() => renderer.update(renderWeek(id)));
+    act(() => renderer.root.findByProps({ testID: 'week-calendar' }).props.onLayout({ nativeEvent: { layout: { width, height: 70 } } }));
+    const circle = renderer.root.findByProps({ testID: 'week-day-circle-' + id });
+    const rest = renderer.root.findAllByType(Text).find(node => node.props.children === restDate)!;
+    const height = StyleSheet.flatten(circle.parent!.props.style).height;
+    expect(height).toBe(StyleSheet.flatten(circle.props.style).height + 8);
+    expect(StyleSheet.flatten(rest.parent!.props.style).height).toBe(height);
+  }
+});
+
 function adjustableStrip() {
   const fixture = plan([
     day('done', { completed_at: '2026-09-07T12:00:00Z' }), day('lift', { day_of_week: 3 }),
