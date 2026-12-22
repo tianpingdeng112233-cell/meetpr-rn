@@ -76,7 +76,7 @@ import { recordTrainingSetE1RM } from './e1rm-live';
 import { createExerciseMetadataResolver, exerciseTitle } from './exercise-metadata';
 import { LoadGeneration } from './load-generation';
 import type { SessionReview, TrainingLoadState, WorkoutSetDraft } from './model';
-import { RestTimer } from './RestTimer';
+import { RestTimer, type RestTimerHandle } from './RestTimer';
 import { currentRestExercise, gymDayText, parseFiniteDecimal, prescribedRestSeconds } from './policy';
 import { saveErrorCopy } from './save-errors';
 import { SerialTaskQueue } from './serial-task-queue';
@@ -98,6 +98,7 @@ export function TodayWorkoutView() {
   const workoutScroll = useRef<ScrollView>(null);
   const [outlookOwner, setOutlookOwner] = useState<string | null>(null);
   const [restTop, setRestTop] = useState(160);
+  const restTimer = useRef<RestTimerHandle>(null);
   const [lastCompletedSetId, setLastCompletedSetId] = useState<string | null>(null);
   const [restCompletionSignal, setRestCompletionSignal] = useState(0);
   const accessoryPad = useRef<{ row: View; top: number } | null>(null);
@@ -178,6 +179,7 @@ export function TodayWorkoutView() {
   const [draftOwner, setDraftOwner] = useState(studentId);
   if (draftOwner !== studentId) {
     setDraftOwner(studentId); setRequestedDayID(null); setDraftOverrides({}); setPickerVisible(false);
+    setLastCompletedSetId(null);
   }
   useEffect(() => { pinnedDates.current.clear(); }, [studentId]);
   const [editingPlan, setEditingPlan] = useState<PlanDetail | null>(handoff?.plan.trainee_id === studentId ? handoff.plan : null);
@@ -418,6 +420,16 @@ export function TodayWorkoutView() {
   }) : { exercises: [] };
   const liveDrafts = sheet.exercises.flatMap(block => block.rows);
   const restExercise = currentRestExercise(sheet.exercises);
+  const restTarget = (exercise: PlanExercise | null, setId: string | null) => {
+    const metadata = exercise ? resolveExerciseMetadata(exercise.exercise_id) : null;
+    return {
+      dayId: exercise?.plan_day_id,
+      exerciseId: exercise?.exercise_id,
+      exerciseName: exercise ? exerciseTitle(metadata) : '',
+      prescribed: prescribedRestSeconds(exercise, setId),
+      accessory: isAccessoryExercise(metadata?.exerciseType),
+    };
+  };
   const accessoryDraftsRef = useRef(liveDrafts);
   useEffect(() => { accessoryDraftsRef.current = liveDrafts; }, [liveDrafts]);
   // Drafts are rebuilt each render; only changes to log identities need a fetch.
@@ -746,7 +758,7 @@ export function TodayWorkoutView() {
     accessory?: { request: SetLogUpsertRequest; mode: 'single' | 'all' };
     quickLogDate?: string;
     originalWeightText?: string;
-  }): Promise<string | undefined> => {
+  }) => {
     const operation = async () => {
       const currentDrafts = input.accessory ? accessoryDraftsRef.current : liveDrafts;
       const draft = currentDrafts.find(
@@ -874,16 +886,18 @@ export function TodayWorkoutView() {
           await removeRecordedE1RM(draft, response.id);
           await removeRecordedE1RM(draft, `local:${draft.stableSetId}`);
         }
+        let hasPendingPrescribedSets = false;
         if (!input.quickLogDate && !planDay?.completed_at && planDay && (completed || input.failed) && !completionGate.intent(planDay.id)) {
           const rows = synthesizeDrafts(planDay, overlaySetLogs(serverLogs ?? [], setSyncQueue.snapshot())).filter(row => !row.kind);
-          if (rows.length && rows.every(row => !needsSetResult(row))) {
+          hasPendingPrescribedSets = rows.some(needsSetResult);
+          if (rows.length && !hasPendingPrescribedSets && useSessionStore.getState().user?.id === studentId) {
             setRequestedDayID(planDay.id);
             setRestCompletionSignal(value => value + 1);
             void completionCoordinator.begin(planDay.id, false, videoContext, undefined, true)
               .catch(error => Alert.alert(t('student.todayWorkoutScreen.copy001'), completionError(error, false)));
           }
         }
-        if (input.attachmentOnly) return response.id;
+        if (input.attachmentOnly) return { id: response.id, hasPendingPrescribedSets };
         setEditingPlan(null);
         if (draft.kind !== 'warmup' && !input.failed && completed && weight !== null) {
           const e1rm = await recordTrainingSetE1RM({
@@ -918,7 +932,7 @@ export function TodayWorkoutView() {
           }
 
         }
-        return response.id;
+        return { id: response.id, hasPendingPrescribedSets };
       } catch (error) {
         if (!input.attachmentOnly && !input.quickLogDate) Alert.alert(t('student.setEntrySheet.copy010'), saveErrorCopy(error), [
           { text: t('student.restTimerExplanationView.copy005') },
@@ -928,7 +942,9 @@ export function TodayWorkoutView() {
     };
     savingSets.current++;
     const saved = saveQueue.current.enqueue(operation).finally(() => { savingSets.current--; });
-    return input.attachmentOnly ? saved.then(id => id ? setSyncQueue.waitForSet(input.stableSetId) : undefined) : saved;
+    return input.attachmentOnly ? saved.then(async result => result && {
+      ...result, id: await setSyncQueue.waitForSet(input.stableSetId),
+    }) : saved;
   };
 
   const saveRow = async (row: WorkoutSetDraft, request = allDayLogRequest(row)) => {
@@ -936,15 +952,15 @@ export function TodayWorkoutView() {
       accessoryDraftsRef.current = accessoryDraftsRef.current.map(item => item.stableSetId === row.stableSetId ? row : item);
       setDraftOverrides(current => ({ ...current, [row.stableSetId]: row }));
       await setSyncQueue.saveDraft(row);
-      return `local:${row.stableSetId}`;
+      return { id: `local:${row.stableSetId}`, hasPendingPrescribedSets: false };
     }
     const next = cycleDropResult(row, request);
     if (next.weightText !== row.weightText) request = { ...request, weight_kg: null };
-    const id = await commit({ stableSetId: row.stableSetId, weightText: next.weightText, repsText: row.repsText,
+    const result = await commit({ stableSetId: row.stableSetId, weightText: next.weightText, repsText: row.repsText,
       rpeText: row.rpeText, effortKind: row.effortKind, failed: Boolean(request.failed), completed: request.completed,
       originalWeightText: next.originalWeightText, accessory: { request, mode: 'all' } });
-    if (!id) throw new Error('Set unavailable');
-    return id;
+    if (!result?.id) throw new Error('Set unavailable');
+    return result;
   };
   const addSet = (exercise: PlanExercise, warmup = false) => {
     if (!editable) return null;
@@ -1163,14 +1179,19 @@ export function TodayWorkoutView() {
               onResult={row => {
                 const recordSingle = trainingActions.prepareResult('single');
                 const request = { ...allDayLogRequest(row), completed: row.status === 'pending', failed: row.status === 'complete' };
-                void saveRow(row, request).then(() => {
+                void saveRow(row, request).then(({ hasPendingPrescribedSets }) => {
                   recordSingle([row]);
+                  if (useSessionStore.getState().user?.id !== studentId) return;
                   if (request.completed) {
                     setLastCompletedSetId(row.planSet.id);
                     Vibration.vibrate(15);
+                    if (hasPendingPrescribedSets && !row.kind && row.planSet.set_type !== 'warmup') {
+                      restTimer.current?.startForSet(restTarget(row.exercise, row.planSet.id), row.stableSetId);
+                    }
                   } else {
                     setLastCompletedSetId((id) => (id === row.planSet.id ? null : id));
                     if (request.failed) Vibration.vibrate([0, 20, 25, 20]);
+                    else restTimer.current?.clearSet(row.stableSetId);
                   }
                 }).catch(() => undefined);
               }}
@@ -1195,9 +1216,7 @@ export function TodayWorkoutView() {
           </>
         ) : null}
       </ScrollView>
-      <RestTimer key={studentId} dayId={selectedDayID ?? undefined} exerciseId={restExercise?.exercise_id} studentId={studentId} exerciseName={restExercise ? exerciseTitle(resolveExerciseMetadata(restExercise.exercise_id)) : ''}
-        prescribed={prescribedRestSeconds(restExercise, lastCompletedSetId)}
-        accessory={isAccessoryExercise(restExercise ? resolveExerciseMetadata(restExercise.exercise_id)?.exerciseType : undefined)}
+      <RestTimer key={studentId} ref={restTimer} studentId={studentId} {...restTarget(restExercise, lastCompletedSetId)}
         startupBlocked={outlookOpen || trainingModalVisible || intro.visible}
         visible={trainingVisible && editable && state.kind === 'loaded' && !showEmpty && Boolean(restExercise) && !editor.editing && !completionPhase && !pickerVisible && !noteRow}
         top={restTop} bottom={completionDockHeight - spacing.md} completionSignal={restCompletionSignal} />

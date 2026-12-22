@@ -44,11 +44,13 @@ export class RestTimerSession {
     this.listeners.forEach((listener) => listener(next));
   }
   private body = "";
+  private triggerSetId?: string;
   private endAt: number | null = null;
   private total = 0;
   private doneAt: number | null = null;
   private active = true;
   private lastRemaining = 0;
+  private zeroSecondCheck = false;
   private permitted = false;
   private alerts: RestAlerts = { vibration: true, sound: true };
 
@@ -63,7 +65,14 @@ export class RestTimerSession {
     studentAction("timer", { ...this.telemetry.fields, stage, delta_sec: delta }, this.telemetry.owner);
     if (stage === "stop" || stage === "elapsed" || stage === "workout_end") this.telemetry = undefined;
   }
-  start(seconds: number, body = "", context: Omit<StudentProps<"timer">, "stage"> = {}) {
+  start(
+    seconds: number,
+    body = "",
+    context: Omit<StudentProps<"timer">, "stage"> = {},
+    triggerSetId?: string,
+  ) {
+    if (this.endAt !== null) this.stop();
+    this.triggerSetId = triggerSetId;
     this.body = body;
     this.total = Math.max(
       0,
@@ -76,11 +85,15 @@ export class RestTimerSession {
     }
     this.endAt = this.now() + this.total * 1_000;
     this.doneAt = null;
-    this.lastRemaining = this.total + 1;
+    // A zero-second check still sounds at expiry, but the check already vibrated.
+    this.zeroSecondCheck = triggerSetId !== undefined && this.total === 0;
+    this.lastRemaining =
+      triggerSetId && this.total > 0 ? this.total : this.total + 1;
     this.sync();
     this.publish();
   }
   close() {
+    this.triggerSetId = undefined;
     this.endAt = null;
     this.doneAt = null;
     if (this.permitted) this.notifications.hide();
@@ -89,6 +102,9 @@ export class RestTimerSession {
   stop() {
     this.event("stop");
     this.close();
+  }
+  clearSet(setId: string) {
+    if (this.triggerSetId === setId) this.stop();
   }
   completeToday() {
     this.event("workout_end");
@@ -107,7 +123,7 @@ export class RestTimerSession {
       remaining < this.lastRemaining;
     const alert = {
       vibration:
-        this.active && crossed && remaining <= 10 && this.alerts.vibration,
+        crossed && remaining <= 10 && !this.zeroSecondCheck && this.alerts.vibration,
       sound: this.active && crossed && remaining === 0 && this.alerts.sound,
     };
     this.lastRemaining = remaining;
@@ -160,6 +176,7 @@ export class RestTimerSession {
       this.total + seconds - this.remainingSeconds(),
     );
     this.endAt = this.now() + seconds * 1_000;
+    this.zeroSecondCheck = false;
     this.lastRemaining = seconds === 0 ? 1 : seconds;
     this.sync();
     this.publish();

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import { resetDemoBackend, demoResponse } from '@/demo/backend';
 import { buildDemoSeed, offsetDate } from '@/demo/seed';
 import { writeDailyWeight } from '@/features/settings/daily-weight';
+import { writeRestPreference } from '@/features/settings/storage';
 import { bodyWeightsRepository } from '@/api/domains/body-weights';
 import { gymDayToday } from '@/domain/plan/workout-date-policy';
 import { localDay } from '@/domain/coach/detail-week';
@@ -12,8 +13,9 @@ import { useExerciseNoteOutbox, flushExerciseNotes } from '@/features/chat/exerc
 import { chatRepository, ChatMessageSchema, ExerciseRefSchema } from '@/api/domains/chat';
 import contract from '../__fixtures__/107-contract-provisional.json';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import NetInfo from '@react-native-community/netinfo';
 
-import type { PlanDetail } from '@/api/domains/plans';
+import type { PlanDetail, PlanSet } from '@/api/domains/plans';
 import { authenticatedRequest, useSessionStore } from '@/api/session';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import Svg, { LinearGradient, Rect } from 'react-native-svg';
@@ -31,6 +33,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { MeetWeightStrip } from '../MeetWeightStrip';
 import { TrainingWeekStrip } from '../TrainingWeekStrip';
 import * as trainingConstants from '../constants';
+import * as restNotifications from '../rest-timer-notification';
 import { AllDayBody } from '../AllDayBody';
 import { StudentExercisePicker } from '../StudentExercisePicker';
 import { HoldToCompleteButton } from '../HoldToCompleteButton';
@@ -79,6 +82,7 @@ let renderer: ReactTestRenderer;
 let client: QueryClient;
 let servedPlan: PlanDetail;
 let failCompletion = false;
+const initialAppState = AppState.currentState;
 
 beforeEach(() => {
   jest.mocked(authenticatedRequest).mockClear();
@@ -124,6 +128,7 @@ const press = async (label: string) => {
 };
 afterEach(async () => {
   act(() => renderer?.unmount());
+  AppState.currentState = initialAppState;
   client.clear();
   useSessionStore.setState({ user: null });
   setLocaleOverride(null);
@@ -196,6 +201,238 @@ const pressControl = async (testID: string) => {
   await act(async () => { control(testID).props.onPress(); });
 };
 
+const recordHaptics = () => {
+  const events: (Parameters<typeof Vibration.vibrate> | 'cancel')[] = [];
+  jest.spyOn(Vibration, 'vibrate').mockImplementation((...args) => { events.push(args); });
+  jest.spyOn(Vibration, 'cancel').mockImplementation(() => { events.push('cancel'); });
+  return events;
+};
+
+const ring = () => renderer.root.findAll(node => node.props.testID === 'rest-ring' && node.props.onPress)[0];
+const expectRest = (time: string) => {
+  expect(ring().props.accessibilityLabel).toBe(t('training.restRing.expand'));
+  expect(ring().props.accessibilityValue.text).toBe(time);
+};
+const expectIdle = () => expect(ring().props.accessibilityLabel).toBe(t('training.restRing.start'));
+
+const mountRestSets = async (type: string, rests: (number | null | Partial<PlanSet>)[]) => {
+  AppState.currentState = 'active';
+  const exercise = plan.days[0].exercises[0];
+  const sets = rests.map((rest, index) => ({
+    ...exercise.sets[0], id: exercise.sets[0].id.slice(0, -1) + index, set_number: index + 1,
+    ...(rest !== null && typeof rest === 'object' ? rest : { rest_seconds: rest }),
+  }));
+  servedPlan = { ...plan, days: [{ ...plan.days[0], exercises: [{ ...exercise, is_main_lift: type === 'accessory', sets }] }] };
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path === '/exercises') return { exercises: [{ id: exercise.exercise_id, name: 'Lift', name_en: 'Lift', exercise_type: type }] } as never;
+    if (path === '/sets/log') {
+      const index = (options?.body as { set_index: number }).set_index;
+      return { id: `90000000-0000-4000-8000-00000000000${index}`, logged_at: new Date().toISOString() } as never;
+    }
+    return request(path, options);
+  });
+  await writeRestPreference(studentId, { main: 210, accessory: 90, vibration: true, sound: true });
+  await AsyncStorage.setItem(`meetpr.rest-ring.intro.v1.${studentId}`, JSON.stringify({ settingsSeen: true }));
+  await mount();
+  await expandFirst();
+  expectIdle();
+  return sets.map(set => () => pressControl(`all-day-result-${set.id}`));
+};
+
+test.each<[string, number | null, string]>([
+  ['main_lift', null, '3:30'],
+  ['variation', null, '3:30'],
+  ['accessory', null, '1:30'],
+  ['accessory', 135, '2:15'],
+  ['main_lift', 10, '0:10'],
+])('107 checking %s with coach rest %s starts the checked set only', async (type, rest, time) => {
+  const [check] = await mountRestSets(type, [rest, 75]);
+  const events = recordHaptics();
+  await check();
+  expectRest(time);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 240)); });
+  expect(events).toEqual([[15]]);
+});
+
+test('107/129 zero-second auto rest sounds once without a second vibration', async () => {
+  const [check] = await mountRestSets('main_lift', [0, 90]);
+  const events = recordHaptics();
+  const sound = jest.spyOn(restNotifications, 'playRestCompletionSound');
+  await check();
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 240)); });
+  expect(ring().props.accessibilityLabel).toBe(t('student.restTimerOverlay.copy003'));
+  expect(sound).toHaveBeenCalledTimes(1);
+  expect(events).toEqual([[15]]);
+  await pressControl('rest-ring');
+  expectIdle();
+  await pressControl('rest-ring');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 240)); });
+  expect(sound).toHaveBeenCalledTimes(2);
+  expect(events).toEqual([[15], [80]]);
+});
+
+test('107 a coach warmup never starts rest while working sets remain', async () => {
+  const [warmup] = await mountRestSets('main_lift', [{ set_type: 'warmup', rest_seconds: 45 }, 120]);
+  await warmup();
+  expect(sheetRows()[0].status).toBe('complete');
+  expectIdle();
+});
+
+test('107 a check saved before rest settings load uses the stored duration once ready', async () => {
+  const { first, second } = serveTwoExercises();
+  const lift = { ...first, sets: [{ ...first.sets[0], rest_seconds: null }] };
+  servedPlan = { ...plan, days: [{ ...plan.days[0], exercises: [lift, second] }] };
+  const read = jest.mocked(AsyncStorage.getItem).getMockImplementation()!;
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  jest.mocked(AsyncStorage.getItem).mockImplementation(async key => {
+    if (key === `meetpr.rest-timer.v3.${studentId}`) {
+      await blocked;
+      return JSON.stringify({ main: 240, accessory: 90, sound: false, vibration: true });
+    }
+    return read(key);
+  });
+  try {
+    await mount(); await expandFirst();
+    await pressControl(`all-day-result-${first.sets[0].id}`);
+    expect(sheetRows()[0].status).toBe('complete');
+    await act(async () => release());
+    expectRest('4:00');
+  } finally {
+    jest.mocked(AsyncStorage.getItem).mockImplementation(read);
+  }
+});
+
+test('107 offline check waits for local storage and starts without a server write', async () => {
+  const network = jest.mocked(NetInfo.addEventListener).mockClear();
+  const [check] = await mountRestSets('main_lift', [60, null]);
+  await act(async () => {
+    network.mock.calls.forEach(([listener]) => listener({ type: 'none', isConnected: false, isInternetReachable: false, details: null } as Parameters<typeof listener>[0]));
+  });
+  let release!: () => void;
+  jest.mocked(AsyncStorage.setItem).mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
+  const events = recordHaptics();
+  await check();
+  expectIdle();
+  expect(events).toEqual([]);
+  await act(async () => release());
+  expectRest('1:00');
+  expect(events).toEqual([[15]]);
+  expect(jest.mocked(authenticatedRequest).mock.calls.some(([path]) => path === '/sets/log')).toBe(false);
+});
+
+const switchStudentDuringSave = async (check: () => Promise<void>) => {
+  let release!: () => void;
+  jest.mocked(AsyncStorage.setItem).mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
+  await check();
+  const other = '10000000-0000-4000-8000-000000000001';
+  await act(async () => {
+    useSessionStore.setState({ user: { ...useSessionStore.getState().user!, id: other } });
+  });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+  return () => act(async () => release());
+};
+
+test('107 a late save cannot start rest for a different signed-in student', async () => {
+  const [check] = await mountRestSets('main_lift', [60, null]);
+  const finishSave = await switchStudentDuringSave(check);
+  await finishSave();
+  expectIdle();
+});
+
+test('107 a late last check cannot stop another student’s manual rest', async () => {
+  const [last] = await mountRestSets('main_lift', [60]);
+  const finishSave = await switchStudentDuringSave(last);
+  await pressControl('rest-ring');
+  expectRest('1:00');
+  await finishSave();
+  expectRest('1:00');
+});
+
+test('107 the next check uses the new duration saved from the ring', async () => {
+  const [check] = await mountRestSets('variation', [null, null]);
+  await act(async () => ring().props.onLongPress());
+  const main = renderer.root.findAll(node => node.props.accessibilityRole === 'adjustable' && node.props.accessibilityValue.now === 210)[0];
+  await act(async () => main.props.onAccessibilityAction({ nativeEvent: { actionName: 'increment' } }));
+  await pressControl('rest-settings-dismiss');
+  await check();
+  expectRest('3:45');
+});
+
+test('107 another set restarts from full duration and only clearing its own result stops it', async () => {
+  const now = jest.spyOn(Date, 'now').mockReturnValue(Date.now());
+  const [first, second] = await mountRestSets('main_lift', [45, 105, null]);
+  const events = recordHaptics();
+  await first();
+  expectRest('0:45');
+  now.mockReturnValue(Date.now() + 1000);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 240)); });
+  expectRest('0:44');
+  await second();
+  expectRest('1:45');
+  expect(events.splice(0)).toEqual([[15], [15]]);
+  await first();
+  expect(sheetRows()[0].status).toBe('failed');
+  await first();
+  expect(sheetRows()[0].status).toBe('pending');
+  expectRest('1:45');
+  await second();
+  expectRest('1:45');
+  expect(events.splice(0)).toEqual([[[0, 20, 25, 20]], [[0, 20, 25, 20]]]);
+  await second();
+  expectIdle();
+  expect(events).toEqual([]);
+});
+
+test('107/129 auto rest follows each top and back-off set, then manual rest uses the last check', async () => {
+  const backoff = {
+    set_type: 'backoff', load_mode: 'free_weight', top_set_drop_kg: '10', target_value: null, rest_seconds: 90,
+  } as const;
+  const [checkTop, checkBackoff] = await mountRestSets('main_lift', [240, backoff, backoff]);
+  await checkTop();
+  expectRest('4:00');
+  expect(sheetRows()[1].weightText).toBe('70');
+  await checkBackoff();
+  expectRest('1:30');
+  await pressControl('rest-ring');
+  await press(t('training.restRing.end'));
+  expectIdle();
+  await pressControl('rest-ring');
+  expectRest('1:30');
+});
+
+test('107 clearing a failed result leaves a manually started rest running', async () => {
+  const [check] = await mountRestSets('accessory', [60, null]);
+  await check();
+  await check();
+  await pressControl('rest-ring');
+  await press(t('training.restRing.end'));
+  expectIdle();
+  await pressControl('rest-ring');
+  await check();
+  expectRest('1:00');
+});
+
+test('107 the last check closes the previous rest and stays idle after the reward', async () => {
+  const [first, last] = await mountRestSets('main_lift', [45, 105]);
+  await first();
+  expectRest('0:45');
+  await last();
+  const reward = renderer.root.findByType(WorkoutCompletionFlowView);
+  await act(async () => reward.props.onFinish({ goal: '', achieved: '', improve: '' }));
+  expectIdle();
+});
+
+test('107 editing a day completed today never starts a rest', async () => {
+  const { first } = serveTwoExercises();
+  servedPlan = { ...servedPlan, days: [{ ...servedPlan.days[0], completed_at: new Date().toISOString() }] };
+  await mount(); await expandFirst();
+  await pressControl(`all-day-result-${first.sets[0].id}`);
+  expect(sheetRows()[0].status).toBe('complete');
+  expectIdle();
+});
+
 test('107 result cycles through complete, failed and pending with light, warning and silent feedback', async () => {
   const exercise = plan.days[0].exercises[0];
   const second = { ...exercise.sets[0], id: '70000000-0000-4000-8000-000000000001', set_number: 2 };
@@ -228,6 +465,7 @@ test('107 exercise check vibrates once on completion and stays silent on cancell
   const vibrate = jest.spyOn(Vibration, 'vibrate').mockImplementation(() => {}).mockClear();
   await pressControl(check);
   expect(control(check).props.accessibilityState.checked).toBe(true);
+  expectIdle();
   expect(vibrate.mock.calls).toEqual([[15]]);
   vibrate.mockClear();
   await pressControl(check);
@@ -236,6 +474,7 @@ test('107 exercise check vibrates once on completion and stays silent on cancell
 });
 
 test.each(['result', 'check'])('107 a rejected local save leaves the %s silent', async target => {
+  serveTwoExercises();
   await mount(); await expandFirst();
   const exercise = plan.days[0].exercises[0];
   const vibrate = jest.spyOn(Vibration, 'vibrate').mockImplementation(() => {}).mockClear();
@@ -243,6 +482,7 @@ test.each(['result', 'check'])('107 a rejected local save leaves the %s silent',
   await pressControl(target === 'result' ? `all-day-result-${exercise.sets[0].id}` : `all-day-check-${exercise.id}`);
   expect(Alert.alert).toHaveBeenCalled();
   expect(vibrate).not.toHaveBeenCalled();
+  expectIdle();
 });
 
 test('107 tapping a row edits in place and checking an exercise collapses its rows', async () => {
