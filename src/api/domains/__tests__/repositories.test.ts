@@ -132,3 +132,27 @@ describe('domain repositories through authenticatedRequest', () => {
     await expect(onboardingRepository.get(STUDENT_ID)).resolves.toBeNull();
   });
 });
+
+test('week dates PUT sends only changed day wire fields and returns the authoritative week', async () => {
+  const result = { week_number: 4, days: [{ day_id: SET_ID, date: '2026-12-24', coach_date: '2026-12-23' }],
+    week_date_options: [{ week_number: 4, dates: ['2026-12-23', '2026-12-24'] }] };
+  jest.mocked(fetch).mockResolvedValueOnce(mockResponse(200, result));
+  const change = { day_id: SET_ID, from_date: '2026-12-23', to_date: '2026-12-24' };
+  await expect(plansRepository.updateWeekDates(BATCH_ID, 4, [{ ...change, ordinal: 2, coach_date: change.from_date }])).resolves.toEqual(result);
+  const [url, init] = jest.mocked(fetch).mock.calls[0];
+  expect(String(url)).toContain(`/plans/${BATCH_ID}/weeks/4/dates`);
+  expect(init?.method).toBe('PUT');
+  expect(requestBody(init)).toEqual({ days: [change] });
+});
+
+test('intro receipt is read across devices and acknowledged with an empty PUT', async () => {
+  jest.mocked(fetch).mockResolvedValueOnce(mockResponse(200, { seen: ['student_week_dates'] }))
+    .mockResolvedValueOnce(mockResponse(204));
+  await expect(plansRepository.seenIntros()).resolves.toEqual({ seen: ['student_week_dates'] });
+  await plansRepository.acknowledgeWeekDates();
+  expect(String(jest.mocked(fetch).mock.calls[0][0])).toMatch(/\/me\/intros$/);
+  const [url, init] = jest.mocked(fetch).mock.calls[1];
+  expect(String(url)).toMatch(/\/me\/intros\/student_week_dates$/);
+  expect(init?.method).toBe('PUT');
+  expect(init?.body).toBeUndefined();
+});

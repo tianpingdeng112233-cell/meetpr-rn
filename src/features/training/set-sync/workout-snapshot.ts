@@ -25,13 +25,26 @@ export function useWorkoutSnapshot(studentId: string) {
   return state.owner === studentId ? state : { owner: studentId, snapshot: null, ready: false };
 }
 
+async function readSnapshot(studentId: string) {
+  const raw = await AsyncStorage.getItem(keyFor(studentId));
+  const parsed = raw ? schema.safeParse(JSON.parse(raw)) : null;
+  return parsed?.success && parsed.data.plan.trainee_id === studentId &&
+    parsed.data.logs.every(log => log.student_id === studentId) ? parsed.data : null;
+}
+
 export function readWorkoutSnapshot(studentId: string): Promise<WorkoutSnapshot | null> {
+  return storageQueue(AsyncStorage, keyFor(studentId)).enqueue(() => readSnapshot(studentId));
+}
+
+/** A launch-time replay can finish before any plan query has mounted. */
+export function updateSnapshotPlan(studentId: string, planId: string, update: (plan: PlanDetail) => PlanDetail) {
   const key = keyFor(studentId);
   return storageQueue(AsyncStorage, key).enqueue(async () => {
-    const raw = await AsyncStorage.getItem(key);
-    const parsed = raw ? schema.safeParse(JSON.parse(raw)) : null;
-    return parsed?.success && parsed.data.plan.trainee_id === studentId &&
-      parsed.data.logs.every(log => log.student_id === studentId) ? parsed.data : null;
+    const snapshot = await readSnapshot(studentId);
+    if (snapshot?.plan.id !== planId) return;
+    const plan = update(snapshot.plan);
+    await AsyncStorage.setItem(key, JSON.stringify({ ...snapshot, plan }));
+    return plan;
   });
 }
 

@@ -6,6 +6,7 @@ import { useUnboundShell } from '@/navigation/unbound-shell';
 import { firstMeetRun } from '@/features/meet-results/reminder-storage';
 import { BadgeCaptureHost } from '@/features/video-player/BadgeCaptureHost';
 import { useChatVideoSession } from '@/features/chat/chat-videos';
+import { weekDatesFor } from '@/features/training/week-dates';
 import { startExerciseNoteOutbox } from '@/features/chat/exercise-note-outbox';
 import { restTimerNotifications } from '@/features/training/rest-timer-notification';
 import { trainingVideoTrim } from '@/features/training/video-upload/training-video-module';
@@ -153,6 +154,16 @@ function NavigationLayout({ children }: PropsWithChildren) {
   const client = useQueryClient();
   const user = useSessionStore(state => state.user);
   const authenticated = useSessionStore(state => state.bootstrapped && state.status === 'authenticated');
+  const owner = authenticated && user?.role === 'coached_student' ? user.id : null;
+  useEffect(() => {
+    if (!owner) return;
+    const session = weekDatesFor(owner, client);
+    void session.restore();
+    const listener = AppState.addEventListener('change', state => {
+      if (state === 'background') void session.flush();
+    });
+    return () => listener.remove();
+  }, [client, owner]);
   if (!authenticated || !user) return children;
   const content = <StudentNavigation key={user.id}>{children}</StudentNavigation>;
   return user.role === 'coached_student'

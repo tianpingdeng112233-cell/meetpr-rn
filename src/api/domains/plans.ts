@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
+import type { WeekDateChange } from '@/domain/plan/week-strip';
 import { ApiError } from '../client';
 
 import { authenticatedRequest, useSessionStore } from '../session';
@@ -88,6 +89,7 @@ export const PlanDaySchema = z.object({
   sort_order: z.number().int(),
   /** Nullable DATE-text column. */
   shifted_to_date: DateTextSchema.nullable(),
+  coach_date: DateTextSchema.nullish(),
   completed_at: TimestampSchema.nullable().optional(),
   actual_completion_date: DateTextSchema.nullable().optional(),
   completion_source: z
@@ -97,7 +99,12 @@ export const PlanDaySchema = z.object({
   exercises: z.array(PlanExerciseSchema),
 });
 
+const WeekDateOptionsSchema = z.array(z.object({
+  week_number: z.number().int(), dates: z.array(DateTextSchema),
+}));
+
 export const PlanDetailSchema = PlanSummarySchema.extend({
+  week_date_options: WeekDateOptionsSchema.optional(),
   actual_completion_date_enabled: z.boolean().optional(),
   days: z.array(PlanDaySchema),
 });
@@ -218,7 +225,29 @@ async function undoDayCompletion(dayId: string): Promise<void> {
   }
 }
 
-export const plansRepository = { detail, list, handoff, completeDay, undoDayCompletion };
+const WeekDatesSchema = z.object({
+  week_number: z.number().int(),
+  days: z.array(z.object({ day_id: UuidSchema, date: DateTextSchema, coach_date: DateTextSchema.nullable() })),
+  week_date_options: WeekDateOptionsSchema,
+});
+export type WeekDates = z.infer<typeof WeekDatesSchema>;
+
+async function updateWeekDates(planId: string, week: number, changes: WeekDateChange[]) {
+  const days = changes.map(({ day_id, from_date, to_date }) => ({ day_id, from_date, to_date }));
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15_000);
+  try {
+    return await authenticatedRequest(`/plans/${UuidSchema.parse(planId)}/weeks/${week}/dates`, {
+      method: 'PUT', body: { days }, schema: WeekDatesSchema, signal: controller.signal,
+    });
+  } finally { clearTimeout(timeout); }
+}
+
+export const plansRepository = {
+  updateWeekDates, detail, list, handoff, completeDay, undoDayCompletion,
+  seenIntros: () => authenticatedRequest('/me/intros', { schema: z.object({ seen: z.array(z.string()) }) }),
+  acknowledgeWeekDates: () => authenticatedRequest('/me/intros/student_week_dates', { method: 'PUT' }),
+};
 
 export const planKeys = {
   all: ['plans'] as const,

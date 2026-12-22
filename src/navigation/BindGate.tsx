@@ -28,6 +28,7 @@ import {
   type BindRequest,
   type OnboardingProfile,
 } from '@/api/domains';
+import { weekDatesFor } from '@/features/training/week-dates';
 import { useSessionStore } from '@/api/session';
 import {
   AppButton,
@@ -292,7 +293,10 @@ export function BindGate({ children, client, studentId: explicitStudentId }: Bin
     );
   }
   return (
-    <GateFrame onLogout={() => void logout()} title={t('student.bindGateView.copy002')}>
+    <GateFrame onLogout={async () => {
+      if (client) await weekDatesFor(studentId, client).beforeLogout();
+      if (useSessionStore.getState().user?.id === studentId) await logout();
+    }} title={t('student.bindGateView.copy002')}>
       <AppButton label={t('student.bindGateView.copy003')} onPress={retry} />
     </GateFrame>
   );
