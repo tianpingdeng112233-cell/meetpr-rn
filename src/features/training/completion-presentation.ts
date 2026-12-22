@@ -40,10 +40,17 @@ export function workoutCompletionPresentation({ planDay, drafts: allDrafts, refe
   const completed = drafts.filter(isDraftTerminal);
   const failedCount = completed.filter(draft => draft.status === 'failed').length;
   const mainId = planDay.exercises[0]?.id;
-  const mainRPE = average(completed.filter(draft => draft.exercise.id === mainId).map(draft => resolved(draft).rpe));
-  const mainDraft = drafts.find(draft => draft.exercise.id === mainId);
-  const prescribed = mainDraft ? decodePrescription(mainDraft.planSet) : null;
-  const plannedRPE = prescribed?.intensity?.kind === 'rpe' ? prescribed.intensity.value : null;
+  const mainSets = completed.filter((draft) => draft.exercise.id === mainId);
+  const pairs = mainSets.flatMap((draft) => {
+    const target = decodePrescription(draft.planSet).intensity;
+    const actual = resolved(draft).rpe;
+    return !draft.kind && target?.kind === 'rpe' && actual != null && draft.effortKind !== 'rir'
+      ? [{ actual, target: target.value }]
+      : [];
+  });
+  const mainRPE =
+    average(pairs.map((pair) => pair.actual)) ?? average(mainSets.map((draft) => resolved(draft).rpe));
+  const plannedRPE = average(pairs.map((pair) => pair.target));
   const averageRPE = average(completed.map(draft => resolved(draft).rpe));
   const totalReps = completed.reduce((sum, draft) => sum + resolved(draft).reps, 0);
   const mainRPEText = mainRPE === null ? '—' : Number.isInteger(mainRPE) ? String(mainRPE) : oneDecimal(mainRPE);

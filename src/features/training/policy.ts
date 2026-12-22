@@ -37,18 +37,22 @@ export function daysBetween(start: string, end: string): number {
   return Math.round((endDate.getTime() - startDate.getTime()) / DAY_MS);
 }
 
-export function prescribedRestSeconds(exercise: PlanExercise, set?: PlanSet): number | null {
-  if (set) return set.rest_seconds;
-  return exercise.sets.slice().sort((a, b) => a.set_number - b.set_number)
-    .find(candidate => candidate.rest_seconds !== null)?.rest_seconds ?? null;
-}
-
 /** The exercise library classification is supplied by the caller; never use is_main_lift. */
 export function resolveRestSeconds({ prescribed, preference = defaultRestPreference, accessory }: {
   prescribed?: number | null; preference?: RestTimerPreference; accessory: boolean;
 }): number {
   const seconds = prescribed ?? (accessory ? preference.accessory : preference.main);
   return Math.max(0, Math.min(TRAINING_LIMITS.restMaximumSeconds, Number.isFinite(seconds) ? seconds : 180));
+}
+
+export function prescribedRestSeconds(exercise: PlanExercise | null, setId: string | null): number | null {
+  const checked = exercise?.sets.find((set) => set.id === setId);
+  if (checked) return checked.rest_seconds;
+  // Before any result in this exercise, retain the existing manual timer preset.
+  return exercise?.sets
+    .slice()
+    .sort((a, b) => a.set_number - b.set_number)
+    .find((set) => set.rest_seconds !== null)?.rest_seconds ?? null;
 }
 
 export function currentRestExercise(blocks: readonly {
@@ -96,7 +100,7 @@ export function planSetPrescription(planSet: PlanSet): {
   rpe: number | null;
 } {
   const prescription = decodePrescription(planSet);
-  return { weightKg: prescription.weightKg ?? null, reps: prescription.reps, rpe: prescription.intensity?.kind === 'rpe' ? prescription.intensity.value : null };
+  return { weightKg: prescription.weightKg ?? null, reps: prescription.reps, rpe: prescription.loadMode !== 'weight_range' && planSet.load_mode !== 'bodyweight' && prescription.intensity?.kind === 'rpe' ? prescription.intensity.value : null };
 }
 
 function recentCompleted(

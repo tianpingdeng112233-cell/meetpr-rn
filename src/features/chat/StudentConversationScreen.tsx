@@ -583,7 +583,8 @@ export function StudentConversationScreen({ conversationId, coachId, coachName, 
       <View pointerEvents={reporting ? 'none' : 'auto'} importantForAccessibility={reporting ? 'no-hide-descendants' : 'auto'}
         style={{ gap: 10, opacity: reporting ? 0.38 : 1, display: exerciseNotes.length || pending.length || chatVideos.items.length || photos.photos.length ? 'flex' : 'none' }}>
       {exerciseNotes.filter(note => note.studentId === studentId && note.coachId === coachId && !messages.some(message => message.client_id === note.clientID)).map(note => <View key={note.clientID} style={{ gap: 4 }}>
-        <ChatExerciseNoteCard student outgoing message={{ body: note.body, exercise_ref: note.exerciseRef, sender_id: studentId }} />
+        {note.exerciseRef ? <ChatExerciseNoteCard student outgoing message={{ body: note.body, exercise_ref: note.exerciseRef, sender_id: studentId }} />
+          : <Text style={{ alignSelf: 'flex-end', ...font.body(14, 'medium'), color: colors.textPrimary, backgroundColor: colors.goldSoft, padding: 12, borderRadius: 16 }}>{note.body}</Text>}
         <Pressable onPress={() => void flushExerciseNotes(studentId)}><Text style={{ color: colors.textMuted, textAlign: 'right', ...font.body(12) }}>{t(note.failed ? 'chat.sendFailed' : 'student.setSync.syncing')}</Text></Pressable>
       </View>)}
       {pending.map((item, index) => <Fragment key={item.clientId}><ChatTimeSeparator label={separators.get(items.length + index)} /><View style={{ maxWidth: '76%', alignSelf: 'flex-end', alignItems: 'flex-end', gap: 4 }}>

@@ -50,6 +50,7 @@ export class RestTimerSession {
   private doneAt: number | null = null;
   private active = true;
   private lastRemaining = 0;
+  private zeroSecondCheck = false;
   private permitted = false;
   private alerts: RestAlerts = { vibration: true, sound: true };
 
@@ -84,7 +85,8 @@ export class RestTimerSession {
     }
     this.endAt = this.now() + this.total * 1_000;
     this.doneAt = null;
-    // The check already vibrated. Short coach rests should pulse only as seconds elapse.
+    // A zero-second check still sounds at expiry, but the check already vibrated.
+    this.zeroSecondCheck = triggerSetId !== undefined && this.total === 0;
     this.lastRemaining =
       triggerSetId && this.total > 0 ? this.total : this.total + 1;
     this.sync();
@@ -121,7 +123,7 @@ export class RestTimerSession {
       remaining < this.lastRemaining;
     const alert = {
       vibration:
-        this.active && crossed && remaining <= 10 && this.alerts.vibration,
+        crossed && remaining <= 10 && !this.zeroSecondCheck && this.alerts.vibration,
       sound: this.active && crossed && remaining === 0 && this.alerts.sound,
     };
     this.lastRemaining = remaining;
@@ -174,6 +176,7 @@ export class RestTimerSession {
       this.total + seconds - this.remainingSeconds(),
     );
     this.endAt = this.now() + seconds * 1_000;
+    this.zeroSecondCheck = false;
     this.lastRemaining = seconds === 0 ? 1 : seconds;
     this.sync();
     this.publish();

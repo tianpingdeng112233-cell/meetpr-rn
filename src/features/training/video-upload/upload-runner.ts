@@ -60,6 +60,10 @@ export function hasAllVideoParts(
   return session.part_urls.every(target => confirmed.has(target.part_number));
 }
 
+export function partInvalidatesSession(error: unknown): boolean {
+  return error instanceof PartUploadError && [400, 403, 404].includes(error.status);
+}
+
 export function sessionCannotComplete(error: unknown): boolean {
   if (!(error instanceof ApiError)) return false;
   if (error.status === 404) return error.code === 'ATTACHMENT_NOT_FOUND';
@@ -166,8 +170,7 @@ export async function runPreparedVideoUpload(
       if (completing && error instanceof ApiError && error.status === 400 && error.code === 'UPLOAD_INVALID_PARTS') {
         terminal = await input.onInvalidParts?.() ?? false;
       }
-      const expired = error instanceof PartUploadError && [403, 404].includes(error.status);
-      if (session && (terminal || expired)) {
+      if (session && (terminal || (stage === 'part' && partInvalidatesSession(error)))) {
         if (input.onExpired) {
           await input.onExpired();
           throw new RestartPreparedUpload();

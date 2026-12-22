@@ -247,3 +247,28 @@ test('student unbind protects the currently accepted relationship and rejects st
   expect((await bindRepository.mine()).bind_request?.status).toBe('cancelled');
   await expect(accountRepository.unbind(binding.id)).rejects.toMatchObject(conflict);
 });
+
+test('131 demo W4 is draggable and stores date and introduction receipts without fetch', async () => {
+  const flag = process.env.EXPO_PUBLIC_DEMO_WEEK_DATES;
+  try {
+    process.env.EXPO_PUBLIC_DEMO_WEEK_DATES = '1';
+    resetDemoBackend('2026-12-23');
+    await useSessionStore.getState().bootstrap();
+    const student = useSessionStore.getState().user!.id;
+    const plan = await plansRepository.detail((await plansRepository.list(student)).plans[0].id);
+    const week = plan.days.filter(day => day.week_number === 4);
+    expect(week.map(day => Boolean(day.completed_at))).toEqual([true, false, false]);
+    expect(plan.week_date_options?.[0].dates).toContain('2026-12-24');
+    await plansRepository.updateWeekDates(plan.id, 4, [{ day_id: week[1].id, ordinal: 2,
+      from_date: '2026-12-23', to_date: '2026-12-24', coach_date: '2026-12-23' }]);
+    const fresh = await plansRepository.detail(plan.id);
+    expect(fresh.days.find(day => day.id === week[1].id)).toMatchObject({ coach_date: '2026-12-23', shifted_to_date: '2026-12-24' });
+    await plansRepository.acknowledgeWeekDates();
+    expect(await plansRepository.seenIntros()).toEqual({ seen: ['student_week_dates'] });
+    expect(global.fetch).not.toHaveBeenCalled();
+  } finally {
+    if (flag === undefined) delete process.env.EXPO_PUBLIC_DEMO_WEEK_DATES;
+    else process.env.EXPO_PUBLIC_DEMO_WEEK_DATES = flag;
+    resetDemoBackend();
+  }
+});

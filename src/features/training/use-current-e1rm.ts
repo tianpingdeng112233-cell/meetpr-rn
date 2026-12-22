@@ -4,8 +4,13 @@ import { buildE1RMSeries } from '@/domain/e1rm';
 import type { ExerciseMetadataResolver } from './exercise-metadata';
 import { trainingE1RMRepository } from './storage';
 
-/** Mounted only by the opened outlook/table; matches training's local current-e1RM source. */
-export function useCurrentE1RM(studentId: string, exerciseIds: readonly string[], resolve: ExerciseMetadataResolver) {
+/** Training can read local history offline, including lifts not programmed today. */
+export function useCurrentE1RM(
+  studentId: string,
+  exerciseIds: readonly string[],
+  resolve: ExerciseMetadataResolver,
+  networkMode?: 'always' | 'online',
+) {
   const families = exerciseIds.map(id => [id, resolve(id)?.competitionFamily ?? null] as const);
   return useQuery({
     queryKey: ['current-lift-estimates', studentId, families],
@@ -18,6 +23,7 @@ export function useCurrentE1RM(studentId: string, exerciseIds: readonly string[]
       return { byExercise, byFamily };
     },
     enabled: Boolean(studentId),
+    networkMode,
     staleTime: 0,
   });
 }

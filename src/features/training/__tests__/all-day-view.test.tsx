@@ -1,3 +1,4 @@
+import { trainingE1RMRepository } from '../storage';
 import { writeEffortChoice } from '../effort-preferences';
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import { resetDemoBackend, demoResponse } from '@/demo/backend';
@@ -14,7 +15,7 @@ import contract from '../__fixtures__/107-contract-provisional.json';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
 
-import type { PlanDetail } from '@/api/domains/plans';
+import type { PlanDetail, PlanSet } from '@/api/domains/plans';
 import { authenticatedRequest, useSessionStore } from '@/api/session';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import Svg, { LinearGradient, Rect } from 'react-native-svg';
@@ -32,6 +33,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { MeetWeightStrip } from '../MeetWeightStrip';
 import { TrainingWeekStrip } from '../TrainingWeekStrip';
 import * as trainingConstants from '../constants';
+import * as restNotifications from '../rest-timer-notification';
 import { AllDayBody } from '../AllDayBody';
 import { StudentExercisePicker } from '../StudentExercisePicker';
 import { HoldToCompleteButton } from '../HoldToCompleteButton';
@@ -213,11 +215,12 @@ const expectRest = (time: string) => {
 };
 const expectIdle = () => expect(ring().props.accessibilityLabel).toBe(t('training.restRing.start'));
 
-const mountRestSets = async (type: string, rests: (number | null)[]) => {
+const mountRestSets = async (type: string, rests: (number | null | Partial<PlanSet>)[]) => {
   AppState.currentState = 'active';
   const exercise = plan.days[0].exercises[0];
-  const sets = rests.map((rest_seconds, index) => ({
-    ...exercise.sets[0], id: exercise.sets[0].id.slice(0, -1) + index, set_number: index + 1, rest_seconds,
+  const sets = rests.map((rest, index) => ({
+    ...exercise.sets[0], id: exercise.sets[0].id.slice(0, -1) + index, set_number: index + 1,
+    ...(rest !== null && typeof rest === 'object' ? rest : { rest_seconds: rest }),
   }));
   servedPlan = { ...plan, days: [{ ...plan.days[0], exercises: [{ ...exercise, is_main_lift: type === 'accessory', sets }] }] };
   const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
@@ -250,6 +253,30 @@ test.each<[string, number | null, string]>([
   expectRest(time);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 240)); });
   expect(events).toEqual([[15]]);
+});
+
+test('107/129 zero-second auto rest sounds once without a second vibration', async () => {
+  const [check] = await mountRestSets('main_lift', [0, 90]);
+  const events = recordHaptics();
+  const sound = jest.spyOn(restNotifications, 'playRestCompletionSound');
+  await check();
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 240)); });
+  expect(ring().props.accessibilityLabel).toBe(t('student.restTimerOverlay.copy003'));
+  expect(sound).toHaveBeenCalledTimes(1);
+  expect(events).toEqual([[15]]);
+  await pressControl('rest-ring');
+  expectIdle();
+  await pressControl('rest-ring');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 240)); });
+  expect(sound).toHaveBeenCalledTimes(2);
+  expect(events).toEqual([[15], [80]]);
+});
+
+test('107 a coach warmup never starts rest while working sets remain', async () => {
+  const [warmup] = await mountRestSets('main_lift', [{ set_type: 'warmup', rest_seconds: 45 }, 120]);
+  await warmup();
+  expect(sheetRows()[0].status).toBe('complete');
+  expectIdle();
 });
 
 test('107 a check saved before rest settings load uses the stored duration once ready', async () => {
@@ -295,8 +322,7 @@ test('107 offline check waits for local storage and starts without a server writ
   expect(jest.mocked(authenticatedRequest).mock.calls.some(([path]) => path === '/sets/log')).toBe(false);
 });
 
-test('107 a late save cannot start rest for a different signed-in student', async () => {
-  const [check] = await mountRestSets('main_lift', [60, null]);
+const switchStudentDuringSave = async (check: () => Promise<void>) => {
   let release!: () => void;
   jest.mocked(AsyncStorage.setItem).mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
   await check();
@@ -305,8 +331,23 @@ test('107 a late save cannot start rest for a different signed-in student', asyn
     useSessionStore.setState({ user: { ...useSessionStore.getState().user!, id: other } });
   });
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
-  await act(async () => release());
+  return () => act(async () => release());
+};
+
+test('107 a late save cannot start rest for a different signed-in student', async () => {
+  const [check] = await mountRestSets('main_lift', [60, null]);
+  const finishSave = await switchStudentDuringSave(check);
+  await finishSave();
   expectIdle();
+});
+
+test('107 a late last check cannot stop another student’s manual rest', async () => {
+  const [last] = await mountRestSets('main_lift', [60]);
+  const finishSave = await switchStudentDuringSave(last);
+  await pressControl('rest-ring');
+  expectRest('1:00');
+  await finishSave();
+  expectRest('1:00');
 });
 
 test('107 the next check uses the new duration saved from the ring', async () => {
@@ -342,6 +383,23 @@ test('107 another set restarts from full duration and only clearing its own resu
   await second();
   expectIdle();
   expect(events).toEqual([]);
+});
+
+test('107/129 auto rest follows each top and back-off set, then manual rest uses the last check', async () => {
+  const backoff = {
+    set_type: 'backoff', load_mode: 'free_weight', top_set_drop_kg: '10', target_value: null, rest_seconds: 90,
+  } as const;
+  const [checkTop, checkBackoff] = await mountRestSets('main_lift', [240, backoff, backoff]);
+  await checkTop();
+  expectRest('4:00');
+  expect(sheetRows()[1].weightText).toBe('70');
+  await checkBackoff();
+  expectRest('1:30');
+  await pressControl('rest-ring');
+  await press(t('training.restRing.end'));
+  expectIdle();
+  await pressControl('rest-ring');
+  expectRest('1:30');
 });
 
 test('107 clearing a failed result leaves a manually started rest running', async () => {
@@ -1960,4 +2018,70 @@ test('an unreleased hold cannot disable undo after completion on another device'
   servedPlan = { ...plan, days: [{ ...plan.days[0], completed_at: new Date().toISOString() }] };
   await mount();
   expect(copy()).toContain(t('student.todayWorkoutScreen.copy023'));
+});
+
+test('128 keeps both targets visible in the expanded set, including while editing', async () => {
+  serveAccessoryWeights();
+  const first = servedPlan.days[0].exercises[0].sets[0];
+  Object.assign(first, { load_mode: 'weight_range', target_rpe: null, weight_low: '190', weight_high: '195', rpe_low: '8', rpe_high: '9' });
+  await mount();
+  await expandFirst();
+  const target = () => renderer.root.findByProps({ testID: `all-day-target-${first.id}` }).props.children;
+  expect(target()).toContain('190–195 kg');
+  expect(target()).toContain('RPE 8–9');
+  await press('Edit set 1');
+  expect(target()).toContain('RPE 8–9');
+});
+
+test('130 expanded rows replace reference formulas after checking and restore them on failure', async () => {
+  const day = plan.days[0];
+  const exercise = day.exercises[0];
+  const first = { ...exercise.sets[0], target_value: '190' };
+  const ref = { ...first, ref_row_key: exercise.id, ref_set_number: 1, target_value: null };
+  const sets = [
+    first,
+    { ...ref, id: 'pct', set_number: 2, load_mode: 'pct' as const, pct_anchor: 'top_set' as const, target_pct: '92' },
+    { ...ref, id: 'drop', set_number: 3, load_mode: 'free_weight' as const, top_set_drop_kg: '10' },
+  ];
+  servedPlan = { ...plan, days: [{ ...day, exercises: [{ ...exercise, row_key: exercise.id, sets }] }] };
+  await mount();
+  await expandFirst();
+  const weights = () => renderer.root.findAllByType(Text)
+    .filter(node => node.props.testID?.startsWith('all-day-weight-')).map(node => node.props.children);
+  expect(weights()).toEqual(['190', '92%', '−10 kg']);
+  expect(copy()).toContain('Finish set 1 first');
+  await pressControl(`all-day-result-${first.id}`);
+  expect(weights()).toEqual(['190', '172.5', '180']);
+  expect(copy()).toContain('From set 1, 190 kg');
+  await pressControl(`all-day-result-${first.id}`);
+  expect(weights()).toEqual(['190', '92%', '−10 kg']);
+});
+
+test('130 a custom lift uses the named competition estimate even when absent from today, then registered fallback', async () => {
+  setLocaleOverride('zh');
+  const day = plan.days[0];
+  const exercise = day.exercises[0];
+  const pct = { ...exercise.sets[0], load_mode: 'pct' as const, target_pct: '75', pct_lift: 'squat' as const };
+  const sets = [
+    pct,
+    { ...pct, id: 'estimated', set_number: 2, pct_anchor: 'e1rm' as const },
+    { ...pct, id: 'fallback', set_number: 3, pct_anchor: 'e1rm' as const, pct_lift: 'bench' as const },
+  ];
+  servedPlan = { ...plan, days: [{ ...day, exercises: [{ ...exercise, sets }] }] };
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path.endsWith('/onboarding')) return { squat_1rm_kg: '200', bench_1rm_kg: '125' } as never;
+    if (path === '/exercises') return { exercises: [
+      { id: 'competition', name: '深蹲', main_lift_family: 'squat', is_competition_lift: true },
+    ] } as never;
+    return original(path, options);
+  });
+  await trainingE1RMRepository.replaceHistory(studentId, [{
+    id: 'point', exerciseId: 'competition', studentId, computedAt: new Date(), setLogId: 'logged',
+    e1RMKg: 220, sourceWeightKg: 220, sourceReps: 1, sourceRPE: null, confidence: 'normal', origin: 'imported',
+  }]);
+  await mount();
+  await expandFirst();
+  expect(sheetRows().map(row => row.weightText)).toEqual(['150', '165', '92.5']);
+  expect(copy()).toEqual(expect.arrayContaining(['按深蹲 1RM 200 kg 换算', '按深蹲 e1RM 220 kg 换算', '按卧推 1RM 125 kg 换算']));
 });

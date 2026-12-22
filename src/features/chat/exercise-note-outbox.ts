@@ -6,7 +6,7 @@ import { create } from 'zustand';
 import { chatRepository, type ExerciseRef } from '@/api/domains/chat';
 import { useSessionStore } from '@/api/session';
 import { createUUID } from '@/analytics/uuid';
-import { isContentBlocked } from '@/api/client';
+import { ApiError, isContentBlocked } from '@/api/client';
 import { showToast } from '@/design/Toast';
 import { getLocale, t } from '@/i18n';
 import { SerialTaskQueue } from '@/features/training/serial-task-queue';
@@ -21,7 +21,7 @@ export function reportNote(reference: ExerciseRef, visit: NoteVisit | undefined,
   },visit.owner);
 }
 
-export type PendingExerciseNote = { analytics?:NoteVisit; studentId: string; coachId: string; clientID: string; body: string; exerciseRef: ExerciseRef; createdAt: string; failed?: boolean; blocked?: boolean };
+export type PendingExerciseNote = { analytics?:NoteVisit; studentId: string; coachId: string; clientID: string; body: string; exerciseRef?: ExerciseRef; createdAt: string; failed?: boolean; blocked?: boolean };
 export const useExerciseNoteOutbox = create<{ notes: PendingExerciseNote[] }>(() => ({ notes: [] }));
 const storage = new SerialTaskQueue();
 const key = (id: string) => `chat.exercise-notes.v1.${id}`;
@@ -46,7 +46,7 @@ function updateNotes(studentId: string, update?: (notes: PendingExerciseNote[]) 
 }
 
 function sameExercise(note: PendingExerciseNote, coachId: string, reference: ExerciseRef) {
-  return note.coachId === coachId && note.exerciseRef.exercise_id === reference.exercise_id &&
+  return note.coachId === coachId && !!note.exerciseRef && note.exerciseRef.exercise_id === reference.exercise_id &&
     note.exerciseRef.day_date === reference.day_date && note.exerciseRef.plan_day_id === reference.plan_day_id &&
     note.exerciseRef.plan_exercise_id === reference.plan_exercise_id;
 }
@@ -69,22 +69,40 @@ export async function enqueueExerciseNote(studentId: string, coachId: string, ex
   await deliver(note, session?.signal);
 }
 
-const flights = new Map<string, Promise<boolean>>();
-function deliver(note: PendingExerciseNote, signal?: AbortSignal): Promise<boolean> {
+export async function enqueueWeekDateMessage(studentId: string, coachId: string, clientID: string, body: string) {
+  const note = { studentId, coachId, clientID, body, createdAt: new Date().toISOString() };
+  const signal = sessions.get(studentId)?.signal;
+  await updateNotes(studentId, notes => notes.some(item => item.clientID === clientID) ? notes : [...notes, note]);
+  return deliver(note, signal);
+}
+
+type Delivery = false | { coachName: string | null };
+const flights = new Map<string, Promise<Delivery>>();
+function deliver(note: PendingExerciseNote, signal?: AbortSignal): Promise<Delivery> {
   const existing = flights.get(note.clientID);
   if (existing) return existing;
   const { studentId } = note;
   const active = () => !signal?.aborted && useSessionStore.getState().user?.id === studentId;
-  const flight = (async () => {
+  const flight = (async (): Promise<Delivery> => {
+    let coachName: string | null = null;
     if (!active()) return false;
-    if (note.failed) reportNote(note.exerciseRef, note.analytics, 'retry', note.clientID);
+    if (note.failed && note.exerciseRef) reportNote(note.exerciseRef, note.analytics, 'retry', note.clientID);
     try {
       const { conversation } = await chatRepository.open(note.coachId);
       if (!active()) return false;
-      const result = await chatRepository.sendExerciseNote(conversation.id, note);
-      if (active()) reportNote(note.exerciseRef, note.analytics, 'accepted', note.clientID, result?.message?.id);
+      if (note.exerciseRef) {
+        const result = await chatRepository.sendExerciseNote(conversation.id, { ...note, exerciseRef: note.exerciseRef });
+        if (active()) reportNote(note.exerciseRef, note.analytics, 'accepted', note.clientID, result?.message?.id);
+      } else {
+        await chatRepository.send(conversation.id, note.body, note.clientID);
+        coachName = conversation.other_party.display_name;
+      }
     } catch (error) {
-      if (active()) reportNote(note.exerciseRef, note.analytics, 'failed', note.clientID);
+      if (!note.exerciseRef && error instanceof ApiError && (error.status === 403 || error.code === 'CHAT_BIND_REQUIRED' || error.code === 'NO_ACTIVE_BINDING')) {
+        await updateNotes(studentId, notes => notes.filter(item => item.clientID !== note.clientID));
+        return { coachName: null };
+      }
+      if (active() && note.exerciseRef) reportNote(note.exerciseRef, note.analytics, 'failed', note.clientID);
       const blocked = isContentBlocked(error);
       await updateNotes(studentId, notes => notes.map(item => item.clientID === note.clientID ? { ...item, failed: !blocked, blocked } : item));
       if (blocked) {
@@ -94,7 +112,7 @@ function deliver(note: PendingExerciseNote, signal?: AbortSignal): Promise<boole
       return false;
     }
     await updateNotes(studentId, notes => notes.filter(item => item.clientID !== note.clientID));
-    return true;
+    return { coachName };
   })().finally(() => flights.delete(note.clientID));
   flights.set(note.clientID, flight);
   return flight;

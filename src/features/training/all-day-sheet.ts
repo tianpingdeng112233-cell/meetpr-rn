@@ -1,8 +1,9 @@
+import { prefillTopSetDrop, usesLiveWeight, type ReferenceDisplay } from './suggestion-gating';
 import { withAccessoryWeightHistory, type AccessoryWeightHistory } from './accessory-history-weight';
 import type { CompletionBody, PlanDay, PlanExercise } from '@/api/domains/plans';
 import { effortFields, emptyEffortKind, type EffortKind } from './actual-effort';
 import type { SetLog, SetLogUpsertRequest } from '@/api/domains/sets';
-import { decodePrescription } from '@/domain/plan/prescription';
+import { decodePrescription, hasCoachWeight } from '@/domain/plan/prescription';
 import { needsSetResult } from './exercise-progress';
 import { synthesizeDrafts, studentAddedDrafts } from './drafts';
 import type { WorkoutSetDraft } from './model';
@@ -17,20 +18,30 @@ export type AllDayExercise = {
 export type AllDaySheet = { exercises: AllDayExercise[] };
 
 export function buildAllDaySheet(planDay: PlanDay, logs: readonly SetLog[], suggestions: readonly AllDayWeightSuggestion[],
-  options: { accessoryHistory?: AccessoryWeightHistory; effortPreferences?: Readonly<Record<string, EffortKind>>; drafts?: readonly WorkoutSetDraft[]; exerciseChecks?: Readonly<Record<string, boolean>>; expandedExerciseId?: string | null } = {}): AllDaySheet {
-  const rows = (options.drafts ?? [...synthesizeDrafts(planDay, logs), ...studentAddedDrafts(planDay.id, logs)]).map(row => {
-    row = withAccessoryWeightHistory(row, options.accessoryHistory);
+  options: ReferenceDisplay & { accessoryHistory?: AccessoryWeightHistory; effortPreferences?: Readonly<Record<string, EffortKind>>; drafts?: readonly WorkoutSetDraft[]; exerciseChecks?: Readonly<Record<string, boolean>>; expandedExerciseId?: string | null } = {}): AllDaySheet {
+  const drafts = options.drafts ?? [...synthesizeDrafts(planDay, logs), ...studentAddedDrafts(planDay.id, logs)];
+  const display = {
+    plan: options.plan,
+    planDays: options.planDays ?? [planDay],
+    exerciseName: options.exerciseName,
+    unit: options.unit,
+  };
+  const rows = drafts.map(row => {
+    row = usesLiveWeight(row.planSet)
+      ? prefillTopSetDrop(row, drafts, display)
+      : withAccessoryWeightHistory(row, options.accessoryHistory);
     const kind = row.rpeText ? row.effortKind : row.kind === 'warmup' ? row.effortKind : emptyEffortKind(row.planSet, options.effortPreferences?.[row.exercise.exercise_id]);
     row = { ...row, effortKind: kind, status: row.sourceLog?.assumed && !row.sourceLog.filled_by ? 'pending' : row.status };
     if (row.sourceLog || row.kind) return row;
     const prescription = decodePrescription(row.planSet);
     const effort = prescription.intensity;
-    const suggestion = prescription.weightKg == null && (effort?.kind === 'rpe' || effort?.kind === 'rpeRange')
+    const targetOnly = prescription.loadMode === 'weight_range' || row.planSet.load_mode === 'bodyweight';
+    const suggestion = !hasCoachWeight(prescription) && (effort?.kind === 'rpe' || effort?.kind === 'rpeRange')
       ? suggestions.find(item => item.plan_set_id === row.planSet.id) : undefined;
     return { ...row,
-      weightText: row.weightText || (prescription.intensity?.kind === 'weightRange' ? String(prescription.intensity.low) : suggestion ? String(Number(suggestion.weight_kg)) : ''),
+      weightText: row.weightText || (prescription.weightRange ? String(prescription.weightRange.low) : suggestion ? String(Number(suggestion.weight_kg)) : ''),
       effortKind: effort?.kind === 'rir' ? 'rir' as const : row.effortKind,
-      rpeText: row.rpeText || (effort?.kind === 'rir' ? String(effort.value) : effort?.kind === 'rpeRange' ? String(effort.low) : ''),
+      rpeText: row.rpeText || (targetOnly ? '' : effort?.kind === 'rir' ? String(effort.value) : effort?.kind === 'rpeRange' ? String(effort.low) : ''),
     };
   });
   let hasCurrent = false;

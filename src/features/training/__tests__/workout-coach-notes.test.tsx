@@ -3,6 +3,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { Text } from 'react-native';
 import { Card } from '@/design';
 import { setLocaleOverride } from '@/i18n';
+import { prescriptionNote } from '@/domain/plan/prescription';
 import { day, set } from '@/domain/plan/test-fixtures';
 import { synthesizeDrafts } from '../drafts';
 import { WorkoutBody } from '../WorkoutBody';
@@ -111,4 +112,34 @@ test.each([true, false])('056 old bodyweight marker is a mode, never a visible c
   expect(copy).not.toContain('Bodyweight Keep control');
   expect(copy).toContain('Keep control');
   expect(copy.join(' ')).toContain('Bodyweight');
+});
+
+test('128 formal bodyweight keeps a real coach note intact', async () => {
+  await renderNotes(null, 'Bodyweight Keep control', true, { load_mode: 'bodyweight', target_rpe: '8' });
+  expect(heroCopy()).toContain('Bodyweight Keep control');
+});
+
+test('129 strips only the exact final compatibility line for a drop, preserving original notes', () => {
+  const note = (coach_note: string, top_set_drop_kg: string | null = '10.0') =>
+    prescriptionNote(set({ load_mode: 'free_weight', top_set_drop_kg, coach_note }));
+  expect(note('慢下放\n顶组 -10 kg')).toBe('慢下放');
+  expect(note('  慢下放  \r\n顶组 -7.5 kg', '7.5')).toBe('  慢下放  ');
+  expect(note('顶组 -10 kg')).toBeNull();
+  expect(note('顶组 -10 kg', null)).toBe('顶组 -10 kg');
+  for (const text of ['顶组 -10 kg\n慢下放', '慢下放 顶组 -10 kg', '顶组 -10.0 kg', '顶组 -10 kg '])
+    expect(note(text)).toBe(text);
+});
+
+test('129 a drop keeps the normal exercise card, real note and effort target', async () => {
+  await renderNotes(null, '慢下放\n顶组 -10 kg', true, {
+    load_mode: 'free_weight',
+    top_set_drop_kg: '10.0',
+    target_rpe: '7',
+  });
+  const copy = heroCopy();
+  expect(copy).toContain('Log this set');
+  expect(copy).toContain('慢下放');
+  expect(copy.join(' ')).toContain('Top set −10');
+  expect(copy.join(' ')).toContain('RPE 7');
+  expect(copy.join(' ')).not.toContain('顶组 -10 kg');
 });

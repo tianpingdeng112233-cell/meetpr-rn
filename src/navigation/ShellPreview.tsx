@@ -53,7 +53,7 @@ function InvitationCard({ page }: { page: Page }) {
       <MaterialCommunityIcons name="chevron-right" size={20} color={colors.textMuted} />
     </Pressable> : <>
       <Text style={{ ...font.body(15, 'semibold'), color: colors.textPrimary, textAlign: 'center' }}>{t(`shell.${page}`)}</Text>
-      <AppButton label={t('shell.code')} onPress={shell.openDetails} />
+      <AppButton label={t('shell.connectCoach')} onPress={shell.openDetails} />
     </>}
   </Card>;
 }

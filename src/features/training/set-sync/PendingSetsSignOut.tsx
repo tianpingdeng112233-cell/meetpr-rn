@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useUnboundShell } from '@/navigation/unbound-shell';
+import { weekDatesFor } from '../week-dates';
 import { readPendingSets } from './queue';
 import { useEffect, useRef, useState, type ComponentType } from 'react';
 import { ActivityIndicator, Modal, Text, View } from 'react-native';
@@ -48,8 +49,15 @@ function SignOut({ studentId, count, checkPending, upload, Trigger, onSignOut }:
   const logout = async () => {
     if (loggingOut.current || useSessionStore.getState().user?.id !== studentId) return;
     loggingOut.current = true; setBusy(true); setVisible(false); setUploading(false);
-    client.clear();
-    try { await (onSignOut ?? useSessionStore.getState().logout)(); }
+    try {
+      // The custom action withdraws consent and must close the network gate immediately.
+      if (!onSignOut) {
+        await weekDatesFor(studentId, client).beforeLogout();
+        if (useSessionStore.getState().user?.id !== studentId) return;
+      }
+      client.clear();
+      await (onSignOut ?? useSessionStore.getState().logout)();
+    }
     finally { loggingOut.current = false; setBusy(false); }
   };
   useEffect(() => {

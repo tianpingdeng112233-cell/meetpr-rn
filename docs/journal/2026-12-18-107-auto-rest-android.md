@@ -44,3 +44,34 @@ Claude 委派，T1 / P1，`feat/107-auto-rest` 基线 `1d02d8d`，含震感修�
 ## Spec
 
 独立只读审查发现规则 6 短处方边界。10 秒处方红测收到勾选震动后又收到 80ms。修正后首次刷新只有勾选震动，后续倒计时提醒及手动开始保留，复审关闭。设备项目仍待验。
+
+## 2026-12-22 并入主干
+
+`feat/107-auto-rest`（`daea990`）合入 `origin/main`（`02e9265`）时解冲突。保留合并中状态，不提交、不推送。
+
+**范围说明。** 需要额外修改 `src/features/training/rest-timer-session.ts`。独立复核指出 0 秒处方的边界，组件红测复现一次勾选先震 15ms、首次刷新又震 80ms。第二次震动由会话到点提醒发出，训练页无法单独去除。107 规则 6 要求打勾只轻震一次，129 要求保留 0 秒。仅将自动开始的 0 秒结束震动与勾选合为一次，保留提示音、手动计时和加减时提醒。
+
+### 合并处理
+
+- `PARITY.md` 在两条 12/21 记录之后、12/17 之前插入 107 原文，去掉该条后与 `02e9265` 逐字一致。
+- `TodayWorkoutView.tsx` 保留 107 的 `RestTimerHandle`、ref 和 `restTarget`，同时保留 129 的 `lastCompletedSetId` 与 131 的 `startupBlocked={outlookOpen || trainingModalVisible || intro.visible}`。128 目标显示、130 参照重量和 131 调日期逻辑沿用主干。
+- `saveRow` 先走 `cycleDropResult`，重量变化时将 `request.weight_kg` 置空，提交 `next.weightText` 和 `next.originalWeightText`，返回 `{ id, hasPendingPrescribedSets }`。自动休息仅接结果圆圈的本机保存成功回调。还有处方组待记时才开始或重开，排除热身、额外组和自加组。动作小勾与长按全部完成没有接入。
+- 勾选保存成功后更新最近组并轻震 15ms。失败与清空仅在组 ID 匹配时清掉最近组，失败只震 `[0, 20, 25, 20]` 并保持计时，清空仅停止本组触发的计时。换账号重置最近组，迟到的结果回调和末组完成信号均校验账号。
+- 统一为 `prescribedRestSeconds(exercise: PlanExercise | null, setId: string | null): number | null`。自动传被勾组 ID，手动沿用主干的单个最近组 ID。命中直接返回本组值，含 null（个人设置）和 0。未命中按组号找首个非空值，无值返回 null。策略测试删除重复导入，用不同组 ID 验证乱序、跨动作、空值、0 和 900 秒上限。
+
+### 新增组件回归
+
+| all-day-view.test.tsx 用例 | 红测与修正后结果 |
+| --- | --- |
+| `107/129 auto rest follows each top and back-off set, then manual rest uses the last check` | 待机临时只取首个非空值，手动重启误得 4:00。接回最近组后，顶组 80 kg 自动 4:00、退让预填 70 kg 自动 1:30，结束后手动仍为 1:30。 |
+| `107 a coach warmup never starts rest while working sets remain` | 计划里的 warmup 有结果圆圈，先误启动，补查 set_type 后保持待机。 |
+| `107 a late last check cannot stop another student’s manual rest` | 切账号后放行旧账号末组保存，原先新账号圆环消失，修正后仍在 1:00。 |
+| `107/129 zero-second auto rest sounds once without a second vibration` | 由 15ms 加 80ms 改为只震 15ms，手动 0 秒仍震 80ms，两次各响一次。 |
+
+### 本机验收与复核
+
+- 最终并行执行 `npx tsc --noEmit`（退出 0，0 错误）和 `npx jest --silent 'all-day|rest-timer|training-policy|training-reward|hold-to-complete|suggestion-gating|week-date'`（退出 0，13/13 套，287/287 项，0 快照，24.884 秒）。
+- Jest 提示有 worker 未正常退出并被强制结束。追加 `npx jest --silent --runInBand --detectOpenHandles --runTestsByPath src/features/training/__tests__/all-day-view.test.tsx -t '107'` 通过 36/36 项，无未关闭句柄报告。并行警告来源未定位。
+- `git diff --check` 和 `git diff --check 02e9265` 无输出，`src` 与 `PARITY.md` 无冲突标记。未跑全量 Jest、lint、CI 或设备验收。
+- 交付时实际 `git ls-files -u` 已为空。沙箱不允许创建主仓内该工作树的 `index.lock`，最后的账号切换、0 秒修正及其组件回归和本日志仍有未暂存改动。测试针对工作区。用临时索引副本核验过 7 个目标文件全部加入后无未合并项、无工作区差异、空白检查通过。
+- **Standards** 独立只读审查与复核无违规。**Spec** 初审发现 0 秒重复震动，返修后独立复核通过。

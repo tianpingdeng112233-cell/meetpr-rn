@@ -2,10 +2,11 @@ import { studentScope, studentAction } from '@/analytics/student-action';
 import { meetListKey } from '@/api/domains/meet-results';
 import { MeetReminder } from '@/features/meet-results/MeetEntries';
 import { CycleOutlookSheet } from './CycleOutlookSheet';
+import { useCurrentE1RM } from './use-current-e1rm';
 import { indexAccessoryWeights } from './accessory-history-weight';
 import { useEffortChoices, historicalEffortChoices } from './effort-preferences';
 import { decodePrescription } from '@/domain/plan/prescription';
-import { weightSuggestionOutcome } from './suggestion-gating';
+import { cycleDropResult, pendingEditWeight, usesLiveWeight, weightSuggestionOutcome } from './suggestion-gating';
 import { useMineBindRequest } from '@/api/domains/bind';
 import { useExerciseCatalog } from '@/api/domains/exercises';
 import { useOnboardingProfile } from '@/api/domains/onboarding';
@@ -21,7 +22,11 @@ import {
   sequenceDays,
   workoutDayState,
 } from '@/domain/plan/sequence';
-import { trainingWeekStrip } from '@/domain/plan/week-strip';
+import { useStore } from 'zustand';
+import { weekDatesFor } from './week-dates';
+import { weekDateLabel } from './week-date-label';
+import { WeekDateIntro, WeekDatePill, useWeekDateIntro } from './WeekDateControls';
+import { moveWeekDay, trainingWeekStrip } from '@/domain/plan/week-strip';
 import { dayRange, localDateText } from '@/domain/plan/workout-date-policy';
 import { ExerciseNoteSheet } from '@/features/chat/ExerciseNoteSheet';
 import { StudentEmptyState } from './StudentEmptyState';
@@ -94,6 +99,7 @@ export function TodayWorkoutView() {
   const [outlookOwner, setOutlookOwner] = useState<string | null>(null);
   const [restTop, setRestTop] = useState(160);
   const restTimer = useRef<RestTimerHandle>(null);
+  const [lastCompletedSetId, setLastCompletedSetId] = useState<string | null>(null);
   const [restCompletionSignal, setRestCompletionSignal] = useState(0);
   const accessoryPad = useRef<{ row: View; top: number } | null>(null);
   const workoutContent = useRef<View>(null!);
@@ -168,6 +174,7 @@ export function TodayWorkoutView() {
   const [draftOwner, setDraftOwner] = useState(studentId);
   if (draftOwner !== studentId) {
     setDraftOwner(studentId); setRequestedDayID(null); setDraftOverrides({}); setPickerVisible(false);
+    setLastCompletedSetId(null);
   }
   useEffect(() => { pinnedDates.current.clear(); }, [studentId]);
   const [editingPlan, setEditingPlan] = useState<PlanDetail | null>(handoff?.plan.trainee_id === studentId ? handoff.plan : null);
@@ -252,7 +259,11 @@ export function TodayWorkoutView() {
   }
   const planQuery = usePlan(selectedPlan?.id ?? '');
   const savedPlan = savedWorkout.snapshot?.plan.id === selectedPlan?.id ? savedWorkout.snapshot : null;
-  const plan = editingPlan && editingPlan.id === selectedPlan?.id ? editingPlan : planQuery.data ?? savedPlan?.plan;
+  const dates = weekDatesFor(studentId, queryClient);
+  const [dragLocked, setDragLocked] = useState(false);
+  const sourcePlan = editingPlan && editingPlan.id === selectedPlan?.id ? editingPlan : planQuery.data ?? savedPlan?.plan;
+  const pendingDates = useStore(dates.state, state => state.pending);
+  const plan = useMemo(() => dates.preview(sourcePlan, pendingDates), [dates, sourcePlan, pendingDates]);
   const outlookKey = `${studentId}:${plan?.id}`;
   const outlookOpen = outlookOwner === outlookKey;
   const hasOutlook = !upcoming && plan?.status === 'published' && plan.days.some(day => day.week_number >= 1 && day.week_number <= plan.plan_weeks && day.exercises.some(exercise => resolveExerciseMetadata(exercise.exercise_id)?.competitionFamily && exercise.sets.some(set => set.set_type !== 'warmup')));
@@ -291,6 +302,10 @@ export function TodayWorkoutView() {
   }
   const weekStrip = trainingWeekStrip(plan ? { ...plan, days: orderedDays } : undefined, requestedDayID ?? initialDayID, today, cursor);
   const viewedWeek = weekStrip.week;
+  useEffect(() => {
+    const item = dates.state.getState().undoable;
+    if (item && (item.planId !== plan?.id || item.week !== viewedWeek?.number)) void dates.flush();
+  }, [dates, plan?.id, viewedWeek?.number]);
   const planDay = weekStrip.selectedDay;
   const selectedDayID = planDay?.id ?? null;
   const dayState = planDay
@@ -332,6 +347,15 @@ export function TodayWorkoutView() {
   const e1rmKey = `${studentId}:${planDay?.id ?? ''}`;
   const e1rmByExercise =
     e1rmState.key === e1rmKey ? e1rmState.values : EMPTY_E1RM_BY_EXERCISE;
+  // A variant can use a competition lift that isn't programmed today.
+  const lifts = new Set(planDay?.exercises.flatMap(ex => ex.sets.flatMap(set =>
+    set.pct_anchor === 'e1rm' && set.pct_lift ? [set.pct_lift] : [])));
+  const catalog = catalogQuery.data?.exercises ?? savedWorkout.snapshot?.exercises ?? [];
+  const estimateIds = lifts.size ? catalog
+    .filter(ex => ex.main_lift_family && lifts.has(ex.main_lift_family) && resolveE1RMFamily(ex.id))
+    .map(ex => ex.id) : [];
+  const estimates = useCurrentE1RM(estimateIds.length ? studentId : '', estimateIds, resolveExerciseMetadata, 'always');
+  const unit = workoutProfile?.unit_preference === 'lb' ? 'lb' : 'kg';
   // The queue owns optimistic removals and can restore a rejected DELETE.
   const availableLogs = logs;
   const removalRevision = Object.values(syncSnapshot.confirmed).filter(item => item.remove).map(item => item.id).join(',');
@@ -353,14 +377,17 @@ export function TodayWorkoutView() {
   const suggestionsQuery = useWeightSuggestions(studentId, selectedDayID ?? '', HISTORY_WEIGHT_PREFILL_ENABLED && editable);
   const prefilledDrafts = baseDrafts.map(draft => {
     const prescription = decodePrescription(draft.planSet);
-    if (draft.sourceLog || draft.kind || draft.weightText || prescription.intensity?.kind !== 'pct') return draft;
-    const family = resolveExerciseMetadata(draft.exercise.exercise_id)?.competitionFamily ?? null;
+    if (prescription.reference || draft.sourceLog || draft.kind || draft.weightText || prescription.intensity?.kind !== 'pct') return draft;
+    const lift = draft.planSet.pct_lift;
+    const family = lift ?? resolveE1RMFamily(draft.exercise.exercise_id);
     const registered = family ? workoutProfile?.[`${family}_1rm_kg`] : null;
     const outcome = weightSuggestionOutcome({ planSet: draft.planSet, exercise: draft.exercise,
       priorDrafts: baseDrafts.slice(0, baseDrafts.indexOf(draft)), sameDayLogs: availableLogs,
-      historyLogs: historyQuery.data?.logs ?? [], e1RMKg: e1rmByExercise[draft.exercise.exercise_id] ?? null,
+      historyLogs: historyQuery.data?.logs ?? [], unit,
+      e1RMKg: (lift ? estimates.data?.byFamily[lift] : e1rmByExercise[draft.exercise.exercise_id]) ?? null,
       registeredOneRMKg: registered == null ? null : Number(registered), family });
-    return outcome.suggestion ? { ...draft, weightText: String(outcome.suggestion.weightKg) } : draft;
+    return outcome.suggestion ? { ...draft, weightText: String(outcome.suggestion.weightKg),
+      ...(lift ? { dropHint: outcome.suggestion.label } : {}) } : draft;
   });
   const gateIntent = selectedDayID ? completionIntents[selectedDayID] : undefined;
   const localHold = planDay?.completed_at && heldDay?.owner === studentId && heldDay.dayId === selectedDayID ? heldDay : undefined;
@@ -378,6 +405,8 @@ export function TodayWorkoutView() {
     return { ...row, weightText: sourceLog.weight_kg ?? '', repsText: String(sourceLog.reps), status: 'complete' as const, sourceLog };
   });
   const sheet = planDay ? buildAllDaySheet(planDay, availableLogs, HISTORY_WEIGHT_PREFILL_ENABLED ? suggestionsQuery.data?.suggestions ?? [] : [], {
+    plan: plan ?? undefined, planDays: orderedDays, exerciseName: id => resolveExerciseMetadata(id)?.name,
+    unit,
     effortPreferences: { ...history.efforts, ...effortChoices.choices },
     accessoryHistory: history.weights ? { weights: history.weights,
       isAccessory: id => resolveExerciseMetadata(id)?.exerciseType === 'accessory' } : undefined,
@@ -385,13 +414,13 @@ export function TodayWorkoutView() {
   }) : { exercises: [] };
   const liveDrafts = sheet.exercises.flatMap(block => block.rows);
   const restExercise = currentRestExercise(sheet.exercises);
-  const restTarget = (exercise: PlanExercise | null, set?: WorkoutSetDraft['planSet']) => {
+  const restTarget = (exercise: PlanExercise | null, setId: string | null) => {
     const metadata = exercise ? resolveExerciseMetadata(exercise.exercise_id) : null;
     return {
       dayId: exercise?.plan_day_id,
       exerciseId: exercise?.exercise_id,
       exerciseName: exercise ? exerciseTitle(metadata) : '',
-      prescribed: exercise && prescribedRestSeconds(exercise, set),
+      prescribed: prescribedRestSeconds(exercise, setId),
       accessory: isAccessoryExercise(metadata?.exerciseType),
     };
   };
@@ -517,12 +546,13 @@ export function TodayWorkoutView() {
       void refreshRef.current(throttle.current.refreshWhenReturning()).then(() => { if (active) enterPlan.current(); });
       return () => {
         active = false;
+        void dates.flush();
         setTrainingVisible(false);
         setSwipeOffer(null);
         setOutlookOwner(null);
         setRequestedDayID(null);
       };
-    }, [setRequestedDayID]),
+    }, [dates, setRequestedDayID]),
   );
   useEffect(() => {
     const listener = AppState.addEventListener('change', (state) => {
@@ -601,6 +631,7 @@ export function TodayWorkoutView() {
   const removeRecordedE1RM = async (draft: WorkoutSetDraft, setLogId: string) => {
     await trainingE1RMRepository.removeSetLog(studentId, setLogId);
     const exerciseId = draft.exercise.exercise_id;
+    if (estimateIds.includes(exerciseId)) void estimates.refetch();
     const history = await trainingE1RMRepository.fetchHistory(studentId, exerciseId);
     const metadata = resolveExerciseMetadata(exerciseId);
     const value = metadata ? buildE1RMSeries(history, metadata.competitionFamily).currentKg : null;
@@ -786,7 +817,12 @@ export function TodayWorkoutView() {
           failed: input.failed,
         };
         if (!input.quickLogDate && input.originalWeightText != null) {
-          await setSyncQueue.rememberOriginalWeight(draft.stableSetId, logDate, input.originalWeightText);
+          await setSyncQueue.rememberOriginalWeight(
+            draft.stableSetId,
+            logDate,
+            input.originalWeightText,
+            usesLiveWeight(draft.planSet) ? 'latest' : 'first',
+          );
         }
         const response = input.quickLogDate ? await upsert.mutateAsync(request) : await setSyncQueue.enqueue({
           stableSetId: draft.stableSetId, dayId: draft.exercise.plan_day_id, exerciseId: draft.exercise.exercise_id, loggedDate: logDate,
@@ -848,7 +884,7 @@ export function TodayWorkoutView() {
         if (!input.quickLogDate && !planDay?.completed_at && planDay && (completed || input.failed) && !completionGate.intent(planDay.id)) {
           const rows = synthesizeDrafts(planDay, overlaySetLogs(serverLogs ?? [], setSyncQueue.snapshot())).filter(row => !row.kind);
           hasPendingPrescribedSets = rows.some(needsSetResult);
-          if (rows.length && !hasPendingPrescribedSets) {
+          if (rows.length && !hasPendingPrescribedSets && useSessionStore.getState().user?.id === studentId) {
             setRequestedDayID(planDay.id);
             setRestCompletionSignal(value => value + 1);
             void completionCoordinator.begin(planDay.id, false, videoContext, undefined, true)
@@ -876,6 +912,7 @@ export function TodayWorkoutView() {
           const confirmedId = setSyncQueue.snapshot().confirmed[draft.stableSetId]?.log.id;
           if (confirmedId && !input.quickLogDate) await trainingE1RMRepository.resolveSetLogId(studentId, `local:${draft.stableSetId}`, confirmedId);
           if (e1rm.refreshed) {
+            if (estimateIds.includes(draft.exercise.exercise_id)) void estimates.refetch();
             setE1rmState((current) => ({
               key: e1rmKey,
               values: {
@@ -911,9 +948,11 @@ export function TodayWorkoutView() {
       await setSyncQueue.saveDraft(row);
       return { id: `local:${row.stableSetId}`, hasPendingPrescribedSets: false };
     }
-    const result = await commit({ stableSetId: row.stableSetId, weightText: row.weightText, repsText: row.repsText,
+    const next = cycleDropResult(row, request);
+    if (next.weightText !== row.weightText) request = { ...request, weight_kg: null };
+    const result = await commit({ stableSetId: row.stableSetId, weightText: next.weightText, repsText: row.repsText,
       rpeText: row.rpeText, effortKind: row.effortKind, failed: Boolean(request.failed), completed: request.completed,
-      originalWeightText: row.originalWeightText, accessory: { request, mode: 'all' } });
+      originalWeightText: next.originalWeightText, accessory: { request, mode: 'all' } });
     if (!result?.id) throw new Error('Set unavailable');
     return result;
   };
@@ -937,7 +976,10 @@ export function TodayWorkoutView() {
   };
   const saveEditedRow = (row: WorkoutSetDraft) => {
     const completed = Boolean(row.kind || row.status === 'complete');
-    void saveRow(row, { ...allDayLogRequest(row), completed, failed: row.status === 'failed' }).catch(() => undefined);
+    const edited = { ...row, weightText: pendingEditWeight(row) };
+    void saveRow(edited, { ...allDayLogRequest(edited), completed, failed: row.status === 'failed' }).catch(
+      () => undefined,
+    );
   };
   const editor = useAllDayEditor(saveEditedRow, id => exerciseTitle(resolveExerciseMetadata(id)), onAccessoryPadLayout, `${reviewKey}:${trainingVisible}:${editable}:${workoutProfile?.unit_preference}`, workoutProfile?.unit_preference === 'lb' ? 'lb' : 'kg', rememberEffort, liveDrafts, addSet, trainingActions);
   const toggleExercise = async (id: string) => {
@@ -1042,6 +1084,10 @@ export function TodayWorkoutView() {
     if (transitionLocked(Boolean(outlookOpen && dayId))) return;
     editor.close(); setEditingPlan(null); setRequestedDayID(dayId); setBrowsing({ summary, edge });
   };
+  const canMove = !upcoming && !!viewedWeek?.destinations.length && viewedWeek.cells.some(cell => cell.status !== 'done');
+  const intro = useWeekDateIntro(dates, canMove && trainingVisible && foreground && state.kind === 'loaded' &&
+    !showEmpty && !trainingModalVisible && !outlookOpen && !completionPhase && !editor.editing && !noteRow &&
+    !pickerVisible && phase !== 'during' && !dragLocked && !pendingDates.length);
   const backToCurrent = () => { editor.close(); if (currentSummary) setRetained({ owner: studentId, summary: currentSummary }); setBrowsing(null); setEditingPlan(null); setRequestedDayID(null); };
   return (
     <Screen style={styles.screen} onTouchStart={swipeOffer?.dismiss}>
@@ -1054,7 +1100,7 @@ export function TodayWorkoutView() {
           <Text style={{ ...font.body(13, 'semibold'), color: colors.textPrimary }}>{t('training.handoff.back')}</Text>
         </Pressable> : null}
       </View>
-      <View style={{ flex: 1 }} onTouchEnd={() => editor.pad.current?.dismiss()}><ScrollView key={`${studentId}:${plan?.id}:${selectedDayID}`} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refreshToday()} tintColor={colors.gold500} />} ref={workoutScroll} innerViewRef={workoutContent}
+      <View style={{ flex: 1 }} onTouchEnd={() => editor.pad.current?.dismiss()}><ScrollView key={`${studentId}:${plan?.id}:${selectedDayID}`} scrollEnabled={!dragLocked} refreshControl={<RefreshControl enabled={!dragLocked} refreshing={refreshing} onRefresh={() => void refreshToday()} tintColor={colors.gold500} />} ref={workoutScroll} innerViewRef={workoutContent}
         onScrollBeginDrag={() => { setSwipeOffer(null); userScrolling.current = true; completedRowToReveal.current = null; }}
         onScrollEndDrag={() => { userScrolling.current = false; measureNoteEntries(); }}
         onMomentumScrollBegin={() => { userScrolling.current = true; completedRowToReveal.current = null; }}
@@ -1066,6 +1112,10 @@ export function TodayWorkoutView() {
         <MeetWeightStrip onEditingChange={onWeightEditing} studentId={studentId} profile={profileQuery.data} today={localDateText(clockNow)} />
         {state.kind !== 'loading' && !showEmpty && plan ? (
           <View style={{ marginHorizontal: -spacing.base }} onLayout={event => setRestTop(event.nativeEvent.layout.y + event.nativeEvent.layout.height + 12)}><TrainingWeekStrip plan={plan} strip={weekStrip} onSelect={selectDay}
+            onLock={setDragLocked} onHold={held => dates.hold(held)}
+            onMove={canMove && viewedWeek ? (id, target) => {
+              void dates.change(plan, viewedWeek.number, moveWeekDay(viewedWeek, id, target));
+            } : undefined}
             onPreviousPlan={previousPlan ? () => browsePlan(previousPlan, 'last') : undefined}
             onNextPlan={nextPlan ? () => browsePlan(nextPlan, 'first') : undefined} /></View>
         ) : null}
@@ -1097,7 +1147,7 @@ export function TodayWorkoutView() {
         {state.kind === 'loaded' && !showEmpty ? (
           <>
             <AllDayBody swipeOffer={swipeOffer} onVideoActivity={onVideoActivity} key={startKey} sheet={sheet} editable={editable} studentId={studentId} unit={workoutProfile?.unit_preference === 'lb' ? 'lb' : 'kg'}
-              title={planDay && (upcoming || planDay.id !== cursor?.id) && recommendedDate(plan!, planDay) !== today ? dayCode(planDay, orderedDays) : t('training.allDay.today')}
+              title={planDay && (upcoming || planDay.id !== cursor?.id) && recommendedDate(plan!, planDay) !== today ? (planDay.coach_date ? weekDateLabel(recommendedDate(plan!, planDay)) : dayCode(planDay, orderedDays)) : t('training.allDay.today')}
               exerciseName={id => exerciseTitle(resolveExerciseMetadata(id))}
               allowsRIR={id => isAccessoryExercise(resolveExerciseMetadata(id)?.exerciseType)}
               editor={editor}
@@ -1108,14 +1158,18 @@ export function TodayWorkoutView() {
                 const request = { ...allDayLogRequest(row), completed: row.status === 'pending', failed: row.status === 'complete' };
                 void saveRow(row, request).then(({ hasPendingPrescribedSets }) => {
                   recordSingle([row]);
-                  const timer = useSessionStore.getState().user?.id === studentId ? restTimer.current : null;
+                  if (useSessionStore.getState().user?.id !== studentId) return;
                   if (request.completed) {
+                    setLastCompletedSetId(row.planSet.id);
                     Vibration.vibrate(15);
-                    if (hasPendingPrescribedSets && !row.kind) {
-                      timer?.startForSet(restTarget(row.exercise, row.planSet), row.stableSetId);
+                    if (hasPendingPrescribedSets && !row.kind && row.planSet.set_type !== 'warmup') {
+                      restTimer.current?.startForSet(restTarget(row.exercise, row.planSet.id), row.stableSetId);
                     }
-                  } else if (request.failed) Vibration.vibrate([0, 20, 25, 20]);
-                  else timer?.clearSet(row.stableSetId);
+                  } else {
+                    setLastCompletedSetId((id) => (id === row.planSet.id ? null : id));
+                    if (request.failed) Vibration.vibrate([0, 20, 25, 20]);
+                    else restTimer.current?.clearSet(row.stableSetId);
+                  }
                 }).catch(() => undefined);
               }}
               onExpand={id => { setSwipeOffer(null); setExpandedExercises(current => ({ ...current, [reviewKey]: sheet.exercises.find(block => block.exercise.id === id)?.collapsed ? id : null })); }}
@@ -1139,11 +1193,13 @@ export function TodayWorkoutView() {
           </>
         ) : null}
       </ScrollView>
-      <RestTimer key={studentId} ref={restTimer} studentId={studentId} {...restTarget(restExercise)}
-        startupBlocked={outlookOpen || trainingModalVisible}
+      <RestTimer key={studentId} ref={restTimer} studentId={studentId} {...restTarget(restExercise, lastCompletedSetId)}
+        startupBlocked={outlookOpen || trainingModalVisible || intro.visible}
         visible={trainingVisible && editable && state.kind === 'loaded' && !showEmpty && Boolean(restExercise) && !editor.editing && !completionPhase && !pickerVisible && !noteRow}
         top={restTop} bottom={completionDockHeight - spacing.md} completionSignal={restCompletionSignal} />
       </View>
+      <WeekDatePill session={dates} bottom={completionDockHeight + 12} />
+      {intro.visible && <WeekDateIntro dismiss={intro.dismiss} />}
       {stickyCompletion && !editor.editing ? <View testID="workout-completion-dock"
         onLayout={event => setCompletionDockHeight(event.nativeEvent.layout.height)}
         style={{ position: 'absolute', left: 0, right: 0, bottom: 0,

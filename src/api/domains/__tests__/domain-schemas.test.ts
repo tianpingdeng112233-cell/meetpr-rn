@@ -506,3 +506,28 @@ test.each(['free_weight', 'bodyweight'])('056 decodes %s with nullable legacy in
   });
   expect(parsed).toMatchObject({ load_mode, intensity_mode: null, target_value: null, target_rpe: '8' });
 });
+
+test('129 keeps decimal top-set drops alongside effort and accepts null or legacy omissions', () => {
+  const set = {
+    id: SET_ID,
+    plan_exercise_id: PLAN_EXERCISE_ID,
+    set_number: 2,
+    target_reps: 5,
+    target_reps_max: null,
+    load_mode: 'free_weight',
+    intensity_mode: null,
+    target_value: null,
+    target_rpe: '7',
+    set_type: 'backoff',
+    rest_seconds: null,
+    coach_note: null,
+    created_at: NOW,
+  };
+  expect(PlanSetSchema.parse(set).top_set_drop_kg ?? null).toBeNull();
+  expect(PlanSetSchema.parse({ ...set, top_set_drop_kg: null }).top_set_drop_kg).toBeNull();
+  expect(PlanSetSchema.parse({ ...set, top_set_drop_kg: '7.5' })).toMatchObject({
+    top_set_drop_kg: '7.5',
+    load_mode: 'free_weight',
+    target_rpe: '7',
+  });
+});

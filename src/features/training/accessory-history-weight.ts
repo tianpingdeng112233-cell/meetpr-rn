@@ -47,14 +47,14 @@ function previousAccessoryWeight(row: WorkoutSetDraft, history: AccessoryWeightH
 
 export function allowsHistoricalWeight(prescription: Prescription): boolean {
   return prescription.weightKg == null && prescription.loadMode !== 'bodyweight' &&
-    prescription.intensity?.kind !== 'pct' && prescription.intensity?.kind !== 'weightRange';
+    prescription.intensity?.kind !== 'pct' && prescription.loadMode !== 'weight_range';
 }
 
 export function withAccessoryWeightHistory(row: WorkoutSetDraft, history: AccessoryWeightHistory | undefined): WorkoutSetDraft {
   if (!history || row.kind || !history.isAccessory(row.exercise.exercise_id)) return row;
   const prescription = decodePrescription(row.planSet);
   if (prescription.loadMode === 'bodyweight' || prescription.intensity?.kind === 'pct' ||
-    prescription.intensity?.kind === 'weightRange') return row;
+    prescription.loadMode === 'weight_range') return row;
   const previousWeightKg = previousAccessoryWeight(row, history);
   const mayFill = !row.sourceLog && !row.weightEdited && allowsHistoricalWeight(prescription) &&
     (!row.weightText || row.weightPrefilledFromHistory);

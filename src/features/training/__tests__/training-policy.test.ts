@@ -9,9 +9,9 @@ import {
   plateLoadout,
   gymDayText,
   historyRangeStart,
-  prescribedRestSeconds,
   resolveRestSeconds,
   currentRestExercise,
+  prescribedRestSeconds,
   rirCopy,
   selectWeightSuggestion,
 } from '../policy';
@@ -162,13 +162,13 @@ describe('suggested-weight selector', () => {
 describe('rest, gym-day, and RIR policies', () => {
   test('only standby looks for the first coach rest across sets', () => {
     const first = planSet();
-    const second = planSet({ set_number: 2, rest_seconds: 75 });
-    const third = planSet({ set_number: 3, rest_seconds: 1200 });
+    const second = planSet({ id: 'second', set_number: 2, rest_seconds: 75 });
+    const third = planSet({ id: 'third', set_number: 3, rest_seconds: 1200 });
     const lift = { ...exercise, sets: [third, first, second] };
-    expect(prescribedRestSeconds(lift)).toBe(75);
-    expect(prescribedRestSeconds(lift, first)).toBeNull();
-    expect(prescribedRestSeconds(lift, second)).toBe(75);
-    expect(resolveRestSeconds({ prescribed: prescribedRestSeconds(lift, third), accessory: true })).toBe(900);
+    expect(prescribedRestSeconds(lift, null)).toBe(75);
+    expect(prescribedRestSeconds(lift, first.id)).toBeNull();
+    expect(prescribedRestSeconds(lift, second.id)).toBe(75);
+    expect(resolveRestSeconds({ prescribed: prescribedRestSeconds(lift, third.id), accessory: true })).toBe(900);
   });
 
   test('coach duration wins over fixed main/accessory settings without RPE tiers', () => {
@@ -251,4 +251,22 @@ test('current rest exercise is expanded, then highlighted, then last when all co
   expect(currentRestExercise([{ ...first, collapsed: false }, second])).toEqual(first.exercise);
   expect(currentRestExercise([first, { ...second, node: 'complete' }])).toEqual(second.exercise);
   expect(currentRestExercise([])).toBeNull();
+});
+
+test('129 rest follows the checked row, including zero or a return to student defaults', () => {
+  const mixed = {
+    ...exercise,
+    sets: [
+      planSet({ id: 'top', rest_seconds: 240 }),
+      planSet({ id: 'backoff', set_number: 2, rest_seconds: 90 }),
+      planSet({ id: 'default', set_number: 3, rest_seconds: null }),
+      planSet({ id: 'none', set_number: 4, rest_seconds: 0 }),
+    ],
+  };
+  expect(prescribedRestSeconds(mixed, 'backoff')).toBe(90);
+  expect(prescribedRestSeconds(mixed, 'default')).toBeNull();
+  expect(prescribedRestSeconds(mixed, 'none')).toBe(0);
+  expect(prescribedRestSeconds(mixed, 'top')).toBe(240);
+  expect(prescribedRestSeconds(mixed, 'other-exercise')).toBe(240);
+  expect(prescribedRestSeconds(null, null)).toBeNull();
 });

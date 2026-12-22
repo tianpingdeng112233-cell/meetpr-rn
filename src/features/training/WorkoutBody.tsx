@@ -21,7 +21,7 @@ import { AppButton, Card, GradientFill, font, fontMetrics, motion, radius, spaci
 import {
   decodePrescription,
   effectiveLoadMode,
-  withoutBodyweightMarker,
+  prescriptionNote,
   intensityText,
   percentageAnchorText,
   prescribed,
@@ -37,6 +37,11 @@ import {
   exerciseTitle,
   type ExerciseMetadataResolver,
 } from './exercise-metadata';
+
+function usesLoadTypeCard(set: PlanExercise['sets'][number]) {
+  const mode = effectiveLoadMode(set);
+  return mode === 'bodyweight' || (mode === 'free_weight' && set.top_set_drop_kg == null);
+}
 
 function reference(logs: readonly SetLog[], exerciseId: string): string | null {
   const relevant = logs.filter(
@@ -168,14 +173,14 @@ export function WorkoutBody({
     });
     onExerciseCompleted?.(newlyCompleted[newlyCompleted.length - 1].exercise.id);
   }, [completedKey, onExerciseCompleted, progress.completed, progressFlow, reducedMotion]);
-  const loadTypeRows = active?.exercise.sets.some(set => ['free_weight', 'bodyweight'].includes(effectiveLoadMode(set) ?? ''));
+  const loadTypeRows = active?.exercise.sets.some(usesLoadTypeCard);
   const accessory = recording && editable && !preview && active && (loadTypeRows || isAccessoryExercise(resolveExerciseMetadata(active.exercise.exercise_id)?.exerciseType));
   const accessoryDrafts = accessory ? drafts.filter(draft => draft.exercise.id === active.exercise.id) : [];
   const relevantHistory = accessory ? historyLogs.filter(log => log.exercise_id === active.exercise.exercise_id && log.plan_exercise_id !== active.exercise.id && log.completed && !log.failed && !log.assumed) : [];
   const lastHistory = [...relevantHistory].sort((a, b) => b.logged_at.localeCompare(a.logged_at))[0];
   const previousLogs = lastHistory ? relevantHistory.filter(log => log.logged_date === lastHistory.logged_date && log.plan_exercise_id === lastHistory.plan_exercise_id) : [];
   const p = active ? decodePrescription(active.planSet) : null;
-  const coachNotes = workoutCoachNotes(active && effectiveLoadMode(active.planSet) === 'bodyweight' ? withoutBodyweightMarker(active?.planSet.coach_note) : active?.planSet.coach_note, active?.exercise.notes);
+  const coachNotes = workoutCoachNotes(active ? prescriptionNote(active.planSet) : null, active?.exercise.notes);
   const lowerNote = coachNotes.setNote ?? (editable ? null : coachNotes.exerciseNote);
   const outcome = active ? suggestionForDraft(active) : null;
   const actualWeight =
@@ -183,7 +188,10 @@ export function WorkoutBody({
       ? Number(active.sourceLog.weight_kg)
       : undefined;
   const targetWeight =
-    actualWeight ?? p?.weightKg ?? outcome?.percentage?.resolvedKg ?? undefined;
+    actualWeight ??
+    p?.weightKg ??
+    (p?.topSetDropKg != null ? outcome?.suggestion?.weightKg : outcome?.percentage?.resolvedKg) ??
+    undefined;
   const number =
     targetWeight !== undefined
       ? actualWeight == null &&
@@ -191,7 +199,8 @@ export function WorkoutBody({
         outcome?.percentage?.resolvedKg != null
         ? t('student.todayWorkoutTypes.copy019', [targetWeight])
         : String(targetWeight)
-      : intensityText(p?.intensity) || '—';
+      : p?.topSetDropKg != null ? t('training.allDay.topSetDrop', [p.topSetDropKg])
+      : p?.weightRange ? `${p.weightRange.low}–${p.weightRange.high}kg` : intensityText(p?.intensity) || '—';
   const previousFor = (exercise: PlanExercise) => {
     const relevant = historyLogs.filter(log => log.exercise_id === exercise.exercise_id && log.plan_exercise_id !== exercise.id && log.plan_day_id !== exercise.plan_day_id && log.completed && !log.failed && !log.assumed);
     const last = [...relevant].sort((a, b) => b.logged_at.localeCompare(a.logged_at))[0];
@@ -250,7 +259,7 @@ export function WorkoutBody({
           {t('student.todayWorkoutScreen.copy014')} · {exercise.notes}
         </Text>
       ) : null}
-        {editable && !collapsed[exercise.id] && (isAccessoryExercise(resolveExerciseMetadata(exercise.exercise_id)?.exerciseType) || exercise.sets.some(set => ['free_weight', 'bodyweight'].includes(effectiveLoadMode(set) ?? ''))) && exercise.id !== active?.exercise.id ? inlineCard(exercise, rows) : <>
+        {editable && !collapsed[exercise.id] && (isAccessoryExercise(resolveExerciseMetadata(exercise.exercise_id)?.exerciseType) || exercise.sets.some(usesLoadTypeCard)) && exercise.id !== active?.exercise.id ? inlineCard(exercise, rows) : <>
           <View style={{ flexDirection: 'row', gap: 8 }}>
             {[
               '#',

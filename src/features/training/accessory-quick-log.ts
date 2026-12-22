@@ -1,7 +1,7 @@
 import { effortFields, effortKindFor, type EffortKind } from './actual-effort';
 import type { SetLog, SetLogUpsertRequest } from '@/api/domains/sets';
 import { metricDisplay, metricStored, POUNDS_PER_KG } from '@/domain/measurement';
-import { decodePrescription, withoutBodyweightMarker } from '@/domain/plan/prescription';
+import { decodePrescription, prescriptionNote } from '@/domain/plan/prescription';
 import type { DraftStatus, WorkoutSetDraft } from './model';
 import { formatWeight } from './policy';
 import { validateSetLogInput, type SetLogInput, type SetLogValidation } from './set-log-input';
@@ -51,7 +51,7 @@ export function accessoryRows({ drafts, previousLogs, unit, videoById = {}, allo
     } : null;
     const intensity = prescription.intensity;
     const source = draft.sourceLog;
-    const note = draft.planSet.coach_note;
+    const note = prescriptionNote(draft.planSet);
     const isBodyweight = prescription.loadMode === 'bodyweight';
     return {
       kind: draft.kind,
@@ -71,7 +71,7 @@ export function accessoryRows({ drafts, previousLogs, unit, videoById = {}, allo
       isBodyweight,
       previous,
       previousText: previous ? `${previous.weightText}×${previous.reps}${previous.intensityText ? `@${previous.intensityText}` : ''}` : '—',
-      extraNote: isBodyweight ? withoutBodyweightMarker(note) : note?.trim() ? note : null,
+      extraNote: note?.trim() ? note : null,
       recorded: source ? { weight_kg: source.weight_kg, reps: source.reps, rpe: source.rpe, actual_rir: source.actual_rir } : null,
     };
   });

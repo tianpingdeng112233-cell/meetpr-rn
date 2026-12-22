@@ -15,7 +15,7 @@ export function PlanPreviewBody({ day, title, exerciseName, unit }: {
     </View>
     {day.exercises.map(exercise => <View key={exercise.id} style={{ gap: spacing.sm, paddingVertical: spacing.sm }}>
       <Text style={{ ...font.body(15, 'bold'), color: colors.textPrimary }}>{exerciseName(exercise.exercise_id)}</Text>
-      {summarizeExercise(exercise.sets, [], [], { unit, labels: { bodyweight: t('loadTypes.bodyweight'), freeWeight: t('training.allDay.freeWeight'), topSet: t('training.allDay.topSet'), unrecorded: t('training.allDay.unrecorded') } }).map((segment, index) =>
+      {summarizeExercise(exercise.sets, [], [], { unit, alignRangeSets: true, labels: { bodyweight: t('loadTypes.bodyweight'), freeWeight: t('training.allDay.freeWeight'), topSet: t('training.allDay.topSet'), unrecorded: t('training.allDay.unrecorded') } }).map((segment, index) =>
         <View key={index} style={{ flexDirection: 'row', gap: spacing.sm }}>
           <Text style={{ ...font.body(13), color: colors.textSecondary, flex: 1 }}>{segment.setsReps}</Text>
           <Text style={{ ...font.body(13), color: colors.textSecondary, flex: 2 }}>{segment.loadParts.map(part => part.text).join('')}</Text>
