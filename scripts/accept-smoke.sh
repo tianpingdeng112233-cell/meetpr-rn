@@ -109,7 +109,9 @@ if [[ "$EXPO_PUBLIC_ANDROID_CHANNEL" == store ]]; then
 fi
 
 started_emulator=false
-if ! "$adb" devices | grep -Eq "^$serial[[:space:]]+device"; then
+# 先存输出再匹配，避免 grep -q 提前退出让上游收到 SIGPIPE，触发 pipefail。
+devices="$("$adb" devices)" || fail '读不到 adb 设备列表'
+if ! grep -Eq "^${serial}[[:space:]]+device" <<<"$devices"; then
   step "启动无头模拟器 ${avd}（${serial}）"
   # 继承代理变量会截断模拟器里的网络，所以去掉。
   env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u all_proxy \
@@ -141,14 +143,16 @@ activity="$("$adb" -s "$serial" shell cmd package resolve-activity --brief "$pac
 "$adb" -s "$serial" shell am start -n "$activity" >/dev/null
 sleep "$launch_seconds"
 
-"$adb" -s "$serial" logcat -d >"$out/logcat.log" 2>&1 || true
+"$adb" -s "$serial" logcat -d >"$out/logcat.log" 2>&1 || fail '读不到设备 logcat 日志'
 "$adb" -s "$serial" exec-out screencap -p >"$out/launch.png" 2>/dev/null || true
-if grep -A14 'FATAL EXCEPTION' "$out/logcat.log" | grep -q "Process: $package"; then
-  grep -A14 'FATAL EXCEPTION' "$out/logcat.log" | grep -A13 -B1 "Process: $package" | cut -c1-220 | head -18 >&2
+fatal_logs="$(grep -A14 'FATAL EXCEPTION' "$out/logcat.log")" || [[ $? == 1 ]] || fail '读不到 logcat.log'
+if grep -q "Process: $package" <<<"$fatal_logs"; then
+  grep -A13 -B1 "Process: $package" <<<"$fatal_logs" | cut -c1-220 | sed -n '1,18p' >&2
   fail 'App 启动时崩溃（上面是 logcat 里的堆栈）'
 fi
 [[ -n "$("$adb" -s "$serial" shell pidof "$package" | tr -d '\r')" ]] || fail "启动 $launch_seconds 秒后进程不在了"
-"$adb" -s "$serial" shell dumpsys window | grep -q "mCurrentFocus=.*$package/" || fail '前台不是这个包（可能被别的会话抢了前台，换个端口重跑）'
+window="$("$adb" -s "$serial" shell dumpsys window)" || fail '读不到 dumpsys window 窗口信息'
+grep -q "mCurrentFocus=.*$package/" <<<"$window" || fail '前台不是这个包（可能被别的会话抢了前台，换个端口重跑）'
 
 printf '\n✓ 冒烟通过：%s 已装到 %s 并正常启动\n   截图 %s\n' "$package" "$serial" "$out/launch.png"
 if $keep_emulator || ! $started_emulator; then
