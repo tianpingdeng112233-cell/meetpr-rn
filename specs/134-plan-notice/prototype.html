@@ -63,8 +63,8 @@ svg{fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}.big:active{transform:none}}
 
 /* 训练列表重做 */
-.app{--base:#FBF8F1;--tipt:#1F2937;--tipb:#5C3610;--tipbt:#FFFFFF;--fill:linear-gradient(90deg,#FFE6B0,#FFD27C);--run:linear-gradient(180deg,#FFD066,#F7AE2B);--trk:#FDEFC4;--gl:#D97706;--gt2:#8A3F05;--bad:#C0343A;--box:#F5F6F8;--sh:0 1px 2px rgba(17,24,39,.05),0 4px 14px -8px rgba(17,24,39,.18)}
-.app.dark{--base:#17120A;--tipt:#DADADD;--tipb:#7A4E1A;--tipbt:#FFF4E0;--fill:linear-gradient(90deg,#3F2D0F,#6A4A14);--run:linear-gradient(180deg,#FFD98A,#F5A623);--trk:#332813;--gl:#F5A623;--gt2:#FFD98A;--box:#0A0A0C;--sh:none}
+.app{--base:#FBF8F1;--camb:#EEF0F3;--camt:#374151;--tipt:#1F2937;--tipb:#5C3610;--tipbt:#FFFFFF;--fill:linear-gradient(90deg,#FFE6B0,#FFD27C);--run:linear-gradient(180deg,#FFD066,#F7AE2B);--trk:#FDEFC4;--gl:#D97706;--gt2:#8A3F05;--bad:#C0343A;--box:#F5F6F8;--sh:0 1px 2px rgba(17,24,39,.05),0 4px 14px -8px rgba(17,24,39,.18)}
+.app.dark{--base:#17120A;--camb:#26262A;--camt:#D6D6DA;--tipt:#DADADD;--tipb:#7A4E1A;--tipbt:#FFF4E0;--fill:linear-gradient(90deg,#3F2D0F,#6A4A14);--run:linear-gradient(180deg,#FFD98A,#F5A623);--trk:#332813;--gl:#F5A623;--gt2:#FFD98A;--box:#0A0A0C;--sh:none}
 .exs{flex:1;overflow-y:auto;padding:2px 16px 96px;scrollbar-width:none}.exs::-webkit-scrollbar{display:none}
 .e{position:relative}.sb{background:var(--ghost);overflow:hidden}.sb i{position:absolute;left:0;right:0;top:0;background:var(--run);transition:height .35s ease-out}.R .sb i{border-radius:99px}.e.ok .sb i{background:var(--ok)}
 .R .e{padding:0 0 22px 17px}.R .sb{position:absolute;left:0;top:4px;bottom:20px;width:4px;border-radius:99px}.R .e.on .sb{background:var(--trk)}
@@ -75,8 +75,8 @@ svg{fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round}
 .kc{white-space:nowrap}
 .nt{margin:4px 10px 4px 0;font-size:15px;line-height:1.6;color:var(--tipt)}.nt b{display:inline-block;margin-right:8px;padding:0 6px;border-radius:5px;background:var(--tipb);color:var(--tipbt);font-size:11px;font-weight:600;line-height:18px;vertical-align:1.5px}.ln{display:flex;justify-content:space-between;align-items:center}.ln button{min-height:44px;min-width:44px;font-size:13px;font-weight:600;color:var(--gt);display:flex;align-items:center;justify-content:flex-start}.ln button:last-child:not(:first-child){justify-content:center}
 .rows{border-radius:12px}.R .rows{background:var(--card);box-shadow:var(--sh)}
-.row{display:grid;grid-template-columns:48px 1fr 54px 66px 44px;align-items:center;min-height:50px;font-size:15px}.row+.row{border-top:1px solid var(--line)}.row b{font-weight:600}.row u{text-decoration:none;font-size:12px;color:var(--mut)}.row em{font-size:13px}
-.sc{width:48px;height:48px;display:grid;place-items:center}.sc span{font:600 13px "IBM Plex Mono",Menlo,monospace;color:var(--sec)}.sc.s1 span,.sc.s2 span{color:#fff}.cam{height:48px;display:grid;place-items:center;color:var(--sec)}
+.row{display:grid;grid-template-columns:48px 1fr 50px 62px 56px;align-items:center;min-height:54px;font-size:15px}.row+.row{border-top:1px solid var(--line)}.row b{font-weight:600}.row u{text-decoration:none;font-size:12px;color:var(--mut)}.row em{font-size:13px}
+.sc{width:48px;height:48px;display:grid;place-items:center}.sc span{font:600 13px "IBM Plex Mono",Menlo,monospace;color:var(--sec)}.sc.s1 span,.sc.s2 span{color:#fff}.cam{height:52px;display:grid;place-items:center;color:var(--camt)}.cam span{width:40px;height:40px;border-radius:50%;background:var(--camb);display:grid;place-items:center}.cam:active span{transform:scale(.92)}
 .row.bx3{min-height:72px}.f{display:block;margin-right:7px}.f small{display:block;font-size:11px;line-height:16px;color:var(--mut);white-space:nowrap}.f small.g{color:var(--gt);font-weight:600}.f span{display:flex;align-items:center;height:34px;border:1px solid var(--ghost);border-radius:9px;background:var(--box);padding:0 9px;font-size:15px;font-weight:600;white-space:nowrap}.f span.h{font-size:13px;font-weight:400;color:var(--mut)}
 .add{width:100%;min-height:48px;font-size:14px;color:var(--gt);font-weight:600}
 @property --p{syntax:"<percentage>";inherits:false;initial-value:0%}
@@ -86,7 +86,7 @@ svg{fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round}
 .go>span{position:relative;display:flex;align-items:center;justify-content:center;gap:8px;height:100%}.go small{position:absolute;right:18px;font:600 13px "IBM Plex Mono",Menlo,monospace}
 .ring{position:absolute;right:16px;bottom:calc(152px + env(safe-area-inset-bottom));width:62px;height:62px;border-radius:50%;background:var(--card);border:1.5px solid var(--g5);box-shadow:var(--sh);display:grid;place-content:center;justify-items:center;font:600 13px/1.2 "IBM Plex Mono",Menlo,monospace;z-index:3}.ring svg{color:var(--g5)}
 .dark .rows .row+.row{border-color:#222226}
-@media(max-width:380px){.row{grid-template-columns:46px 1fr 50px 58px 40px}.f{margin-right:5px}.f span{padding:0 7px}.f span.h{font-size:12px;padding:0 6px}}
+@media(max-width:380px){.row{grid-template-columns:44px 1fr 46px 56px 52px}.f{margin-right:5px}.f span{padding:0 7px}.f span.h{font-size:12px;padding:0 6px}}
 @media(prefers-reduced-motion:reduce){.sb i,.go>i{transition:none}}
 </style></head><body>
 <div class="bar"><select id="scene" aria-label="场景"><option value="ext">新增两个 W</option><option value="half">补半个 W</option><option value="first">第一份计划</option><option value="next">旧周期没练完</option></select>
@@ -126,7 +126,7 @@ const goRest=()=>{stopRest();rest=setInterval(()=>{s.rest--;if(s.rest<=0)stopRes
 const cell=(n,x,p)=>`<span>${wd(n)}</span><span class="c">${num(n)}${x&&s.fin[n]&&!p?`<span class="tk">${tick(10,3.4)}</span>`:''}</span>`;
 const grow=(id,p,prop)=>{const f=was[id]??p;was[id]=p;return `<i data-p="${p}" data-k="${prop}" style="${prop}:${prop=='--p'&&f==100?112:f}%"></i>`};
 function setRow(e,i,x,j,fin){
- const st=fin?(own()[i][j]||1):own()[i][j],c=`<button class="sc s${st}" data-a="set" data-v="${i}" data-j="${j}" aria-label="${e.n}第 ${j+1} 组，${['未完成','已完成','失败'][st]}" ${fin?'disabled':''}><span>${st==1?tick(16,2.8):st==2?svg(X,15,2.8):j+1}</span></button>`,cam=`<button class="cam" data-a="old" aria-label="拍摄第 ${j+1} 组">${svg(CAM,21,1.6)}</button>`;
+ const st=fin?(own()[i][j]||1):own()[i][j],c=`<button class="sc s${st}" data-a="set" data-v="${i}" data-j="${j}" aria-label="${e.n}第 ${j+1} 组，${['未完成','已完成','失败'][st]}" ${fin?'disabled':''}><span>${st==1?tick(16,2.8):st==2?svg(X,15,2.8):j+1}</span></button>`,cam=`<button class="cam" data-a="old" aria-label="拍摄第 ${j+1} 组"><span>${svg(CAM,24,1.9)}</span></button>`;
  if(x[3]&&!st)return `<div class="row bx3">${c}<div class="f"><small class="g">按 RPE ${x[2]} 推荐</small><span class="h">${x[3]} kg</span></div><div class="f"><small>次数</small><span>${x[1]}</span></div><div class="f"><small>RPE</small><span>${x[2]}</span></div>${cam}</div>`;
  return `<div class="row">${c}<div><b>${x[0]||'115'}</b> <u>kg</u></div><div><u>×</u> <b>${x[1]}</b></div><em>RPE ${x[2]}</em>${cam}</div>`}
 function draw(){
