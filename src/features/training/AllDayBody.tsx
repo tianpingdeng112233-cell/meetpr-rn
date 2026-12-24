@@ -66,21 +66,16 @@ function ExerciseBar({ exerciseId, current, done, ratio }: {
   </View>;
 }
 
-/** Only the horn is gold: folded shows bold words alone, open sets smaller words in a quiet block, done steps back. */
+/** A coach badge beside the note. Folded shows bold words alone, open sets smaller words in a quiet block, done steps back. */
 function CoachNote({ note, look, testID }: { note: string; look: 'folded' | 'open' | 'done'; testID: string }) {
   const colors = useColors();
   const done = look === 'done';
   return <View accessible={look !== 'folded'} testID={testID} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8,
-    ...(look === 'open' ? { marginTop: 2, marginBottom: 8, padding: 12, borderRadius: 12, backgroundColor: colors.coachReminder } : { marginVertical: 4 }) }}>
-    <View style={{ width: 22, height: 22, borderRadius: 11, overflow: 'hidden', alignItems: 'center', justifyContent: 'center',
-      backgroundColor: done ? colors.setCameraBackground : undefined }}>
-      {!done && <GradientFill direction="vertical" stops={[{ color: colors.exerciseStart, offset: 0 }, { color: colors.exerciseEnd, offset: 1 }]} />}
-      <MaterialCommunityIcons name="bullhorn" size={12} color={done ? colors.textMuted : colors.gold900} />
+    ...(look === 'open' ? { marginTop: 2, marginBottom: 8, padding: 12, borderRadius: 12, backgroundColor: colors.coachNoteBase } : { marginVertical: 4 }) }}>
+    <View style={{ marginTop: 2, minHeight: 18, paddingHorizontal: 6, borderRadius: 5, justifyContent: 'center', backgroundColor: done ? colors.setCameraBackground : colors.noteBadge }}>
+      <Text style={{ ...font.body(11, 'semibold'), color: done ? colors.textMuted : colors.noteBadgeText }}>{t('training.allDay.coach')}</Text>
     </View>
-    <View style={{ flex: 1, gap: 2 }}>
-      {look === 'open' && <Text style={{ ...font.body(12, 'semibold'), lineHeight: 22, color: colors.textMuted }}>{t('training.allDay.coach')}</Text>}
-      <Text style={{ ...(done ? font.body(14) : look === 'open' ? font.body(14, 'medium') : font.body(15, 'semibold')), lineHeight: 22, color: done ? colors.textMuted : colors.textPrimary }}>{note}</Text>
-    </View>
+    <Text style={{ flex: 1, ...(done ? font.body(14) : look === 'open' ? font.body(14, 'medium') : font.body(15, 'semibold')), lineHeight: 22, color: done ? colors.textMuted : colors.textPrimary }}>{note}</Text>
   </View>;
 }
 

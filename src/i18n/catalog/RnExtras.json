@@ -32,7 +32,7 @@
 "training.finish.keep": {"en":"Keep training","zh":"继续训练"},
 "training.finish.confirm": {"en":"Mark all done","zh":"全部完成"},
 "training.finish.undo": {"en":"Undo","zh":"撤销"},
-"training.allDay.coach": {"en":"Coach reminder","zh":"教练提醒"},
+"training.allDay.coach": {"en":"Coach","zh":"教练"},
 "weekDates.localError": {"en":"Couldn’t save changes on this device.","zh":"无法在本机保存更改"},
 "weekDates.adjusted": {"en":"Dates updated","zh":"已调整"},
 "weekDates.told": {"en":"✓ Notified {0}","zh":"✓ 已告诉{0}"},

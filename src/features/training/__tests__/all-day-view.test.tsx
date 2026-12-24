@@ -1028,7 +1028,7 @@ test.each(['expanded', 'collapsed'])('107-2 %s exercises show every line of the 
   expect(note.props.numberOfLines).toBeUndefined();
   // Only an open exercise gets the block, with smaller words inside it.
   const ink = resolveColors('light');
-  expect(StyleSheet.flatten(block().props.style).backgroundColor).toBe(mode === 'expanded' ? ink.coachReminder : undefined);
+  expect(StyleSheet.flatten(block().props.style).backgroundColor).toBe(mode === 'expanded' ? ink.coachNoteBase : undefined);
   expect(StyleSheet.flatten(note.props.style)).toMatchObject({ color: ink.textPrimary, fontSize: mode === 'expanded' ? 14 : 15 });
   await pressControl(`all-day-check-${exercise.id}`);
   expect(StyleSheet.flatten(block().props.style).backgroundColor).toBeUndefined();
