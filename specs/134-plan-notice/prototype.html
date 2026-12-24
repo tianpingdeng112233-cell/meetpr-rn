@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>新计划提醒可交互稿</title>
+<meta name="claude:search" content="MeetPR 学员端训练页的可点手机原型。打开后弹出教练发来的新计划，可以接收或关掉，逐个动作打勾，点一下完成今日训练，有没打勾的组会先问一句，再撤销。顶部可切换四种来计划的场景、按钮颜色和深色模式。又叫交互稿、prototype。">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112,900&family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<style>
+:root{color-scheme:light}
+.app{--bg:#F5F6F8;--card:#fff;--txt:#111827;--sec:#4B5563;--mut:#5C6371;--line:#E5E7EB;--ghost:#D1D5DB;--g5:#D97706;--gt:#9A4A06;--day:#FEF3C7;--dayt:#7A4E0E;--act:#F2E4D7;--ok:#15803D;--okbg:#DDEBE3;--okln:#A5CBB3;--okin:#fff;--veil:rgba(0,0,0,.42);--b1:#111827;--b1t:#fff;--b2:#111827;--b2t:#fff}
+.app.B{--b1:#F59E0B;--b1t:#111827;--b2:#F59E0B;--b2t:#111827}
+.app.C{--b2:#F59E0B;--b2t:#111827}
+.app.dark{--bg:#0A0A0C;--card:#141416;--txt:#EDEDED;--sec:#C8C8CC;--mut:#A1A1A6;--line:#262629;--ghost:#3E3E44;--g5:#F5A623;--gt:#F5A623;--day:#FFE28E;--act:#2A2013;--ok:#5E9E78;--okbg:#16241B;--okln:#2F4A39;--okin:#0A0A0C;--veil:rgba(0,0,0,.62);--b1:#FFB800;--b1t:#141414;--b2:#FFB800;--b2t:#141414}
+.app.dark.C{--b1:#EDEDED}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:#DADDE2;color:#111827;font:14px/1.4 "IBM Plex Sans","PingFang SC",-apple-system,sans-serif;display:flex;flex-direction:column;-webkit-font-smoothing:antialiased;overflow:hidden}
+button,select{font:inherit;color:inherit}button{border:0;background:none;padding:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button:focus-visible,select:focus-visible{outline:2px solid #2563EB;outline-offset:2px}
+.bar{flex:none;display:flex;gap:8px;align-items:center;justify-content:center;padding:calc(8px + env(safe-area-inset-top)) 10px 8px;background:#fff;border-bottom:1px solid #D1D5DB}
+.bar select,.bar button{height:44px;border:1px solid #D1D5DB;border-radius:10px;background:#fff;padding:0 7px;font-size:16px}.bar select:nth-child(2){flex:none}
+.bar select:first-child{flex:0 1 230px}.bar button{flex:none;font-size:14px;font-weight:600}
+.app{position:relative;flex:1;min-height:0;width:100%;max-width:430px;margin:0 auto;background:var(--bg);color:var(--txt);display:flex;flex-direction:column;overflow:hidden}
+@media(min-width:700px) and (min-height:800px){.app{flex:0 0 auto;height:min(844px,calc(100vh - 100px));width:390px;margin:20px auto;border-radius:40px;box-shadow:0 0 0 8px #16181d}}
+.hd{padding:20px 20px 0;flex:none}.hd div{display:flex;align-items:center;gap:9px}
+h1{margin:0;font:900 32px/1.1 Archivo,sans-serif;font-stretch:112%;letter-spacing:-.5px}
+.pill{border-radius:99px;background:rgba(217,119,6,.14);color:var(--gt);font-size:12px;font-weight:600;padding:4px 10px}
+.hd p{margin:4px 0 0;font-size:13px;color:var(--sec)}
+.strip{display:flex;padding-top:16px;flex:none}.strip>button{width:36px;font-size:24px;padding-top:18px}.strip>button:disabled{color:var(--ghost)}
+.days{flex:1;display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.d{display:flex;flex-direction:column;align-items:center;gap:9px;font-size:11px;color:var(--mut);padding-bottom:6px;cursor:default}
+.c{position:relative;width:33px;height:33px;border-radius:50%;display:grid;place-items:center;font:500 14px "IBM Plex Mono",Menlo,monospace;color:var(--mut)}
+.tr{cursor:pointer}.tr .c{background:var(--day);color:var(--dayt);font-weight:600}
+.sel{color:var(--gt);font-weight:700}.sel .c{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--g5)}
+.tk{position:absolute;right:-3px;bottom:-3px;width:16px;height:16px;border-radius:50%;background:var(--ok);display:grid;place-items:center;color:var(--okin)}
+h2{margin:0;padding:18px 20px 10px;font-size:16px;font-weight:600;flex:none}
+.exs{flex:1;overflow-y:auto;padding:4px 18px 12px 20px}
+.ex{position:relative;padding:0 0 9px 32px}.ex::before{content:"";position:absolute;left:8px;top:22px;bottom:-14px;width:3px;background:var(--ghost)}.ex:last-child::before{display:none}
+.ex>i{position:absolute;left:0;top:12px;width:19px;height:19px;border-radius:50%;background:var(--ghost)}
+.on>i{background:var(--g5);box-shadow:0 0 0 4px rgba(217,119,6,.14)}.ok>i{background:var(--ok)}
+.bx{position:relative;padding:10px 48px 10px 12px;border-radius:12px;border:1px solid transparent}.on .bx{background:var(--act);border-color:var(--g5)}
+.bx b{font-size:15px;font-weight:600}.bx p{margin:5px 0 0;display:grid;grid-template-columns:52px 88px 1fr;font-size:13px}.bx em{font-style:normal;color:var(--gt)}
+.ck{position:absolute;right:1px;top:1px;width:44px;height:44px;display:grid;place-items:center}
+.ck span{width:28px;height:28px;border-radius:50%;border:1.5px solid var(--sec);display:grid;place-items:center;color:var(--okin)}.ok .ck span{background:var(--ok);border-color:var(--ok)}
+.dock{flex:none;padding:11px 18px;border-top:1px solid var(--line)}
+.big{width:100%;height:52px;border-radius:99px;font-size:16px;font-weight:600}.big:active{transform:scale(.97)}
+.go{background:var(--b1);color:var(--b1t)}.acc{background:var(--b2);color:var(--b2t);height:50px}
+.done{height:52px;border-radius:99px;background:var(--okbg);display:flex;align-items:center;overflow:hidden}
+.done button{height:52px}.done button:first-child{flex:1;display:flex;align-items:center;gap:9px;padding:0 10px 0 16px;white-space:nowrap}
+.done b{font-size:15px;font-weight:600;flex:1;text-align:left}.done small{font-size:13px;color:var(--sec)}
+.done i{width:1px;height:22px;background:var(--okln)}.done button:last-child{padding:0 20px 0 16px;font-weight:600}
+.dot{width:20px;height:20px;border-radius:50%;background:var(--ok);color:var(--okin);display:grid;place-items:center;flex:none}
+.tab{flex:none;height:calc(64px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(4,1fr);padding-top:9px;text-align:center;font-size:11px;color:var(--mut)}
+.tab svg{display:block;margin:0 auto 2px}.tab div:first-child{color:var(--gt);font-weight:600}
+svg{fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round}
+.veil{position:absolute;inset:0;background:var(--veil);display:grid;place-items:center;padding:0 28px;z-index:5;animation:f .18s}
+.pop{position:relative;width:100%;max-width:340px;background:var(--card);border-radius:24px;padding:24px 20px 20px;display:flex;flex-direction:column;gap:18px;animation:p .22s ease-out}
+.pop h3{margin:0;font-size:19px;font-weight:600;line-height:1.3;padding-right:34px}.pop p{margin:5px 0 0;font-size:14px;color:var(--sec)}.pop p.n{margin:0;line-height:1.5}
+.x{position:absolute;right:6px;top:6px;width:44px;height:44px;display:grid;place-items:center;color:var(--mut)}
+.ws{background:var(--bg);border-radius:16px;padding:14px 10px 15px 16px;display:grid;gap:16px}
+.w{display:grid;grid-template-columns:40px repeat(4,minmax(0,1fr));align-items:end}.w>b{font:900 17px/33px Archivo,sans-serif;font-stretch:112%}
+.w .d{padding:0;gap:6px;cursor:default}
+.toast{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(156px + env(safe-area-inset-bottom));height:36px;padding:0 16px;border-radius:99px;background:#111827;color:#fff;display:flex;align-items:center;gap:8px;font-size:13px;font-weight:500;white-space:nowrap;z-index:4;animation:f .18s}
+.dark .toast{background:#EDEDED;color:#141414}
+.two{display:grid;grid-template-columns:1fr 1.35fr;gap:10px}.two .big{height:50px}.no{border:1.5px solid var(--ghost)}
+.rem{display:flex;align-items:center;gap:10px;min-height:44px;margin:-8px 0 -6px;font-size:14px;color:var(--sec);text-align:left}.rem i{width:22px;height:22px;border-radius:7px;border:1.5px solid var(--mut);display:grid;place-items:center;flex:none}.rem[aria-checked=true] i{background:var(--b1);border-color:var(--b1);color:var(--b1t)}
+.rw{position:absolute;inset:0;z-index:6;background:radial-gradient(70% 35% at 50% 100%,rgba(217,119,6,.2),rgba(217,119,6,.06) 48%,transparent 72%),var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:32px 28px;text-align:center;animation:f .2s;overflow-y:auto}
+.rw>*{flex:none;animation:up .46s ease-out both}.med{filter:drop-shadow(0 0 22px rgba(217,119,6,.45));animation:st .4s ease-out both!important}
+.rw h3{margin:22px 0 0;font:700 26px/1.2 "IBM Plex Sans","PingFang SC",sans-serif;animation-delay:.14s}.rc{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:12px;color:var(--sec);animation-delay:.24s}.rc i{width:22px;height:22px;border-radius:50%;border:1px solid rgba(217,119,6,.4);background:var(--line);display:grid;place-items:center;font:700 10px/1 sans-serif;color:var(--gt)}
+.st{display:grid;grid-template-columns:1fr 1px 1fr;width:100%;max-width:300px;margin-top:30px;animation-delay:.34s}.st>i{background:var(--line)}.st b{font:900 34px/1.2 Archivo,sans-serif;font-stretch:112%;color:var(--gt)}.st u{text-decoration:none;font-size:15px;font-weight:600;color:#B8935A}.st small{display:block;margin-top:6px;font-size:11px;color:var(--mut)}
+.mt{margin:18px 0 0;font-size:12px;color:var(--mut);animation-delay:.6s}.rw .big{width:auto;height:48px;padding:0 24px;margin-top:34px;animation-delay:.82s}.fn{min-width:48px;height:48px;margin-top:8px;font-size:13px;color:var(--mut);animation-delay:.82s}
+.au{position:absolute;bottom:32px;font-size:12px;color:var(--mut)}
+@keyframes up{from{opacity:0;transform:translateY(18px)}}@keyframes st{from{opacity:0;transform:scale(1.8)}}
+@keyframes f{from{opacity:0}}@keyframes p{from{transform:scale(.95)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}.big:active{transform:none}}
+</style></head><body>
+<div class="bar"><select id="scene" aria-label="场景"><option value="ext">新增两个 W</option><option value="half">补半个 W</option><option value="first">第一份计划</option><option value="next">旧周期没练完</option></select>
+<select id="color" aria-label="按钮颜色"><option value="A">墨黑</option><option value="B">琥珀</option><option value="C">混搭</option></select>
+<button id="dark" aria-pressed="false">深色</button><button id="re">重开</button></div>
+<main class="app A" id="app"></main>
+<script>
+{
+const $=i=>document.getElementById(i),app=$('app'),WD=['周一','周二','周三','周四','周五','周六','周日'];
+const tick=(s,w)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" stroke-width="${w}" aria-hidden="true"><path d="M5 12.5 10 17 19 7"/></svg>`;
+const day=n=>new Date(2026,11,21+n),num=n=>day(n).getDate(),wd=n=>WD[n%7];
+// 每个 W 从周三开始：周三、周五、周六、下周一。n = 离 12/21（周一）的天数
+const week=(w,s,p)=>[0,2,3,5].map((o,i)=>({n:s+o,w,d:i+1,p}));
+const OLD=['冬季力量期',6],SHORT=['冬季力量期',4],NEW=['赛前强度期',8];
+const SC={
+ ext:{days:[{n:0,w:3,d:4,p:OLD,done:1},...week(4,2,OLD),...week(5,9,OLD),...week(6,16,OLD)],pick:4,t:'陈教练写好了后面的训练',m:'冬季力量期 · 新增 W5–W6 · 8 节',rows:[[5,x=>1],[6,x=>1]],ok:'已接收，新增 W5–W6'},
+ half:{days:[{n:0,w:3,d:4,p:OLD,done:1},...week(4,2,OLD),...week(5,9,OLD)],pick:4,t:'陈教练写好了后面的训练',m:'冬季力量期 · W5 新增 2 节',rows:[[5,x=>x.d>2]],ok:'已接收，W5 新增 2 节'},
+ first:{days:[...week(1,9,OLD),...week(2,16,OLD)],pick:9,t:'陈教练发布了新计划',m:'冬季力量期 · W1–W6 · 24 节',rows:[[1,x=>1]],ok:'已接收新计划'},
+ next:{days:[{n:0,w:3,d:4,p:SHORT,done:1},...week(4,2,SHORT),...week(1,9,NEW),...week(2,16,NEW)],pick:4,t:'陈教练发布了新计划',m:'赛前强度期 · W1–W8 · 32 节',rows:[[1,x=>1]],note:'现在的周期照常练，往后翻就能看到新计划。',ok:'已接收新计划'}};
+const EX=[[['竞技深蹲',[['1×3','140','RPE 8'],['3×5','顶组 −10%','RPE 7']]],['暂停卧推',[['3×5','82.5','RPE 7']]],['罗马尼亚硬拉',[['3×8','110','RPE 7']]],['绳索面拉',[['3×15','12.5','RPE 8']]]],
+[['竞技卧推',[['1×3','95','RPE 8'],['3×5','顶组 −10%','RPE 7']]],['暂停卧推',[['3×5','82.5','RPE 7']]],['杠铃划船',[['4×8','70','RPE 8']]],['绳索面拉',[['3×15','12.5','RPE 8']]]]];
+const sets=e=>e[1].reduce((a,r)=>a+ +r[0].split('×')[0],0);
+let s,timer,look={color:'A',dark:false};
+const start=k=>{clearTimeout(timer);const c=SC[k];s={k,sel:c.pick,page:Math.floor(c.pick/7),got:false,pop:false,cel:false,ask:false,rem:false,skip:false,toast:'',own:{},fin:{}};
+ c.days.forEach(x=>{if(x.done||(k!='first'&&x.n==2)){s.fin[x.n]=1;s.own[x.n]=[0,1,2,3]}});draw();open()};
+const open=()=>{clearTimeout(timer);s.pop=s.ask=false;draw();if(!s.got)timer=setTimeout(()=>{s.pop=true;draw()},500)};
+const say=t=>{s.toast=t;draw();clearTimeout(timer);timer=setTimeout(()=>{s.toast='';draw()},2200)};
+const list=()=>EX[SC[s.k].days.find(x=>x.n==s.sel).d%2?0:1];
+const left=()=>list().reduce((a,e,i)=>a+((s.own[s.sel]||[]).includes(i)?0:sets(e)),0);
+const total=()=>list().reduce((a,e)=>a+sets(e),0),reps=()=>list().reduce((a,e)=>a+e[1].reduce((q,x)=>q+x[0].split('×').reduce((m,n)=>m*n,1),0),0);
+const close=()=>{clearTimeout(timer);s.cel=false;draw()};
+const finish=()=>{s.ask=false;s.hold=false;s.fin[s.sel]=1;s.got=true;s.cel=true;s.toast='';draw();clearTimeout(timer);timer=setTimeout(close,5000)};
+const cell=(n,x,cls='')=>`<span>${wd(n)}</span><span class="c">${num(n)}${x&&s.fin[n]&&!cls?`<span class="tk">${tick(10,3.4)}</span>`:''}</span>`;
+function draw(){
+ const c=SC[s.k],cur=c.days.find(x=>x.n==s.sel),list=EX[cur.d%2?0:1],own=s.own[s.sel]||[],fin=s.fin[s.sel],last=Math.floor(Math.max(...c.days.map(x=>x.n))/7),firstP=Math.floor(Math.min(...c.days.map(x=>x.n))/7);
+ const active=fin?-1:list.findIndex((_,i)=>!own.includes(i)),y=app.querySelector('.exs')?.scrollTop||0;
+ app.className=`app ${look.color}${look.dark?' dark':''}`;
+ app.innerHTML=`<div class="hd"><div><h1>W${cur.w}</h1><span class="pill">整个周期 ›</span></div><p>${cur.p[0]} · ${cur.p[1]} 周</p></div>
+ <div class="strip"><button data-a="pg" data-v="-1" aria-label="上一周" ${s.page<=firstP?'disabled':''}>‹</button><div class="days">${[0,1,2,3,4,5,6].map(i=>{const n=s.page*7+i,x=c.days.find(q=>q.n==n);return x?`<button class="d tr${n==s.sel?' sel':''}" data-a="day" data-v="${n}">${cell(n,x)}</button>`:`<div class="d">${cell(n)}</div>`}).join('')}</div><button data-a="pg" data-v="1" aria-label="下一周" ${s.page>=last?'disabled':''}>›</button></div>
+ <h2>W${cur.w}D${cur.d} · ${list.length} 个动作</h2>
+ <div class="exs">${list.map((e,i)=>{const k=fin||own.includes(i);return `<div class="ex${k?' ok':i==active?' on':''}"><i></i><div class="bx"><b>${e[0]}</b>${e[1].map(r=>`<p><span>${r[0]}</span><span>${r[1]}</span><em>${r[2]}</em></p>`).join('')}<button class="ck" data-a="ck" data-v="${i}" aria-label="${e[0]}${k?'，已完成':'，打勾'}" ${fin?'disabled':''}><span>${k?tick(16,2.8):''}</span></button></div></div>`}).join('')}</div>
+ <div class="dock">${fin?`<div class="done"><button data-a="rev"><span class="dot">${tick(12,3)}</span><b>今日训练完成 · ${list.reduce((a,e)=>a+sets(e),0)} 组</b><small>查看回顾 ›</small></button><i></i><button data-a="undo" aria-label="撤销完成">撤销</button></div>`:'<button class="big go" data-a="fin">完成今日训练</button>'}</div>
+ <div class="tab">${[['训练','<path d="M3 9v6M6 7v10M18 7v10M21 9v6M6 12h12"/>'],['教练','<path d="M4 5h16v12H9l-5 4z"/>'],['成长','<path d="M4 4v16h16M8 14l4-4 3 3 5-6"/>'],['我的','<circle cx="12" cy="8" r="4"/><path d="M5 21v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1"/>']].map(t=>`<div><svg width="23" height="23" viewBox="0 0 24 24" stroke-width="1.8" aria-hidden="true">${t[1]}</svg>${t[0]}</div>`).join('')}</div>
+ ${s.toast?`<div class="toast" role="status">${tick(15,2.6)}${s.toast}</div>`:''}
+ ${s.pop?`<div class="veil"><div class="pop" role="dialog" aria-modal="true" aria-label="${c.t}"><button class="x" data-a="x" aria-label="关闭"><svg width="20" height="20" viewBox="0 0 24 24" stroke-width="1.8"><path d="M6 6l12 12M18 6 6 18"/></svg></button><div><h3>${c.t}</h3><p>${c.m}</p></div><div class="ws">${c.rows.map(([w,f])=>`<div class="w"><b>W${w}</b>${c.days.filter(x=>x.w==w&&f(x)).map(x=>`<div class="d tr">${cell(x.n,x,'p')}</div>`).join('')}</div>`).join('')}</div>${c.note?`<p class="n">${c.note}</p>`:''}<button class="big acc" data-a="acc">接收计划</button></div></div>`:''}
+ ${s.ask?`<div class="veil"><div class="pop" role="dialog" aria-modal="true" aria-label="还有组没打勾"><div><h3 style="padding:0">${own.length?`还有 ${left()} 组没打勾`:'今天一组都没打勾'}</h3><p>${own.length?'要把剩下的组全部标为已完成吗？':`要把 ${left()} 组全部标为已完成吗？`}</p></div><button class="rem" role="checkbox" aria-checked="${s.rem}" data-a="rem"><i>${s.rem?tick(14,3.2):''}</i>以后不再提醒</button><div class="two"><button class="big no" data-a="back">继续训练</button><button class="big acc" data-a="yes">全部完成</button></div></div></div>`:''}
+ ${s.cel?`<div class="rw" role="dialog" aria-modal="true" aria-label="今日训练完成"><span class="med"><svg width="110" height="110" viewBox="-7 -3 110 110" aria-hidden="true" style="stroke:none"><defs><linearGradient id="ml" x2="100%" y2="100%"><stop stop-color="#D97706"/><stop offset="1" stop-color="#9A6413"/></linearGradient><linearGradient id="mr" x1="100%" x2="0%" y2="100%"><stop stop-color="#B8791A"/><stop offset="1" stop-color="#7A4E0E"/></linearGradient><linearGradient id="mm" x2="0%" y2="100%"><stop stop-color="#FEF3C7"/><stop offset=".55" stop-color="#D97706"/><stop offset="1" stop-color="#B8791A"/></linearGradient></defs><path d="M27 0H44L53 39 38 48Z" fill="url(#ml)"/><path d="M69 0H52L43 39 58 48Z" fill="url(#mr)"/><circle cx="48" cy="72" r="29" fill="url(#mm)"/><circle cx="48" cy="72" r="22" fill="#17120A" fill-opacity=".92"/><path d="M37.5 73 45.5 80.5 59.5 62" fill="none" stroke="#F59E0B" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><h3>今日训练完成</h3><div class="rc"><i>教</i>陈教练已收到你的训练日志</div><div class="st"><div><b>W${cur.w}D${cur.d}</b><small>本周第 ${cur.d} 练</small></div><i></i><div><b>${total()}</b><u>/${total()} 组</u><small>全部完成</small></div></div><p class="mt">${reps()} 次 · 主项 RPE 8 · 符合计划</p><button class="big go" data-a="rep">查看详细报告</button><button class="fn" data-a="cls">完成</button>${s.hold?'':'<span class="au">5 秒后自动关闭</span>'}</div>`:''}`;
+ app.querySelector('.exs').scrollTop=y;
+}
+const act={x(){s.pop=false;draw()},acc(){s.got=true;s.pop=false;say(SC[s.k].ok)},
+ day(v){s.sel=v;draw()},
+ pg(v){s.page+=v;const f=SC[s.k].days.filter(x=>Math.floor(x.n/7)==s.page);if(f.length)s.sel=(f.find(x=>!s.fin[x.n])||f[0]).n;draw()},
+ ck(v){const o=s.own[s.sel]||(s.own[s.sel]=[]),i=o.indexOf(v);if(i<0){o.push(v);s.got=true}else o.splice(i,1);if(o.length==4)finish();else draw()},
+ fin(){if(left()&&!s.skip){s.ask=true;s.rem=false;s.toast='';draw()}else finish()},rem(){s.rem=!s.rem;draw()},back(){s.ask=false;draw()},yes(){if(s.rem)s.skip=true;finish()},undo(){delete s.fin[s.sel];if((s.own[s.sel]||[]).length==4)s.own[s.sel]=[];say('已撤销')},
+ cls:close,rep(){s.cel=false;act.rev()},
+ rev(){say('回顾页沿用现有的，这里不展开')}};
+app.addEventListener('pointerdown',()=>{if(s.cel&&!s.hold){s.hold=true;clearTimeout(timer);const a=app.querySelector('.au');a&&a.remove()}});
+app.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b&&!b.disabled)act[b.dataset.a](+b.dataset.v)});
+$('scene').onchange=e=>start(e.target.value);$('color').onchange=e=>{look.color=e.target.value;draw()};
+$('dark').onclick=()=>{look.dark=!look.dark;$('dark').setAttribute('aria-pressed',look.dark);$('dark').textContent=look.dark?'浅色':'深色';draw()};
+$('re').onclick=()=>open();
+const boot=d=>{if(d&&d.look){look=d.look;$('color').value=look.color;$('dark').textContent=look.dark?'浅色':'深色'}const k=d&&SC[d.k]?d.k:'ext';$('scene').value=k;start(k)};
+const hot=window.claude&&window.claude.hot;if(hot&&hot.snapshot)hot.snapshot(()=>({k:s.k,look}));
+hot&&hot.ready?hot.ready(boot):boot(hot&&hot.data);
+}
+</script></body></html>
