@@ -2,6 +2,8 @@ import { expect, test } from '@jest/globals';
 import { buildDemoSeed } from '../seed';
 import { recommendedDate, currentWeekDays } from '@/domain/plan/sequence';
 import { buildGrowthCurves, growthSnapshot, buildTotalSeries } from '@/features/history/model';
+import { buildResolvedExerciseFamilies, replayE1RMHistoryPoints } from '@/features/history/summary-model';
+import { suggestedWeightRange } from '@/domain/e1rm/suggested-weight-range';
 import type { LiftFamily } from '@/domain/e1rm';
 
 const dates = ['2026-10-05', '2026-10-06', '2026-10-07', '2026-10-08', '2026-10-09', '2026-10-10', '2026-10-11', '2026-01-31', '2026-12-31'];
@@ -91,4 +93,45 @@ test('rework 1: a few completed accessory sets fall one or two reps short of the
   }));
   expect(new Set(deficits)).toEqual(new Set([0, 1, 2]));
   expect(deficits.filter(value => value > 0).length).toBeLessThan(deficits.length / 2);
+});
+
+test('133 demo flag gives today two registered ranges, a fixed squat and a bench variation', () => {
+  const flag = process.env.EXPO_PUBLIC_DEMO_RPE_RANGE;
+  const today = '2026-12-24';
+  try {
+    delete process.env.EXPO_PUBLIC_DEMO_RPE_RANGE;
+    const original = buildDemoSeed(today);
+    process.env.EXPO_PUBLIC_DEMO_RPE_RANGE = '0';
+    expect(buildDemoSeed(today)).toEqual(original);
+    process.env.EXPO_PUBLIC_DEMO_RPE_RANGE = '1';
+    const { plan, profile, exercises, logs } = buildDemoSeed(today);
+    const day = plan.days.find(item => !item.completed_at)!;
+    expect(recommendedDate(plan, day)).toBe(today);
+    expect(profile).toMatchObject({ bench_1rm_kg: '133.3', deadlift_1rm_kg: '212', deadlift_style: 'conventional' });
+    const catalog = new Map(exercises.map(item => [item.id, item]));
+    const families = buildResolvedExerciseFamilies(catalog, profile);
+    expect(day.exercises.map(row => catalog.get(row.exercise_id)?.name)).toEqual(['竞技卧推', '传统硬拉', '竞技深蹲', '暂停卧推']);
+    const targets = [
+      { load_mode: 'rpe', target_reps: 3, target_rpe: '8', target_weight: null },
+      { load_mode: 'rpe_range', target_reps: 3, target_rpe: null, rpe_low: '7', rpe_high: '8', target_weight: null },
+      { load_mode: 'fixed_weight', target_reps: 5, target_rpe: '8', target_weight: '140' },
+      { load_mode: 'rpe', target_reps: 5, target_rpe: '7', target_weight: null },
+    ];
+    const expected = [{ low: 112.5, high: 117.5 }, { low: 172.5, high: 187.5 }, null, null];
+    day.exercises.forEach((row, index) => {
+      const family = families.get(row.exercise_id) ?? null;
+      const suggest = suggestedWeightRange({
+        family, daySets: [], history: family ? replayE1RMHistoryPoints(logs, families, family) : [],
+        registeredKg: family ? Number(profile[`${family}_1rm_kg`]) : null, now: new Date(today), unit: 'kg',
+      });
+      expect(row.sets).toHaveLength(index === 0 ? 4 : 3);
+      row.sets.forEach((set, i) => {
+        expect(set).toMatchObject({ ...targets[index], set_number: i + 1, plan_exercise_id: row.id });
+        expect(suggest(set)).toEqual(expected[index]);
+      });
+    });
+  } finally {
+    if (flag === undefined) delete process.env.EXPO_PUBLIC_DEMO_RPE_RANGE;
+    else process.env.EXPO_PUBLIC_DEMO_RPE_RANGE = flag;
+  }
 });
