@@ -82,8 +82,8 @@ export function WeekDateIntro({ dismiss }: { dismiss: () => void }) {
           <Text accessibilityRole="header" style={{ ...font.body(19, 'semibold'), color: colors.textPrimary, marginTop: 20, marginBottom: 6, textAlign: 'center' }}>{t('weekDates.title')}</Text>
           <Text style={{ ...font.body(15), lineHeight: 23, textAlign: 'center', color: colors.textSecondary }}>{t('weekDates.body')}{'\n'}{t('weekDates.arrows')}{'\n'}{t('weekDates.coach')}</Text>
           <Pressable accessibilityRole="button" accessibilityLabel={t('weekDates.ok')} onPress={dismiss}
-            style={{ marginTop: 20, minHeight: 50, justifyContent: 'center', alignItems: 'center', borderRadius: radius.pill, backgroundColor: colors.textPrimary }}>
-            <Text style={{ ...font.body(16, 'semibold'), color: colors.surfaceCard }}>{t('weekDates.ok')}</Text>
+            style={{ marginTop: 20, minHeight: 50, justifyContent: 'center', alignItems: 'center', borderRadius: radius.pill, backgroundColor: colors.ctaBackground }}>
+            <Text style={{ ...font.body(16, 'semibold'), color: colors.ctaText }}>{t('weekDates.ok')}</Text>
           </Pressable>
         </ScrollView>
       </View>

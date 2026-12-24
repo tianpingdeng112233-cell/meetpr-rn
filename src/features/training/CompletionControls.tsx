@@ -2,41 +2,92 @@ import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
+import { useReducedMotion } from '@/design/useReducedMotion';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { t } from '@/i18n';
 import { AppButton, useColors, type Colors, font, radius } from '@/design';
-import { RewardShimmer } from '@/design/TrainingRewardMotion';
+import { recordReview } from '@/analytics/student-action';
+import type { SetProgress } from './exercise-progress';
 import { GradientFill } from '@/design/GradientFill';
 import type { SessionReflection } from './model';
 import type { WorkoutCompletionPresentation } from './completion-presentation';
 import { WorkoutCelebrationView } from './WorkoutCelebrationView';
 import { saveErrorCopy } from './save-errors';
 
-export function DayCompletionBanner({ count, onPress }: { count: number; onPress: () => void }) {
+export function FinishConfirmation({ progress, cancel, confirm }: {
+  progress: SetProgress; cancel: () => void; confirm: (skip: boolean) => void;
+}) {
+  const colors = useColors();
+  const reduced = useReducedMotion();
+  const [skip, setSkip] = useState(false);
+  const remaining = progress.total - progress.done;
+  const button = { flex: 1, minHeight: 50, padding: 8, justifyContent: 'center', alignItems: 'center', borderRadius: radius.pill } as const;
+  return <Modal testID="finish-confirmation" transparent visible animationType={reduced ? 'none' : 'fade'} onRequestClose={cancel}>
+    <View style={{ flex: 1, backgroundColor: colors.numberPadScrim, justifyContent: 'center', paddingHorizontal: 28 }}>
+      <View accessibilityViewIsModal style={{ maxWidth: 340, width: '100%', maxHeight: '90%', alignSelf: 'center',
+        borderRadius: 24, backgroundColor: colors.surfaceCard }}>
+        <ScrollView contentContainerStyle={{ padding: 20, gap: 8 }}>
+          <Text accessibilityRole="header" style={{ ...font.body(19, 'bold'), color: colors.textPrimary }}>
+            {progress.done ? t('training.finish.remaining', [remaining]) : t('training.finish.none')}
+          </Text>
+          <Text style={{ ...font.body(14), color: colors.textSecondary }}>
+            {t(progress.done ? 'training.finish.askRemaining' : 'training.finish.askAll', [remaining])}
+          </Text>
+          <Pressable accessibilityRole="checkbox" accessibilityLabel={t('training.finish.skip')} accessibilityState={{ checked: skip }}
+            onPress={() => setSkip(!skip)} style={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <MaterialCommunityIcons name={skip ? 'checkbox-marked' : 'checkbox-blank-outline'} size={24} color={skip ? colors.goldText : colors.textSecondary} />
+            <Text style={{ flex: 1, ...font.body(14), color: colors.textSecondary }}>{t('training.finish.skip')}</Text>
+          </Pressable>
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <Pressable accessibilityRole="button" accessibilityLabel={t('training.finish.keep')} onPress={cancel}
+              style={{ ...button, borderWidth: 1, borderColor: colors.borderStrong }}>
+              <Text style={{ ...font.body(15, 'semibold'), textAlign: 'center', color: colors.textPrimary }}>{t('training.finish.keep')}</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel={t('training.finish.confirm')} onPress={() => confirm(skip)}
+              style={{ ...button, backgroundColor: colors.ctaBackground }}>
+              <Text style={{ ...font.body(15, 'semibold'), textAlign: 'center', color: colors.ctaText }}>{t('training.finish.confirm')}</Text>
+            </Pressable>
+          </View>
+        </ScrollView>
+      </View>
+    </View>
+  </Modal>;
+}
+
+export function DayCompletionBanner({ count, onPress, dayId, visible, undo, undoing }: {
+  count: number; onPress: () => void; dayId?: string; visible?: boolean; undo?: () => void; undoing?: boolean;
+}) {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={t('student.dayCompletionBanner.copy003', [count])}
-      onPress={onPress}
-      style={({ pressed }) => [styles.banner, { opacity: pressed ? 0.85 : 1, transform: [{ scale: pressed ? 0.97 : 1 }] }]}
-    >
-      <RewardShimmer />
-      <MaterialCommunityIcons color={colors.success} name="check-decagram" size={22} />
+  useEffect(() => { if (visible && dayId) recordReview(dayId, 'dock', 'shown'); }, [dayId, visible]);
+  return <View style={styles.banner}>
+    <Pressable accessibilityRole="button" accessibilityLabel={t('student.dayCompletionBanner.copy003', [count])}
+      onPress={() => { if (dayId) recordReview(dayId, 'dock', 'open'); onPress(); }}
+      style={{ flex: 1, minHeight: 52, flexDirection: 'row', gap: 6, alignItems: 'center', paddingLeft: 14, paddingRight: undo ? 8 : 14 }}>
+      <MaterialCommunityIcons color={colors.success} name="check-circle" size={21} />
       <Text style={styles.bannerTitle}>{t('student.dayCompletionBanner.copy001', [count])}</Text>
-      <View style={styles.bannerSpacer} />
-      <Text style={styles.reviewLink}>{t('student.dayCompletionBanner.copy002')}</Text>
-      <MaterialCommunityIcons color={colors.textSecondary} name="chevron-right" size={11} />
+      <View style={{ flexDirection: 'row', alignItems: 'center', maxWidth: '36%' }}>
+        <Text style={styles.reviewLink}>{t('student.dayCompletionBanner.copy002')}</Text>
+        <MaterialCommunityIcons color={colors.textSecondary} name="chevron-right" size={12} />
+      </View>
     </Pressable>
-  );
+    {undo && <>
+      <View style={{ width: 1, height: 22, backgroundColor: `${colors.successRGB}55` }} />
+      <Pressable accessibilityRole="button" accessibilityLabel={t('student.todayWorkoutScreen.copy023')}
+        accessibilityState={{ disabled: undoing }} disabled={undoing} onPress={undo}
+        style={{ minWidth: 56, minHeight: 52, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center' }}>
+        <Text style={{ ...font.body(13, 'semibold'), color: colors.textPrimary }}>{t('training.finish.undo')}</Text>
+      </Pressable>
+    </>}
+  </View>;
 }
 
 export type WorkoutCompletionFlowPhase = 'celebration' | 'review';
 
-export function WorkoutCompletionFlowView({ presentation, initialPhase, initialReflection, onReflectionChange, onFinish, sending = false }: {
+export function WorkoutCompletionFlowView({ dayId, presentation, initialPhase, initialReflection, onReflectionChange, onFinish, sending = false }: {
   presentation: WorkoutCompletionPresentation;
+  dayId?: string;
   initialPhase: WorkoutCompletionFlowPhase;
   sending?: boolean;
   initialReflection?: SessionReflection;
@@ -87,7 +138,7 @@ export function WorkoutCompletionFlowView({ presentation, initialPhase, initialR
     <Modal animationType="none" presentationStyle="fullScreen" visible onRequestClose={() => void finish()}>
       <SafeAreaView testID="completion-flow-surface" onTouchStart={cancelAutoClose} style={{ flex: 1, backgroundColor: colors.bgBase }}>
         {phase === 'celebration'
-          ? <WorkoutCelebrationView autoClosePending={autoClosePending} sending={sending} presentation={presentation} streak={null} saving={saving} onOpenReview={() => { cancelAutoClose(); setPhase('review'); }} onFinish={() => void finish()} />
+          ? <WorkoutCelebrationView dayId={dayId} autoClosePending={autoClosePending} sending={sending} presentation={presentation} streak={null} saving={saving} onOpenReview={() => { cancelAutoClose(); setPhase('review'); }} onFinish={() => void finish()} />
           : <SessionSummaryView presentation={presentation} reflection={reflection} onReflectionChange={changeReflection} onFinish={() => void finish()} saving={saving} />}
       </SafeAreaView>
     </Modal>
@@ -157,10 +208,9 @@ export function SessionSummaryView({ presentation, reflection, onReflectionChang
 }
 
 const createStyles = (colors: Colors) => StyleSheet.create({
-  banner: { overflow: 'hidden', alignItems: 'center', backgroundColor: `${colors.successRGB}24`, borderColor: `${colors.successRGB}66`, borderWidth: 1, borderRadius: radius.control, flexDirection: 'row', gap: 10, padding: 16 },
-  bannerSpacer: { flexGrow: 1 },
-  bannerTitle: { color: colors.textPrimary, ...font.body(16, 'bold'), flexShrink: 1 },
-  reviewLink: { color: colors.textSecondary, ...font.body(13) },
+  banner: { overflow: 'hidden', alignItems: 'center', backgroundColor: `${colors.successRGB}1C`, borderRadius: radius.pill, flexDirection: 'row', minHeight: 52 },
+  bannerTitle: { color: colors.textPrimary, ...font.body(14, 'bold'), flex: 1 },
+  reviewLink: { color: colors.textSecondary, ...font.body(12), flexShrink: 1 },
   summaryRoot: { backgroundColor: colors.bgBase, flex: 1 },
   summaryNav: { alignItems: 'center', borderBottomColor: colors.borderHairline, borderBottomWidth: 1, flexDirection: 'row', gap: 10, paddingHorizontal: 20, paddingTop: 4, paddingBottom: 13 },
   headingCopy: { flex: 1, gap: 2 },

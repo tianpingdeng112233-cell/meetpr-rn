@@ -22,7 +22,7 @@ export const training22 = {
   count: (count: number, total: number) => t(key('count'), [count, total]),
   summary: (exercises: number, sets: number) => t(key('summary'), [exercises, sets]),
   get empty() { return t(key('empty')); },
-  get hold() { return t(key('hold')); },
+  get finish() { return t(key('finish')); },
   get saving() { return t(key('saving')); },
   partial: (saved: number, remaining: number) => t(key('partial'), [saved, remaining]),
   get completionFailed() { return t(key('completionFailed')); },

@@ -158,6 +158,7 @@ test('all-day capture button uses a video camera before, during and after delive
   const camera = () => renderer.root.findByType(SetVideoCamera);
   const dispatch = useVideoUploadStore.getState().dispatch;
   expect(camera().props.state).toBe('empty');
+  expect(renderer.root.findAllByType(FeedbackPressable)[0].props.style).toMatchObject({ width: 56, height: 52 });
   act(() => {
     dispatch('student', 'set', { type: 'uploadStarted', attachmentId: 'attachment' });
     dispatch('student', 'set', { type: 'setLogReady', setLogId: 'set-log' });

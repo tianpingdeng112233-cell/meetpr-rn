@@ -1,7 +1,7 @@
 import { expect, test } from '@jest/globals';
 import { day, set } from '@/domain/plan/test-fixtures';
 import { synthesizeDrafts } from '../drafts';
-import { partitionExerciseProgress, setProgressSegments } from '../exercise-progress';
+import { progressEdge, partitionExerciseProgress, setProgress, setProgressSegments } from '../exercise-progress';
 
 const planDay = day('day', { exercises: ['squat', 'bench', 'row'].map((id, sort_order) => ({
   id, exercise_id: id, plan_day_id: 'day', sort_order, is_main_lift: sort_order < 2, notes: null,
@@ -54,4 +54,27 @@ test.each([
   { statuses: ['complete', 'complete', 'complete'], expected: ['complete', 'complete', 'complete'] },
 ] as const)('set segments with $statuses', ({ statuses, expected }) => {
   expect(setProgressSegments(statuses.map((status, index) => ({ ...drafts[index], status })))).toEqual(expected);
+});
+
+test('134 progress counts prescribed warmups, failures and system fills but no student additions', () => {
+  const first = drafts[0];
+  const ignored = (['extra', 'added', 'warmup'] as const).map(kind => ({ ...first, kind }));
+  expect(setProgress(ignored)).toEqual({ done: 0, total: 0 });
+  const warmup = { ...first, planSet: { ...first.planSet, set_type: 'warmup' as const } };
+  expect(setProgress([warmup])).toEqual({ done: 0, total: 1 });
+  expect(setProgress([{ ...warmup, status: 'complete', sourceLog: { is_warmup: true } as NonNullable<typeof first.sourceLog> }]))
+    .toEqual({ done: 1, total: 1 });
+  expect(setProgress([...ignored, first, { ...first, status: 'failed' },
+    { ...first, status: 'complete', sourceLog: { assumed: true, filled_by: 'hold' } as NonNullable<typeof first.sourceLog> },
+    { ...first, status: 'complete', sourceLog: { assumed: true } as NonNullable<typeof first.sourceLog> },
+  ])).toEqual({ done: 2, total: 4 });
+});
+
+test('134 full-width gradient has a centered 36dp transition and clears both caps', () => {
+  expect(progressEdge(308, 0, 0)).toBe(-36);
+  expect(progressEdge(308, 0, 14)).toBe(-36);
+  expect(progressEdge(308, 1, 14)).toBe(4);
+  expect(progressEdge(308, 7, 14)).toBe(136);
+  expect(progressEdge(308, 13, 14)).toBe(268);
+  expect(progressEdge(308, 14, 14)).toBe(308);
 });

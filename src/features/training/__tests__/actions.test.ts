@@ -1,5 +1,5 @@
 import { expect, jest, test } from '@jest/globals';
-import { registerStudentTelemetry } from '@/analytics/student-action';
+import { registerStudentTelemetry, recordReview } from '@/analytics/student-action';
 import { type AnalyticsProperties } from '@/analytics/types';
 import { day, set } from '@/domain/plan/test-fixtures';
 import { buildAllDaySheet } from '../all-day-sheet';
@@ -100,4 +100,27 @@ test('an unsaved student exercise retains the day, exercise and row in the video
   expect(events[0]).not.toHaveProperty('plan_exercise_id');
   expect(events[0]).not.toHaveProperty('set_id');
   expect(events[0]).not.toHaveProperty('set_log_id');
+});
+
+test('134 review exposures are consent gated and unique per account, day and entry, opens repeat', () => {
+  let owner: string | undefined;
+  const events: AnalyticsProperties[] = [];
+  registerStudentTelemetry({ scope: () => owner, emit: event => events.push(event) });
+  const day = '40000000-0000-4000-8000-000000000000';
+  recordReview(day, 'dock', 'shown');
+  recordReview(day, 'dock', 'open');
+  expect(events).toHaveLength(0);
+  owner = 'student';
+  for (const entry of ['reward', 'dock'] as const) {
+    recordReview(day, entry, 'shown');
+    recordReview(day, entry, 'shown');
+    recordReview(day, entry, 'open');
+    recordReview(day, entry, 'open');
+  }
+  expect(events).toEqual(['reward','dock'].flatMap(entry => ['shown','open','open'].map(stage =>
+    ({ action: 'review', stage, entry, plan_day_id: day }))));
+  recordReview('40000000-0000-4000-8000-000000000001', 'dock', 'shown');
+  owner = 'another';
+  recordReview(day, 'dock', 'shown');
+  expect(events).toHaveLength(8);
 });

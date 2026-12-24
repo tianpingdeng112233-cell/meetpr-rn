@@ -22,7 +22,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFocusEffect } from 'expo-router';
 import { Alert, ScrollView, Text } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { HoldToCompleteButton } from '../HoldToCompleteButton';
+import { FinishWorkoutButton } from '../FinishWorkoutButton';
 import { resetVideoUploadStoreForTests, useVideoUploadStore } from '../video-upload/store';
 import { VideoAttachmentControls } from '../video-upload/VideoAttachmentControls';
 import { BodyWeightSheet } from '@/features/history/BodyWeightSheet';
@@ -117,8 +117,15 @@ const mount = async () => {
   await act(async () => { renderer = create(<QueryClientProvider client={client}><TodayWorkoutView /></QueryClientProvider>); });
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
 };
-const expandFirst = async () => {
-  await act(async () => renderer.root.findAll(node => node.props.testID === `all-day-exercise-${plan.days[0].exercises[0].id}` && node.props.onPress)[0].props.onPress());
+const expandExercise = async (id: string) => {
+  const header = renderer.root.findAll(node => node.props.testID === `all-day-exercise-${id}` && node.props.onPress)[0];
+  if (!header.props.accessibilityState.expanded) await act(async () => header.props.onPress());
+};
+const expandFirst = () => expandExercise(plan.days[0].exercises[0].id);
+const tapFinish = async () => {
+  await act(async () => renderer.root.findAllByProps({ testID: 'finish-workout' })[0].props.onPress());
+  await press(t('training.finish.confirm'));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 520)); });
 };
 const copy = () => renderer.root.findAllByType(Text).map(node => [node.props.children].flat().join(''));
 const press = async (label: string) => {
@@ -140,11 +147,11 @@ test('121 the next cycle can record, film and finish; its first logged set refre
   await press(t('student.trainingWeekStrip.next')); await settle();
   expect(copy()).toContain('New cycle');
   expect(copy()).not.toContain('Preview only');
-  expect(renderer.root.findAllByType(HoldToCompleteButton)).toHaveLength(1);
+  expect(renderer.root.findAllByType(FinishWorkoutButton)).toHaveLength(1);
   await press('Back to current training'); await settle();
   expect(copy()).toContain('Strength · 4 weeks');
   await press(t('student.trainingWeekStrip.next')); await settle();
-  await act(async () => renderer.root.findAll(node => node.props.onPress && node.props.testID === `all-day-exercise-${upcoming.days[0].exercises[0].id}`)[0].props.onPress());
+  await expandExercise(upcoming.days[0].exercises[0].id);
   expect(renderer.root.findByType(VideoAttachmentControls).props.editable).toBe(true);
   const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
   jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
@@ -238,7 +245,7 @@ test('110 set-sync metadata recovery requests the full list and writes against t
 
 test('110 completion reward stays on the old day until closed and the next visit starts the new cycle', async () => {
   await mount();
-  await act(async () => renderer.root.findAllByProps({ accessibilityLabel: t('student.todayWorkoutScreen.copy022') })[0].props.onAccessibilityAction());
+  await tapFinish();
   await settle();
   const flow = renderer.root.findByType(WorkoutCompletionFlowView);
   expect(copy()).toContain('Strength · 4 weeks');
@@ -255,7 +262,7 @@ test('110 previous-cycle undo follows the server back to the old day without del
   expect(copy()).toContain('Strength · 4 weeks');
   await press(t('student.todayWorkoutScreen.copy023')); await settle();
   expect(copy()).toContain('Strength · 4 weeks');
-  expect(renderer.root.findAllByType(HoldToCompleteButton)).toHaveLength(1);
+  expect(renderer.root.findAllByType(FinishWorkoutButton)).toHaveLength(1);
   expect(jest.mocked(authenticatedRequest).mock.calls.filter(([path, options]) => options?.method === 'DELETE').map(([path]) => path)).toEqual([`/plans/days/${plan.days[0].id}/complete`]);
 });
 test('110 last-day pending completion preserves the cached old cycle on cold start', async () => {
@@ -327,7 +334,7 @@ test('110 an old workout snapshot remains editable offline before the first hand
   jest.mocked(authenticatedRequest).mockRejectedValue(new Error('Offline'));
   await mount(); await settle();
   expect(copy()).toContain('Strength · 4 weeks');
-  expect(renderer.root.findAllByType(HoldToCompleteButton)).toHaveLength(1);
+  expect(renderer.root.findAllByType(FinishWorkoutButton)).toHaveLength(1);
   expect(renderer.root.findAll(node => node.props.accessibilityRole === 'checkbox').length).toBeGreaterThan(0);
 });
 
@@ -476,10 +483,10 @@ test('121 a past training day with a partial record opens the next plan; its fir
   expect(copy()).toContain('Next block · 4 weeks');
   await press(t('student.trainingWeekStrip.previous')); await settle();
   expect(copy()).toContain('Strength · 4 weeks');
-  expect(renderer.root.findAllByType(HoldToCompleteButton)).toHaveLength(1);
+  expect(renderer.root.findAllByType(FinishWorkoutButton)).toHaveLength(1);
   await press(t('student.trainingWeekStrip.next')); await settle();
   const next = upcoming.days[0].exercises[0];
-  await act(async () => renderer.root.findAll(node => node.props.onPress && node.props.testID === `all-day-exercise-${next.id}`)[0].props.onPress());
+  await expandExercise(next.id);
   await press('Edit set 1');
   await act(async () => renderer.root.findByType(NumberPad).props.onChangeText('85'));
   await press('Hide keyboard'); await settle();

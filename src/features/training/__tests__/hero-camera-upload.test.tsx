@@ -131,7 +131,8 @@ const openCamera = async (week = 1) => {
   await AsyncStorage.setItem(VIDEO_UPLOAD_CONSENT_KEY, 'true');
   await mount();
   if (week === 2) await act(async () => renderer.root.findAll(node => node.props.accessibilityLabel === 'Next week' && node.props.onPress)[0].props.onPress());
-  await act(async () => renderer.root.findAll(node => node.props.testID === `all-day-exercise-${plan.days[0].exercises[0].id}` && node.props.onPress)[0].props.onPress());
+  const header = renderer.root.findAll(node => node.props.testID === `all-day-exercise-${plan.days[0].exercises[0].id}` && node.props.onPress)[0];
+  if (!header.props.accessibilityState.expanded) await act(async () => header.props.onPress());
   await act(async () => renderer.root.findAll(node => node.props.accessibilityLabel === t('student.videoAttachmentV3Controls.copy001') && node.props.onPress)[0].props.onPress());
   expect(renderer.root.findAllByType(CameraRecorder)).toHaveLength(1);
 };

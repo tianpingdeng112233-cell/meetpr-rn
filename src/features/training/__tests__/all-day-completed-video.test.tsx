@@ -87,7 +87,7 @@ test('completed AllDayBody keeps a green video entry and opens the existing read
   }
 });
 
-test.each(['delivered', 'uploading', 'failed'] as const)('completed blocks reserve 48dp on every row only in the block with a %s video', async status => {
+test.each(['delivered', 'uploading', 'failed'] as const)('completed blocks reserve 56dp on every row only in the block with a %s video', async status => {
   const threeSetExercise = { ...exercise, sets: ['one', 'two', 'three'].map((id, index) => set({ id, set_number: index + 1, target_value: '100' })) };
   const emptyExercise = { ...exercise, id: 'empty-exercise', sort_order: 1,
     sets: ['empty-one', 'empty-two', 'empty-three'].map((id, index) => set({ id, set_number: index + 1, target_value: '100' })) };
@@ -103,11 +103,11 @@ test.each(['delivered', 'uploading', 'failed'] as const)('completed blocks reser
   expect(cameras()).toHaveLength(1);
   const videoButton = row('one').findAllByType(FeedbackPressable).find(node =>
     node.props.accessibilityLabel === t(status === 'delivered' ? 'chat.playVideo' : status === 'failed' ? 'student.videoDelivery.notUploaded' : 'student.videoUpload.sending'))!;
-  expect(StyleSheet.flatten(videoButton.props.style)).toMatchObject({ width: 48, height: 48 });
+  expect(StyleSheet.flatten(videoButton.props.style)).toMatchObject({ width: 56, height: 52 });
   expect(placeholders('one')).toHaveLength(0);
   for (const id of ['two', 'three']) {
     expect(placeholders(id)).toHaveLength(1);
-    expect(StyleSheet.flatten(placeholders(id)[0].props.style)).toEqual({ width: 48 });
+    expect(StyleSheet.flatten(placeholders(id)[0].props.style)).toEqual({ width: 56 });
   }
   for (const id of ['empty-one', 'empty-two', 'empty-three']) {
     expect(placeholders(id)).toHaveLength(0);
@@ -167,7 +167,7 @@ test('a completed set without video has neither video icon nor capture entry; ed
   expect(buttons().filter(node => node.props.accessibilityLabel === t('student.videoAttachmentV3Controls.copy001'))).toHaveLength(0);
   await act(async () => { renderer.update(<Screen editable />); });
   expect(cameras()).toHaveLength(1);
-  expect(cameras()[0].findAllByType(Path)[0].props.stroke).toBe(colors.textMuted);
+  expect(cameras()[0].findAllByType(Path)[0].props.stroke).toBe(colors.setCameraIcon);
   expect(buttons().filter(node => node.props.accessibilityLabel === t('student.videoAttachmentV3Controls.copy001'))).toHaveLength(1);
 });
 

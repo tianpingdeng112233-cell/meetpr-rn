@@ -6,6 +6,8 @@ import { withdrawPrivacyNotice } from '@/analytics/client';
 import { BUILD_TRACK } from '@/config/build-track';
 import { PrivacyResetContext } from '@/navigation/privacy-reset';
 import { FeedbackPressable } from '@/design/FeedbackPressable';
+import { BrandSwitch } from '@/design/BrandSwitch';
+import { useFinishReminder } from '@/features/settings/finish-reminder';
 import { useDailyWeight } from '@/features/settings/daily-weight';
 import { PendingSetsSignOut } from '@/features/training/set-sync/PendingSetsSignOut';
 import { useOnboardingProfile } from '@/api/domains/onboarding';
@@ -22,6 +24,7 @@ import { MyProfileDivider, MyProfileGroupCard } from './components';
 import { ProfilePage, ProfilePageRow, ProfilePageStatus } from './ProfilePage';
 function PreferenceRows({ studentId, trainingDays }: { studentId: string; trainingDays?: readonly string[] | null }) {
   const [page, setPage] = useState<'reminder' | null>(null);
+  const finish = useFinishReminder(studentId);
   const weight = useDailyWeight(studentId);
   const colors = useColors();
   const reminder = useReminderPreference(studentId, trainingDays);
@@ -39,6 +42,13 @@ function PreferenceRows({ studentId, trainingDays }: { studentId: string; traini
     <MyProfileDivider inset />
     <MyProfileAppearanceRow /><MyProfileDivider inset />
     <ProfilePageRow singleLine title={t('student.trainingReminderPreferenceRow.copy001')} value={reminder.isError ? t('student.myProfileView.copy002') : reminderSummary(reminder.settings)} onPress={() => { if (reminder.isError) void reminder.refetch(); else if (!reminder.isPending) setPage('reminder'); }} />
+    <MyProfileDivider inset />
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 8 }}>
+      <Text style={{ flex: 1, ...font.body(15), color: colors.textPrimary }}>{t('training.finish.reminder')}</Text>
+      <BrandSwitch accessibilityLabel={t('training.finish.reminder')} value={finish.enabled} style={{ minHeight: 48, minWidth: 48 }}
+        disabled={finish.loading || finish.save.isPending} onValueChange={value => finish.save.mutate(value)} />
+    </View>
+    {finish.save.isError && <Text accessibilityRole="alert" style={{ ...font.body(13), color: colors.danger }}>{t('student.myProfileViewModel.copy002')}</Text>}
     {page === 'reminder' ? <TrainingReminderSettingsScreen studentId={studentId} initial={reminder.settings} onClose={() => setPage(null)} /> : null}
   </>;
 }

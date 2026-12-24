@@ -1,3 +1,5 @@
+import { registerStudentTelemetry } from '@/analytics/student-action';
+import type { AnalyticsProperties } from '@/analytics/types';
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import { ApiError } from '@/api/client';
 import type { PlanDetail } from '@/api/domains/plans';
@@ -8,10 +10,10 @@ import { setLocaleOverride, t } from '@/i18n';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFocusEffect } from 'expo-router';
-import { Alert, ScrollView, StyleSheet, Text, TextInput } from 'react-native';
+import { AccessibilityInfo, Alert, ScrollView, StyleSheet, Text, TextInput } from 'react-native';
 import { spacing } from '@/design';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { HoldToCompleteButton } from '../HoldToCompleteButton';
+import { FinishWorkoutButton } from '../FinishWorkoutButton';
 import { DayCompletionBanner } from '../CompletionControls';
 import { readReview } from '../storage';
 import { EMPTY_VIDEO_UPLOAD } from '../video-upload/model';
@@ -57,7 +59,11 @@ let client: QueryClient;
 let servedPlan: PlanDetail;
 let failCompletion = false;
 
+const readStorage = jest.mocked(AsyncStorage.getItem).getMockImplementation()!;
 beforeEach(() => {
+  jest.mocked(AsyncStorage.getItem).mockImplementation(readStorage);
+  // Exercise immediate reward and the existing 30s network deadline with reduced motion.
+  jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
   jest.mocked(authenticatedRequest).mockClear();
   setLocaleOverride('en');
   mockNavigate.mockClear();
@@ -108,7 +114,7 @@ afterEach(async () => {
 
 test('successful settlement opens celebration and direct finish persists review and stays on the completed training day', async () => {
   await mount();
-  await act(async () => { renderer.root.findAllByProps({ accessibilityLabel: t('student.todayWorkoutScreen.copy022') })[0].props.onAccessibilityAction(); });
+  await act(async () => { renderer.root.findAllByProps({ testID: 'finish-workout' })[0].props.onPress(); });
   expect(copy()).toContain(t('student.workoutCompletionFlowView.copy001'));
   await press(t('student.workoutCompletionFlowView.copy003'));
   expect(mockNavigate).not.toHaveBeenCalled();
@@ -134,7 +140,7 @@ test('completed-day banner opens review directly and reflection survives reopeni
 test('failed settlement leaves the completion flow closed', async () => {
   failCompletion = true;
   await mount();
-  await act(async () => { renderer.root.findAllByProps({ accessibilityLabel: t('student.todayWorkoutScreen.copy022') })[0].props.onAccessibilityAction(); });
+  await act(async () => { renderer.root.findAllByProps({ testID: 'finish-workout' })[0].props.onPress(); });
   expect(Alert.alert).toHaveBeenCalled();
   expect(copy()).not.toContain(t('student.workoutCompletionFlowView.copy001'));
   expect(mockNavigate).not.toHaveBeenCalled();
@@ -155,7 +161,7 @@ function delayCompletion() {
 
 const complete = async () => {
   await act(async () => {
-    renderer.root.findAllByProps({ accessibilityLabel: t('student.todayWorkoutScreen.copy022') })[0].props.onAccessibilityAction();
+    renderer.root.findAllByProps({ testID: 'finish-workout' })[0].props.onPress();
   });
 };
 
@@ -175,7 +181,7 @@ test('completion immediately celebrates while sending, then acknowledges the coa
 const expectRetryable = () => {
   expect(copy()).not.toContain(t('student.workoutCompletionFlowView.copy001'));
   expect(completedRow()).toHaveLength(0);
-  expect(renderer.root.findAllByProps({ accessibilityLabel: t('student.todayWorkoutScreen.copy022') })[0].props.accessibilityState.disabled).toBe(false);
+  expect(renderer.root.findAllByProps({ testID: 'finish-workout' })[0].props.accessibilityState.disabled).toBe(false);
   expect(copy()).toContain('80');
   expect(Alert.alert).toHaveBeenCalledWith(t('student.todayWorkoutScreen.copy001'), t('student.todayWorkoutViewModel.copy001'));
 };
@@ -256,9 +262,9 @@ test('Chinese celebration shows sending until the completion response', async ()
 test('090 all done docks exactly one completion control outside the scroll content', async () => {
   await mount();
   expect(renderer.root.findAllByProps({ testID: 'workout-hero' })).toHaveLength(0);
-  expect(renderer.root.findAllByType(HoldToCompleteButton)).toHaveLength(1);
-  expect(renderer.root.findAllByType(ScrollView)[0].findAllByType(HoldToCompleteButton)).toHaveLength(0);
-  expect(renderer.root.findAllByProps({ testID: 'workout-completion-dock' })[0].findAllByType(HoldToCompleteButton)).toHaveLength(1);
+  expect(renderer.root.findAllByType(FinishWorkoutButton)).toHaveLength(1);
+  expect(renderer.root.findAllByType(ScrollView)[0].findAllByType(FinishWorkoutButton)).toHaveLength(0);
+  expect(renderer.root.findAllByProps({ testID: 'workout-completion-dock' })[0].findAllByType(FinishWorkoutButton)).toHaveLength(1);
   expect(renderer.root.findAllByType(DayCompletionBanner)).toHaveLength(0);
   expect(renderer.root.findAllByProps({ accessibilityLabel: t('student.todayWorkoutScreen.copy023') })).toHaveLength(0);
 });
@@ -276,7 +282,7 @@ test('a completed day docks its banner and undo outside scroll content, and undo
   expect(dock.findAllByProps({ testID: 'training.completedDay' }).length).toBeGreaterThan(0);
   expect(dock.findAllByType(DayCompletionBanner)).toHaveLength(1);
   expect(renderer.root.findAllByType(DayCompletionBanner)).toHaveLength(1);
-  expect(dock.findAllByType(HoldToCompleteButton)).toHaveLength(0);
+  expect(dock.findAllByType(FinishWorkoutButton)).toHaveLength(0);
   const undo = dock.findAll(node => node.props.accessibilityRole === 'button' && node.props.accessibilityLabel === t('student.todayWorkoutScreen.copy023'))[0];
   expect(undo).toBeDefined();
   expect(StyleSheet.flatten(undo.props.style).minHeight).toBeGreaterThanOrEqual(spacing.minimumHitTarget);
@@ -291,7 +297,7 @@ test('a completed day docks its banner and undo outside scroll content, and undo
   await press(t('student.todayWorkoutScreen.copy023'));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
   expect(jest.mocked(authenticatedRequest).mock.calls.some(([path, options]) => path === `/plans/days/${plan.days[0].id}/complete` && options?.method === 'DELETE')).toBe(true);
-  expect(renderer.root.findAllByProps({ testID: 'workout-completion-dock' })[0].findAllByType(HoldToCompleteButton)).toHaveLength(1);
+  expect(renderer.root.findAllByProps({ testID: 'workout-completion-dock' })[0].findAllByType(FinishWorkoutButton)).toHaveLength(1);
   expect(renderer.root.findAllByType(DayCompletionBanner)).toHaveLength(0);
 });
 
@@ -303,7 +309,7 @@ test('a day completed eight days ago docks only the banner without undo', async 
   const dock = renderer.root.findAllByProps({ testID: 'workout-completion-dock' })[0];
   expect(dock).toBeDefined();
   expect(dock.findAllByType(DayCompletionBanner)).toHaveLength(1);
-  expect(renderer.root.findAllByType(HoldToCompleteButton)).toHaveLength(0);
+  expect(renderer.root.findAllByType(FinishWorkoutButton)).toHaveLength(0);
   expect(renderer.root.findAllByType(ScrollView)[0].findAllByType(DayCompletionBanner)).toHaveLength(0);
   expect(renderer.root.findAll(node => node.props.accessibilityRole === 'button' && node.props.accessibilityLabel === t('student.todayWorkoutScreen.copy023'))).toHaveLength(0);
 });
@@ -328,7 +334,7 @@ test('pending undo optimistically restores the completion control without anothe
     const dock = renderer.root.findAllByProps({ testID: 'workout-completion-dock' })[0];
     expect(dock.findAllByProps({ accessibilityLabel: t('student.todayWorkoutScreen.copy023') })).toHaveLength(0);
     expect(dock.findAllByType(DayCompletionBanner)).toHaveLength(0);
-    expect(dock.findAllByType(HoldToCompleteButton)).toHaveLength(1);
+    expect(dock.findAllByType(FinishWorkoutButton)).toHaveLength(1);
     expect(jest.mocked(authenticatedRequest).mock.calls.filter(([path, options]) => path.endsWith('/complete') && options?.method === 'DELETE')).toHaveLength(1);
   } finally {
     await act(async () => { release(); await pending; });
@@ -340,7 +346,7 @@ test('undelivered videos reward first, keep the training progress card after clo
   useVideoUploadStore.setState({ hydrated: true, records: { [key]: { ...EMPTY_VIDEO_UPLOAD, status: 'uploading', setLogId: 'log' } } });
   await mount();
   expect(copy()).toContain('1 video uploading');
-  await act(async () => { renderer.root.findAllByProps({ accessibilityLabel: t('student.todayWorkoutScreen.copy022') })[0].props.onAccessibilityAction(); });
+  await act(async () => { renderer.root.findAllByProps({ testID: 'finish-workout' })[0].props.onPress(); });
   expect(copy()).toContain(t('student.workoutCompletionFlowView.copy001'));
   expect(jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path.endsWith('/complete'))).toHaveLength(0);
   await press(t('student.workoutCompletionFlowView.copy003'));
@@ -352,13 +358,13 @@ test('undelivered videos reward first, keep the training progress card after clo
   expect(copy()).not.toContain('Uploading videos 0/1');
 });
 
-test('first hold waits for delayed video storage before deciding delivery, even with synchronized sets', async () => {
+test('first tap waits for delayed video storage before deciding delivery, even with synchronized sets', async () => {
   const read = jest.mocked(AsyncStorage.getItem).getMockImplementation()!;
   let release!: (value: string) => void;
   const stored = new Promise<string>(resolve => { release = resolve; });
   jest.spyOn(AsyncStorage, 'getItem').mockImplementation(key => key === 'training.videoUploads.v1' ? stored : read(key));
   await mount();
-  await act(async () => { renderer.root.findAllByProps({ accessibilityLabel: t('student.todayWorkoutScreen.copy022') })[0].props.onAccessibilityAction(); });
+  await act(async () => { renderer.root.findAllByProps({ testID: 'finish-workout' })[0].props.onPress(); });
   expect(jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path.endsWith('/complete'))).toHaveLength(0);
   await act(async () => { release(JSON.stringify({ version: 1, records: {
     [`${studentId}:${plan.days[0].exercises[0].sets[0].id}`]: { ...EMPTY_VIDEO_UPLOAD, status: 'waiting', setLogId: 'log' },
@@ -372,7 +378,33 @@ test.each(['read failure', 'invalid data'])('video storage %s cannot be treated 
   jest.spyOn(AsyncStorage, 'getItem').mockImplementation(key => key !== 'training.videoUploads.v1' ? read(key)
     : failure === 'read failure' ? Promise.reject(new Error('Storage unavailable')) : Promise.resolve('{"version":1,"records":"broken"}'));
   await mount();
-  await act(async () => { renderer.root.findAllByProps({ accessibilityLabel: t('student.todayWorkoutScreen.copy022') })[0].props.onAccessibilityAction(); });
+  await act(async () => { renderer.root.findAllByProps({ testID: 'finish-workout' })[0].props.onPress(); });
   expect(jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path.endsWith('/complete')).length).toBe(0);
   expect(useVideoUploadStore.getState().hydrated).toBe(false);
+});
+
+test('134 review is only shown on the visible surface, both entrances record opens', async () => {
+  const events: AnalyticsProperties[] = [];
+  registerStudentTelemetry({ scope: () => studentId, emit: props => { if (props.action === 'review') events.push(props); } });
+  await mount();
+  await complete();
+  const entry = (entry: string, stage: string) => ({ action: 'review', entry, stage, plan_day_id: plan.days[0].id });
+  expect(events).toEqual([entry('reward', 'shown')]);
+  await press(t('student.workoutCompletionFlowView.copy002'));
+  await press(t('student.sessionSummaryView.copy002'));
+  expect(events).toEqual([entry('reward', 'shown'), entry('reward', 'open'), entry('dock', 'shown')]);
+  await press(t('student.dayCompletionBanner.copy003', [1]));
+  await press(t('student.sessionSummaryView.copy002'));
+  expect(events).toEqual([entry('reward', 'shown'), entry('reward', 'open'), entry('dock', 'shown'), entry('dock', 'open')]);
+});
+
+test('134 dismissing before the review button appears records no reward exposure', async () => {
+  jest.mocked(AccessibilityInfo.isReduceMotionEnabled).mockResolvedValue(false);
+  const events: AnalyticsProperties[] = [];
+  registerStudentTelemetry({ scope: () => 'early', emit: props => { if (props.action === 'review') events.push(props); } });
+  await mount();
+  await complete();
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 550)); });
+  await press(t('student.workoutCompletionFlowView.copy003'));
+  expect(events.filter(event => event.entry === 'reward')).toEqual([]);
 });
