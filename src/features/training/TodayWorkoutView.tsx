@@ -37,7 +37,7 @@ import { studentEmptyState } from './student-empty-state';
 import { MeetWeightStrip } from './MeetWeightStrip';
 import { useQueryClient } from '@tanstack/react-query';
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Alert, AppState, RefreshControl, ScrollView, StyleSheet, Text, Vibration, View } from 'react-native';
 import { isAccessoryExercise } from './accessory-quick-log';
 import { effortFields, type EffortKind } from './actual-effort';
@@ -95,23 +95,6 @@ function useWorkoutHistory(day: PlanDay | null, logs: readonly SetLog[] | undefi
   const efforts = useMemo(() => historicalEffortChoices(logs ?? [], studentId, today), [logs, studentId, today]);
   const weights = useMemo(() => day && indexAccessoryWeights(day, logs ?? [], studentId, today), [day, logs, studentId, today]);
   return { efforts, weights };
-}
-
-function dayCompletionSession(key: string, ...args: ConstructorParameters<typeof SetCompletionCoordinator>) {
-  const [queue, gate, callbacks] = args;
-  let visible = false;
-  const coordinator = new SetCompletionCoordinator(queue, gate, {
-    ...callbacks,
-    reward: () => { if (visible) callbacks.reward(); },
-    error: error => { if (visible) callbacks.error?.(error); },
-  });
-  return {
-    key, coordinator,
-    attach() {
-      visible = true;
-      return () => { visible = false; };
-    },
-  };
 }
 
 export function TodayWorkoutView() {
@@ -782,22 +765,15 @@ export function TodayWorkoutView() {
   const waitingForNetwork = Boolean(selectedDayID && completionGate.awaitingNetwork(selectedDayID));
   const waitingForVideos = Boolean(selectedDayID && completionGate.videoIntent(selectedDayID)) || waitingForNetwork;
   const retryQueuedSets = gateIntent?.released && syncSnapshot.pending.some(entry => entry.dayId === selectedDayID && entry.status === 'failed');
-  // A day switch leaves the submitted day syncing. Only the visible day owns the reward UI.
-  const session = useMemo(() => dayCompletionSession(reviewKey, setSyncQueue, completionGate, {
+  const completionCoordinator = useMemo(() => new SetCompletionCoordinator(setSyncQueue, completionGate, {
     reward: () => setCompletionPhase('celebration'),
     prepareVideos: hydrateVideoUploads,
     videosDelivered: (dayId, context) => completionVideoSummary(dayVideos(dayId, context).map(row => row.upload)).delivered,
     error: error => { setFillingDay(undefined); setHeldDay(null); setCompletionPhase(null); Alert.alert(t('student.todayWorkoutScreen.copy001'), completionError(error, false)); },
-  }), [reviewKey, setSyncQueue, completionGate, setCompletionPhase, dayVideos]);
-  const completionCoordinator = session.coordinator;
+  }), [setSyncQueue, completionGate, setCompletionPhase, dayVideos]);
   const syncCompletionState = useSyncExternalStore(completionCoordinator.subscribe, completionCoordinator.snapshot);
-  const visibleCompletion = useRef(completionCoordinator);
-  useLayoutEffect(() => {
-    visibleCompletion.current = session.coordinator;
-    return session.attach();
-  }, [session]);
-  useLayoutEffect(() => () => visibleCompletion.current.reset(), []);
-  useFocusEffect(useCallback(() => () => visibleCompletion.current.reset(), []));
+  useEffect(() => () => completionCoordinator.reset(), [completionCoordinator, selectedDayID]);
+  useFocusEffect(useCallback(() => () => completionCoordinator.reset(), [completionCoordinator]));
   if (swipeOffer && (swipeOffer.dayKey !== reviewKey || !trainingVisible || !foreground || !editable
     || trainingModalVisible || outlookOpen || pickerVisible || noteRow || completionPhase)) {
     setSwipeOffer(null);
@@ -845,8 +821,14 @@ export function TodayWorkoutView() {
           if (rows.some(row => row.exercise.plan_day_id !== planDay.id)) throw new Error('Training day changed');
           return rows;
         };
-        const writes = await saveQueue.current.enqueue(async () => completionWrites(currentRows()));
-        for (const { row, request } of writes) await saveRow(row, request);
+        // Read each row right before its write. An edit made while an earlier row saves must win.
+        const written = new Set<string>();
+        const next = () => saveQueue.current.enqueue(async () =>
+          completionWrites(currentRows()).find(({ row }) => !written.has(row.stableSetId)));
+        for (let write = await next(); write; write = await next()) {
+          written.add(write.row.stableSetId);
+          await saveRow(write.row, write.request);
+        }
         const body = await saveQueue.current.enqueue(async () => {
           const rows = currentRows();
           for (const row of rows.filter(item => item.kind === 'warmup' && !item.weightText.trim())) {
@@ -1420,7 +1402,7 @@ export function TodayWorkoutView() {
             undo={dayState.canUndo && !gateIntent ? () => void completeDay(true) : undefined} />
         </View> : <VideoCompletionControl studentId={studentId} videos={completionVideos} waiting={waitingForVideos && !filling}
           showSummary={syncCompletionState === 'idle'}>
-          <SetSyncCompletionControl key={session.key} state={syncCompletionState} disabled={completion.isPending}
+          <SetSyncCompletionControl key={reviewKey} state={syncCompletionState} disabled={completion.isPending}
             progress={progress} finishing={filling} onComplete={() => requestFinish()} />
         </VideoCompletionControl>}
       </View> : null}

@@ -3294,7 +3294,7 @@ test('134F1 rows belonging to a different day abort finish with the existing sav
   expect(Alert.alert).toHaveBeenCalledWith(t('student.setEntrySheet.copy010'), t('student.todayWorkoutViewModelRecordingError.copy004'));
 });
 
-test.each([false, true])('134F1 D1 sendNow does not block D2 after fill (reduced motion: %s)', async reduced => {
+test.each([false, true])('134C1 leaving D1 while it syncs cancels its finish, and a later finish sends only the latest weight (reduced motion: %s)', async reduced => {
   jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(reduced);
   const { day, next } = serveFinishDays();
   let release!: () => void;
@@ -3328,11 +3328,60 @@ test.each([false, true])('134F1 D1 sendNow does not block D2 after fill (reduced
   } finally {
     await act(async () => { release(); await new Promise(resolve => setTimeout(resolve, 50)); });
   }
-  expect(completions()).toHaveLength(1);
-  expect(completions()[0][0]).toContain(day.id);
-  expect(completions()[0][1]?.body).toMatchObject({ fill: [{ plan_exercise_id: day.exercises[0].id, weight_kg: '90' }] });
+  // Leaving cancels the finish, as before. Nothing may arrive late for D1 or show up on D2.
+  expect(completions()).toHaveLength(0);
   expect(selected()).toBe(next.id);
   expect(renderer.root.findAllByType(WorkoutCompletionFlowView)).toHaveLength(0);
+  await selectBenchDay(day.id);
+  await act(async () => renderer.root.findByType(AllDayBody).props.onSave({ ...sheetRows()[0], weightText: '100' }));
+  await pressControl('finish-workout');
+  await press('Mark all done');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+  expect(completions()).toHaveLength(1);
+  expect(completions()[0][0]).toContain(day.id);
+  expect(completions()[0][1]?.body).toMatchObject({ fill: [{ plan_exercise_id: day.exercises[0].id, weight_kg: '100' }] });
+});
+
+test('134C2 an edit made while an earlier added set saves is not replayed with its old weight', async () => {
+  await AsyncStorage.setItem('meetpr.finish-reminder.v1.' + studentId, 'false');
+  await mount();
+  await press('＋ Add set'); await press('Hide keyboard');
+  await press('＋ Add set'); await press('Hide keyboard');
+  const [, first, second] = sheetRows();
+  const release = blockNextSetSave();
+  await pressControl('finish-workout');
+  await act(async () => { void renderer.root.findByType(AllDayBody).props.onSave({ ...second, weightText: '90' }); });
+  await act(async () => { release(); await new Promise(resolve => setTimeout(resolve, 50)); });
+  const writes = jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path === '/sets/log')
+    .map(([, options]) => options?.body as { set_index: number; weight_kg: string; completed: boolean });
+  const last = (row: typeof first) => writes.filter(write => write.set_index === row.setIndex).at(-1);
+  expect(last(first)).toMatchObject({ weight_kg: '80', completed: true });
+  expect(last(second)).toMatchObject({ weight_kg: '90', completed: true });
+});
+
+test('134C3 a completion that fails after leaving the day is still reported', async () => {
+  jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const { day, next } = serveFinishDays();
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (!path.endsWith('/complete')) return request(path, options);
+    await wait;
+    throw new ApiError('backend', 'unavailable', { status: 503 });
+  });
+  await mount();
+  await pressControl('finish-workout');
+  await press('Mark all done');
+  await act(async () => renderer.root.findByType(WorkoutCompletionFlowView).props.onFinish({}));
+  await selectBenchDay(next.id);
+  expect(renderer.root.findByType(TrainingWeekStrip).props.strip.selectedDay.id).toBe(next.id);
+  expect(alert).not.toHaveBeenCalled();
+  await act(async () => { release(); await new Promise(resolve => setTimeout(resolve, 50)); });
+  expect(alert).toHaveBeenCalledTimes(1);
+  await selectBenchDay(day.id);
+  expect(renderer.root.findAllByType(FinishWorkoutButton)).toHaveLength(1);
 });
 
 test.each(['video notification', 'chat'])('134F1 local finish failure resumes a deferred %s jump', async via => {
