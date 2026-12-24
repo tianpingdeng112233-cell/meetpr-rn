@@ -1010,8 +1010,8 @@ test('134 expanding a noncurrent exercise never adds a border or tint', async ()
   const row = (id: string) => renderer.root.findByType(AllDayBody).findAll(node => node.props.testID === `all-day-exercise-${id}` && node.props.onPress)[0];
   await act(async () => row(second.id).props.onPress());
   for (const id of [first.id, second.id]) {
-    expect(StyleSheet.flatten(row(id).parent!.props.style).borderWidth).toBeUndefined();
-    expect(StyleSheet.flatten(row(id).parent!.props.style).backgroundColor).toBeUndefined();
+    expect(StyleSheet.flatten(row(id).parent!.props.style)?.borderWidth).toBeUndefined();
+    expect(StyleSheet.flatten(row(id).parent!.props.style)?.backgroundColor).toBeUndefined();
   }
 });
 
@@ -1026,11 +1026,14 @@ test.each(['expanded', 'collapsed'])('107-2 %s exercises show every line of the 
   const block = () => renderer.root.findAll(node => node.props.testID === `all-day-note-${exercise.id}` && node.props.style)[0];
   const note = block().findAllByType(Text).find(node => node.props.children === notes)!;
   expect(note.props.numberOfLines).toBeUndefined();
-  // It stands out until the exercise is done, then steps back.
-  expect(StyleSheet.flatten(block().props.style).backgroundColor).toBe(resolveColors('light').coachReminder);
+  // Only an open exercise gets the block, with smaller words inside it.
+  const ink = resolveColors('light');
+  expect(StyleSheet.flatten(block().props.style).backgroundColor).toBe(mode === 'expanded' ? ink.coachReminder : undefined);
+  expect(StyleSheet.flatten(note.props.style)).toMatchObject({ color: ink.textPrimary, fontSize: mode === 'expanded' ? 14 : 15 });
   await pressControl(`all-day-check-${exercise.id}`);
   expect(StyleSheet.flatten(block().props.style).backgroundColor).toBeUndefined();
-  expect(block().findAllByType(Text).some(node => node.props.children === notes)).toBe(true);
+  const done = block().findAllByType(Text).find(node => node.props.children === notes)!;
+  expect(StyleSheet.flatten(done.props.style).color).toBe(ink.textMuted);
 });
 
 
