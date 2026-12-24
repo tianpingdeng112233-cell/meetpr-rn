@@ -342,6 +342,9 @@ export function TodayWorkoutView() {
   const [fillingDay, setFillingDay] = useState<string>();
   const submitting = useRef(false);
   const [preparingFinish, setPreparingFinish] = useState(false);
+  // While a finish is being saved, sets cannot be added or removed. Edits still go through.
+  const rowsLocked = useRef(false);
+  const lockRows = (locked: boolean) => { rowsLocked.current = locked; setPreparingFinish(locked); };
   const filling = fillingDay === reviewKey && !reduced;
   const dayLocked = preparingFinish || filling || !!completionPhase;
   const keepCompletionDay = useRef(false);
@@ -800,11 +803,11 @@ export function TodayWorkoutView() {
     }
     setConfirmDay(undefined);
     submitting.current = true;
-    setPreparingFinish(true);
+    lockRows(true);
     if (skip) reminder.save.mutate(false);
     if (!reduced && progress.total) setFillingDay(reviewKey);
     void completeDay().finally(() => {
-      setPreparingFinish(false);
+      lockRows(false);
       submitting.current = false;
     });
   };
@@ -821,9 +824,9 @@ export function TodayWorkoutView() {
           if (rows.some(row => row.exercise.plan_day_id !== planDay.id)) throw new Error('Training day changed');
           return rows;
         };
-        // Choose the rows at the tap, before waiting for anything, so a set added later stays a
-        // draft. Read each one again right before its write, so an edit still being saved wins.
-        const ids = currentRows().filter(row => row.kind).map(row => row.stableSetId);
+        // Choose the rows at the tap, before waiting for anything. Read each one again right
+        // before its write, so an edit still being saved wins.
+        const ids = currentRows().filter(row => row.kind && !row.sourceLog?.completed && !row.sourceLog?.failed).map(row => row.stableSetId);
         for (const id of ids) {
           const write = await saveQueue.current.enqueue(async () => completionWrites(currentRows()).find(({ row }) => row.stableSetId === id));
           if (write) await saveRow(write.row, write.request);
@@ -838,7 +841,7 @@ export function TodayWorkoutView() {
           return completionGate.intent(planDay.id)?.body ?? holdCompletionBody(rows);
         });
         setHeldDay({ owner: studentId, dayId: planDay.id, at: new Date().toISOString(), body });
-        setPreparingFinish(false);
+        lockRows(false);
         planNotice.trained();
         await completionCoordinator.begin(planDay.id, syncCompletionState === 'failed', videoContext, body, false,
           () => recordHold(liveDrafts));
@@ -1084,7 +1087,7 @@ export function TodayWorkoutView() {
     return result;
   };
   const addSet = (exercise: PlanExercise, warmup = false) => {
-    if (!editable) return null;
+    if (!editable || rowsLocked.current) return null;
     const rows = accessoryDraftsRef.current;
     let next = warmup ? addWarmupDraft(exercise, rows) : exercise.id.startsWith('added:') ? addStudentSet(exercise, rows) : addExtraDraft(exercise, rows);
     if (!next) return null;
@@ -1151,7 +1154,7 @@ export function TodayWorkoutView() {
     } finally { recordExercise(affected); }
   };
   const requestRemoval = (rows: readonly WorkoutSetDraft[], wholeExercise: boolean) => {
-    if (!editable || rows.some(row => !row.kind)) return;
+    if (!editable || rowsLocked.current || rows.some(row => !row.kind)) return;
     setSwipeOffer(null);
     const remove = async () => {
       try {
@@ -1410,6 +1413,7 @@ export function TodayWorkoutView() {
         reference={{ v: 1, exercise_name: exerciseTitle(resolveExerciseMetadata(noteRow.exercise.exercise_id)), day_date: noteRow.sourceLog?.logged_date ?? today, plan_day_id: noteRow.exercise.plan_day_id, plan_exercise_id: noteRow.kind === 'added' ? null : noteRow.exercise.id, exercise_id: noteRow.exercise.exercise_id }} onClose={() => setNoteRow(null)} /> : null}
       {pickerVisible && editable && planDay ? <StudentExercisePicker planned={planDay.exercises.map(exercise => exercise.exercise_id)} added={liveDrafts.filter(draft => draft.kind === 'added').map(draft => draft.exercise.exercise_id)} onClose={() => setPickerVisible(false)} onSelect={exerciseId => {
         if (availableLogs.some(log => log.adhoc && log.exercise_id === exerciseId && log.logged_date === today && log.plan_day_id && log.plan_day_id !== planDay.id)) { showToast(t('student.added.dayConflict')); return; }
+        if (rowsLocked.current) return;
         const draft = addStudentExercise(planDay, exerciseId, liveDrafts);
         if (draft) { setDraftOverrides(current => ({ ...current, [draft.stableSetId]: draft })); void setSyncQueue.saveDraft(draft); setPickerVisible(false); }
       }} /> : null}

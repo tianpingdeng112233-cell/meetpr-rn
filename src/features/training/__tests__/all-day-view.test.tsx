@@ -3360,7 +3360,7 @@ test('134C2 an edit made while an earlier added set saves is not replayed with i
   expect(last(second)).toMatchObject({ weight_kg: '90', completed: true });
 });
 
-test('134C4 a set added while finishing stays an unrecorded draft', async () => {
+test('134C4 sets cannot be added while a finish is being saved', async () => {
   await AsyncStorage.setItem('meetpr.finish-reminder.v1.' + studentId, 'false');
   await mount();
   await press('＋ Add set'); await press('Hide keyboard');
@@ -3373,17 +3373,17 @@ test('134C4 a set added while finishing stays an unrecorded draft', async () => 
   await pressControl('finish-workout');
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
   expect(held).toHaveBeenCalledTimes(1);
-  await press('＋ Add set'); await press('Hide keyboard');
-  const added = sheetRows()[2];
+  await press('＋ Add set');
+  expect(sheetRows()).toHaveLength(2);
   await act(async () => { release(); await new Promise(resolve => setTimeout(resolve, 80)); });
   const indexes = jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path === '/sets/log')
     .map(([, options]) => (options?.body as { set_index: number }).set_index);
-  expect(indexes).toContain(first.setIndex);
-  expect(indexes).not.toContain(added.setIndex);
+  expect(new Set(indexes)).toEqual(new Set([first.setIndex]));
+  expect(sheetRows()).toHaveLength(2);
   held.mockRestore();
 });
 
-test('134C6 a set added while an earlier edit still blocks the finish stays an unrecorded draft', async () => {
+test('134C6 sets cannot be added or removed while an earlier save still blocks the finish', async () => {
   await AsyncStorage.setItem('meetpr.finish-reminder.v1.' + studentId, 'false');
   await mount();
   await press('＋ Add set'); await press('Hide keyboard');
@@ -3396,13 +3396,14 @@ test('134C6 a set added while an earlier edit still blocks the finish stays an u
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
   expect(held).toHaveBeenCalledTimes(1);
   await pressControl('finish-workout');
-  await press('＋ Add set'); await press('Hide keyboard');
-  const added = sheetRows()[2];
+  await press('＋ Add set');
+  expect(sheetRows()).toHaveLength(2);
+  await act(async () => { renderer.root.findByType(AllDayBody).props.onRemoveSet(sheetRows()[1]); });
   await act(async () => { release(); await new Promise(resolve => setTimeout(resolve, 80)); });
   const indexes = jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path === '/sets/log')
     .map(([, options]) => (options?.body as { set_index: number }).set_index);
-  expect(indexes).toContain(first.setIndex);
-  expect(indexes).not.toContain(added.setIndex);
+  expect(new Set(indexes)).toEqual(new Set([first.setIndex]));
+  expect(sheetRows()).toHaveLength(2);
   expect(jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path.endsWith('/complete'))).toHaveLength(1);
   held.mockRestore();
 });
