@@ -821,9 +821,9 @@ export function TodayWorkoutView() {
           if (rows.some(row => row.exercise.plan_day_id !== planDay.id)) throw new Error('Training day changed');
           return rows;
         };
-        // Choose the rows once, so a set added meanwhile stays a draft. Read each one again
-        // right before its write, so an edit made while an earlier row saves wins.
-        const ids = await saveQueue.current.enqueue(async () => completionWrites(currentRows()).map(({ row }) => row.stableSetId));
+        // Choose the rows at the tap, before waiting for anything, so a set added later stays a
+        // draft. Read each one again right before its write, so an edit still being saved wins.
+        const ids = currentRows().filter(row => row.kind).map(row => row.stableSetId);
         for (const id of ids) {
           const write = await saveQueue.current.enqueue(async () => completionWrites(currentRows()).find(({ row }) => row.stableSetId === id));
           if (write) await saveRow(write.row, write.request);

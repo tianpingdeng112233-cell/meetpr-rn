@@ -3383,6 +3383,30 @@ test('134C4 a set added while finishing stays an unrecorded draft', async () => 
   held.mockRestore();
 });
 
+test('134C6 a set added while an earlier edit still blocks the finish stays an unrecorded draft', async () => {
+  await AsyncStorage.setItem('meetpr.finish-reminder.v1.' + studentId, 'false');
+  await mount();
+  await press('＋ Add set'); await press('Hide keyboard');
+  const first = sheetRows()[1];
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const record = e1rmLive.recordTrainingSetE1RM;
+  const held = jest.spyOn(e1rmLive, 'recordTrainingSetE1RM').mockImplementation(async input => { await wait; return record(input); });
+  await act(async () => { renderer.root.findByType(AllDayBody).props.onResult(first); });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+  expect(held).toHaveBeenCalledTimes(1);
+  await pressControl('finish-workout');
+  await press('＋ Add set'); await press('Hide keyboard');
+  const added = sheetRows()[2];
+  await act(async () => { release(); await new Promise(resolve => setTimeout(resolve, 80)); });
+  const indexes = jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path === '/sets/log')
+    .map(([, options]) => (options?.body as { set_index: number }).set_index);
+  expect(indexes).toContain(first.setIndex);
+  expect(indexes).not.toContain(added.setIndex);
+  expect(jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path.endsWith('/complete'))).toHaveLength(1);
+  held.mockRestore();
+});
+
 test('134C3 a completion that fails after leaving the day is still reported', async () => {
   jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
