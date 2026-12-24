@@ -220,9 +220,9 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
               </View>
             </Pressable>}
           </View>
+          {block.exercise.notes ? <CoachNote note={block.exercise.notes} /> : null}
           {expanded ? <>
             {editable && block.rows[0]?.kind === 'added' ? <Pressable style={{ minHeight: 48, justifyContent: 'center' }} onPress={() => onRemoveExercise(block.exercise)}><Text style={{ color: colors.danger }}>{t('student.added.remove')}</Text></Pressable> : null}
-            {block.exercise.notes ? <CoachNote note={block.exercise.notes} /> : null}
             {editable && !block.exercise.id.startsWith('added:') ? <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
               <Pressable accessibilityRole="button" accessibilityLabel={t(warmups.length >= 5 ? 'training.warmup.limit' : 'training.warmup.add')} disabled={warmups.length >= 5}
                 accessibilityState={{ disabled: warmups.length >= 5 }} onPress={() => onAddWarmup?.(block.exercise)} style={{ minHeight: 48, justifyContent: 'center' }}>

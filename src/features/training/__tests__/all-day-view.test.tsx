@@ -1015,12 +1015,14 @@ test('134 expanding a noncurrent exercise never adds a border or tint', async ()
   }
 });
 
-test('107-2 expanded coach notes show every line without truncation', async () => {
+test.each(['expanded', 'collapsed'])('107-2 %s exercises show every line of the coach note', async mode => {
   const exercise = plan.days[0].exercises[0];
   const notes = 'Pause at the bottom.\nKeep your knees out.\nRest fully before the next set.';
   servedPlan = { ...plan, days: [{ ...plan.days[0], exercises: [{ ...exercise, notes }] }] };
   await mount();
   await expandFirst();
+  if (mode === 'collapsed') await pressControl(`all-day-exercise-${exercise.id}`);
+  expect(control(`all-day-exercise-${exercise.id}`).props.accessibilityState.expanded).toBe(mode === 'expanded');
   const note = renderer.root.findAllByType(Text).find(node => Array.isArray(node.props.children) && node.props.children.includes(notes))!;
   expect(note).toBeDefined();
   expect(note.props.numberOfLines).toBeUndefined();
