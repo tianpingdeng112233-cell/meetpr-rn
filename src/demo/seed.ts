@@ -1,7 +1,7 @@
 import type { BodyWeightRecord } from '@/api/domains/body-weights';
 import type { User } from '@/api/auth';
 import type { Exercise } from '@/api/domains/exercises';
-import type { PlanDetail, PlanExercise } from '@/api/domains/plans';
+import type { PlanDetail, PlanExercise, PlanSet } from '@/api/domains/plans';
 import type { SetLog } from '@/api/domains/sets';
 import type { OnboardingProfile } from '@/api/domains/onboarding';
 import type { BindRequest } from '@/api/domains/bind';
@@ -27,7 +27,8 @@ export type DemoMessage = {
 export function buildDemoSeed(today: string) {
   let serial = 1;
   const id = () => demoId(serial++);
-  const weekDates = process.env.EXPO_PUBLIC_DEMO_WEEK_DATES === '1';
+  const rpeRange = process.env.EXPO_PUBLIC_DEMO_RPE_RANGE === '1';
+  const weekDates = !rpeRange && process.env.EXPO_PUBLIC_DEMO_WEEK_DATES === '1';
   const cutoff = weekDates ? mondayOf(today) : today;
   const start = offsetDate(cutoff, weekDates ? -12 : -21);
   const timestamp = `${start}T12:00:00Z`;
@@ -123,21 +124,8 @@ export function buildDemoSeed(today: string) {
   }));
   const conversationId = id();
   const current = plan.days.find(day => !day.completed_at)!;
-  const set = current.exercises[0].sets[0];
-  const sharedSet: ChatSetRef = { v: 1, source: 'planned', exerciseName: exercises.find(item => item.id === current.exercises[0].exercise_id)!.name, setNumber: set.set_number,
-    setTotal: current.exercises[0].sets.length, weightKg: set.target_weight, reps: set.target_reps,
-    repsMax: set.target_reps_max, rpe: null, dayDate: recommendedDate(plan, current), setLogId: null, planSetId: set.id };
-  const messages: DemoMessage[] = ['Your new training week is ready.', 'Thanks, the last session felt good.',
-    canonicalBody(sharedSet, 'Should I keep this weight for today’s squat?'),
-    'Yes. Focus on keeping your upper back tight.', 'Let me know how the warm-up feels.'].map((body, index) => ({
-    id: id(), conversation_id: conversationId, seq: index + 1, sender_id: index === 1 || index === 2 ? user.id : coach.id,
-    kind: 'text', body, client_id: `demo-seed-${index}`, created_at: `${today}T${String(7 + index).padStart(2, '0')}:00:00Z`,
-    ...(index === 2 ? { set_ref: toSetRefWire(sharedSet) } : {}),
-  }));
-  const last = messages[4];
-  const conversation: Conversation = { id: conversationId, other_party: { id: coach.id, display_name: coach.name! },
-    last_message: { id: last.id, seq: last.seq, kind: last.kind, preview: last.body, preview_kind: 'text', created_at: last.created_at, sender_id: last.sender_id },
-    last_message_at: last.created_at, unread_count: 1, my_last_read: { message_id: messages[3].id, seq: 4 }, other_last_read: { message_id: messages[3].id, seq: 4 } };
+  // Reserve the original message IDs before cloning the upcoming plan.
+  const messageIds = Array.from({ length: 5 }, id);
   const bodyWeights: BodyWeightRecord[] = [84.2, 84.0, 84.1, 83.8, 83.9, 83.6, 83.7, 83.4, 83.6, 83.5].map((weight, index) => ({
     recorded_on: offsetDate(today, -29 + index * 3), weight_kg: weight.toFixed(2),
   }));
@@ -150,6 +138,60 @@ export function buildDemoSeed(today: string) {
         return { ...exercise, id: exerciseId, plan_day_id: dayId, sets: exercise.sets.map(set => ({ ...set, id: id(), plan_exercise_id: exerciseId })) };
       }) };
   });
+  if (rpeRange) {
+    profile.bench_1rm_kg = '133.3';
+    profile.deadlift_1rm_kg = '212';
+    profile.deadlift_style = 'conventional';
+    const [squat, bench, deadlift] = exercises;
+    // Growth replays past logs into local estimates. Leave these two histories without qualifying RPEs.
+    for (const log of logs) {
+      if (log.exercise_id === bench.id || log.exercise_id === deadlift.id) log.rpe = null;
+    }
+    // System catalog wire names, with the same English fallback as the normal demo.
+    squat.name = '\u7ade\u6280\u6df1\u8e72';
+    bench.name = '\u7ade\u6280\u5367\u63a8';
+    deadlift.name = '\u4f20\u7edf\u786c\u62c9';
+    const paused = { ...exercises[4], id: id(), name: '\u6682\u505c\u5367\u63a8', name_en: 'Paused Bench Press' };
+    exercises.push(paused);
+
+    // Reuse the squat's IDs so the demo chat reference still points to the same set.
+    const [squatRow, benchRow] = current.exercises;
+    const row = (lift: Exercise, order: number, count: number, target: Partial<PlanSet>, source?: PlanExercise): PlanExercise => {
+      const exerciseId = source?.id ?? id();
+      return {
+        id: exerciseId, plan_day_id: current.id, exercise_id: lift.id, sort_order: order,
+        is_main_lift: lift.is_competition_lift, notes: source?.notes ?? null,
+        sets: Array.from({ length: count }, (_, index) => ({
+          id: source?.sets[index]?.id ?? id(), plan_exercise_id: exerciseId, set_number: index + 1,
+          target_reps: 3, target_reps_max: null, load_mode: 'rpe', target_weight: null, target_rpe: '8',
+          intensity_mode: 'rpe', target_value: '8', set_type: 'working', rest_seconds: 180,
+          coach_note: null, created_at: timestamp, ...target,
+        })),
+      };
+    };
+    current.exercises = [
+      row(bench, 0, 4, {}, benchRow),
+      row(deadlift, 1, 3, { load_mode: 'rpe_range', target_rpe: null, rpe_low: '7', rpe_high: '8', target_value: '7' }),
+      row(squat, 2, 3, { target_reps: 5, load_mode: 'fixed_weight', target_weight: '140', intensity_mode: 'weight', target_value: '140' }, squatRow),
+      row(paused, 3, 3, { target_reps: 5, target_rpe: '7', target_value: '7' }),
+    ];
+  }
+  const sharedExercise = rpeRange ? current.exercises[2] : current.exercises[0];
+  const set = sharedExercise.sets[0];
+  const sharedSet: ChatSetRef = { v: 1, source: 'planned', exerciseName: exercises.find(item => item.id === sharedExercise.exercise_id)!.name, setNumber: set.set_number,
+    setTotal: sharedExercise.sets.length, weightKg: set.target_weight, reps: set.target_reps,
+    repsMax: set.target_reps_max, rpe: set.target_rpe ?? null, dayDate: recommendedDate(plan, current), setLogId: null, planSetId: set.id };
+  const messages: DemoMessage[] = ['Your new training week is ready.', 'Thanks, the last session felt good.',
+    canonicalBody(sharedSet, 'Should I keep this weight for today’s squat?'),
+    'Yes. Focus on keeping your upper back tight.', 'Let me know how the warm-up feels.'].map((body, index) => ({
+    id: messageIds[index], conversation_id: conversationId, seq: index + 1, sender_id: index === 1 || index === 2 ? user.id : coach.id,
+    kind: 'text', body, client_id: `demo-seed-${index}`, created_at: `${today}T${String(7 + index).padStart(2, '0')}:00:00Z`,
+    ...(index === 2 ? { set_ref: toSetRefWire(sharedSet) } : {}),
+  }));
+  const last = messages[4];
+  const conversation: Conversation = { id: conversationId, other_party: { id: coach.id, display_name: coach.name! },
+    last_message: { id: last.id, seq: last.seq, kind: last.kind, preview: last.body, preview_kind: 'text', created_at: last.created_at, sender_id: last.sender_id },
+    last_message_at: last.created_at, unread_count: 1, my_last_read: { message_id: messages[3].id, seq: 4 }, other_last_read: { message_id: messages[3].id, seq: 4 } };
   if (weekDates) plan.date_window = { from: cutoff, to: plan.end_date };
   return { user, coach, profile, grant, exercises, plan, upcoming, logs, binding, feedback, conversation, messages, bodyWeights };
 }
