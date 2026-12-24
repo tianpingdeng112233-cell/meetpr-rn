@@ -2877,3 +2877,34 @@ test('133 R5 an offline typo on a stored set is judged again like a new one', as
   await openNextBench();
   expect(copy()).toContain('97.5–102.5 kg');
 });
+
+test('133 R5 correcting a synced typo clears its low confidence', async () => {
+  serveBench([{}, {}], { bench_1rm_kg: '120' });
+  serveBenchLogs([{ weight_kg: '180' }]);
+  anotherBenchDay();
+  await trainingE1RMRepository.replaceHistory(studentId, [{
+    id: 'typo', studentId, exerciseId: plan.days[0].exercises[0].exercise_id, setLogId: 'logged-0',
+    computedAt: new Date(Date.now() - 86400000), e1RMKg: 180 / 0.863, sourceWeightKg: 180, sourceReps: 3,
+    sourceRPE: 8, confidence: 'low', origin: 'logged',
+  }]);
+  await mountOfflineBench();
+  await press('Edit set 1');
+  await act(async () => renderer.root.findByType(NumberPad).props.onChangeText('80'));
+  await press('Hide keyboard');
+  await openNextBench();
+  expect(copy()).toContain('77.5–82.5 kg');
+});
+
+test('133 R5 a coach calibration is judged against the value it replaces', async () => {
+  serveBench([{}, {}, {}], { bench_1rm_kg: '46.4' });
+  serveBenchLogs([{ weight_kg: '100', coach_rpe: '7' }, { weight_kg: '85', rpe: '7' }]);
+  anotherBenchDay();
+  await trainingE1RMRepository.replaceHistory(studentId, ([[100, 8, 0.863], [85, 7, 0.837]] as const).map(([weight, rpe, share], index) => ({
+    id: `point-${index}`, studentId, exerciseId: plan.days[0].exercises[0].exercise_id, setLogId: `logged-${index}`,
+    computedAt: new Date(Date.now() - 86400000 + index), e1RMKg: weight / share, sourceWeightKg: weight, sourceReps: 3,
+    sourceRPE: rpe, confidence: 'normal', origin: 'logged',
+  })));
+  await mount();
+  await openNextBench();
+  expect(copy()).toContain('100–105 kg');
+});

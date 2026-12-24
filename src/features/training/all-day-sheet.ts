@@ -92,8 +92,10 @@ export function indexRangeHistory(
     if (history) history.push(point);
     else byFamily.set(family, [point]);
   };
-  // The stored verdict covers the stored numbers only; a heavier correction is judged like a new set.
+  // The stored verdict covers the stored numbers only; a corrected set is judged like a new one.
+  // The replaced value no longer counts itself, but still vouches for its correction.
   const unproven: [LiftFamily, E1RMHistoryPoint][] = [];
+  const replaced: [LiftFamily, E1RMHistoryPoint][] = [];
   const measured = (key: string, log: SetLog) => {
     if (!log.completed || log.failed || log.is_warmup || warmups.has(key)) return null;
     const sourceWeightKg = Number(log.weight_kg);
@@ -111,8 +113,10 @@ export function indexRangeHistory(
     if (!family) continue;
     const current = log && measured(key, log);
     if (!log) add(family, point);
-    else if (current && current.e1RMKg > point.e1RMKg + 1e-6) unproven.push([family, { ...point, ...current }]);
-    else if (current) add(family, { ...point, ...current });
+    else if (current && Math.abs(current.e1RMKg - point.e1RMKg) > 1e-6) {
+      unproven.push([family, { ...point, ...current, confidence: 'normal' }]);
+      replaced.push([family, point]);
+    } else if (current) add(family, { ...point, ...current });
   }
   // A set counts as soon as it is queued, before its stored point can be read back.
   for (const key of recent) {
@@ -126,8 +130,9 @@ export function indexRangeHistory(
   // Same trust rule as the recorder.
   unproven.sort(([, a], [, b]) => a.computedAt.getTime() - b.computedAt.getTime());
   for (const [family, point] of unproven) {
-    if (point.confidence !== 'normal' || !isE1RMPointEligible(point, family)) continue;
-    const best = Math.max(0, ...(byFamily.get(family) ?? []).filter(item => item.origin === 'logged' &&
+    if (!isE1RMPointEligible(point, family)) continue;
+    const baseline = [...(byFamily.get(family) ?? []), ...replaced.filter(([item]) => item === family).map(([, item]) => item)];
+    const best = Math.max(0, ...baseline.filter(item => item.origin === 'logged' &&
       item.confidence === 'normal' && isE1RMPointEligible(item, family)).map(item => item.e1RMKg));
     if (classifyE1RMAnomaly(point.e1RMKg, best || null) === 'normal') add(family, point);
   }
