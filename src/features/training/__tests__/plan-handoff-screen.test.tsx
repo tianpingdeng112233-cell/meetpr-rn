@@ -834,6 +834,20 @@ test.each(['set', 'finish'])('134 %s after Close accepts both the new cycle and 
   });
 });
 
+test('134C5 finishing again after a cancelled finish still accepts what is already known', async () => {
+  const fixture = noticeFixture('again');
+  await openNotices();
+  await press('Accept plan');
+  // Leaving the day during the first finish keeps its unreleased intent.
+  await act(async () => { await accountSetSync(studentId).gate.arm(plan.days[0].id, undefined, {}); });
+  fixture.next = true;
+  await reloadPlans();
+  await press('Close');
+  await tapFinish();
+  await settle(); await settle();
+  expect(JSON.parse((await AsyncStorage.getItem(receiptKey('again')))!).received).toMatchObject({ [upcoming.id]: [1, 1, 0] });
+});
+
 test('134 rest timer blocks a newly published plan until it stops', async () => {
   const fixture = noticeFixture('rest');
   servedPlan = { ...servedPlan, date_window: undefined };

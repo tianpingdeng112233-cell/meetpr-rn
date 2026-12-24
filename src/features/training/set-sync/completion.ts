@@ -185,6 +185,8 @@ export class SetCompletionCoordinator {
     if (first && generation === this.generation) {
       try { onFirstPersisted?.(); } catch { /* An observer never blocks completion. */ }
     }
+    // Leaving the day while this was saving already reset the button. Never show it as syncing again.
+    if (generation !== this.generation) return;
     const reward = async () => {
       this.clear();
       if (generation !== this.generation) return;

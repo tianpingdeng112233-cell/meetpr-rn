@@ -821,13 +821,12 @@ export function TodayWorkoutView() {
           if (rows.some(row => row.exercise.plan_day_id !== planDay.id)) throw new Error('Training day changed');
           return rows;
         };
-        // Read each row right before its write. An edit made while an earlier row saves must win.
-        const written = new Set<string>();
-        const next = () => saveQueue.current.enqueue(async () =>
-          completionWrites(currentRows()).find(({ row }) => !written.has(row.stableSetId)));
-        for (let write = await next(); write; write = await next()) {
-          written.add(write.row.stableSetId);
-          await saveRow(write.row, write.request);
+        // Choose the rows once, so a set added meanwhile stays a draft. Read each one again
+        // right before its write, so an edit made while an earlier row saves wins.
+        const ids = await saveQueue.current.enqueue(async () => completionWrites(currentRows()).map(({ row }) => row.stableSetId));
+        for (const id of ids) {
+          const write = await saveQueue.current.enqueue(async () => completionWrites(currentRows()).find(({ row }) => row.stableSetId === id));
+          if (write) await saveRow(write.row, write.request);
         }
         const body = await saveQueue.current.enqueue(async () => {
           const rows = currentRows();
@@ -840,8 +839,9 @@ export function TodayWorkoutView() {
         });
         setHeldDay({ owner: studentId, dayId: planDay.id, at: new Date().toISOString(), body });
         setPreparingFinish(false);
+        planNotice.trained();
         await completionCoordinator.begin(planDay.id, syncCompletionState === 'failed', videoContext, body, false,
-          () => { planNotice.trained(); recordHold(liveDrafts); });
+          () => recordHold(liveDrafts));
       } catch (error) { setFillingDay(undefined); Alert.alert(t('student.setEntrySheet.copy010'), saveErrorCopy(error)); }
       return;
     }

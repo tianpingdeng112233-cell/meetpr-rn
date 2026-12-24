@@ -44,6 +44,7 @@ import { DayCompletionBanner, WorkoutCompletionFlowView } from '../CompletionCon
 import { VideoAttachmentControls } from '../video-upload/VideoAttachmentControls';
 import { saveWorkoutSnapshot } from '../set-sync/workout-snapshot';
 import { SetSyncQueue } from '../set-sync/queue';
+import * as e1rmLive from '../e1rm-live';
 import { ApiError } from '@/api/client';
 import { resetVideoUploadStoreForTests } from '../video-upload/store';
 
@@ -3357,6 +3358,29 @@ test('134C2 an edit made while an earlier added set saves is not replayed with i
   const last = (row: typeof first) => writes.filter(write => write.set_index === row.setIndex).at(-1);
   expect(last(first)).toMatchObject({ weight_kg: '80', completed: true });
   expect(last(second)).toMatchObject({ weight_kg: '90', completed: true });
+});
+
+test('134C4 a set added while finishing stays an unrecorded draft', async () => {
+  await AsyncStorage.setItem('meetpr.finish-reminder.v1.' + studentId, 'false');
+  await mount();
+  await press('＋ Add set'); await press('Hide keyboard');
+  const first = sheetRows()[1];
+  // Hold the first save after its row is recorded, while its estimate is still being stored.
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const record = e1rmLive.recordTrainingSetE1RM;
+  const held = jest.spyOn(e1rmLive, 'recordTrainingSetE1RM').mockImplementation(async input => { await wait; return record(input); });
+  await pressControl('finish-workout');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+  expect(held).toHaveBeenCalledTimes(1);
+  await press('＋ Add set'); await press('Hide keyboard');
+  const added = sheetRows()[2];
+  await act(async () => { release(); await new Promise(resolve => setTimeout(resolve, 80)); });
+  const indexes = jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path === '/sets/log')
+    .map(([, options]) => (options?.body as { set_index: number }).set_index);
+  expect(indexes).toContain(first.setIndex);
+  expect(indexes).not.toContain(added.setIndex);
+  held.mockRestore();
 });
 
 test('134C3 a completion that fails after leaving the day is still reported', async () => {
