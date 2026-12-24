@@ -21,6 +21,7 @@ import { bodyWeightsRepository } from '@/api/domains/body-weights';
 import { localDay } from '@/domain/coach/detail-week';
 import { offsetDate } from '../seed';
 import { recommendedDate } from '@/domain/plan/sequence';
+import { memoryStorage } from '../memory-storage';
 import { resetDemoBackend } from '../backend';
 import { gymDayToday } from '@/domain/plan/workout-date-policy';
 import { ChatSetCardPresentation } from '@/features/chat/set-ref';
@@ -284,5 +285,31 @@ test.each(['2026-12-21', '2026-12-23', '2026-12-27'])('132 demo on %s starts Wed
     if (flag === undefined) delete process.env.EXPO_PUBLIC_DEMO_WEEK_DATES;
     else process.env.EXPO_PUBLIC_DEMO_WEEK_DATES = flag;
     resetDemoBackend();
+  }
+});
+
+test.each([
+  ['first', 24, null, '2026-12-30'],
+  ['extended', 24, [4, 6, 3], '2026-12-30'],
+  ['half', 24, [5, 3, 1], '2027-01-02'],
+  ['next', 32, [4, 6, 3], '2026-12-30'],
+] satisfies [string, number, number[] | null, string][])('134 %s demo serves real dates and seeds only memory', async (scene, count, prior, first) => {
+  const initial = process.env.EXPO_PUBLIC_DEMO_PLAN_NOTICE;
+  try {
+    process.env.EXPO_PUBLIC_DEMO_PLAN_NOTICE = scene;
+    resetDemoBackend('2026-12-24');
+    await useSessionStore.getState().loginWithEmail({ email: 'any@example.test', password: '' });
+    const binding = (await bindRepository.mine()).bind_request!;
+    const { plans, current_plan_id } = await plansRepository.handoff(binding.student_id);
+    const live = await plansRepository.detail(plans.at(-1)!.id);
+    expect(live.days).toHaveLength(count);
+    expect(recommendedDate(live, live.days[scene === 'half' ? 18 : scene === 'extended' ? 16 : 0])).toBe(first);
+    const raw = await memoryStorage.getItem('training.plan-notice.v1.' + binding.student_id + '.' + binding.id);
+    expect(raw ? JSON.parse(raw)[current_plan_id!] : null).toEqual(prior);
+    expect(binding.coach_display_name).toBe('陈教练');
+    expect(live.name).toBe(scene === 'next' ? '赛前强度期' : '冬季力量期');
+  } finally {
+    if (initial === undefined) delete process.env.EXPO_PUBLIC_DEMO_PLAN_NOTICE;
+    else process.env.EXPO_PUBLIC_DEMO_PLAN_NOTICE = initial;
   }
 });

@@ -17,7 +17,7 @@ import { CompletionGate, type VideoCompletionContext } from './completion';
 import { hydrateVideoUploads, useVideoUploadStore, videoUploadsForCompletion } from '../video-upload/store';
 import { completionVideoSummary, dayCompletionVideos } from '../video-upload/completion-delivery';
 
-type AccountSync = { dayVideos: (dayId: string, context?: VideoCompletionContext) => ReturnType<typeof dayCompletionVideos>; queue: SetSyncQueue; gate: CompletionGate; stop: () => void; setCompletionHandler: (handler: (dayId: string, body?: CompletionBody) => Promise<DayCompletion | null>) => () => void };
+type AccountSync = { restoredTrainingAt: Promise<number>; dayVideos: (dayId: string, context?: VideoCompletionContext) => ReturnType<typeof dayCompletionVideos>; queue: SetSyncQueue; gate: CompletionGate; stop: () => void; setCompletionHandler: (handler: (dayId: string, body?: CompletionBody) => Promise<DayCompletion | null>) => () => void };
 const accounts = new Map<string, AccountSync>();
 type CompletionListener = (studentId: string, dayId: string) => Promise<void> | void;
 const completionListeners = new Set<CompletionListener>();
@@ -87,6 +87,14 @@ export function accountSetSync(studentId: string): AccountSync {
     await Promise.all([...completionListeners].map(fn => fn(studentId, dayId)));
   }, { summary: (dayId, context) => completionVideoSummary(dayVideos(dayId, context).map(row => row.upload)),
     delivered: notify });
+  // Preserve the original device time even if startup sync drains the outbox before
+  // the first handoff arrives. A later server acknowledgement isn't a new workout.
+  const restoredTrainingAt = Promise.all([
+    queue.ready.then(() => queue.snapshot().pending.reduce((latest, { log, remove }) =>
+      !remove && !log.filled_by && (log.completed || log.failed) ? Math.max(latest, Date.parse(log.logged_at) || 0) : latest, 0)),
+    gate.ready.then(() => Object.values(gate.snapshot()).reduce((latest, day) =>
+      day.released && day.startedAt ? Math.max(latest, Date.parse(day.startedAt) || 0) : latest, 0)),
+  ]).then(([set, completion]) => Math.max(set, completion)).catch(() => 0);
   const resumeGate = async () => {
     await Promise.all([queue.ready, gate.ready]);
     if (!active() || !gate.pendingDays().length) return;
@@ -115,7 +123,7 @@ export function accountSetSync(studentId: string): AccountSync {
   });
   const appState = AppState.addEventListener('change', state => { if (state === 'active' && active()) { queue.sendNow(); void resumeGate().catch(() => {}); } });
   const stopSession = useSessionStore.subscribe(state => { if (state.user?.id !== studentId) { accounts.get(studentId)?.stop(); accounts.delete(studentId); } });
-  const account = { queue, gate, dayVideos, setCompletionHandler: (handler: (dayId: string, body?: CompletionBody) => Promise<DayCompletion | null>) => {
+  const account = { queue, gate, dayVideos, restoredTrainingAt, setCompletionHandler: (handler: (dayId: string, body?: CompletionBody) => Promise<DayCompletion | null>) => {
     completionHandler = handler; return () => { if (completionHandler === handler) completionHandler = defaultCompletionHandler; };
   }, stop: () => { if (disposed) return; disposed = true; accounts.delete(studentId); queue.dispose(); gate.dispose(); stopVideos(); stopReceipts(); stopNetwork(); appState.remove(); stopSession(); } };
   accounts.set(studentId, account);

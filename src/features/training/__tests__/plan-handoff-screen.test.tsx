@@ -15,12 +15,17 @@ import { authenticatedRequest, useSessionStore } from '@/api/session';
 import { useStudentTabsStore } from '@/features/student-tabs';
 import { WorkoutCompletionFlowView } from '../CompletionControls';
 import { WeekDateSession, weekDatesFor } from '../week-dates';
+import { ColorSchemeProvider } from '@/design/theme';
+import { DeferMotionPreference } from '@/design/useReducedMotion';
+import { PlanNoticeDialog } from '../PlanNoticeDialog';
+import { StartupOverlayContext } from '@/navigation/startup-overlay';
+import { bindKeys } from '@/api/domains/bind';
 import { TodayWorkoutView } from '../TodayWorkoutView';
 import { planKeys, type PlanDetail } from '@/api/domains/plans';
 import { setLocaleOverride, t } from '@/i18n';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFocusEffect } from 'expo-router';
-import { Alert, ScrollView, Text } from 'react-native';
+import { Alert, AppState, Modal, ScrollView, Text, View } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { FinishWorkoutButton } from '../FinishWorkoutButton';
 import { resetVideoUploadStoreForTests, useVideoUploadStore } from '../video-upload/store';
@@ -714,4 +719,314 @@ test('132 a deep-linked workout reflects the entire saved plan and loss of a dat
   await settle();
   expect(renderer.root.findAll(node => node.props.accessibilityActions?.some((a: { name: string }) => a.name === '2026-09-01'))).toHaveLength(0);
   expect(renderer.root.findAll(node => node.props.accessibilityLabel?.startsWith('W1D2, Fri')).length).toBeGreaterThan(0);
+});
+
+function noticeFixture(id: string) {
+  const coach = '20000000-0000-4000-8000-000000000000';
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  servedPlan = { ...plan, coach_id: coach, date_window: { from: plan.start_date, to: null } };
+  const fixture = {
+    binding: { id, student_id: studentId, coach_id: coach, status: 'accepted', coach_display_name: 'Alex',
+      responded_at: '2026-08-01T00:00:00Z', ended_at: null as string | null },
+    empty: false, next: false, offline: false, history: [] as object[],
+    upcoming: { ...upcoming, coach_id: coach },
+  };
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path === '/bind-requests/mine') return { bind_request: { ...fixture.binding } } as never;
+    if (path === '/me/intros') return { seen: [] } as never;
+    if (path.includes('/sets?')) return { logs: fixture.history } as never;
+    if (path === '/plans/' + upcoming.id) return fixture.upcoming as never;
+    if (path.endsWith('/plan-handoff')) {
+      if (fixture.offline) throw new Error('offline');
+      if (fixture.empty) return { current_plan_id: null, plans: [] } as never;
+      const plans = fixture.next ? [servedPlan, fixture.upcoming] : [servedPlan];
+      return { current_plan_id: plan.id, plans: plans.map((p, i) => ({ ...p, total_training_days: p.days.length,
+        completed_training_days: p.days.filter(d => d.completed_at).length, handoff_status: i ? 'upcoming' : 'current' })) } as never;
+    }
+    return original(path, options);
+  });
+  return fixture;
+}
+
+async function openNotices() {
+  await AsyncStorage.setItem('meetpr.rest-ring.intro.v1.' + studentId, '{"settingsSeen":true}');
+  await mount(); await settle(); await settle();
+}
+
+test('134 first plan wins over date intro, accept stays on the same day and persists across a cold mount', async () => {
+  noticeFixture('first');
+  await openNotices();
+  expect(copy()).toContain('Alex published a new plan');
+  expect(copy()).toContain('Strength · W1 · 1 session');
+  expect(copy()).not.toContain('You can move training days');
+  await press('Accept plan');
+  await settle();
+  expect(copy()).toContain('New plan accepted');
+  expect(copy()).not.toContain('You can move training days');
+  expect(copy()).toContain('Strength · 4 weeks');
+  act(() => renderer.unmount());
+  client.clear();
+  await openNotices();
+  expect(copy()).not.toContain('Accept plan');
+  expect(copy()).toContain('You can move training days');
+});
+
+async function reloadPlans() {
+  await act(async () => { await client.invalidateQueries({ queryKey: planKeys.all }); });
+  await settle(); await settle();
+}
+
+test('134 Android back snoozes until a foreground return after 04:00, close allows genuinely new content', async () => {
+  const clock = jest.useFakeTimers({ doNotFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'nextTick', 'queueMicrotask'] });
+  clock.setSystemTime(new Date(2026, 11, 24, 3, 55));
+  const subscriptions = jest.spyOn(AppState, 'addEventListener');
+  noticeFixture('return');
+  servedPlan = { ...servedPlan, date_window: undefined };
+  await openNotices();
+  const change = subscriptions.mock.calls.filter(([event]) => event === 'change').map(([, fn]) => fn);
+  const resume = async (minute: number) => {
+    act(() => change.forEach(f => f('background')));
+    clock.setSystemTime(new Date(2026, 11, 24, 3, minute));
+    act(() => change.forEach(f => f('active')));
+    await settle(); await settle();
+  };
+  const dialog = renderer.root.findAllByType(Modal).find(m => m.findAllByProps({ accessibilityLabel: 'Accept plan' }).length)!;
+  act(() => dialog.props.onRequestClose());
+  await resume(59);
+  expect(copy()).not.toContain('Accept plan');
+  await resume(60);
+  expect(copy()).toContain('Accept plan');
+  await press('Close');
+  await reloadPlans();
+  expect(copy()).not.toContain('Accept plan');
+  servedPlan = { ...servedPlan, days: [...servedPlan.days, { ...plan.days[0], id: 'new', week_number: 2 }] };
+  await reloadPlans();
+  expect(copy()).toContain('Strength · W1–W2 · 2 sessions');
+});
+
+const receiptKey = (id: string) => 'training.plan-notice.v1.' + studentId + '.' + id;
+
+test.each(['set', 'finish'])('134 %s after Close accepts both the new cycle and extension without changing plans', async action => {
+  const fixture = noticeFixture(action);
+  await openNotices();
+  await press('Accept plan');
+  fixture.next = true;
+  servedPlan = { ...servedPlan, days: [...servedPlan.days, { ...plan.days[0], id: 'second', week_number: 2 }] };
+  await reloadPlans();
+  expect(copy()).toContain('Next block · W1 · 1 session');
+  expect(copy()).toContain('Keep training your current cycle. Swipe ahead to see the new plan.');
+  await press('Close');
+  expect(copy()).not.toContain('Alex added more training');
+  if (action === 'finish') await tapFinish();
+  else await press('Complete set 1');
+  await settle(); await settle();
+  expect(JSON.parse((await AsyncStorage.getItem(receiptKey(action)))!)).toEqual({
+    [plan.id]: [2, 1, 0], [upcoming.id]: [1, 1, 0],
+  });
+});
+
+test('134 rest timer blocks a newly published plan until it stops', async () => {
+  const fixture = noticeFixture('rest');
+  servedPlan = { ...servedPlan, date_window: undefined };
+  await openNotices();
+  await press('Accept plan');
+  await press('Start rest');
+  fixture.next = true;
+  await reloadPlans();
+  expect(copy()).not.toContain('Accept plan');
+  await press('Expand rest timer');
+  await press('End');
+  await settle();
+  expect(copy()).toContain('Accept plan');
+});
+
+test('134 upgrade with a previous failed set silently accepts, then introduces only new dates', async () => {
+  const fixture = noticeFixture('upgrade');
+  fixture.history = [{ student_id: studentId, logged_date: '2026-08-21', logged_at: '2026-08-21T16:00:00Z', plan_day_id: 'earlier', failed: true }];
+  await openNotices();
+  expect(copy()).not.toContain('Accept plan');
+  expect(await AsyncStorage.getItem(receiptKey('upgrade'))).toBe(JSON.stringify({ [plan.id]: [1, 1, 0] }));
+  await press('Got it');
+  servedPlan = { ...servedPlan, days: [...servedPlan.days, { ...plan.days[0], id: 'added', day_of_week: 3, shifted_to_date: '2026-12-30' }] };
+  await reloadPlans();
+  expect(copy()).toContain('Strength · 1 session added to W1');
+  await press('Accept plan');
+  expect(copy()).toContain('Accepted. 1 session added to W1');
+});
+
+test('134 restored offline result accepts an outstanding notice for a different day', async () => {
+  noticeFixture('queued');
+  await AsyncStorage.setItem(receiptKey('queued'), '{}');
+  const day = servedPlan.days[0];
+  const ex = day.exercises[0];
+  await AsyncStorage.setItem('training.set-sync.v1.' + studentId, JSON.stringify({ confirmed: {}, pending: [{
+    id: 1, stableSetId: 'queued', dayId: day.id, exerciseId: ex.exercise_id, remove: false, status: 'failed', attempts: 1,
+    request: { plan_exercise_id: ex.id, set_index: 0, weight_kg: '80', reps: 5, completed: false, failed: true },
+    log: { id: 'local:queued', student_id: studentId, plan_exercise_id: ex.id, exercise_id: ex.exercise_id,
+      set_index: 0, weight_kg: '80', reps: 5, completed: false, failed: true, logged_date: plan.start_date, logged_at: '2026-09-01T12:00:00Z' },
+  }] }));
+  servedPlan = { ...servedPlan, days: [day, { ...day, id: 'other', week_number: 2 }] };
+  await openNotices();
+  expect(await AsyncStorage.getItem(receiptKey('queued'))).toBe(JSON.stringify({ [plan.id]: [2, 1, 0] }));
+});
+
+test('134 notification refresh can deliver the very first plan to an already mounted empty tab', async () => {
+  const fixture = noticeFixture('empty');
+  fixture.empty = true;
+  await openNotices();
+  expect(copy()).not.toContain('Accept plan');
+  fixture.empty = false;
+  await reloadPlans();
+  await settle();
+  expect(copy()).toContain('Accept plan');
+});
+
+test('134 recording during handoff fallback does not write receipts or consume a later publication', async () => {
+  const fixture = noticeFixture('offline');
+  const ex = plan.days[0].exercises[0];
+  const day = { ...plan.days[0], exercises: [{ ...ex, sets: [...ex.sets, { ...ex.sets[0], id: 'extra', set_number: 2 }] }] };
+  servedPlan = { ...servedPlan, date_window: undefined, days: [day, { ...day, id: 'new', week_number: 2 }] };
+  await openNotices();
+  await press('Close');
+  fixture.offline = true;
+  await reloadPlans();
+  await press('Complete set 1');
+  await settle(); await settle();
+  expect(await AsyncStorage.getItem(receiptKey('offline'))).toBe('{}');
+  fixture.offline = false;
+  fixture.next = true;
+  fixture.upcoming = { ...fixture.upcoming, published_at: '2099-01-01T00:00:00Z', updated_at: '2099-01-01T00:00:00Z' };
+  await reloadPlans();
+  expect(await AsyncStorage.getItem(receiptKey('offline'))).toBe(JSON.stringify({ [plan.id]: [2, 1, 0] }));
+});
+
+test('134 startup overlay holds both introductions, then the next cycle is accepted without switching days', async () => {
+  const fixture = noticeFixture('overlay');
+  fixture.next = true;
+  await AsyncStorage.setItem(receiptKey('overlay'), JSON.stringify({ [plan.id]: [1, 1, 0] }));
+  await AsyncStorage.setItem('meetpr.rest-ring.intro.v1.' + studentId, '{"settingsSeen":true}');
+  const tree = (blocked: boolean) => <QueryClientProvider client={client}>
+    <StartupOverlayContext.Provider value={blocked}><TodayWorkoutView /></StartupOverlayContext.Provider>
+  </QueryClientProvider>;
+  await act(async () => { renderer = create(tree(true)); });
+  await settle(); await settle();
+  expect(copy()).not.toContain('Accept plan');
+  expect(copy()).not.toContain('You can move training days');
+  act(() => renderer.update(tree(false)));
+  await settle();
+  expect(copy()).toContain('Next block · W1 · 1 session');
+  await press('Accept plan');
+  expect(copy()).toContain('Strength · 4 weeks');
+  expect(renderer.root.findByProps({ testID: 'week-cell-2026-09-01' }).props.accessibilityState.selected).toBe(true);
+  expect(copy()).not.toContain('You can move training days');
+  await press('Next week');
+  await settle();
+  expect(copy()).toContain('Next block · 4 weeks');
+});
+
+test('134 ended binding is disabled and a new binding to the same coach gets a separate first notice', async () => {
+  const fixture = noticeFixture('before');
+  servedPlan = { ...servedPlan, date_window: undefined };
+  fixture.binding.ended_at = '2026-09-01T12:00:00Z';
+  await openNotices();
+  expect(await AsyncStorage.getItem(receiptKey('before'))).toBeNull();
+  expect(copy()).not.toContain('Accept plan');
+  fixture.binding = { ...fixture.binding, ended_at: null, id: 'after', responded_at: '2026-09-02T00:00:00Z' };
+  servedPlan = { ...servedPlan, published_at: '2026-09-01T00:00:00Z' };
+  fixture.next = true;
+  fixture.upcoming = { ...fixture.upcoming, published_at: '2026-09-03T00:00:00Z' };
+  fixture.history = [{ student_id: studentId, logged_at: '2026-09-01T12:00:00Z', logged_date: '2026-09-01', completed: true }];
+  await act(async () => { await client.invalidateQueries(); });
+  await settle(); await settle();
+  expect(copy()).toContain('Next block · W1 · 1 session');
+  await press('Accept plan');
+  expect(await AsyncStorage.getItem(receiptKey('after'))).toBe(JSON.stringify({ [upcoming.id]: [1, 1, 0] }));
+  fixture.binding.ended_at = '2026-10-01T00:00:00Z';
+  await act(async () => { await client.invalidateQueries({ queryKey: bindKeys.mine }); });
+  await settle();
+  expect(copy()).not.toContain('Accept plan');
+});
+
+test('134 handoff fallback, stale or failed detail never initialize the local record', async () => {
+  const fixture = noticeFixture('stale');
+  servedPlan = { ...servedPlan, date_window: undefined };
+  fixture.offline = true;
+  fixture.next = true;
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  let mode = 'stale';
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path === '/plans/' + upcoming.id) {
+      if (mode === 'stale') return { ...fixture.upcoming, updated_at: '2026-06-01T00:00:00Z' } as never;
+      if (mode === 'failed') throw new Error('unavailable');
+    }
+    return request(path, options);
+  });
+  await openNotices();
+  expect(await AsyncStorage.getItem(receiptKey('stale'))).toBeNull();
+  expect(copy()).not.toContain('Accept plan');
+  fixture.offline = false;
+  await reloadPlans();
+  expect(await AsyncStorage.getItem(receiptKey('stale'))).toBeNull();
+  mode = 'failed';
+  await reloadPlans();
+  expect(await AsyncStorage.getItem(receiptKey('stale'))).toBeNull();
+  mode = 'fresh';
+  await reloadPlans();
+  expect(copy()).toContain('Accept plan');
+  const reads = () => jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path === '/plans/' + upcoming.id).length;
+  const count = reads();
+  await act(async () => { await client.refetchQueries({ queryKey: planKeys.handoff(studentId) }); });
+  await settle();
+  expect(reads()).toBe(count);
+  await reloadPlans();
+  expect(reads()).toBe(count);
+});
+
+test('134 dark reduced-motion extension lists effective dates in W order, including a cross-month Monday', () => {
+  setLocaleOverride('zh');
+  const days = ['2026-12-30', '2027-01-01', '2027-01-02', '2027-01-04', '2027-01-13', '2027-01-20', '2027-01-27'];
+  const accept = jest.fn();
+  act(() => { renderer = create(<ColorSchemeProvider scheme="dark"><DeferMotionPreference.Provider value>
+    <PlanNoticeDialog coach="陈教练" accept={accept} dismiss={jest.fn()} notice={{
+      id: 'p', name: '冬季力量期', status: 'current', kind: 'extension', partial: false, last: [9, 1, 0],
+      days: days.map((date, i) => ({ date, position: [i < 4 ? 5 : i + 3, i + 1, 0] })),
+    }} />
+  </DeferMotionPreference.Provider></ColorSchemeProvider>); });
+  expect(renderer.root.findByType(Modal).props.animationType).toBe('none');
+  expect(copy()).toEqual(['陈教练写好了后面的训练', '冬季力量期 · 新增 W5、W7、W8、W9 · 7 节',
+    'W5', '周三', '30', '周五', '1', '周六', '2', '周一', '4', 'W7', '周三', '13', '还有 W8–W9', '接收计划']);
+  expect(renderer.root.findAllByType(View).filter(node => node.props.style?.backgroundColor === '#EDEDED')).toHaveLength(5);
+  expect(renderer.root.findAllByType(Text).find(node => node.props.children === 30)?.props.style.color).toBe('#0A0A0C');
+});
+
+test('134 traditional Chinese half-week receipt and compact layout for eight sessions', async () => {
+  setLocaleOverride('zh-Hant');
+  const accept = jest.fn();
+  act(() => { renderer = create(<PlanNoticeDialog coach="Sam" accept={accept} dismiss={jest.fn()} notice={{
+    id: 'p', name: 'Bench', status: 'current', kind: 'extension', partial: true, last: [5, 7, 8],
+    days: Array.from({ length: 8 }, (_, i) => ({ date: '2027-01-0' + (i + 1), position: [5, 7, i + 1] })),
+  }} />); });
+  expect(copy()).toContain('Bench · W5 新增 8 節');
+  expect(renderer.root.findAllByType(View).filter(node => node.props.accessible && node.props.style?.width === (100 / 7) + '%')).toHaveLength(8);
+  await press('接收課表');
+  expect(accept).toHaveBeenCalledWith('已接收，W5 新增 8 節');
+});
+
+test('134 a publication arriving during an open date intro waits for the next safe entry', async () => {
+  const fixture = noticeFixture('busy-intro');
+  await AsyncStorage.setItem(receiptKey('busy-intro'), JSON.stringify({ [plan.id]: [1, 1, 0] }));
+  await openNotices();
+  expect(copy()).toContain('You can move training days');
+  fixture.next = true;
+  await reloadPlans();
+  expect(copy()).toContain('You can move training days');
+  expect(copy()).not.toContain('Accept plan');
+  await press('Got it');
+  await settle();
+  expect(copy()).not.toContain('Accept plan');
+  await press('Start rest');
+  await press('Expand rest timer');
+  await press('End');
+  await settle();
+  expect(copy()).toContain('Accept plan');
 });

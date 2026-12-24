@@ -11,15 +11,17 @@ import type { CalendarPage } from '@/domain/plan/week-strip';
 import { weekDateLabel, weekMoveLabel } from './week-date-label';
 import type { WeekDateSession } from './week-dates';
 
-export function useWeekDateIntro(session: WeekDateSession, eligible: boolean) {
+export function useWeekDateIntro(session: WeekDateSession, eligible: boolean, deferOpening = false) {
   const blocked = useContext(StartupOverlayContext);
   const [show, setShow] = useState(false);
+  if (show && (!eligible || blocked)) setShow(false);
   useEffect(() => {
-    if (!eligible || blocked) return;
+    // A notification may arrive after this dialog is already open. Let the athlete finish it.
+    if (!eligible || blocked || deferOpening || show) return;
     let active = true;
     void session.shouldIntroduce().then(visible => { if (active) setShow(visible); });
     return () => { active = false; };
-  }, [session, eligible, blocked]);
+  }, [session, eligible, blocked, deferOpening, show]);
   return {
     visible: show && eligible && !blocked,
     dismiss: () => { setShow(false); void session.acknowledge(); },

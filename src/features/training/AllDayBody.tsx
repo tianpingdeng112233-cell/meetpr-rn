@@ -72,7 +72,9 @@ function CoachNote({ note }: { note: string }) {
   const { fontScale } = useWindowDimensions();
   return <Text style={{ ...font.body(15), lineHeight: 24, color: colors.exerciseNoteText, marginVertical: 4 }}>
     <View style={{ width: (getLocale() === 'en' ? 34 : 23) * fontScale + 12, height: 18 * fontScale,
-      paddingHorizontal: 6, borderRadius: 5, backgroundColor: colors.noteBadge, alignItems: 'center', justifyContent: 'center' }}>
+      paddingHorizontal: 6, borderRadius: 5, backgroundColor: colors.noteBadge, alignItems: 'center', justifyContent: 'center',
+      // An inline view sits on the text baseline. Centre it on the first line instead.
+      transform: [{ translateY: 3 * fontScale }] }}>
       <Text style={{ ...font.body(11, 'semibold'), color: colors.noteBadgeText }}>{t('training.allDay.coach')}</Text>
     </View>{'  '}{note}
   </Text>;

@@ -620,18 +620,18 @@ test.each([false, true])('CN withdrawal still signs out if analytics keys cannot
 
 test('134 finish reminder defaults on, persists per account and can be restored', async () => {
   const label = 'Remind me about unchecked sets before finishing';
-  const toggle = () => renderer.root.findAll(node => node.props.accessibilityLabel === label && node.props.onValueChange)[0].props;
+  const toggle = () => renderer.root.findAll(node => node.props.accessibilityLabel === label && node.props.accessibilityRole === 'switch' && node.props.onPress)[0].props;
   await mount(<ProfileSettingsScreen />);
-  expect(toggle().value).toBe(true);
-  await act(async () => toggle().onValueChange(false));
+  expect(toggle().accessibilityState.checked).toBe(true);
+  await act(async () => toggle().onPress());
   act(() => renderer.unmount());
   await mount(<ProfileSettingsScreen />);
-  expect(toggle().value).toBe(false);
+  expect(toggle().accessibilityState.checked).toBe(false);
   const original = useSessionStore.getState().user!;
   await act(async () => useSessionStore.setState({ user: { ...original, id: 'other' } }));
-  expect(toggle().value).toBe(true);
+  expect(toggle().accessibilityState.checked).toBe(true);
   await act(async () => useSessionStore.setState({ user: original }));
-  expect(toggle().value).toBe(false);
-  await act(async () => { toggle().onValueChange(true); await new Promise(resolve => setTimeout(resolve, 20)); });
-  expect(toggle().value).toBe(true);
+  expect(toggle().accessibilityState.checked).toBe(false);
+  await act(async () => { toggle().onPress(); await new Promise(resolve => setTimeout(resolve, 20)); });
+  expect(toggle().accessibilityState.checked).toBe(true);
 });

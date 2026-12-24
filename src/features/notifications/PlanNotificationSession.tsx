@@ -27,6 +27,7 @@ export function PlanNotificationSession() {
         void queryClient.invalidateQueries({ queryKey: planKeys.list(studentId) }).catch(() => undefined);
         void queryClient.invalidateQueries({ queryKey: planKeys.detail(planId) }).catch(() => undefined);
         if (useSessionStore.getState().user?.role === 'coached_student') {
+          void queryClient.invalidateQueries({ queryKey: planKeys.handoff(studentId) }).catch(() => undefined);
           void queryClient.invalidateQueries({ queryKey: bindKeys.mine }).catch(() => undefined);
         }
       },

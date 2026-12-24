@@ -1,3 +1,4 @@
+import { memoryStorage } from './memory-storage';
 import { createUUID } from '@/analytics/uuid';
 import { demoVideoUrl, demoVideos, resetDemoUploads, uploadRoute } from './uploads';
 import { BodyWeightRecordSchema } from '@/api/domains/body-weights';
@@ -18,9 +19,21 @@ export { uploadDemoParts } from './uploads';
 const intros = new Set<string>();
 let checkins: ReadinessCheckin[] = [];
 let serial = 100000;
-let state = buildDemoSeed(gymDayToday());
+function seed(today: string) {
+  const data = buildDemoSeed(today);
+  const { notice, user, plan, binding } = data;
+  if (notice) {
+    void memoryStorage.setItem('meetpr.rest-ring.intro.v1.' + user.id, '{"settingsSeen":true}');
+    if (notice !== 'first') {
+      const last = notice === 'half' ? [5, 3, 1] : [4, 6, 3];
+      void memoryStorage.setItem('training.plan-notice.v1.' + user.id + '.' + binding.id, JSON.stringify({ [plan.id]: last }));
+    }
+  }
+  return data;
+}
+let state = seed(gymDayToday());
 export function resetDemoBackend(today = gymDayToday()): void {
-  state = buildDemoSeed(today);
+  state = seed(today);
   serial = 100000;
   intros.clear();
   checkins = [];
@@ -69,9 +82,9 @@ export async function demoResponse(path: string, options: ApiRequestOptions<unkn
   const now = new Date().toISOString();
   const student = `/students/${state.user.id}`;
   const hasInjuries = !!(state.profile.injury_notes || state.profile.injury_areas?.length);
-  const plans = [state.plan, state.upcoming];
+  const plans = state.notice && state.notice !== 'next' ? [state.plan] : [state.plan, state.upcoming];
   const nextRecorded = state.upcoming.days.some(day => state.logs.some(log => !log.filled_by && belongsToDay(log, day)));
-  const current = nextRecorded || state.plan.days.every(day => day.completed_at) ? state.upcoming : state.plan;
+  const current = plans.length > 1 && (nextRecorded || state.plan.days.every(day => day.completed_at)) ? state.upcoming : state.plan;
   let status = 200;
   let payload: unknown;
   if (method === 'POST' && ['/auth/email/login', '/auth/email/register', '/auth/login', '/auth/register', '/auth/refresh'].includes(route)) {

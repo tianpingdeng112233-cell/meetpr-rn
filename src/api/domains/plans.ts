@@ -148,28 +148,29 @@ function handoffStorage(): Pick<typeof import('@react-native-async-storage/async
   return isDemoMode() ? memoryStorage : native.default ?? native;
 }
 
-async function handoff(studentId: string): Promise<PlanHandoff> {
+async function handoff(studentId: string): Promise<PlanHandoff & { source?: 'network' | 'cache' | 'legacy' }> {
   const id = UuidSchema.parse(studentId);
   const owner = useSessionStore.getState().user?.id ?? id;
   const key = `plans.handoff.v1.${owner}.${id}`;
   try {
     const result = PlanHandoffSchema.parse(await authenticatedRequest(`/students/${id}/plan-handoff`, { schema: PlanHandoffSchema }));
     try { await handoffStorage().setItem(key, JSON.stringify(result)); } catch { /* Cache failure must not hide a fresh server response. */ }
-    return result;
+    return { ...result, source: 'network' };
   } catch (error) {
     // An explicitly revoked binding is authoritative, not an offline condition.
     if (error instanceof ApiError && (error.status === 401 || error.status === 403)) throw error;
     try {
       const raw = await handoffStorage().getItem(key);
       const cached = raw ? PlanHandoffSchema.safeParse(JSON.parse(raw)) : null;
-      if (cached?.success && cached.data.plans.every(plan => plan.trainee_id === id)) return cached.data;
+      if (cached?.success && cached.data.plans.every(plan => plan.trainee_id === id)) return { ...cached.data, source: 'cache' };
     } catch { /* Old/corrupt caches must not prevent the deployment fallback. */ }
     const { plans } = await list(id);
     const current = selectLegacyCurrentPlan(plans);
-    return PlanHandoffSchema.parse({ current_plan_id: current?.id ?? null, plans: plans.map(plan => ({
+    const fallback = PlanHandoffSchema.parse({ current_plan_id: current?.id ?? null, plans: plans.map(plan => ({
       ...plan, completed_training_days: 0, total_training_days: 0,
       handoff_status: plan.id === current?.id ? 'current' : 'past',
     })) });
+    return { ...fallback, source: 'legacy' };
   }
 }
 
