@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import type { SetLog } from '@/api/domains/sets';
@@ -8,7 +8,8 @@ import { useSessionStore } from '@/api/session';
 import storage from '@/demo/storage';
 import { decidePlanNotice, type NoticePlan, type PlanReceipts } from '@/domain/plan/plan-notice';
 import { recommendedDate } from '@/domain/plan/sequence';
-import { storageQueue } from './set-sync/queue';
+import { localDateText } from '@/domain/plan/workout-date-policy';
+import { storageQueue, type PendingSet } from './set-sync/queue';
 
 const receipts = z.record(z.string(), z.tuple([z.number(), z.number(), z.number()]));
 type Summary = PlanHandoff['plans'][number];
@@ -40,7 +41,7 @@ async function readPlan(client: QueryClient, summary: Summary, selected: PlanDet
 
 function belongsToBinding(plan: Summary, binding: BindRequest) {
   return plan.status === 'published' && plan.trainee_id === binding.student_id && plan.coach_id === binding.coach_id &&
-    (!binding.responded_at || !plan.published_at || Date.parse(plan.published_at) >= Date.parse(binding.responded_at));
+    !!plan.published_at && (!binding.responded_at || Date.parse(plan.published_at) >= Date.parse(binding.responded_at));
 }
 
 // Dismissals survive navigation, but never a cold launch. Only an actual foreground return
@@ -57,24 +58,34 @@ type Input = {
   handoff: ReturnType<typeof usePlanHandoff>;
   selected?: PlanDetail;
   history?: readonly SetLog[];
-  restoredTrainingAt: Promise<number>;
+  restoredSets: Promise<readonly PendingSet[]>;
   eligible: boolean;
 };
 
 // A delayed read must not undo an intervening acceptance. Only the local read-modify-write
 // runs in the queue. Fetching a plan shouldn't hold the lock.
-function updateReceipts(key: string, active: () => boolean, update: (saved: PlanReceipts | null) => PlanReceipts | null) {
+function updateReceipts(key: string, active: () => boolean,
+  update: (saved: PlanReceipts | null, pendingTrainingAt: number) => PlanReceipts | null, deferredTrainingAt?: number) {
   return storageQueue(storage, key).enqueue(async () => {
     const raw = await storage.getItem(key);
     if (!active()) return null;
-    const record = update(raw ? receipts.parse(JSON.parse(raw)) : null);
-    const value = JSON.stringify(record);
-    if (record && value !== raw) await storage.setItem(key, value);
+    // A bare timestamp preserves the distinction between no receipts and an initialized {}.
+    const stored = raw ? JSON.parse(raw) : null;
+    const timeOnly = typeof stored === 'number';
+    const { pendingTrainingAt = 0, ...positions } = timeOnly ? { pendingTrainingAt: stored } : stored ?? {};
+    const saved = stored === null || timeOnly ? null : receipts.parse(positions);
+    const record = update(saved, pendingTrainingAt);
+    let value = JSON.stringify(record);
+    if (deferredTrainingAt) {
+      const at = Math.max(pendingTrainingAt, deferredTrainingAt);
+      value = JSON.stringify(record ? { ...record, pendingTrainingAt: at } : at);
+    } else if (!record) return null;
+    if (value !== raw) await storage.setItem(key, value);
     return record;
   });
 }
 
-export function usePlanNotice({ today, studentId, binding, handoff, selected, history, restoredTrainingAt, eligible }: Input) {
+export function usePlanNotice({ today, studentId, binding, handoff, selected, history, restoredSets, eligible }: Input) {
   const client = useQueryClient();
   const login = useSessionStore(state => state.user);
   const key = login?.role === 'coached_student' && binding?.student_id === studentId && binding.id &&
@@ -84,18 +95,19 @@ export function usePlanNotice({ today, studentId, binding, handoff, selected, hi
   // Identical handoffs are structurally shared. A later successful request must still retry
   // a detail that was unavailable on the previous pass.
   const refreshedAt = handoff.dataUpdatedAt;
-  const [deferred, setDeferred] = useState<{ key: string; at: number }>();
+  const [revision, reload] = useReducer(value => value + 1, 0);
   const receivedVersions = useRef(new Map<string, string>());
   const snapshot = useMemo(() => {
     if (!key || !binding || !fresh || !selected) return;
-    const since = binding.responded_at ? Date.parse(binding.responded_at) : 0;
+    const since = binding.responded_at ? localDateText(new Date(binding.responded_at)) : '';
+    const isHistory = (log: SetLog) => log.student_id === studentId && !log.filled_by && log.logged_date >= since;
     const plans = fresh.plans.filter(plan => belongsToBinding(plan, binding));
     const trainedBefore = binding.first_run?.has_settled_day || plans.some(plan => plan.completed_training_days > 0) ||
-      history?.some(log => log.student_id === studentId && !log.filled_by && Date.parse(log.logged_at) >= since);
+      history?.some(isHistory);
     const candidates = plans.filter(plan => plan.handoff_status !== 'past' || plan.id === selected.id);
     const version = (plan: Summary) => [key, plan.updated_at, plan.total_training_days].join(':');
-    return { key, candidates, selected, version, trainedBefore, since, refreshedAt, at: deferred?.key === key ? deferred.at : 0 };
-  }, [key, binding, fresh, history, studentId, deferred, refreshedAt, selected]);
+    return { key, candidates, selected, version, trainedBefore, isHistory, refreshedAt, revision };
+  }, [key, binding, fresh, history, studentId, revision, refreshedAt, selected]);
   type Snapshot = NonNullable<typeof snapshot>;
   const [result, setResult] = useState<{ snapshot: Snapshot; plans: NoticePlan[]; record: PlanReceipts }>();
   const [failed, setFailed] = useState<Snapshot>();
@@ -115,22 +127,26 @@ export function usePlanNotice({ today, studentId, binding, handoff, selected, hi
     let cancelled = false;
     const valid = () => !cancelled && active();
     const batch = snapshot;
-    const { key, candidates, trainedBefore, since, at, version, selected } = batch;
+    const { key, candidates, trainedBefore, isHistory, version, selected } = batch;
     // A global invalidation after a set save shouldn't download already accepted cycles.
     const needed = candidates.filter(plan => plan.id === selected.id || receivedVersions.current.get(plan.id) !== version(plan));
     async function load() {
-      const [restored, plans] = await Promise.all([restoredTrainingAt, Promise.all(needed.map(plan => readPlan(client, plan, selected)))]);
+      const [restored, plans] = await Promise.all([restoredSets, Promise.all(needed.map(plan => readPlan(client, plan, selected)))]);
       if (!valid()) return;
-      const lastWrite = Math.max(restored, at);
-      const trainedAt = lastWrite >= since ? lastWrite : 0;
-      const record = await updateReceipts(key, valid, saved => {
-        if (!saved && trainedBefore === undefined && !trainedAt) return null;
-        const next = decidePlanNotice(saved, plans, !!trainedBefore || !!trainedAt).record;
+      const queued = restored.filter(entry => !entry.remove && isHistory(entry.log));
+      const record = await updateReceipts(key, valid, (saved, pendingTrainingAt) => {
+        const hasHistory = !!trainedBefore || !!queued.length || !!pendingTrainingAt;
+        if (!saved && trainedBefore === undefined && !hasHistory) return null;
+        // New writes already evaluated the notice or saved a timestamp with the receipts.
+        const trainedAt = queued.reduce((latest, { log, noticeHandled }) =>
+          !noticeHandled && (log.completed || log.failed)
+            ? Math.max(latest, Date.parse(log.logged_at) || 0) : latest, pendingTrainingAt);
+        const next = decidePlanNotice(saved, plans, hasHistory).record;
         // A queued result can only acknowledge versions that already existed when it was recorded.
         if (trainedAt) {
           const prior = plans.filter((_, i) => {
             const plan = needed[i];
-            return Date.parse(plan.updated_at) <= trainedAt && (!plan.published_at || Date.parse(plan.published_at) <= trainedAt);
+            return Date.parse(plan.updated_at) <= trainedAt && Date.parse(plan.published_at!) <= trainedAt;
           });
           Object.assign(next, decidePlanNotice({}, prior, true, { trained: true }).record);
         }
@@ -146,7 +162,7 @@ export function usePlanNotice({ today, studentId, binding, handoff, selected, hi
     }
     void load().catch(() => { if (valid()) setFailed(snapshot); });
     return () => { cancelled = true; };
-  }, [client, snapshot, active, restoredTrainingAt]);
+  }, [client, snapshot, active, restoredSets]);
 
   const current = snapshot && result?.snapshot === snapshot ? result : undefined;
   const contents = current && JSON.stringify(current.snapshot.candidates.map(plan => [plan.id, current.snapshot.version(plan)]));
@@ -156,7 +172,10 @@ export function usePlanNotice({ today, studentId, binding, handoff, selected, hi
 
   function trained(timestamp: string) {
     if (!key || useSessionStore.getState().user !== login) return;
-    const defer = () => setDeferred({ key, at: Date.parse(timestamp) });
+    const defer = () => {
+      void updateReceipts(key, () => true, saved => saved, Date.parse(timestamp))
+        .then(() => reload()).catch(() => {});
+    };
     if (!current || !active()) return defer();
     const { record } = decidePlanNotice(current.record, current.plans, false, { trained: true });
     if (JSON.stringify(record) === JSON.stringify(current.record)) return;

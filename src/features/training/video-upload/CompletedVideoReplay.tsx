@@ -23,9 +23,17 @@ type ReplaySelection = ReplayVideo & { badge: VideoBadgeInfo };
 const ReplayContext = createContext<{ studentId: string; videos: readonly StudentVideo[]; play: (selection: ReplaySelection) => void }>({ studentId: '', videos: [], play: () => {} });
 
 /** One list request for all rows, kept separate from editable attachment hydration. */
-export function CompletedVideoReplayProvider({ studentId, children, onNavigate }: { studentId: string; children: ReactNode; onNavigate?: () => void }) {
+export function CompletedVideoReplayProvider({ studentId, children, onNavigate, onVideoActivity }: {
+  studentId: string; children: ReactNode; onNavigate?: () => void;
+  onVideoActivity?: (id: string, active: boolean) => void;
+}) {
   const router = useRouter();
   const [selection, setSelection] = useState<ReplaySelection | null>(null);
+  useEffect(() => {
+    if (!selection || !onVideoActivity) return;
+    onVideoActivity('completed-replay', true);
+    return () => onVideoActivity('completed-replay', false);
+  }, [selection, onVideoActivity]);
   const [feedback, setFeedback] = useState<{ studentId: string; items: FeedbackItem[] } | null>(null);
   const shell = useUnboundShell();
   const videoId = shell ? null : selection?.attachmentId ?? null;

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import type { WeekDateChange } from '@/domain/plan/week-strip';
+import { setKeys, type SetLogsResponse } from './sets';
 import { ApiError } from '../client';
 
 import { authenticatedRequest, useSessionStore } from '../session';
@@ -334,8 +335,20 @@ export function useDayCompletion(planId: string, undo = false) {
       if (context?.previous)
         queryClient.setQueryData(planKeys.detail(planId), context.previous);
     },
-    onSuccess: (completion, input) => {
+    onSuccess: (completion, input, context) => {
       const dayId = typeof input === 'string' ? input : input.dayId;
+      const previous = context?.previous;
+      if (undo && previous) {
+        // The plan can refresh before its logs. Drop only the fills deleted by this undo.
+        const day = previous.days.find(item => item.id === dayId);
+        const exercises = new Set(day?.exercises.map(ex => ex.id));
+        const ranges = { queryKey: [...setKeys.all, previous.trainee_id] };
+        void queryClient.cancelQueries(ranges);
+        queryClient.setQueriesData<SetLogsResponse>(ranges, data => data && ({
+          logs: data.logs.filter(log => !log.filled_by ||
+            (log.plan_day_id !== dayId && !exercises.has(log.plan_exercise_id ?? ''))),
+        }));
+      }
       queryClient.setQueryData<PlanDetail>(
         planKeys.detail(planId),
         (plan) =>
@@ -345,6 +358,10 @@ export function useDayCompletion(planId: string, undo = false) {
               day.id === dayId
                 ? {
                     ...day,
+                    exercises: undo ? day.exercises.map(exercise => ({
+                      ...exercise,
+                      sets: exercise.sets.map(set => set.filled_by ? { ...set, filled_by: null } : set),
+                    })) : day.exercises,
                     completed_at: completion?.completed_at ?? null,
                     actual_completion_date: completion?.actual_completion_date ?? null,
                     completion_source: completion?.source ?? null,

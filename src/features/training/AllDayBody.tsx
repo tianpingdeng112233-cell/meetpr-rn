@@ -13,7 +13,7 @@ import { NumberPad, type NumberPadHandle } from '@/design/NumberPad';
 import { accessoryValue, settledAccessoryText, type NumberPadField } from '@/design/number-pad';
 import { getLocale, t } from '@/i18n';
 import { useReducedMotion } from '@/design/useReducedMotion';
-import { setProgress, type SetProgress } from './exercise-progress';
+import { setProgress } from './exercise-progress';
 import type { PlanExercise } from '@/api/domains/plans';
 import { decodePrescription, prescriptionNote, targetIntensityText, type Prescription } from '@/domain/plan/prescription';
 import { rowContext, type TrainingActions } from './training-actions';
@@ -44,12 +44,11 @@ function setTarget(p: Prescription, unit: 'kg' | 'lb') {
   return '';
 }
 
-function ExerciseBar({ exerciseId, current, done, progress }: {
-  exerciseId: string; current: boolean; done: boolean; progress: SetProgress;
+function ExerciseBar({ exerciseId, current, done, ratio }: {
+  exerciseId: string; current: boolean; done: boolean; ratio: number;
 }) {
   const colors = useColors();
   const reduced = useReducedMotion();
-  const ratio = done ? 1 : progress.total ? progress.done / progress.total : 0;
   const [value] = useState(() => new Animated.Value(ratio));
   useEffect(() => {
     if (reduced) { value.setValue(ratio); return; }
@@ -182,7 +181,8 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
         onExpand(block.exercise.id);
       };
       const content = <View key={block.exercise.id} style={{ flexDirection: 'row', gap: 13 }}>
-        <ExerciseBar exerciseId={block.exercise.id} current={current} done={done} progress={progress} />
+        <ExerciseBar exerciseId={block.exercise.id} current={current} done={done}
+          ratio={done && (!editable || !progress.total) ? 1 : progress.total ? progress.done / progress.total : 0} />
         <View style={{ flex: 1 }}>
           <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
             <Pressable onTouchEnd={event => event.stopPropagation()} testID={`all-day-exercise-${block.exercise.id}`}
@@ -358,7 +358,7 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
     {editable ? <Pressable accessibilityRole="button" onPress={onAddExercise} style={{ minHeight: 48, justifyContent: 'center', alignItems: 'center' }}><Text style={{ color: colors.goldText, ...font.body(14) }}>{t('student.added.addExercise')}</Text></Pressable> : null}
 
   </>;
-  return editable ? body : <CompletedVideoReplayProvider studentId={studentId}>{body}</CompletedVideoReplayProvider>;
+  return editable ? body : <CompletedVideoReplayProvider studentId={studentId} onVideoActivity={onVideoActivity}>{body}</CompletedVideoReplayProvider>;
 }
 
 

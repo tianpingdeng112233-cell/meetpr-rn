@@ -237,7 +237,7 @@ export function TodayWorkoutView() {
   const recorder = useMemo(() => new E1RMRecorder(trainingE1RMRepository, {
     resolveFamily: resolveE1RMFamily,
   }), [resolveE1RMFamily]);
-  const { queue: setSyncQueue, gate: completionGate, restoredTrainingAt, completionIntents, snapshot: syncSnapshot, setCompletionHandler, dayVideos } = useSetSync(studentId);
+  const { queue: setSyncQueue, gate: completionGate, restoredSets, completionIntents, snapshot: syncSnapshot, setCompletionHandler, dayVideos } = useSetSync(studentId);
   const [syncReadyOwner, setSyncReadyOwner] = useState<string | null>(null);
   useEffect(() => { let active = true; void Promise.all([setSyncQueue.ready, completionGate.ready]).then(() => { if (active) setSyncReadyOwner(studentId); }); return () => { active = false; }; }, [studentId, setSyncQueue, completionGate]);
   const plansQuery = usePlanHandoff(studentId);
@@ -340,7 +340,7 @@ export function TodayWorkoutView() {
   const [swipeOffer, setSwipeOffer] = useState<AddedSetSwipeOffer | null>(null);
 
   // Undefined means the current visit is still loading. Null is an explicit collapse.
-  const [expansion, setExpansion] = useState<{ key: string; id?: string | null }>({ key: reviewKey });
+  const [expansion, setExpansion] = useState<{ key: string; id?: string | null; provisional?: boolean }>({ key: reviewKey });
   if (expansion.key !== reviewKey) setExpansion({ key: reviewKey });
   const expand = (id: string | null) => setExpansion(current => current.key === reviewKey ? { key: reviewKey, id } : current);
   const reminder = useFinishReminder(studentId);
@@ -349,6 +349,8 @@ export function TodayWorkoutView() {
   const [fillingDay, setFillingDay] = useState<string>();
   const submitting = useRef(false);
   const filling = fillingDay === reviewKey && !reduced;
+  const keepCompletionDay = useRef(false);
+  useEffect(() => { keepCompletionDay.current = filling || !!completionPhase; }, [filling, completionPhase]);
   if (fillingDay && !filling) setFillingDay(undefined);
   useEffect(() => {
     if (!filling) return;
@@ -627,7 +629,7 @@ export function TodayWorkoutView() {
         setConfirmDay(undefined);
         setSwipeOffer(null);
         setOutlookOwner(null);
-        setRequestedDayID(null);
+        if (!keepCompletionDay.current) setRequestedDayID(null);
       };
     }, [dates, setRequestedDayID, setConfirmDay]),
   );
@@ -706,10 +708,6 @@ export function TodayWorkoutView() {
         : !planDay
           ? { kind: 'noPlan' }
           : { kind: 'loaded', planDay, drafts: liveDrafts };
-  if (trainingVisible && state.kind === 'loaded' && !waitingForRanges && expansion.key === reviewKey && expansion.id === undefined) {
-    const current = editable && !planDay?.completed_at && sheet.exercises.find(block => block.node === 'current');
-    expand(current ? current.exercise.id : null);
-  }
   if (state.kind === 'loaded' && !hasShownWorkoutForStudent) setHasShownWorkoutForStudent(true);
   const removeRecordedE1RM = async (draft: WorkoutSetDraft, setLogId: string) => {
     await trainingE1RMRepository.removeSetLog(studentId, setLogId);
@@ -810,7 +808,8 @@ export function TodayWorkoutView() {
       editor.close();
       setRestCompletionSignal(value => value + 1);
       try {
-        for (const { row, request } of completionWrites(sheet)) await saveRow(row, request);
+        const writes = await saveQueue.current.enqueue(async () => completionWrites(accessoryDraftsRef.current));
+        for (const { row, request } of writes) await saveRow(row, request);
         const body = await saveQueue.current.enqueue(async () => {
           const rows = accessoryDraftsRef.current;
           for (const row of rows.filter(item => item.kind === 'warmup' && !item.weightText.trim())) {
@@ -827,6 +826,12 @@ export function TodayWorkoutView() {
       return;
     }
     try {
+      // Cold start can show a snapshot before either request returns. Give undo
+      // the same cached plan and rows that the athlete is looking at.
+      if (savedPlan) {
+        if (!planQuery.data) queryClient.setQueryData(planKeys.detail(savedPlan.plan.id), savedPlan.plan);
+        if (!logsQuery.data) queryClient.setQueryData(setKeys.range(studentId, range), { logs: savedPlan.logs });
+      }
       await undoCompletion.mutateAsync(planDay.id);
       await completionGate.forget(planDay.id);
       setHeldDay(null);
@@ -922,9 +927,11 @@ export function TodayWorkoutView() {
         }
         const response = input.quickLogDate ? await upsert.mutateAsync(request) : await setSyncQueue.enqueue({
           stableSetId: draft.stableSetId, dayId: draft.exercise.plan_day_id, exerciseId: draft.exercise.exercise_id, loggedDate: logDate,
-          request: { ...request, logged_date: logDate },
+          request: { ...request, logged_date: logDate }, noticeHandled: true,
         });
-        if (!input.attachmentOnly && (request.completed || request.failed)) planNotice.trained(response.logged_at);
+        if (!input.attachmentOnly && draft.status === 'pending' && (request.completed || request.failed)) {
+          planNotice.trained(response.logged_at);
+        }
         const nextStatus = input.failed
           ? 'failed'
           : completed
@@ -1088,6 +1095,15 @@ export function TodayWorkoutView() {
     );
   };
   const editor = useAllDayEditor(saveEditedRow, id => exerciseTitle(resolveExerciseMetadata(id)), onAccessoryPadLayout, `${reviewKey}:${trainingVisible}:${editable}:${workoutProfile?.unit_preference}`, workoutProfile?.unit_preference === 'lb' ? 'lb' : 'kg', rememberEffort, liveDrafts, addSet, trainingActions, ranges);
+  // A snapshot can open a row immediately. Reconsider it only on the first fresh load.
+  const freshRows = planQuery.isFetchedAfterMount && planQuery.isSuccess && logsQuery.isFetchedAfterMount && logsQuery.isSuccess;
+  if (trainingVisible && state.kind === 'loaded' && expansion.key === reviewKey) {
+    if (expansion.provisional && (editor.editing || saving)) expand(expansion.id ?? null);
+    else if (!waitingForRanges && (expansion.id === undefined || (expansion.provisional && freshRows))) {
+      const current = editable && !planDay?.completed_at && sheet.exercises.find(block => block.node === 'current');
+      setExpansion({ key: reviewKey, id: current ? current.exercise.id : null, provisional: !freshRows });
+    }
+  }
   const toggleExercise = async (id: string) => {
     const version = (exerciseCheckVersions.current[reviewKey] ?? 0) + 1;
     exerciseCheckVersions.current[reviewKey] = version;
@@ -1203,7 +1219,7 @@ export function TodayWorkoutView() {
     !showEmpty && !trainingModalVisible && !outlookOpen && !confirming && !completionPhase && !editor.editing && !noteRow &&
     !pickerVisible && phase !== 'during' && !dragLocked && !pendingDates.length;
   const planNotice = usePlanNotice({
-    today, studentId, binding: bond, handoff: plansQuery, restoredTrainingAt,
+    today, studentId, binding: bond, handoff: plansQuery, restoredSets,
     history: historyQuery.isSuccess && historyQuery.fetchStatus === 'idle' ? historyQuery.data.logs : undefined,
     selected: syncReadyOwner === studentId && binding.isSuccess && !binding.isFetching && planQuery.isFetchedAfterMount &&
       planQuery.isSuccess && planQuery.fetchStatus === 'idle' ? planQuery.data : undefined,
@@ -1288,6 +1304,7 @@ export function TodayWorkoutView() {
               onEffortChoice={rememberEffort}
               onSave={saveEditedRow}
               onResult={row => {
+                if (expansion.provisional) expand(expansion.id ?? null);
                 const recordSingle = trainingActions.prepareResult('single');
                 const request = { ...allDayLogRequest(row), completed: row.status === 'pending', failed: row.status === 'complete' };
                 void saveRow(row, request).then(({ hasPendingPrescribedSets }) => {
