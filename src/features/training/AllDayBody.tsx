@@ -66,16 +66,16 @@ function ExerciseBar({ exerciseId, current, done, ratio }: {
   </View>;
 }
 
-/** A coach badge beside the note. Folded shows bold words alone, open sets smaller words in a quiet block, done steps back. */
+/** A coach badge beside the note. It stands out in a quiet block while open, and stays plain when folded or done. */
 function CoachNote({ note, look, testID }: { note: string; look: 'folded' | 'open' | 'done'; testID: string }) {
   const colors = useColors();
-  const done = look === 'done';
+  const open = look === 'open';
   return <View accessible={look !== 'folded'} testID={testID} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8,
-    ...(look === 'open' ? { marginTop: 2, marginBottom: 8, padding: 12, borderRadius: 12, backgroundColor: colors.coachNoteBase } : { marginVertical: 4 }) }}>
-    <View style={{ marginTop: 2, minHeight: 18, paddingHorizontal: 6, borderRadius: 5, justifyContent: 'center', backgroundColor: done ? colors.setCameraBackground : colors.noteBadge }}>
-      <Text style={{ ...font.body(11, 'semibold'), color: done ? colors.textMuted : colors.noteBadgeText }}>{t('training.allDay.coach')}</Text>
+    ...(open ? { marginTop: 2, marginBottom: 8, padding: 12, borderRadius: 12, backgroundColor: colors.coachNoteBase } : { marginVertical: 4 }) }}>
+    <View style={{ marginTop: 2, minHeight: 18, paddingHorizontal: 6, borderRadius: 5, justifyContent: 'center', backgroundColor: open ? colors.noteBadge : colors.setCameraBackground }}>
+      <Text style={{ ...font.body(11, 'semibold'), color: open ? colors.noteBadgeText : colors.textMuted }}>{t('training.allDay.coach')}</Text>
     </View>
-    <Text style={{ flex: 1, ...(done ? font.body(14) : look === 'open' ? font.body(14, 'medium') : font.body(15, 'semibold')), lineHeight: 22, color: done ? colors.textMuted : colors.textPrimary }}>{note}</Text>
+    <Text style={{ flex: 1, ...(open ? font.body(14, 'medium') : font.body(14)), lineHeight: 22, color: open ? colors.textPrimary : colors.textMuted }}>{note}</Text>
   </View>;
 }
 
@@ -202,7 +202,7 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
                   <MaterialCommunityIcons name={expanded ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} />
                 </View>
               </View>
-              {!expanded && note(done ? 'done' : 'folded')}
+              {!expanded && note('folded')}
               {!expanded && <View style={{ gap: 4, paddingRight: beside }}>
                 {summary.map((segment, index) => <View key={index} testID={`all-day-summary-${block.exercise.id}-${index}`} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 4 }}>
                   <View style={{ flexBasis: 0, flexGrow: 0.87, minWidth: 0 }}>
