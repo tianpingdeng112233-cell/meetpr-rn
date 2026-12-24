@@ -80,7 +80,7 @@ import { addExtraDraft, addWarmupDraft, addStudentExercise, addStudentSet, stude
 import { recordTrainingSetE1RM } from './e1rm-live';
 import { createExerciseMetadataResolver, exerciseTitle } from './exercise-metadata';
 import { LoadGeneration } from './load-generation';
-import type { SessionReview, TrainingLoadState, WorkoutSetDraft } from './model';
+import { hasNewSetResult, setResultStatus, type SessionReview, type TrainingLoadState, type WorkoutSetDraft } from './model';
 import { RestTimer, type RestTimerHandle } from './RestTimer';
 import { currentRestExercise, gymDayText, parseFiniteDecimal, prescribedRestSeconds } from './policy';
 import { saveErrorCopy } from './save-errors';
@@ -821,7 +821,7 @@ export function TodayWorkoutView() {
         });
         setHeldDay({ owner: studentId, dayId: planDay.id, at: new Date().toISOString(), body });
         await completionCoordinator.begin(planDay.id, syncCompletionState === 'failed', videoContext, body, false,
-          () => { planNotice.trained(new Date().toISOString()); recordHold(liveDrafts); });
+          () => { planNotice.trained(); recordHold(liveDrafts); });
       } catch (error) { setFillingDay(undefined); Alert.alert(t('student.setEntrySheet.copy010'), saveErrorCopy(error)); }
       return;
     }
@@ -927,16 +927,10 @@ export function TodayWorkoutView() {
         }
         const response = input.quickLogDate ? await upsert.mutateAsync(request) : await setSyncQueue.enqueue({
           stableSetId: draft.stableSetId, dayId: draft.exercise.plan_day_id, exerciseId: draft.exercise.exercise_id, loggedDate: logDate,
-          request: { ...request, logged_date: logDate }, noticeHandled: true,
+          request: { ...request, logged_date: logDate },
         });
-        if (!input.attachmentOnly && draft.status === 'pending' && (request.completed || request.failed)) {
-          planNotice.trained(response.logged_at);
-        }
-        const nextStatus = input.failed
-          ? 'failed'
-          : completed
-            ? 'complete'
-            : 'pending';
+        const nextStatus = setResultStatus(request);
+        if (!input.attachmentOnly && hasNewSetResult(draft.status, nextStatus)) planNotice.trained();
         const nextDrafts = currentDrafts.map((candidate) =>
           candidate.stableSetId === draft.stableSetId
             ? ({

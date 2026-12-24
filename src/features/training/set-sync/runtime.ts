@@ -4,7 +4,7 @@ import { Alert, AppState } from 'react-native';
 import { useMemo, useSyncExternalStore } from 'react';
 import { useSessionStore } from '@/api/session';
 import { plansRepository, type PlanDetail, type CompletionBody, type DayCompletion } from '@/api/domains/plans';
-import { setsRepository, type SetLogUpsertRequest } from '@/api/domains/sets';
+import { setsRepository, type SetLog, type SetLogUpsertRequest } from '@/api/domains/sets';
 import { trainingE1RMRepository } from '../storage';
 import { track } from '@/analytics/client';
 import { AnalyticsEvent } from '@/analytics/types';
@@ -17,7 +17,7 @@ import { CompletionGate, type VideoCompletionContext } from './completion';
 import { hydrateVideoUploads, useVideoUploadStore, videoUploadsForCompletion } from '../video-upload/store';
 import { completionVideoSummary, dayCompletionVideos } from '../video-upload/completion-delivery';
 
-type AccountSync = { restoredSets: Promise<readonly PendingSet[]>; dayVideos: (dayId: string, context?: VideoCompletionContext) => ReturnType<typeof dayCompletionVideos>; queue: SetSyncQueue; gate: CompletionGate; stop: () => void; setCompletionHandler: (handler: (dayId: string, body?: CompletionBody) => Promise<DayCompletion | null>) => () => void };
+type AccountSync = { restoredSets: Promise<readonly SetLog[]>; dayVideos: (dayId: string, context?: VideoCompletionContext) => ReturnType<typeof dayCompletionVideos>; queue: SetSyncQueue; gate: CompletionGate; stop: () => void; setCompletionHandler: (handler: (dayId: string, body?: CompletionBody) => Promise<DayCompletion | null>) => () => void };
 const accounts = new Map<string, AccountSync>();
 type CompletionListener = (studentId: string, dayId: string) => Promise<void> | void;
 const completionListeners = new Set<CompletionListener>();
@@ -88,7 +88,9 @@ export function accountSetSync(studentId: string): AccountSync {
   }, { summary: (dayId, context) => completionVideoSummary(dayVideos(dayId, context).map(row => row.upload)),
     delivered: notify });
   // Capture the upgrade outbox before startup sync can drain it.
-  const restoredSets = queue.ready.then(() => queue.snapshot().pending).catch(() => []);
+  const restoredSets = queue.ready.then(() =>
+    queue.snapshot().pending.filter(entry => !entry.remove).map(entry => entry.log)
+  ).catch(() => []);
   const resumeGate = async () => {
     await Promise.all([queue.ready, gate.ready]);
     if (!active() || !gate.pendingDays().length) return;

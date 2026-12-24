@@ -9,9 +9,23 @@ import storage from '@/demo/storage';
 import { decidePlanNotice, type NoticePlan, type PlanReceipts } from '@/domain/plan/plan-notice';
 import { recommendedDate } from '@/domain/plan/sequence';
 import { localDateText } from '@/domain/plan/workout-date-policy';
-import { storageQueue, type PendingSet } from './set-sync/queue';
+import { storageQueue } from './set-sync/queue';
 
 const receipts = z.record(z.string(), z.tuple([z.number(), z.number(), z.number()]));
+const noticeState = z.object({ received: receipts.nullable(), known: receipts, trainedBefore: z.boolean() });
+type NoticeState = z.infer<typeof noticeState>;
+
+function readState(raw: string | null): NoticeState {
+  const stored = raw ? JSON.parse(raw) : null;
+  // A legacy number means training preceded initialization. Never use its clock value.
+  if (stored === null || typeof stored === 'number') return { received: null, known: {}, trainedBefore: stored !== null };
+  if ('received' in stored) return noticeState.parse(stored);
+  // In the old flat map only the accepted positions establish what was known.
+  delete stored.pendingTrainingAt;
+  const received = receipts.parse(stored);
+  return { received, known: received, trainedBefore: false };
+}
+
 type Summary = PlanHandoff['plans'][number];
 
 function matches(summary: Summary, detail?: PlanDetail): detail is PlanDetail {
@@ -58,28 +72,20 @@ type Input = {
   handoff: ReturnType<typeof usePlanHandoff>;
   selected?: PlanDetail;
   history?: readonly SetLog[];
-  restoredSets: Promise<readonly PendingSet[]>;
+  restoredSets: Promise<readonly SetLog[]>;
   eligible: boolean;
 };
 
 // A delayed read must not undo an intervening acceptance. Only the local read-modify-write
 // runs in the queue. Fetching a plan shouldn't hold the lock.
 function updateReceipts(key: string, active: () => boolean,
-  update: (saved: PlanReceipts | null, pendingTrainingAt: number) => PlanReceipts | null, deferredTrainingAt?: number) {
+  update: (saved: NoticeState) => NoticeState | null) {
   return storageQueue(storage, key).enqueue(async () => {
     const raw = await storage.getItem(key);
     if (!active()) return null;
-    // A bare timestamp preserves the distinction between no receipts and an initialized {}.
-    const stored = raw ? JSON.parse(raw) : null;
-    const timeOnly = typeof stored === 'number';
-    const { pendingTrainingAt = 0, ...positions } = timeOnly ? { pendingTrainingAt: stored } : stored ?? {};
-    const saved = stored === null || timeOnly ? null : receipts.parse(positions);
-    const record = update(saved, pendingTrainingAt);
-    let value = JSON.stringify(record);
-    if (deferredTrainingAt) {
-      const at = Math.max(pendingTrainingAt, deferredTrainingAt);
-      value = JSON.stringify(record ? { ...record, pendingTrainingAt: at } : at);
-    } else if (!record) return null;
+    const record = update(readState(raw));
+    if (!record) return null;
+    const value = JSON.stringify(record);
     if (value !== raw) await storage.setItem(key, value);
     return record;
   });
@@ -133,32 +139,21 @@ export function usePlanNotice({ today, studentId, binding, handoff, selected, hi
     async function load() {
       const [restored, plans] = await Promise.all([restoredSets, Promise.all(needed.map(plan => readPlan(client, plan, selected)))]);
       if (!valid()) return;
-      const queued = restored.filter(entry => !entry.remove && isHistory(entry.log));
-      const record = await updateReceipts(key, valid, (saved, pendingTrainingAt) => {
-        const hasHistory = !!trainedBefore || !!queued.length || !!pendingTrainingAt;
-        if (!saved && trainedBefore === undefined && !hasHistory) return null;
-        // New writes already evaluated the notice or saved a timestamp with the receipts.
-        const trainedAt = queued.reduce((latest, { log, noticeHandled }) =>
-          !noticeHandled && (log.completed || log.failed)
-            ? Math.max(latest, Date.parse(log.logged_at) || 0) : latest, pendingTrainingAt);
-        const next = decidePlanNotice(saved, plans, hasHistory).record;
-        // A queued result can only acknowledge versions that already existed when it was recorded.
-        if (trainedAt) {
-          const prior = plans.filter((_, i) => {
-            const plan = needed[i];
-            return Date.parse(plan.updated_at) <= trainedAt && Date.parse(plan.published_at!) <= trainedAt;
-          });
-          Object.assign(next, decidePlanNotice({}, prior, true, { trained: true }).record);
-        }
-        return next;
+      const state = await updateReceipts(key, valid, saved => {
+        const history = saved.trainedBefore || restored.some(isHistory) || trainedBefore;
+        if (!saved.received && history === undefined) return null;
+        const received = decidePlanNotice(saved.received, plans, !!history).record;
+        // Only replace tails we actually read. Unchanged cycles can skip the detail request.
+        const known = decidePlanNotice(saved.known, plans, true, { trained: true }).record;
+        return { received, known, trainedBefore: false };
       });
-      if (!record || !valid()) return;
-      const tails = decidePlanNotice({}, plans, true, { trained: true }).record;
+      if (!state?.received || !valid()) return;
       for (const plan of needed) {
-        if (tails[plan.id] && String(tails[plan.id]) === String(record[plan.id])) receivedVersions.current.set(plan.id, version(plan));
-        else receivedVersions.current.delete(plan.id);
+        if (state.known[plan.id] && String(state.known[plan.id]) === String(state.received[plan.id])) {
+          receivedVersions.current.set(plan.id, version(plan));
+        } else receivedVersions.current.delete(plan.id);
       }
-      setResult({ snapshot: batch, plans, record });
+      setResult({ snapshot: batch, plans, record: state.received });
     }
     void load().catch(() => { if (valid()) setFailed(snapshot); });
     return () => { cancelled = true; };
@@ -170,19 +165,17 @@ export function usePlanNotice({ today, studentId, binding, handoff, selected, hi
   const notice = current && eligible && !paused ? decidePlanNotice(current.record, current.plans, false,
     { dismissed: dismissed.get(current.snapshot.key)?.positions }).notice : null;
 
-  function trained(timestamp: string) {
+  function trained() {
     if (!key || useSessionStore.getState().user !== login) return;
-    const defer = () => {
-      void updateReceipts(key, () => true, saved => saved, Date.parse(timestamp))
-        .then(() => reload()).catch(() => {});
-    };
-    if (!current || !active()) return defer();
-    const { record } = decidePlanNotice(current.record, current.plans, false, { trained: true });
-    if (JSON.stringify(record) === JSON.stringify(current.record)) return;
-    setResult({ ...current, record });
-    void updateReceipts(key, active, saved => ({ ...saved, ...record })).then(saved => {
-      if (!saved) defer();
-    }).catch(defer);
+    // Training consumes only what this binding has already seen, even during a refresh.
+    void updateReceipts(key, () => true, saved => saved.received
+      ? { ...saved, received: { ...saved.received, ...saved.known } }
+      : { ...saved, trainedBefore: true }
+    ).then(state => {
+      const record = state?.received;
+      if (!record) reload();
+      else setResult(previous => previous?.snapshot.key === key ? { ...previous, record } : previous);
+    }).catch(() => {});
   }
 
   function dismiss() {
@@ -194,7 +187,10 @@ export function usePlanNotice({ today, studentId, binding, handoff, selected, hi
   async function accept() {
     if (!notice || !current || !key) return false;
     setPause(contents);
-    const record = await updateReceipts(key, active, saved => ({ ...saved, [notice.id]: notice.last })).catch(() => null);
+    const state = await updateReceipts(key, active, saved => ({
+      ...saved, received: { ...saved.received, [notice.id]: notice.last },
+    })).catch(() => null);
+    const record = state?.received;
     if (!record) return false;
     setResult(previous => previous === current ? { ...current, record } : previous);
     return true;

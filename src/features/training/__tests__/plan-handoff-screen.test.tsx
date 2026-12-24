@@ -22,6 +22,7 @@ import { StartupOverlayContext } from '@/navigation/startup-overlay';
 import { bindKeys } from '@/api/domains/bind';
 import { VideoPlayback } from '../video-upload/VideoPlayback';
 import { AllDayBody } from '../AllDayBody';
+import { resumePlanNotices } from '../use-plan-notice';
 import { TodayWorkoutView } from '../TodayWorkoutView';
 import { planKeys, type PlanDetail } from '@/api/domains/plans';
 import { setLocaleOverride, t } from '@/i18n';
@@ -808,6 +809,11 @@ test('134 Android back snoozes until a foreground return after 04:00, close allo
 
 const receiptKey = (id: string) => 'training.plan-notice.v1.' + studentId + '.' + id;
 
+const noticeRecord = (received: Record<string, number[]>, known = received) =>
+  JSON.stringify({ received, known, trainedBefore: false });
+const w1 = { [plan.id]: [1, 1, 0] };
+const bothCycles = { ...w1, [upcoming.id]: [1, 1, 0] };
+
 test.each(['set', 'finish'])('134 %s after Close accepts both the new cycle and extension without changing plans', async action => {
   const fixture = noticeFixture(action);
   await openNotices();
@@ -822,8 +828,9 @@ test.each(['set', 'finish'])('134 %s after Close accepts both the new cycle and 
   if (action === 'finish') await tapFinish();
   else await press('Complete set 1');
   await settle(); await settle();
+  const positions = { [plan.id]: [2, 1, 0], [upcoming.id]: [1, 1, 0] };
   expect(JSON.parse((await AsyncStorage.getItem(receiptKey(action)))!)).toEqual({
-    [plan.id]: [2, 1, 0], [upcoming.id]: [1, 1, 0],
+    received: positions, known: positions, trainedBefore: false,
   });
 });
 
@@ -847,7 +854,7 @@ test('134 upgrade with a previous failed set silently accepts, then introduces o
   fixture.history = [{ student_id: studentId, logged_date: '2026-08-21', logged_at: '2026-08-21T16:00:00Z', plan_day_id: 'earlier', failed: true }];
   await openNotices();
   expect(copy()).not.toContain('Accept plan');
-  expect(await AsyncStorage.getItem(receiptKey('upgrade'))).toBe(JSON.stringify({ [plan.id]: [1, 1, 0] }));
+  expect(await AsyncStorage.getItem(receiptKey('upgrade'))).toBe(noticeRecord(w1));
   await press('Got it');
   servedPlan = { ...servedPlan, days: [...servedPlan.days, { ...plan.days[0], id: 'added', day_of_week: 3, shifted_to_date: '2026-12-30' }] };
   await reloadPlans();
@@ -856,9 +863,9 @@ test('134 upgrade with a previous failed set silently accepts, then introduces o
   expect(copy()).toContain('Accepted. 1 session added to W1');
 });
 
-test('134 restored offline result accepts an outstanding notice for a different day', async () => {
+test.each([false, true])('134 restored offline result counts only for initialization (existing receipt: %s)', async existing => {
   noticeFixture('queued');
-  await AsyncStorage.setItem(receiptKey('queued'), '{}');
+  if (existing) await AsyncStorage.setItem(receiptKey('queued'), '{}');
   const day = servedPlan.days[0];
   const ex = day.exercises[0];
   await AsyncStorage.setItem('training.set-sync.v1.' + studentId, JSON.stringify({ confirmed: {}, pending: [{
@@ -869,7 +876,8 @@ test('134 restored offline result accepts an outstanding notice for a different 
   }] }));
   servedPlan = { ...servedPlan, days: [day, { ...day, id: 'other', week_number: 2 }] };
   await openNotices();
-  expect(await AsyncStorage.getItem(receiptKey('queued'))).toBe(JSON.stringify({ [plan.id]: [2, 1, 0] }));
+  const known = { [plan.id]: [2, 1, 0] };
+  expect(await AsyncStorage.getItem(receiptKey('queued'))).toBe(noticeRecord(existing ? {} : known, known));
 });
 
 test('134 notification refresh can deliver the very first plan to an already mounted empty tab', async () => {
@@ -883,7 +891,7 @@ test('134 notification refresh can deliver the very first plan to an already mou
   expect(copy()).toContain('Accept plan');
 });
 
-test('134 recording during handoff fallback does not write receipts or consume a later publication', async () => {
+test('134 recording during handoff fallback immediately receives only the known days', async () => {
   const fixture = noticeFixture('offline');
   const ex = plan.days[0].exercises[0];
   const day = { ...plan.days[0], exercises: [{ ...ex, sets: [...ex.sets, { ...ex.sets[0], id: 'extra', set_number: 2 }] }] };
@@ -892,21 +900,16 @@ test('134 recording during handoff fallback does not write receipts or consume a
   await press('Close');
   fixture.offline = true;
   await reloadPlans();
-  expect(await AsyncStorage.getItem(receiptKey('offline'))).toBe('{}');
-  const now = Date.now();
-  jest.spyOn(Date, 'now').mockReturnValue(now);
+  const known = { [plan.id]: [2, 1, 0] };
+  expect(await AsyncStorage.getItem(receiptKey('offline'))).toBe(noticeRecord({}, known));
   await press('Complete set 1');
   await settle(); await settle();
-  const raw = await AsyncStorage.getItem(receiptKey('offline'));
-  expect(raw).toBe(JSON.stringify({ pendingTrainingAt: now }));
-  const { pendingTrainingAt, ...positions } = JSON.parse(raw!);
-  expect(pendingTrainingAt).toBe(now);
-  expect(JSON.stringify(positions)).toBe('{}');
+  expect(await AsyncStorage.getItem(receiptKey('offline'))).toBe(noticeRecord(known));
   fixture.offline = false;
   fixture.next = true;
   fixture.upcoming = { ...fixture.upcoming, published_at: '2099-01-01T00:00:00Z', updated_at: '2099-01-01T00:00:00Z' };
   await reloadPlans();
-  expect(await AsyncStorage.getItem(receiptKey('offline'))).toBe(JSON.stringify({ [plan.id]: [2, 1, 0] }));
+  expect(await AsyncStorage.getItem(receiptKey('offline'))).toBe(noticeRecord(known, { ...known, [upcoming.id]: [1, 1, 0] }));
 });
 
 test('134 startup overlay holds both introductions, then the next cycle is accepted without switching days', async () => {
@@ -949,7 +952,7 @@ test('134 ended binding is disabled and a new binding to the same coach gets a s
   await settle(); await settle();
   expect(copy()).toContain('Next block · W1 · 1 session');
   await press('Accept plan');
-  expect(await AsyncStorage.getItem(receiptKey('after'))).toBe(JSON.stringify({ [upcoming.id]: [1, 1, 0] }));
+  expect(await AsyncStorage.getItem(receiptKey('after'))).toBe(noticeRecord({ [upcoming.id]: [1, 1, 0] }));
   fixture.binding.ended_at = '2026-10-01T00:00:00Z';
   await act(async () => { await client.invalidateQueries({ queryKey: bindKeys.mine }); });
   await settle();
@@ -1045,7 +1048,7 @@ test('134R6 missing publication date excludes a plan from this binding', async (
   servedPlan = { ...servedPlan, published_at: null };
   await openNotices();
   expect(copy()).not.toContain('Accept plan');
-  expect(await AsyncStorage.getItem(receiptKey('unpublished'))).toBe('{}');
+  expect(await AsyncStorage.getItem(receiptKey('unpublished'))).toBe(noticeRecord({}));
 });
 
 test.each(['server', 'outbox', 'filled'])('134R4 binding-day history includes unchecked edits from %s except system fills', async source => {
@@ -1063,7 +1066,7 @@ test.each(['server', 'outbox', 'filled'])('134R4 binding-day history includes un
   } else fixture.history = [log];
   await openNotices();
   expect(copy().includes('Accept plan')).toBe(source === 'filled');
-  expect(await AsyncStorage.getItem(receiptKey(source))).toBe(source === 'filled' ? '{}' : JSON.stringify({ [plan.id]: [1, 1, 0] }));
+  expect(await AsyncStorage.getItem(receiptKey(source))).toBe(noticeRecord(source === 'filled' ? {} : w1, w1));
 });
 
 function twoSetNotice(id: string) {
@@ -1083,10 +1086,11 @@ test.each(['weightText', 'repsText', 'rpeText'])('134R7 editing %s on an existin
     set_index: 0, weight_kg: '80', reps: 5, completed: !failed, failed, assumed: false,
     logged_date: plan.start_date, logged_at: plan.created_at }];
   await openNotices();
-  const before = JSON.stringify({ [plan.id]: [1, 1, 0] });
-  expect(await AsyncStorage.getItem(receiptKey(field))).toBe(before);
+  expect(await AsyncStorage.getItem(receiptKey(field))).toBe(noticeRecord(w1));
   fixture.next = true;
   await reloadPlans();
+  const before = noticeRecord(w1, bothCycles);
+  expect(await AsyncStorage.getItem(receiptKey(field))).toBe(before);
   const body = renderer.root.findByType(AllDayBody);
   const row = body.props.sheet.exercises[0].rows[0];
   expect(row.status).toBe(failed ? 'failed' : 'complete');
@@ -1099,7 +1103,7 @@ test.each(['weightText', 'repsText', 'rpeText'])('134R7 editing %s on an existin
 test('134R5 failed set survives outbox drain and restart before handoff without accepting later plans', async () => {
   const fixture = twoSetNotice('restart');
   const key = receiptKey('restart');
-  await AsyncStorage.setItem(key, '{}');
+  await AsyncStorage.setItem(key, noticeRecord({}, w1));
   fixture.offline = true;
   const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
   let disconnected = true;
@@ -1127,7 +1131,7 @@ test('134R5 failed set survives outbox drain and restart before handoff without 
   fixture.next = true;
   fixture.upcoming = { ...fixture.upcoming, published_at: '2099-01-01T00:00:00Z', updated_at: '2099-01-01T00:00:00Z' };
   await openNotices();
-  expect(await AsyncStorage.getItem(key)).toBe(JSON.stringify({ [plan.id]: [1, 1, 0] }));
+  expect(await AsyncStorage.getItem(key)).toBe(noticeRecord(w1, bothCycles));
   // Leave the in-progress day so the next cycle can be shown safely.
   await press('Next week'); await settle(); await settle();
   expect(copy()).toContain('Next block · W1 · 1 session');
@@ -1190,7 +1194,7 @@ test('134R7 restarting with an offline edit cannot turn it into a new result', a
   sync.stop();
   client.clear();
   await openNotices();
-  expect(await AsyncStorage.getItem(receiptKey('offline-edit'))).toBe(JSON.stringify({ [plan.id]: [1, 1, 0] }));
+  expect(await AsyncStorage.getItem(receiptKey('offline-edit'))).toBe(noticeRecord(w1, bothCycles));
 });
 
 test('134R5 a pending result does not acknowledge an unknown cycle on a later restart', async () => {
@@ -1211,7 +1215,7 @@ test('134R5 a pending result does not acknowledge an unknown cycle on a later re
   client.clear();
   fixture.next = true;
   await openNotices();
-  expect(await AsyncStorage.getItem(receiptKey('not-yet-seen'))).toBe(JSON.stringify({ [plan.id]: [1, 1, 0] }));
+  expect(await AsyncStorage.getItem(receiptKey('not-yet-seen'))).toBe(noticeRecord(w1, bothCycles));
 });
 
 test('134R7 editing a filled prescription before logs arrive leaves the new cycle unaccepted', async () => {
@@ -1230,7 +1234,7 @@ test('134R7 editing a filled prescription before logs arrive leaves the new cycl
   await act(async () => body.props.onSave({ ...row, weightText: '95' }));
   await settle(); await settle();
   expect(jest.mocked(authenticatedRequest).mock.calls.some(([path]) => path === '/sets/log')).toBe(true);
-  expect(await AsyncStorage.getItem(receiptKey('filled-edit'))).toBe(JSON.stringify({ [plan.id]: [1, 1, 0] }));
+  expect(await AsyncStorage.getItem(receiptKey('filled-edit'))).toBe(noticeRecord(w1, bothCycles));
 });
 
 test.each(['history', 'history unavailable', 'empty receipt', 'extension'])(
@@ -1239,8 +1243,8 @@ test.each(['history', 'history unavailable', 'empty receipt', 'extension'])(
     const key = receiptKey(scenario);
     const w2 = { ...upcoming.days[0], plan_id: plan.id, week_number: 2 };
     servedPlan = { ...servedPlan, days: [...servedPlan.days, w2] };
-    const accepted = JSON.stringify({ [plan.id]: [2, 1, 0] });
-    const initial = scenario === 'extension' ? accepted : scenario === 'empty receipt' ? '{}' : null;
+    const accepted = { [plan.id]: [2, 1, 0] };
+    const initial = scenario === 'extension' ? noticeRecord(accepted) : scenario === 'empty receipt' ? noticeRecord({}) : null;
     if (initial) await AsyncStorage.setItem(key, initial);
     fixture.offline = true;
     const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
@@ -1257,7 +1261,9 @@ test.each(['history', 'history unavailable', 'empty receipt', 'extension'])(
     const pending = sync.queue.pending()[0];
     const t1 = Date.parse(pending.log.logged_at);
     expect(await AsyncStorage.getItem(key)).not.toBeNull();
-    if (initial === null) expect(await AsyncStorage.getItem(key)).toBe(JSON.stringify(t1));
+    if (initial === null) expect(JSON.parse((await AsyncStorage.getItem(key))!)).toEqual({
+      received: null, known: {}, trainedBefore: true,
+    });
     act(() => renderer.unmount());
     fixture.offline = false;
     await sync.queue.sendNow(pending.dayId, true);
@@ -1278,6 +1284,171 @@ test.each(['history', 'history unavailable', 'empty receipt', 'extension'])(
     if (scenario === 'extension') expect(copy()).toContain('Alex added more training');
     else if (scenario === 'empty receipt') expect(copy()).toContain('Alex published a new plan');
     else expect(copy()).not.toContain('Accept plan');
-    expect(await AsyncStorage.getItem(key)).toBe(scenario === 'empty receipt' ? '{}' : accepted);
+    const known = scenario === 'extension' ? { [plan.id]: [3, 1, 0] } : accepted;
+    expect(await AsyncStorage.getItem(key)).toBe(noticeRecord(scenario === 'empty receipt' ? {} : accepted, known));
   },
 );
+
+function throughWeek(week: number) {
+  const day = upcoming.days[0];
+  servedPlan = { ...servedPlan, plan_weeks: 6, days: [servedPlan.days[0], ...Array.from({ length: week - 1 }, (_, i) => ({
+    ...day, id: day.id.slice(0, -1) + (i + 2), plan_id: plan.id, week_number: i + 2,
+  }))] };
+}
+
+function disconnectNotice(fixture: ReturnType<typeof noticeFixture>) {
+  fixture.offline = true;
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (fixture.offline && path === '/sets/log') throw new TypeError('Network request failed');
+    return request(path, options);
+  });
+}
+
+function restartTraining() {
+  act(() => renderer.unmount());
+  accountSetSync(studentId).stop();
+  client.clear();
+  resumePlanNotices('2099-12-31');
+}
+
+test('134K1 offline set receives dismissed W5 despite a rename and cold restart', async () => {
+  const fixture = twoSetNotice('known-five');
+  throughWeek(4);
+  await openNotices();
+  await press('Accept plan');
+  throughWeek(5);
+  await reloadPlans();
+  expect(copy()).toContain('Alex added more training');
+  await press('Close');
+  disconnectNotice(fixture);
+  await reloadPlans();
+  await press('Complete set 1'); await settle();
+  expect(accountSetSync(studentId).queue.pending()[0].log.completed).toBe(true);
+  const offline = await AsyncStorage.getItem(receiptKey('known-five'));
+  servedPlan = { ...servedPlan, name: 'Renamed', updated_at: '2099-01-01T00:00:00Z' };
+  restartTraining();
+  fixture.offline = false;
+  await openNotices();
+  await press('Next week'); await settle(); await settle();
+  expect(copy()).toContain('W2');
+  expect(copy()).not.toContain('Accept plan');
+  expect(JSON.parse(offline!)).toEqual({ received: { [plan.id]: [5, 1, 0] }, known: { [plan.id]: [5, 1, 0] }, trainedBefore: false });
+});
+
+test('134K2 an unseen cycle published before an offline set still appears on reconnect', async () => {
+  const fixture = twoSetNotice('unknown-cycle');
+  await openNotices();
+  await press('Accept plan');
+  disconnectNotice(fixture);
+  await reloadPlans();
+  fixture.next = true;
+  await press('Complete set 1'); await settle();
+  expect(accountSetSync(studentId).queue.pending()).toHaveLength(1);
+  await press('Expand rest timer');
+  await press('End');
+  fixture.offline = false;
+  await act(async () => { await accountSetSync(studentId).queue.sendNow(plan.days[0].id, true); });
+  await settle();
+  expect(accountSetSync(studentId).queue.pending()).toHaveLength(0);
+  await reloadPlans();
+  await press('Next week'); await settle(); await settle();
+  expect(copy()).toContain('Next block · 4 weeks');
+  expect(JSON.parse((await AsyncStorage.getItem(receiptKey('unknown-cycle')))!)).toEqual({
+    received: { [plan.id]: [1, 1, 0] }, known: { [plan.id]: [1, 1, 0], [upcoming.id]: [1, 1, 0] }, trainedBefore: false,
+  });
+  expect(copy()).toContain('Next block · W1 · 1 session');
+});
+
+test('134K4 deleting W5 lowers known and received to W4 before a new W6 extension', async () => {
+  twoSetNotice('lower-tail');
+  throughWeek(5);
+  await openNotices();
+  await press('Accept plan');
+  throughWeek(4);
+  await reloadPlans();
+  const state = await AsyncStorage.getItem(receiptKey('lower-tail'));
+  throughWeek(6);
+  servedPlan = { ...servedPlan, updated_at: '2026-09-02T00:00:00Z', days: servedPlan.days.filter(day => day.week_number !== 5) };
+  await reloadPlans();
+  expect(copy()).toContain('Strength · Added W6 · 1 session');
+  expect(JSON.parse(state!)).toEqual({ received: { [plan.id]: [4, 1, 0] }, known: { [plan.id]: [4, 1, 0] }, trainedBefore: false });
+});
+
+test('134K fresh refresh retains the known tail of a skipped accepted cycle', async () => {
+  const fixture = twoSetNotice('skip-known');
+  fixture.next = true;
+  await openNotices();
+  await press('Accept plan');
+  await reloadPlans();
+  const reads = () => jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path === '/plans/' + upcoming.id).length;
+  const before = reads();
+  throughWeek(2);
+  await act(async () => { await client.refetchQueries({ queryKey: planKeys.handoff(studentId) }); });
+  await act(async () => { await client.refetchQueries({ queryKey: planKeys.detail(plan.id) }); });
+  await settle(); await settle();
+  expect(reads()).toBe(before);
+  expect(JSON.parse((await AsyncStorage.getItem(receiptKey('skip-known')))!).known).toEqual({
+    [plan.id]: [2, 1, 0], [upcoming.id]: [1, 1, 0],
+  });
+});
+
+test.each(['complete', 'failed'])('134K5 cycling a %s result accepts only a change to failed, never clearing', async status => {
+  const fixture = twoSetNotice('cycle-' + status);
+  const ex = plan.days[0].exercises[0];
+  fixture.history = [{ id: 'existing', student_id: studentId, plan_exercise_id: ex.id, exercise_id: ex.exercise_id,
+    set_index: 0, weight_kg: '80', reps: 5, completed: status === 'complete', failed: status === 'failed',
+    assumed: false, logged_date: plan.start_date, logged_at: plan.created_at }];
+  await openNotices();
+  fixture.next = true;
+  await reloadPlans();
+  const key = receiptKey('cycle-' + status);
+  expect(await AsyncStorage.getItem(key)).toBe(noticeRecord(w1, bothCycles));
+  await press(t(status === 'complete' ? 'training.result.markFailed' : 'training.result.clear', [1]));
+  await settle(); await settle();
+  const row = renderer.root.findByType(AllDayBody).props.sheet.exercises[0].rows[0];
+  expect(row.status).toBe(status === 'complete' ? 'failed' : 'pending');
+  expect(await AsyncStorage.getItem(key)).toBe(noticeRecord(status === 'complete' ? bothCycles : w1, bothCycles));
+});
+
+test.each(['uninitialized', 'initialized'])('134K old %s storage keeps its receipt semantics without comparing clocks', async kind => {
+  noticeFixture(kind);
+  const key = receiptKey(kind);
+  const uninitialized = kind === 'uninitialized';
+  const legacy = uninitialized ? 1 : { ...w1, pendingTrainingAt: 4102444800000 };
+  await AsyncStorage.setItem(key, JSON.stringify(legacy));
+  throughWeek(2);
+  await openNotices();
+  const known = { [plan.id]: [2, 1, 0] };
+  expect(await AsyncStorage.getItem(key)).toBe(noticeRecord(uninitialized ? known : w1, known));
+  if (uninitialized) expect(copy()).not.toContain('Accept plan');
+  else expect(copy()).toContain('Strength · Added W2 · 1 session');
+});
+
+test('134K training during a blocked refresh receives W5 immediately and leaves W6 pending', async () => {
+  const fixture = twoSetNotice('refreshing');
+  throughWeek(4);
+  await openNotices();
+  await press('Accept plan');
+  throughWeek(5);
+  await reloadPlans();
+  await press('Close');
+  throughWeek(6);
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  let release!: () => void;
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path.endsWith('/plan-handoff')) await waiting;
+    return request(path, options);
+  });
+  const key = receiptKey(fixture.binding.id);
+  const refresh = client.refetchQueries({ queryKey: planKeys.handoff(studentId) });
+  await settle();
+  expect(client.isFetching({ queryKey: planKeys.handoff(studentId) })).toBe(1);
+  await press('Complete set 1'); await settle();
+  const five = { [plan.id]: [5, 1, 0] };
+  expect(await AsyncStorage.getItem(key)).toBe(noticeRecord(five));
+  await act(async () => { release(); await refresh; });
+  await reloadPlans();
+  expect(await AsyncStorage.getItem(key)).toBe(noticeRecord(five, { [plan.id]: [6, 1, 0] }));
+});
