@@ -1023,9 +1023,14 @@ test.each(['expanded', 'collapsed'])('107-2 %s exercises show every line of the 
   await expandFirst();
   if (mode === 'collapsed') await pressControl(`all-day-exercise-${exercise.id}`);
   expect(control(`all-day-exercise-${exercise.id}`).props.accessibilityState.expanded).toBe(mode === 'expanded');
-  const note = renderer.root.findAllByType(Text).find(node => Array.isArray(node.props.children) && node.props.children.includes(notes))!;
-  expect(note).toBeDefined();
+  const block = () => renderer.root.findAll(node => node.props.testID === `all-day-note-${exercise.id}` && node.props.style)[0];
+  const note = block().findAllByType(Text).find(node => node.props.children === notes)!;
   expect(note.props.numberOfLines).toBeUndefined();
+  // It stands out until the exercise is done, then steps back.
+  expect(StyleSheet.flatten(block().props.style).backgroundColor).toBe(resolveColors('light').coachReminder);
+  await pressControl(`all-day-check-${exercise.id}`);
+  expect(StyleSheet.flatten(block().props.style).backgroundColor).toBeUndefined();
+  expect(block().findAllByType(Text).some(node => node.props.children === notes)).toBe(true);
 });
 
 

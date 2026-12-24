@@ -2162,7 +2162,7 @@
   "training.finish.keep": "繼續訓練",
   "training.finish.confirm": "全部完成",
   "training.finish.undo": "復原",
-  "training.allDay.coach": "教練",
+  "training.allDay.coach": "教練提醒",
   "weekDates.localError": "無法在本機儲存更改",
   "weekDates.adjusted": "已調整",
   "weekDates.told": "✓ 已告訴{0}",

@@ -3,7 +3,7 @@ import { allowsHistoricalWeight } from './accessory-history-weight';
 import { EffortHelpButton } from './EffortHelpButton';
 import { prescriptionDifferences } from '@/domain/plan/prescription-result';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Animated, BackHandler, Easing, Text, useWindowDimensions, View } from 'react-native';
+import { Animated, BackHandler, Easing, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { AddedSetSwipeRow, type AddedSetSwipeOffer } from './AddedSetSwipeRow';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
@@ -11,7 +11,7 @@ import { font, GradientFill, spacing, useColors } from '@/design';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import { NumberPad, type NumberPadHandle } from '@/design/NumberPad';
 import { accessoryValue, settledAccessoryText, type NumberPadField } from '@/design/number-pad';
-import { getLocale, t } from '@/i18n';
+import { t } from '@/i18n';
 import { useReducedMotion } from '@/design/useReducedMotion';
 import { setProgress } from './exercise-progress';
 import type { PlanExercise } from '@/api/domains/plans';
@@ -66,17 +66,17 @@ function ExerciseBar({ exerciseId, current, done, ratio }: {
   </View>;
 }
 
-function CoachNote({ note }: { note: string }) {
+/** A warm block while the exercise is still ahead. It fades once the work is done. */
+function CoachNote({ note, done, testID }: { note: string; done: boolean; testID: string }) {
   const colors = useColors();
-  const { fontScale } = useWindowDimensions();
-  return <Text style={{ ...font.body(15), lineHeight: 24, color: colors.exerciseNoteText, marginVertical: 4 }}>
-    <View style={{ width: (getLocale() === 'en' ? 34 : 23) * fontScale + 12, height: 18 * fontScale,
-      paddingHorizontal: 6, borderRadius: 5, backgroundColor: colors.noteBadge, alignItems: 'center', justifyContent: 'center',
-      // An inline view sits on the text baseline. Centre it on the first line instead.
-      transform: [{ translateY: 3 * fontScale }] }}>
-      <Text style={{ ...font.body(11, 'semibold'), color: colors.noteBadgeText }}>{t('training.allDay.coach')}</Text>
-    </View>{'  '}{note}
-  </Text>;
+  return <View accessible testID={testID} style={{ marginTop: 4, marginBottom: 8, borderRadius: 12, gap: 4,
+    ...(done ? {} : { paddingHorizontal: 12, paddingVertical: 10, backgroundColor: colors.coachReminder }) }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+      <MaterialCommunityIcons name="bullhorn" size={14} color={done ? colors.textMuted : colors.goldText} />
+      <Text style={{ ...font.body(12, 'semibold'), color: done ? colors.textMuted : colors.goldText }}>{t('training.allDay.coach')}</Text>
+    </View>
+    <Text style={{ ...(done ? font.body(14) : font.body(15, 'semibold')), lineHeight: 23, color: done ? colors.textMuted : colors.coachReminderText }}>{note}</Text>
+  </View>;
 }
 
 function SuggestedFields({ row, range, unit, editing, edit, prescription }: {
@@ -220,7 +220,7 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
               </View>
             </Pressable>}
           </View>
-          {block.exercise.notes ? <CoachNote note={block.exercise.notes} /> : null}
+          {block.exercise.notes ? <CoachNote testID={`all-day-note-${block.exercise.id}`} note={block.exercise.notes} done={done} /> : null}
           {expanded ? <>
             {editable && block.rows[0]?.kind === 'added' ? <Pressable style={{ minHeight: 48, justifyContent: 'center' }} onPress={() => onRemoveExercise(block.exercise)}><Text style={{ color: colors.danger }}>{t('student.added.remove')}</Text></Pressable> : null}
             {editable && !block.exercise.id.startsWith('added:') ? <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
