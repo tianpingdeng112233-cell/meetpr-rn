@@ -1,4 +1,5 @@
 import { readReview, trainingE1RMRepository } from '../storage';
+import { useStudentTabsStore } from '@/features/student-tabs';
 import { writeEffortChoice } from '../effort-preferences';
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import { resetDemoBackend, demoResponse } from '@/demo/backend';
@@ -3217,4 +3218,171 @@ test('134R11 an added exercise without prescriptions fills on the whole-exercise
   await pressControl('all-day-check-' + id);
   expect(exerciseFill(id)).toMatchObject({ height: '100%', backgroundColor: resolveColors('light').success });
   expect(control('finish-workout').props.accessibilityLabel).toContain('0 of 1 set done');
+});
+
+function serveFinishDays(week = 1) {
+  const day = plan.days[0];
+  const ex = day.exercises[0];
+  const id = '40000000-0000-4000-8000-000000000002';
+  const exerciseId = '50000000-0000-4000-8000-000000000002';
+  const next = { ...day, id, week_number: week, day_of_week: 3, exercises: [
+    { ...ex, id: exerciseId, plan_day_id: id, sets: [{ ...ex.sets[0], id: '70000000-0000-4000-8000-000000000002', plan_exercise_id: exerciseId }] },
+  ] };
+  servedPlan = { ...plan, days: [day, next] };
+  return { day, next };
+}
+
+test.each(['strip', 'week'])('134F1 queued finish cannot switch via %s or write the other day’s extra set', async via => {
+  jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
+  if (via === 'strip') await AsyncStorage.setItem('meetpr.finish-reminder.v1.' + studentId, 'false');
+  const { day, next } = serveFinishDays(via === 'strip' ? 1 : 2);
+  await mount();
+  await selectBenchDay(next.id);
+  await press('＋ Add set'); await press('Hide keyboard');
+  expect(sheetRows()[1]).toMatchObject({ kind: 'extra', status: 'pending' });
+  await selectBenchDay(day.id);
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const remove = jest.spyOn(trainingE1RMRepository, 'removeSetLog').mockImplementationOnce(async () => { await wait; });
+  await act(async () => renderer.root.findByType(AllDayBody).props.onSave({ ...sheetRows()[0], weightText: '90' }));
+  expect(remove).toHaveBeenCalled();
+  await pressControl('finish-workout');
+  if (via === 'week') await press('Mark all done');
+  if (via === 'strip') await selectBenchDay(next.id);
+  else await press('Next week');
+  const selected = renderer.root.findByType(TrainingWeekStrip).props.strip.selectedDay.id;
+  await act(async () => { release(); await new Promise(resolve => setTimeout(resolve, 50)); });
+  expect(logBodies()).toEqual([expect.objectContaining({ plan_exercise_id: day.exercises[0].id, weight_kg: '90' })]);
+  expect(selected).toBe(day.id);
+  const completions = jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path.endsWith('/complete'));
+  expect(completions).toHaveLength(1);
+  expect(completions[0][0]).toContain(day.id);
+  expect(completions[0][1]?.body).toMatchObject({ fill_remaining: true, fill: [{ plan_exercise_id: day.exercises[0].id, weight_kg: '90' }] });
+});
+
+test.each(['strip', 'video notification', 'chat'])('134F1 automatic completion keeps the D1 reward during a D2 jump via %s', async via => {
+  jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(false);
+  const { day, next } = serveFinishDays();
+  await mount();
+  await press('Complete set 1');
+  expect(renderer.root.findAllByType(WorkoutCompletionFlowView)).toHaveLength(0);
+  try {
+    if (via === 'strip') await selectBenchDay(next.id);
+    else if (via === 'video notification') await act(async () => useStudentTabsStore.setState({ videoNotificationDay: { studentId, dayId: next.id } }));
+    else await act(async () => useStudentTabsStore.getState().handoffTraining({ plan: servedPlan, dayID: next.id, existingLogs: [] }));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 550)); });
+    const flow = renderer.root.findByType(WorkoutCompletionFlowView);
+    expect(flow.props.dayId).toBe(day.id);
+    expect(renderer.root.findByType(TrainingWeekStrip).props.strip.selectedDay.id).toBe(day.id);
+    await act(async () => flow.props.onFinish({}));
+    expect(await readReview(studentId, day.id)).toMatchObject({ reflection: {} });
+    expect(await readReview(studentId, next.id)).toBeNull();
+    expect(renderer.root.findByType(TrainingWeekStrip).props.strip.selectedDay.id).toBe(via === 'strip' ? day.id : next.id);
+  } finally {
+    act(() => useStudentTabsStore.setState({ trainingHandoff: null, videoNotificationDay: null }));
+  }
+});
+
+test('134F1 rows belonging to a different day abort finish with the existing save error', async () => {
+  const { day, next } = serveFinishDays();
+  servedPlan = { ...plan, days: [{ ...day, exercises: next.exercises }] };
+  await mount();
+  await press('＋ Add set'); await press('Hide keyboard');
+  await tapFinish();
+  expect(logBodies()).toHaveLength(0);
+  expect(jest.mocked(authenticatedRequest).mock.calls.some(([path]) => path.endsWith('/complete'))).toBe(false);
+  expect(Alert.alert).toHaveBeenCalledWith(t('student.setEntrySheet.copy010'), t('student.todayWorkoutViewModelRecordingError.copy004'));
+});
+
+test.each([false, true])('134F1 D1 sendNow does not block D2 after fill (reduced motion: %s)', async reduced => {
+  jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(reduced);
+  const { day, next } = serveFinishDays();
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path === '/sets/log') await wait;
+    return request(path, options);
+  });
+  const send = SetSyncQueue.prototype.sendNow;
+  const sending = jest.spyOn(SetSyncQueue.prototype, 'sendNow').mockImplementation(async function (this: SetSyncQueue, ...args) {
+    await wait;
+    return send.apply(this, args);
+  });
+  await mount();
+  await act(async () => renderer.root.findByType(AllDayBody).props.onSave({ ...sheetRows()[0], weightText: '90' }));
+  await pressControl('finish-workout');
+  await press('Mark all done');
+  const selected = () => renderer.root.findByType(TrainingWeekStrip).props.strip.selectedDay.id;
+  const completions = () => jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path.endsWith('/complete'));
+  try {
+    expect(sending).toHaveBeenCalledWith(day.id, false);
+    if (!reduced) {
+      await selectBenchDay(next.id);
+      expect(selected()).toBe(day.id);
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 550)); });
+    }
+    await selectBenchDay(next.id);
+    expect(selected()).toBe(next.id);
+    expect(completions()).toHaveLength(0);
+  } finally {
+    await act(async () => { release(); await new Promise(resolve => setTimeout(resolve, 50)); });
+  }
+  expect(completions()).toHaveLength(1);
+  expect(completions()[0][0]).toContain(day.id);
+  expect(completions()[0][1]?.body).toMatchObject({ fill: [{ plan_exercise_id: day.exercises[0].id, weight_kg: '90' }] });
+  expect(selected()).toBe(next.id);
+  expect(renderer.root.findAllByType(WorkoutCompletionFlowView)).toHaveLength(0);
+});
+
+test.each(['video notification', 'chat'])('134F1 local finish failure resumes a deferred %s jump', async via => {
+  jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
+  const { day, next } = serveFinishDays();
+  await mount();
+  await press('＋ Add set'); await press('Hide keyboard');
+  let reject!: (error: Error) => void;
+  const blocked = new Promise<never>((_, fail) => { reject = fail; });
+  const enqueue = jest.spyOn(SetSyncQueue.prototype, 'enqueue').mockReturnValueOnce(blocked);
+  await pressControl('finish-workout');
+  await press('Mark all done');
+  expect(enqueue).toHaveBeenCalled();
+  try {
+    if (via === 'video notification') await act(async () => useStudentTabsStore.setState({ videoNotificationDay: { studentId, dayId: next.id } }));
+    else await act(async () => useStudentTabsStore.getState().handoffTraining({ plan: servedPlan, dayID: next.id, existingLogs: [] }));
+    expect(renderer.root.findByType(TrainingWeekStrip).props.strip.selectedDay.id).toBe(day.id);
+    await act(async () => reject(new Error('Local write failed')));
+    expect(Alert.alert).toHaveBeenCalled();
+    expect(renderer.root.findByType(TrainingWeekStrip).props.strip.selectedDay.id).toBe(next.id);
+    expect(jest.mocked(authenticatedRequest).mock.calls.some(([path]) => path.endsWith('/complete'))).toBe(false);
+  } finally {
+    act(() => useStudentTabsStore.setState({ trainingHandoff: null, videoNotificationDay: null }));
+  }
+});
+
+test('134F1 closing the D1 reward resumes a deferred jump before the completion response', async () => {
+  jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
+  const { day, next } = serveFinishDays();
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path.endsWith('/complete')) await wait;
+    return request(path, options);
+  });
+  await mount();
+  await pressControl('finish-workout');
+  await press('Mark all done');
+  try {
+    const flow = renderer.root.findByType(WorkoutCompletionFlowView);
+    expect(flow.props.dayId).toBe(day.id);
+    expect(flow.props.sending).toBe(true);
+    await act(async () => useStudentTabsStore.setState({ videoNotificationDay: { studentId, dayId: next.id } }));
+    expect(renderer.root.findByType(TrainingWeekStrip).props.strip.selectedDay.id).toBe(day.id);
+    await act(async () => flow.props.onFinish({}));
+    expect(renderer.root.findByType(TrainingWeekStrip).props.strip.selectedDay.id).toBe(next.id);
+    expect(await readReview(studentId, day.id)).toMatchObject({ reflection: {} });
+    expect(await readReview(studentId, next.id)).toBeNull();
+  } finally {
+    await act(async () => { useStudentTabsStore.setState({ videoNotificationDay: null }); release(); });
+  }
 });

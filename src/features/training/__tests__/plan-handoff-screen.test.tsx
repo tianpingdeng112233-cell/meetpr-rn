@@ -28,7 +28,7 @@ import { planKeys, type PlanDetail } from '@/api/domains/plans';
 import { setLocaleOverride, t } from '@/i18n';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFocusEffect } from 'expo-router';
-import { Alert, AppState, Modal, ScrollView, Text, View } from 'react-native';
+import { AccessibilityInfo, Alert, AppState, Modal, ScrollView, Text, View } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { FinishWorkoutButton } from '../FinishWorkoutButton';
 import { resetVideoUploadStoreForTests, useVideoUploadStore } from '../video-upload/store';
@@ -865,7 +865,7 @@ test('134 upgrade with a previous failed set silently accepts, then introduces o
 
 test.each([false, true])('134 restored offline result counts only for initialization (existing receipt: %s)', async existing => {
   noticeFixture('queued');
-  if (existing) await AsyncStorage.setItem(receiptKey('queued'), '{}');
+  if (existing) await AsyncStorage.setItem(receiptKey('queued'), noticeRecord({}));
   const day = servedPlan.days[0];
   const ex = day.exercises[0];
   await AsyncStorage.setItem('training.set-sync.v1.' + studentId, JSON.stringify({ confirmed: {}, pending: [{
@@ -915,7 +915,7 @@ test('134 recording during handoff fallback immediately receives only the known 
 test('134 startup overlay holds both introductions, then the next cycle is accepted without switching days', async () => {
   const fixture = noticeFixture('overlay');
   fixture.next = true;
-  await AsyncStorage.setItem(receiptKey('overlay'), JSON.stringify({ [plan.id]: [1, 1, 0] }));
+  await AsyncStorage.setItem(receiptKey('overlay'), noticeRecord(w1));
   await AsyncStorage.setItem('meetpr.rest-ring.intro.v1.' + studentId, '{"settingsSeen":true}');
   const tree = (blocked: boolean) => <QueryClientProvider client={client}>
     <StartupOverlayContext.Provider value={blocked}><TodayWorkoutView /></StartupOverlayContext.Provider>
@@ -943,7 +943,8 @@ test('134 ended binding is disabled and a new binding to the same coach gets a s
   await openNotices();
   expect(await AsyncStorage.getItem(receiptKey('before'))).toBeNull();
   expect(copy()).not.toContain('Accept plan');
-  fixture.binding = { ...fixture.binding, ended_at: null, id: 'after', responded_at: '2026-09-02T00:00:00Z' };
+  // Rebind on the next training day, after the September 1 history below.
+  fixture.binding = { ...fixture.binding, ended_at: null, id: 'after', responded_at: new Date(2026, 8, 2, 4).toISOString() };
   servedPlan = { ...servedPlan, published_at: '2026-09-01T00:00:00Z' };
   fixture.next = true;
   fixture.upcoming = { ...fixture.upcoming, published_at: '2026-09-03T00:00:00Z' };
@@ -1026,7 +1027,7 @@ test('134 traditional Chinese half-week receipt and compact layout for eight ses
 
 test('134 a publication arriving during an open date intro waits for the next safe entry', async () => {
   const fixture = noticeFixture('busy-intro');
-  await AsyncStorage.setItem(receiptKey('busy-intro'), JSON.stringify({ [plan.id]: [1, 1, 0] }));
+  await AsyncStorage.setItem(receiptKey('busy-intro'), noticeRecord(w1));
   await openNotices();
   expect(copy()).toContain('You can move training days');
   fixture.next = true;
@@ -1411,18 +1412,13 @@ test.each(['complete', 'failed'])('134K5 cycling a %s result accepts only a chan
   expect(await AsyncStorage.getItem(key)).toBe(noticeRecord(status === 'complete' ? bothCycles : w1, bothCycles));
 });
 
-test.each(['uninitialized', 'initialized'])('134K old %s storage keeps its receipt semantics without comparing clocks', async kind => {
-  noticeFixture(kind);
-  const key = receiptKey(kind);
-  const uninitialized = kind === 'uninitialized';
-  const legacy = uninitialized ? 1 : { ...w1, pendingTrainingAt: 4102444800000 };
-  await AsyncStorage.setItem(key, JSON.stringify(legacy));
-  throughWeek(2);
+test.each(['{', '{"received":false}'])('134F4 invalid notice storage starts fresh (%s)', async raw => {
+  const fixture = noticeFixture('invalid-' + raw.length);
+  const key = receiptKey(fixture.binding.id);
+  await AsyncStorage.setItem(key, raw);
   await openNotices();
-  const known = { [plan.id]: [2, 1, 0] };
-  expect(await AsyncStorage.getItem(key)).toBe(noticeRecord(uninitialized ? known : w1, known));
-  if (uninitialized) expect(copy()).not.toContain('Accept plan');
-  else expect(copy()).toContain('Strength · Added W2 · 1 session');
+  expect(copy()).toContain('Alex published a new plan');
+  expect(await AsyncStorage.getItem(key)).toBe(noticeRecord({}, w1));
 });
 
 test('134K training during a blocked refresh receives W5 immediately and leaves W6 pending', async () => {
@@ -1452,3 +1448,57 @@ test('134K training during a blocked refresh receives W5 immediately and leaves 
   await reloadPlans();
   expect(await AsyncStorage.getItem(key)).toBe(noticeRecord(five, { [plan.id]: [6, 1, 0] }));
 });
+
+test('134F1 back to current training cannot leave the upcoming cycle during finish animation', async () => {
+  jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(false);
+  await mount();
+  await press('Next week'); await settle();
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path.endsWith('/complete')) return { id: 'completion', plan_day_id: upcoming.days[0].id,
+      student_id: studentId, source: 'manual', completed_at: new Date().toISOString() } as never;
+    return request(path, options);
+  });
+  await act(async () => renderer.root.findAllByProps({ testID: 'finish-workout' })[0].props.onPress());
+  await press('Mark all done');
+  await press('Back to current training'); await settle();
+  expect(copy()).toContain('Next block · 4 weeks');
+});
+
+test.each(['02:00', 'previous noon'])('134F2 a set at %s counts for a 01:00 binding on the same training day', async when => {
+  const fixture = noticeFixture('early-binding-' + when);
+  fixture.binding.responded_at = new Date(2026, 7, 21, 1).toISOString();
+  fixture.history = [{ id: 'early', student_id: studentId, plan_exercise_id: 'elsewhere', set_index: 0,
+    weight_kg: '80', reps: 5, completed: true, failed: false, logged_date: '2026-08-20',
+    logged_at: (when === '02:00' ? new Date(2026, 7, 21, 2) : new Date(2026, 7, 20, 12)).toISOString() }];
+  await openNotices();
+  expect(copy()).not.toContain('Accept plan');
+  expect(await AsyncStorage.getItem(receiptKey(fixture.binding.id))).toBe(noticeRecord(w1));
+});
+
+test.each(['released', 'drained', 'prepared', 'before binding'])(
+  '134F3 upgrade counts only a released completion from this binding (%s)', async scenario => {
+    const fixture = noticeFixture('gate-' + scenario);
+    const day = servedPlan.days[0];
+    throughWeek(2);
+    const startedAt = scenario === 'before binding' ? '2026-07-10T12:00:00Z' : '2026-09-01T12:00:00Z';
+    await AsyncStorage.setItem('training.completion-gate.v1.' + studentId, JSON.stringify({
+      [day.id]: { completed: false, released: scenario !== 'prepared', startedAt, body: { fill_remaining: true } },
+    }));
+    const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+    jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+      if (!path.endsWith('/complete')) return request(path, options);
+      if (scenario !== 'drained') throw new TypeError('Network request failed');
+      return { id: 'completion', plan_day_id: day.id, student_id: studentId, source: 'manual', completed_at: startedAt } as never;
+    });
+    const sync = accountSetSync(studentId);
+    await sync.gate.ready;
+    await settle();
+    expect(sync.gate.pendingDays()).toEqual(scenario === 'prepared' || scenario === 'drained' ? [] : [day.id]);
+    await openNotices();
+    const trained = scenario === 'released' || scenario === 'drained';
+    const known = { [plan.id]: [2, 1, 0] };
+    expect(await AsyncStorage.getItem(receiptKey(fixture.binding.id))).toBe(noticeRecord(trained ? known : {}, known));
+    expect(copy().includes('Accept plan')).toBe(!trained);
+  },
+);

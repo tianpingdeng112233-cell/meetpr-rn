@@ -8,22 +8,20 @@ import { useSessionStore } from '@/api/session';
 import storage from '@/demo/storage';
 import { decidePlanNotice, type NoticePlan, type PlanReceipts } from '@/domain/plan/plan-notice';
 import { recommendedDate } from '@/domain/plan/sequence';
-import { localDateText } from '@/domain/plan/workout-date-policy';
+import { gymDayToday } from '@/domain/plan/workout-date-policy';
 import { storageQueue } from './set-sync/queue';
+import type { RestoredHistory } from './set-sync/runtime';
 
 const receipts = z.record(z.string(), z.tuple([z.number(), z.number(), z.number()]));
 const noticeState = z.object({ received: receipts.nullable(), known: receipts, trainedBefore: z.boolean() });
 type NoticeState = z.infer<typeof noticeState>;
 
 function readState(raw: string | null): NoticeState {
-  const stored = raw ? JSON.parse(raw) : null;
-  // A legacy number means training preceded initialization. Never use its clock value.
-  if (stored === null || typeof stored === 'number') return { received: null, known: {}, trainedBefore: stored !== null };
-  if ('received' in stored) return noticeState.parse(stored);
-  // In the old flat map only the accepted positions establish what was known.
-  delete stored.pendingTrainingAt;
-  const received = receipts.parse(stored);
-  return { received, known: received, trainedBefore: false };
+  if (raw) {
+    try { return noticeState.parse(JSON.parse(raw)); }
+    catch { /* An unreadable record follows the same first-run rules as a missing one. */ }
+  }
+  return { received: null, known: {}, trainedBefore: false };
 }
 
 type Summary = PlanHandoff['plans'][number];
@@ -72,7 +70,7 @@ type Input = {
   handoff: ReturnType<typeof usePlanHandoff>;
   selected?: PlanDetail;
   history?: readonly SetLog[];
-  restoredSets: Promise<readonly SetLog[]>;
+  restoredHistory: Promise<RestoredHistory>;
   eligible: boolean;
 };
 
@@ -91,7 +89,7 @@ function updateReceipts(key: string, active: () => boolean,
   });
 }
 
-export function usePlanNotice({ today, studentId, binding, handoff, selected, history, restoredSets, eligible }: Input) {
+export function usePlanNotice({ today, studentId, binding, handoff, selected, history, restoredHistory, eligible }: Input) {
   const client = useQueryClient();
   const login = useSessionStore(state => state.user);
   const key = login?.role === 'coached_student' && binding?.student_id === studentId && binding.id &&
@@ -105,14 +103,14 @@ export function usePlanNotice({ today, studentId, binding, handoff, selected, hi
   const receivedVersions = useRef(new Map<string, string>());
   const snapshot = useMemo(() => {
     if (!key || !binding || !fresh || !selected) return;
-    const since = binding.responded_at ? localDateText(new Date(binding.responded_at)) : '';
+    const since = binding.responded_at ? gymDayToday(new Date(binding.responded_at)) : '';
     const isHistory = (log: SetLog) => log.student_id === studentId && !log.filled_by && log.logged_date >= since;
     const plans = fresh.plans.filter(plan => belongsToBinding(plan, binding));
     const trainedBefore = binding.first_run?.has_settled_day || plans.some(plan => plan.completed_training_days > 0) ||
       history?.some(isHistory);
     const candidates = plans.filter(plan => plan.handoff_status !== 'past' || plan.id === selected.id);
     const version = (plan: Summary) => [key, plan.updated_at, plan.total_training_days].join(':');
-    return { key, candidates, selected, version, trainedBefore, isHistory, refreshedAt, revision };
+    return { key, candidates, selected, version, trainedBefore, isHistory, since, refreshedAt, revision };
   }, [key, binding, fresh, history, studentId, revision, refreshedAt, selected]);
   type Snapshot = NonNullable<typeof snapshot>;
   const [result, setResult] = useState<{ snapshot: Snapshot; plans: NoticePlan[]; record: PlanReceipts }>();
@@ -133,14 +131,15 @@ export function usePlanNotice({ today, studentId, binding, handoff, selected, hi
     let cancelled = false;
     const valid = () => !cancelled && active();
     const batch = snapshot;
-    const { key, candidates, trainedBefore, isHistory, version, selected } = batch;
+    const { key, candidates, trainedBefore, isHistory, since, version, selected } = batch;
     // A global invalidation after a set save shouldn't download already accepted cycles.
     const needed = candidates.filter(plan => plan.id === selected.id || receivedVersions.current.get(plan.id) !== version(plan));
     async function load() {
-      const [restored, plans] = await Promise.all([restoredSets, Promise.all(needed.map(plan => readPlan(client, plan, selected)))]);
+      const [restored, plans] = await Promise.all([restoredHistory, Promise.all(needed.map(plan => readPlan(client, plan, selected)))]);
       if (!valid()) return;
       const state = await updateReceipts(key, valid, saved => {
-        const history = saved.trainedBefore || restored.some(isHistory) || trainedBefore;
+        const history = saved.trainedBefore || restored.sets.some(isHistory) ||
+          restored.completionDays.some(day => !day || day >= since) || trainedBefore;
         if (!saved.received && history === undefined) return null;
         const received = decidePlanNotice(saved.received, plans, !!history).record;
         // Only replace tails we actually read. Unchanged cycles can skip the detail request.
@@ -157,7 +156,7 @@ export function usePlanNotice({ today, studentId, binding, handoff, selected, hi
     }
     void load().catch(() => { if (valid()) setFailed(snapshot); });
     return () => { cancelled = true; };
-  }, [client, snapshot, active, restoredSets]);
+  }, [client, snapshot, active, restoredHistory]);
 
   const current = snapshot && result?.snapshot === snapshot ? result : undefined;
   const contents = current && JSON.stringify(current.snapshot.candidates.map(plan => [plan.id, current.snapshot.version(plan)]));

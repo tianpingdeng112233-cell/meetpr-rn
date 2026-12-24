@@ -305,7 +305,8 @@ test.each([
     expect(live.days).toHaveLength(count);
     expect(recommendedDate(live, live.days[scene === 'half' ? 18 : scene === 'extended' ? 16 : 0])).toBe(first);
     const raw = await memoryStorage.getItem('training.plan-notice.v1.' + binding.student_id + '.' + binding.id);
-    expect(raw ? JSON.parse(raw)[current_plan_id!] : null).toEqual(prior);
+    const positions = { [current_plan_id!]: prior };
+    expect(raw ? JSON.parse(raw) : null).toEqual(prior ? { received: positions, known: positions, trainedBefore: false } : null);
     expect(binding.coach_display_name).toBe('陈教练');
     expect(live.name).toBe(scene === 'next' ? '赛前强度期' : '冬季力量期');
   } finally {

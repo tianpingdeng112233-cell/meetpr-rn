@@ -26,7 +26,9 @@ function seed(today: string) {
     void memoryStorage.setItem('meetpr.rest-ring.intro.v1.' + user.id, '{"settingsSeen":true}');
     if (notice !== 'first') {
       const last = notice === 'half' ? [5, 3, 1] : [4, 6, 3];
-      void memoryStorage.setItem('training.plan-notice.v1.' + user.id + '.' + binding.id, JSON.stringify({ [plan.id]: last }));
+      const received = { [plan.id]: last };
+      void memoryStorage.setItem('training.plan-notice.v1.' + user.id + '.' + binding.id,
+        JSON.stringify({ received, known: received, trainedBefore: false }));
     }
   }
   return data;
