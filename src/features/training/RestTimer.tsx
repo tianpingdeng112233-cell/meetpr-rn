@@ -64,6 +64,7 @@ type Props = RestTarget & {
   studentId: string;
   visible: boolean;
   startupBlocked?: boolean;
+  onBusyChange?: (busy: boolean) => void;
   top?: number;
   bottom?: number;
   completionSignal?: number;
@@ -128,6 +129,7 @@ export function RestTimer({
   accessory,
   visible,
   startupBlocked = false,
+  onBusyChange,
   top = 0,
   bottom = 94,
   completionSignal = 0,
@@ -412,6 +414,8 @@ export function RestTimer({
   const hintOnRight = ringLeft + RING / 2 < area.width / 2;
   const hintText = scheme === "light" ? colors.holdTrack : colors.textPrimary;
   const settingsVisible = canPresent && !!preference && settings === "first";
+  const busy = running || settingsVisible || settings === "manual";
+  useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
   const hintVisible =
     canPresent && !!preference && hint && !settings && !running && !done;
   useEffect(() => {

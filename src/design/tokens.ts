@@ -37,6 +37,18 @@ export const palette = {
   goldMuted: { light: '#B8935A', dark: '#B8935A' },
   goldGradientStart: { light: '#D97706', dark: '#E08F0F' },
   goldGradientEnd: { light: '#F5B93C', dark: '#FFC93C' },
+  finishBase: { light: '#FBF8F1', dark: '#17120A' },
+  finishInk: { light: '#8A3F05', dark: '#FFD98A' },
+  finishStart: { light: '#FFE6B0', dark: '#3F2D0F' },
+  finishEnd: { light: '#FFD27C', dark: '#6A4A14' },
+  exerciseTrack: { light: '#FDEFC4', dark: '#332813' },
+  exerciseStart: { light: '#FFD066', dark: '#FFD98A' },
+  exerciseEnd: { light: '#F7AE2B', dark: '#F5A623' },
+  noteBadge: { light: '#5C3610', dark: '#7A4E1A' },
+  noteBadgeText: { light: '#FFFFFF', dark: '#FFF4E0' },
+  coachNoteBase: { light: '#E6E9EF', dark: '#212126' },
+  setCameraBackground: { light: '#EEF0F3', dark: '#26262A' },
+  setCameraIcon: { light: '#374151', dark: '#D6D6DA' },
   holdTrack: { light: '#17120A', dark: '#17120A' },
   goldBarDeep: { light: '#A9731C', dark: '#A9731C' },
   bgBase: { light: '#F5F6F8', dark: '#0A0A0C' },
@@ -220,7 +232,7 @@ export const spacing = {
   space1: 4, space2: 8, space3: 12, space4: 16, space5: 20, space6: 24,
   xs: 4, sm: 8, md: 12, base: 16, lg: 24, xl: 32, xxl: 48, xxxl: 64,
   pageHorizontal: 20, compactPageHorizontal: 16, cardHorizontal: 16,
-  minimumHitTarget: 44, completionControlHeight: 58,
+  minimumHitTarget: 44, completionControlHeight: 52,
 } as const;
 
 export const radius = {

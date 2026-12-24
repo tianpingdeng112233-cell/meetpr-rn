@@ -40,7 +40,7 @@ export function VideoCompletionControl({ studentId, videos, waiting, showSummary
       </Pressable> : null}
     </View> : null}
     {children}
-    {visible ? <Text style={{ ...font.body(12), color: colors.textSecondary }}>{t('student.videoDelivery.holdHint')}</Text> : null}
+    {visible ? <Text style={{ ...font.body(12), color: colors.textSecondary }}>{t('student.videoDelivery.finishHint')}</Text> : null}
     {recovery}
   </View>;
 }

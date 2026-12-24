@@ -15,7 +15,7 @@ import type { VideoBadgeInfo } from '@/features/video-player/types';
 import { hydrateVideoUploads, useVideoUploadStore } from './store';
 import { EMPTY_VIDEO_UPLOAD, type VideoUploadRecord } from './model';
 import { latestVideoFeedbackId, playableSetVideo, type ReplayVideo } from './completed-replay';
-import { SetVideoCamera, setVideoCameraState } from './SetVideoCamera';
+import { setCameraTarget, SetVideoCamera, setVideoCameraState } from './SetVideoCamera';
 import { hasVideoDeliveryFailure } from './delivery-failures';
 import { useVideoDeliveryRetry } from './VideoDeliveryRecovery';
 
@@ -23,9 +23,17 @@ type ReplaySelection = ReplayVideo & { badge: VideoBadgeInfo };
 const ReplayContext = createContext<{ studentId: string; videos: readonly StudentVideo[]; play: (selection: ReplaySelection) => void }>({ studentId: '', videos: [], play: () => {} });
 
 /** One list request for all rows, kept separate from editable attachment hydration. */
-export function CompletedVideoReplayProvider({ studentId, children, onNavigate }: { studentId: string; children: ReactNode; onNavigate?: () => void }) {
+export function CompletedVideoReplayProvider({ studentId, children, onNavigate, onVideoActivity }: {
+  studentId: string; children: ReactNode; onNavigate?: () => void;
+  onVideoActivity?: (id: string, active: boolean) => void;
+}) {
   const router = useRouter();
   const [selection, setSelection] = useState<ReplaySelection | null>(null);
+  useEffect(() => {
+    if (!selection || !onVideoActivity) return;
+    onVideoActivity('completed-replay', true);
+    return () => onVideoActivity('completed-replay', false);
+  }, [selection, onVideoActivity]);
   const [feedback, setFeedback] = useState<{ studentId: string; items: FeedbackItem[] } | null>(null);
   const shell = useUnboundShell();
   const videoId = shell ? null : selection?.attachmentId ?? null;
@@ -84,7 +92,7 @@ export function CompletedVideoGroup({ sets, children, compact = false }: { sets:
   const shell = useUnboundShell();
   const failed = !shell && resolved.some(set => hasVideoDeliveryFailure(set.entry));
   const hasVideo = failed || resolved.some(set => set.video !== null || set.entry.status !== 'none');
-  const width = compact ? (hasVideo ? spacing.xxl : 0) : failed ? 100 : hasVideo ? 22 : 0;
+  const width = compact ? (hasVideo ? setCameraTarget.width : 0) : failed ? 100 : hasVideo ? 22 : 0;
   return <VideoColumnContext.Provider value={width}>{children(hasVideo)}</VideoColumnContext.Provider>;
 }
 
@@ -105,14 +113,15 @@ export function CompletedSetVideo({ setLogId, stableSetId, badge, compact = fals
       || (entry.status === 'uploaded' && entry.setLogId && entry.attachmentId));
     if (shell && !delivered) return null;
     if (!video && entry.status === 'none') return reserveColumn ? <View testID="completed-video-placeholder" style={{ width: reserveColumn }} /> : null;
-    const target = reserveColumn ? { width: reserveColumn, height: reserveColumn }
-      : { width: spacing.point40, minHeight: spacing.minimumHitTarget };
+    // Only the training page reserves a column; history keeps its small icon.
+    const large = reserveColumn > 0;
+    const target = large ? setCameraTarget : { width: spacing.point40, minHeight: spacing.minimumHitTarget };
     const transferring = entry.status === 'uploading';
     const state = setVideoCameraState(entry, Boolean(delivered));
     return <Pressable accessibilityRole="button" accessibilityValue={transferring ? { min: 0, max: 100, now: Math.round(entry.progress * 100) } : undefined} accessibilityLabel={t(delivered ? 'chat.playVideo' : state === 'failed' ? 'student.videoDelivery.notUploaded' : 'student.videoUpload.sending')}
-      disabled={!delivered} onPress={() => { if (delivered && video) play({ ...video, badge }); }}
+      feedback={delivered ? 'standard' : 'none'} disabled={!delivered} onPress={() => { if (delivered && video) play({ ...video, badge }); }}
       style={{ ...target, alignItems: 'center', justifyContent: 'center' }}>
-      <SetVideoCamera state={state} />
+      <SetVideoCamera compact={large} state={state} />
     </Pressable>;
   }
   if (!shell && hasVideoDeliveryFailure(entry) && indicatorSetId) {

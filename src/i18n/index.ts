@@ -38,6 +38,11 @@ const PLURAL_COUNT_INDEX: Record<string, number> = {
   'student.historyEntriesView.copy004': 1,
   'student.onboardingSummaryFormatter.copy005': 1,
   'student.todayWorkoutScreen.copy020': 2,
+  'training.finish.progress': 2,
+  'planNotice.total': 1,
+  'planNotice.added': 1,
+  'planNotice.partial': 1,
+  'planNotice.acceptedPartial': 1,
 };
 let localeOverride: Locale | null = null;
 

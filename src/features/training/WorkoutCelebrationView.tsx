@@ -1,13 +1,16 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
-import { useId, useMemo } from 'react';
+import { recordReview, studentScope } from '@/analytics/student-action';
+import { useEffect, useId, useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import Svg, { Circle, Defs, Ellipse, G, LinearGradient, Path, RadialGradient, Stop } from 'react-native-svg';
 import { AppButton, font, radius, useColors, type Colors } from '@/design';
-import { RewardEntrance, RewardMedalMotion, RewardShimmer, useRewardCount } from '@/design/TrainingRewardMotion';
+import { RewardEntrance, RewardMedalMotion, RewardShimmer, useReducedRewardMotion, useRewardCount } from '@/design/TrainingRewardMotion';
 import { GradientFill } from '@/design/GradientFill';
 import { t } from '@/i18n';
 import type { WorkoutCompletionPresentation } from './completion-presentation';
+
+const reviewDelay = 820;
 
 /** Medal geometry is shared by the animated and reduced-motion terminal frame. */
 function CelebrationMedal() {
@@ -43,7 +46,8 @@ function CelebrationMedal() {
   );
 }
 
-export function WorkoutCelebrationView({ presentation, streak = null, onOpenReview, onFinish, saving = false, sending = false, autoClosePending = false }: {
+export function WorkoutCelebrationView({ dayId, presentation, streak = null, onOpenReview, onFinish, saving = false, sending = false, autoClosePending = false }: {
+  dayId?: string;
   presentation: WorkoutCompletionPresentation;
   streak?: number | null;
   onOpenReview: () => void;
@@ -55,6 +59,16 @@ export function WorkoutCelebrationView({ presentation, streak = null, onOpenRevi
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { width, height } = useWindowDimensions();
+  const reduced = useReducedRewardMotion();
+  useEffect(() => {
+    const owner = studentScope();
+    if (!dayId || !owner || reduced === null) return;
+    if (reduced) { recordReview(dayId, 'reward', 'shown'); return; }
+    const timer = setTimeout(() => {
+      if (owner === studentScope()) recordReview(dayId, 'reward', 'shown');
+    }, reviewDelay);
+    return () => clearTimeout(timer);
+  }, [dayId, reduced]);
   const glowId = useId();
   const completedCount = useRewardCount(presentation.completedSuccessfulSets);
   return (
@@ -89,8 +103,8 @@ export function WorkoutCelebrationView({ presentation, streak = null, onOpenRevi
         </View>
         <RewardEntrance delay={600} slide><Text style={styles.meta}>{presentation.metaText}</Text></RewardEntrance>
         {streak !== null ? <RewardEntrance delay={730} slide style={styles.streak}><MaterialCommunityIcons name="fire" size={14} color={colors.gold500} /><Text style={styles.streakText}>{t('student.workoutCompletionFlowView.copy007', [streak])}</Text></RewardEntrance> : null}
-        <RewardEntrance delay={820} style={styles.buttons}>
-          <View style={{ borderRadius: radius.control, overflow: 'hidden' }}><AppButton haptic="none" variant="primary" fullWidth={false} label={t('student.workoutCompletionFlowView.copy002')} onPress={onOpenReview} disabled={saving} /><RewardShimmer /></View>
+        <RewardEntrance delay={reviewDelay} style={styles.buttons}>
+          <View style={{ borderRadius: radius.control, overflow: 'hidden' }}><AppButton haptic="none" variant="primary" fullWidth={false} label={t('student.workoutCompletionFlowView.copy002')} onPress={() => { if (dayId) recordReview(dayId, 'reward', 'open'); onOpenReview(); }} disabled={saving} /><RewardShimmer /></View>
           <Pressable accessibilityRole="button" accessibilityLabel={t('student.workoutCompletionFlowView.copy003')} disabled={saving} onPress={onFinish} style={({ pressed }) => [styles.finish, { opacity: pressed ? 0.85 : 1, transform: [{ scale: pressed ? 0.97 : 1 }] }]}><Text style={styles.finishText}>{t('student.workoutCompletionFlowView.copy003')}</Text></Pressable>
         </RewardEntrance>
         {autoClosePending ? <Text style={styles.meta}>{t('student.workoutCompletionFlowView.autoClose')}</Text> : null}

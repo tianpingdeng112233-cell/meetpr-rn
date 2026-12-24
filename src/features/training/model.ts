@@ -16,6 +16,14 @@ export type TrainingLoadState =
 
 export type DraftStatus = 'pending' | 'complete' | 'failed';
 
+export function setResultStatus(result?: { completed: boolean; failed?: boolean }): DraftStatus {
+  return result?.failed ? 'failed' : result?.completed ? 'complete' : 'pending';
+}
+
+export function hasNewSetResult(before: DraftStatus, after: DraftStatus) {
+  return after !== 'pending' && after !== before;
+}
+
 export type WorkoutSetDraft = {
   /** Absent on existing prescription drafts. */
   kind?: 'extra' | 'added' | 'warmup';

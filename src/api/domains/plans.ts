@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import type { WeekDateChange } from '@/domain/plan/week-strip';
+import { setKeys, type SetLogsResponse } from './sets';
 import { ApiError } from '../client';
 
 import { authenticatedRequest, useSessionStore } from '../session';
@@ -148,28 +149,29 @@ function handoffStorage(): Pick<typeof import('@react-native-async-storage/async
   return isDemoMode() ? memoryStorage : native.default ?? native;
 }
 
-async function handoff(studentId: string): Promise<PlanHandoff> {
+async function handoff(studentId: string): Promise<PlanHandoff & { source?: 'network' | 'cache' | 'legacy' }> {
   const id = UuidSchema.parse(studentId);
   const owner = useSessionStore.getState().user?.id ?? id;
   const key = `plans.handoff.v1.${owner}.${id}`;
   try {
     const result = PlanHandoffSchema.parse(await authenticatedRequest(`/students/${id}/plan-handoff`, { schema: PlanHandoffSchema }));
     try { await handoffStorage().setItem(key, JSON.stringify(result)); } catch { /* Cache failure must not hide a fresh server response. */ }
-    return result;
+    return { ...result, source: 'network' };
   } catch (error) {
     // An explicitly revoked binding is authoritative, not an offline condition.
     if (error instanceof ApiError && (error.status === 401 || error.status === 403)) throw error;
     try {
       const raw = await handoffStorage().getItem(key);
       const cached = raw ? PlanHandoffSchema.safeParse(JSON.parse(raw)) : null;
-      if (cached?.success && cached.data.plans.every(plan => plan.trainee_id === id)) return cached.data;
+      if (cached?.success && cached.data.plans.every(plan => plan.trainee_id === id)) return { ...cached.data, source: 'cache' };
     } catch { /* Old/corrupt caches must not prevent the deployment fallback. */ }
     const { plans } = await list(id);
     const current = selectLegacyCurrentPlan(plans);
-    return PlanHandoffSchema.parse({ current_plan_id: current?.id ?? null, plans: plans.map(plan => ({
+    const fallback = PlanHandoffSchema.parse({ current_plan_id: current?.id ?? null, plans: plans.map(plan => ({
       ...plan, completed_training_days: 0, total_training_days: 0,
       handoff_status: plan.id === current?.id ? 'current' : 'past',
     })) });
+    return { ...fallback, source: 'legacy' };
   }
 }
 
@@ -333,8 +335,20 @@ export function useDayCompletion(planId: string, undo = false) {
       if (context?.previous)
         queryClient.setQueryData(planKeys.detail(planId), context.previous);
     },
-    onSuccess: (completion, input) => {
+    onSuccess: (completion, input, context) => {
       const dayId = typeof input === 'string' ? input : input.dayId;
+      const previous = context?.previous;
+      if (undo && previous) {
+        // The plan can refresh before its logs. Drop only the fills deleted by this undo.
+        const day = previous.days.find(item => item.id === dayId);
+        const exercises = new Set(day?.exercises.map(ex => ex.id));
+        const ranges = { queryKey: [...setKeys.all, previous.trainee_id] };
+        void queryClient.cancelQueries(ranges);
+        queryClient.setQueriesData<SetLogsResponse>(ranges, data => data && ({
+          logs: data.logs.filter(log => !log.filled_by ||
+            (log.plan_day_id !== dayId && !exercises.has(log.plan_exercise_id ?? ''))),
+        }));
+      }
       queryClient.setQueryData<PlanDetail>(
         planKeys.detail(planId),
         (plan) =>
@@ -344,6 +358,10 @@ export function useDayCompletion(planId: string, undo = false) {
               day.id === dayId
                 ? {
                     ...day,
+                    exercises: undo ? day.exercises.map(exercise => ({
+                      ...exercise,
+                      sets: exercise.sets.map(set => set.filled_by ? { ...set, filled_by: null } : set),
+                    })) : day.exercises,
                     completed_at: completion?.completed_at ?? null,
                     actual_completion_date: completion?.actual_completion_date ?? null,
                     completion_source: completion?.source ?? null,

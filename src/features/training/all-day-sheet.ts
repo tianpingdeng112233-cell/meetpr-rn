@@ -243,11 +243,12 @@ export function allDayLogRequest(row: WorkoutSetDraft): SetLogUpsertRequest {
 }
 
 /** An exercise check saves its rows. A day hold only needs ordinary writes for optional sets. */
-export function completionWrites(sheet: AllDaySheet, exerciseId?: string) {
-  return sheet.exercises.filter(block => !exerciseId || block.exercise.id === exerciseId).flatMap(block =>
-    block.rows.filter(row => row.kind !== 'warmup' || Boolean(row.weightText.trim())).filter(row => !(row.kind && !row.sourceLog && !row.weightText.trim() && !row.repsText.trim() && !row.rpeText.trim()))
-      .filter(row => exerciseId || (row.kind && !row.sourceLog?.completed && !row.sourceLog?.failed))
-      .map(row => ({ row, request: allDayLogRequest(row) })));
+export function completionWrites(sheet: AllDaySheet | WorkoutSetDraft[], exerciseId?: string) {
+  const rows = Array.isArray(sheet) ? sheet : sheet.exercises.flatMap(block => block.rows);
+  return rows.filter(row => !exerciseId || row.exercise.id === exerciseId)
+    .filter(row => row.kind !== 'warmup' || Boolean(row.weightText.trim())).filter(row => !(row.kind && !row.sourceLog && !row.weightText.trim() && !row.repsText.trim() && !row.rpeText.trim()))
+    .filter(row => exerciseId || (row.kind && !row.sourceLog?.completed && !row.sourceLog?.failed))
+    .map(row => ({ row, request: allDayLogRequest(row) }));
 }
 
 /** Explicit pending edits and suggested loads need the value shown on the phone. */

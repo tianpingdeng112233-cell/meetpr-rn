@@ -11,15 +11,17 @@ import type { CalendarPage } from '@/domain/plan/week-strip';
 import { weekDateLabel, weekMoveLabel } from './week-date-label';
 import type { WeekDateSession } from './week-dates';
 
-export function useWeekDateIntro(session: WeekDateSession, eligible: boolean) {
+export function useWeekDateIntro(session: WeekDateSession, eligible: boolean, deferOpening = false) {
   const blocked = useContext(StartupOverlayContext);
   const [show, setShow] = useState(false);
+  if (show && (!eligible || blocked)) setShow(false);
   useEffect(() => {
-    if (!eligible || blocked) return;
+    // A notification may arrive after this dialog is already open. Let the athlete finish it.
+    if (!eligible || blocked || deferOpening || show) return;
     let active = true;
     void session.shouldIntroduce().then(visible => { if (active) setShow(visible); });
     return () => { active = false; };
-  }, [session, eligible, blocked]);
+  }, [session, eligible, blocked, deferOpening, show]);
   return {
     visible: show && eligible && !blocked,
     dismiss: () => { setShow(false); void session.acknowledge(); },
@@ -82,8 +84,8 @@ export function WeekDateIntro({ dismiss }: { dismiss: () => void }) {
           <Text accessibilityRole="header" style={{ ...font.body(19, 'semibold'), color: colors.textPrimary, marginTop: 20, marginBottom: 6, textAlign: 'center' }}>{t('weekDates.title')}</Text>
           <Text style={{ ...font.body(15), lineHeight: 23, textAlign: 'center', color: colors.textSecondary }}>{t('weekDates.body')}{'\n'}{t('weekDates.arrows')}{'\n'}{t('weekDates.coach')}</Text>
           <Pressable accessibilityRole="button" accessibilityLabel={t('weekDates.ok')} onPress={dismiss}
-            style={{ marginTop: 20, minHeight: 50, justifyContent: 'center', alignItems: 'center', borderRadius: radius.pill, backgroundColor: colors.textPrimary }}>
-            <Text style={{ ...font.body(16, 'semibold'), color: colors.surfaceCard }}>{t('weekDates.ok')}</Text>
+            style={{ marginTop: 20, minHeight: 50, justifyContent: 'center', alignItems: 'center', borderRadius: radius.pill, backgroundColor: colors.ctaBackground }}>
+            <Text style={{ ...font.body(16, 'semibold'), color: colors.ctaText }}>{t('weekDates.ok')}</Text>
           </Pressable>
         </ScrollView>
       </View>

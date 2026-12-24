@@ -63,3 +63,11 @@ test('a corrupt cache is ignored and full-list requests never share the filtered
   await plansRepository.list(studentId, { includeAll: true });
   expect(authenticatedRequest).toHaveBeenLastCalledWith(`/students/${studentId}/plans?include_all=true`, expect.anything());
 });
+
+test('only a live handoff is authoritative for plan notices, never the legacy list or cached copy', async () => {
+  jest.mocked(authenticatedRequest).mockRejectedValueOnce(new Error('404')).mockResolvedValueOnce({ plans: feedback.plans })
+    .mockResolvedValueOnce(feedback).mockRejectedValueOnce(new Error('offline'));
+  expect((await plansRepository.handoff(studentId)).source).toBe('legacy');
+  expect((await plansRepository.handoff(studentId)).source).toBe('network');
+  expect((await plansRepository.handoff(studentId)).source).toBe('cache');
+});

@@ -3,7 +3,7 @@ import { studentAction, type StudentContext } from '@/analytics/student-action';
 import { allowRecorder } from '@/features/permissions/recording-permission';
 import { offerUploadNotification } from '@/features/permissions/notification-permission';
 import { configureVideoUploadChannel } from './failure-notifier';
-import { SetVideoCamera, setVideoCameraState } from './SetVideoCamera';
+import { setCameraTarget, SetVideoCamera, setVideoCameraState } from './SetVideoCamera';
 import { hasVideoDeliveryFailure } from './delivery-failures';
 import { useVideoDeliveryRetry } from './VideoDeliveryRecovery';
 import type { VideoBadgeInfo } from '@/features/video-player/types';
@@ -275,8 +275,8 @@ export function VideoAttachmentControls({
         </View> : null}
       </View>;
   if (cameraOnly) return <>
-    <Pressable accessibilityRole="button" accessibilityValue={transferring ? { min: 0, max: 100, now: percentage } : undefined} accessibilityLabel={t(cameraLabels[cameraState])} onPress={() => { if (record.status !== 'none') setDetailVisible(true); else void choose('camera'); }} style={{ width: spacing.xxl, height: spacing.xxl, justifyContent: 'center', alignItems: 'center' }}>
-      <SetVideoCamera state={cameraState} />
+    <Pressable accessibilityRole="button" accessibilityValue={transferring ? { min: 0, max: 100, now: percentage } : undefined} accessibilityLabel={t(cameraLabels[cameraState])} onPress={() => { if (record.status !== 'none') setDetailVisible(true); else void choose('camera'); }} style={{ ...setCameraTarget, justifyContent: 'center', alignItems: 'center' }}>
+      <SetVideoCamera compact state={cameraState} />
     </Pressable>
     {detailVisible ? <Modal visible animationType="slide" onRequestClose={() => setDetailVisible(false)}><View style={{ flex: 1, backgroundColor: colors.bgBase, padding: 16, paddingTop: 48 }}>
       <VideoAction icon="close" label={t('training.allDay.done')} disabled={false} onPress={() => setDetailVisible(false)} />

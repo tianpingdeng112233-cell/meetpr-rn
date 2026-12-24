@@ -25,3 +25,17 @@ export function setProgressSegments(drafts: readonly WorkoutSetDraft[]): SetProg
     ? index === current ? 'current' : 'upcoming'
     : draft.status === 'failed' ? 'failed' : 'complete');
 }
+
+export type SetProgress = { done: number; total: number };
+
+export function setProgress(drafts: readonly WorkoutSetDraft[]): SetProgress {
+  const segments = setProgressSegments(drafts);
+  return { done: segments.filter(segment => segment === 'complete' || segment === 'failed').length, total: segments.length };
+}
+
+// Leading edge of the opaque-base overlay. Move it completely off either cap at the extremes.
+export const fadeWidth = 36;
+export function progressEdge(width: number, done: number, total: number) {
+  if (!total || !done) return -fadeWidth;
+  return done >= total ? width : width * done / total - fadeWidth / 2;
+}

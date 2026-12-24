@@ -3,7 +3,7 @@ import { allowsHistoricalWeight } from './accessory-history-weight';
 import { EffortHelpButton } from './EffortHelpButton';
 import { prescriptionDifferences } from '@/domain/plan/prescription-result';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { BackHandler, Text, View } from 'react-native';
+import { Animated, BackHandler, Easing, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { AddedSetSwipeRow, type AddedSetSwipeOffer } from './AddedSetSwipeRow';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
@@ -12,6 +12,8 @@ import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import { NumberPad, type NumberPadHandle } from '@/design/NumberPad';
 import { accessoryValue, settledAccessoryText, type NumberPadField } from '@/design/number-pad';
 import { t } from '@/i18n';
+import { useReducedMotion } from '@/design/useReducedMotion';
+import { setProgress } from './exercise-progress';
 import type { PlanExercise } from '@/api/domains/plans';
 import { decodePrescription, prescriptionNote, targetIntensityText, type Prescription } from '@/domain/plan/prescription';
 import { rowContext, type TrainingActions } from './training-actions';
@@ -22,6 +24,7 @@ import { VideoAttachmentControls } from './video-upload/VideoAttachmentControls'
 import { CompletedSetVideo, CompletedVideoGroup, CompletedVideoReplayProvider } from './video-upload/CompletedVideoReplay';
 import { allDayLogRequest } from './all-day-sheet';
 import { summarizeExercise, type ExerciseSummaryActual } from './exercise-summary';
+import { workoutCoachNotes } from './coach-notes';
 import { metricDisplay, metricStored, POUNDS_PER_KG } from '@/domain/measurement';
 
 const cell = { height: spacing.xxl, justifyContent: 'center' } as const;
@@ -42,12 +45,40 @@ function setTarget(p: Prescription, unit: 'kg' | 'lb') {
   return '';
 }
 
-function TimelineConnector({ exerciseId, current, color }: { exerciseId: string; current: boolean; color: string }) {
+function ExerciseBar({ exerciseId, current, done, ratio }: {
+  exerciseId: string; current: boolean; done: boolean; ratio: number;
+}) {
   const colors = useColors();
-  const [height, setHeight] = useState(0);
-  return <View testID={`all-day-line-${exerciseId}`} onLayout={event => setHeight(event.nativeEvent.layout.height)}
-    style={{ position: 'absolute', top: 16, bottom: -16, width: 3, backgroundColor: color, overflow: 'hidden' }}>
-    {current ? <GradientFill direction="vertical" size={{ width: 3, height }} stops={[{ color: colors.goldGradientStart, offset: 0 }, { color: colors.goldGradientEnd, offset: 1 }]} /> : null}
+  const reduced = useReducedMotion();
+  const [value] = useState(() => new Animated.Value(ratio));
+  useEffect(() => {
+    if (reduced) { value.setValue(ratio); return; }
+    const motion = Animated.timing(value, { toValue: ratio, duration: 350, easing: Easing.out(Easing.cubic), useNativeDriver: false });
+    motion.start();
+    return () => motion.stop();
+  }, [value, ratio, reduced]);
+  return <View testID={`exercise-bar-${exerciseId}`} accessible={false} importantForAccessibility="no-hide-descendants"
+    style={{ width: 4, borderRadius: 2, overflow: 'hidden', backgroundColor: current ? colors.exerciseTrack : colors.textGhost }}>
+    <Animated.View style={{ position: 'absolute', top: 0, left: 0, right: 0,
+      height: reduced ? `${ratio * 100}%` : value.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }),
+      borderRadius: 2, overflow: 'hidden', backgroundColor: done ? colors.success : undefined }}>
+      {!done && <GradientFill direction="vertical" stops={[{ color: colors.exerciseStart, offset: 0 }, { color: colors.exerciseEnd, offset: 1 }]} />}
+    </Animated.View>
+  </View>;
+}
+
+const CHECK_SIZE = 48;
+
+/** A coach badge beside the note. It stands out in a quiet block while open, and stays plain when folded or done. */
+function CoachNote({ note, look, testID }: { note: string; look: 'folded' | 'open' | 'done'; testID: string }) {
+  const colors = useColors();
+  const open = look === 'open';
+  return <View accessible={look !== 'folded'} testID={testID} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8,
+    ...(open ? { marginTop: 2, marginBottom: 8, padding: 12, borderRadius: 12, backgroundColor: colors.coachNoteBase } : { marginVertical: 4 }) }}>
+    <View style={{ marginTop: 2, minHeight: 18, paddingHorizontal: 6, borderRadius: 5, justifyContent: 'center', backgroundColor: open ? colors.noteBadge : colors.setCameraBackground }}>
+      <Text style={{ ...font.body(11, 'semibold'), color: open ? colors.noteBadgeText : colors.textMuted }}>{t('training.allDay.coach')}</Text>
+    </View>
+    <Text style={{ flex: 1, ...(open ? font.body(14, 'medium') : font.body(14)), lineHeight: 22, color: open ? colors.textPrimary : colors.textMuted }}>{note}</Text>
   </View>;
 }
 
@@ -66,12 +97,12 @@ function SuggestedFields({ row, range, unit, editing, edit, prescription }: {
     { field: 'reps', flex: 46, value: row.repsText, placeholder: '', title: t('student.accessory.pad.reps') },
     { field: effort, flex: 52, value: row.rpeText, placeholder: prescription.intensity?.kind === 'rpeRange' ? target : '', title: effort.toUpperCase() },
   ] as const;
-  return <View style={{ flex: 1, flexDirection: 'row', paddingVertical: 8, gap: 7 }}>
+  return <View style={{ flex: 1, flexDirection: 'row', paddingTop: 8, paddingBottom: 1, gap: 6 }}>
     {fields.map(({ field, flex, value, placeholder, title }) => {
       const suggested = field === 'weight' && !value;
       const focused = editing?.field === field;
       const caret = focused ? <View style={{ width: 1.5, height: 18, backgroundColor: colors.gold500 }} /> : null;
-      return <View key={field} style={{ flex, minWidth: 0 }}>
+      return <View key={field} style={{ flex, minWidth: 48, paddingBottom: 7 }}>
         <View style={{ height: 19, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <Text {...singleLine} style={{ ...font.body(11, suggested ? 'semibold' : 'regular'), flexShrink: 1,
             color: suggested ? colors.goldText : colors.textMuted }}>{title}</Text>
@@ -79,14 +110,16 @@ function SuggestedFields({ row, range, unit, editing, edit, prescription }: {
         </View>
         <Pressable accessibilityRole="button" accessibilityLabel={suggested ? label : field}
           accessibilityValue={value ? { text: value } : undefined} onPress={() => edit(row, field)}
-          style={{ height: 35, borderRadius: 8, borderWidth: focused ? 1.5 : 1,
+          style={{ height: 48, justifyContent: 'center', marginVertical: -6.5 }}>
+          <View style={{ height: 35, borderRadius: 8, borderWidth: focused ? 1.5 : 1,
             borderColor: focused ? colors.gold500 : colors.borderDefault, outlineWidth: focused ? 2 : 0,
             outlineColor: colors.goldSoft, backgroundColor: colors.bgBase, flexDirection: 'row',
             alignItems: 'center', paddingHorizontal: value ? 7 : 4 }}>
-          {!value && caret}
-          <Text {...singleLine} style={{ ...(value ? font.mono(15, 'semibold') : font.body(field === 'rpe' ? 11.5 : 12.5)),
-            flexShrink: 1, color: value ? colors.textPrimary : colors.textMuted }}>{value || placeholder}</Text>
-          {value ? caret : null}
+            {!value && caret}
+            <Text {...singleLine} style={{ ...(value ? font.mono(15, 'semibold') : font.body(field === 'rpe' ? 11.5 : 12.5)),
+              flexShrink: 1, color: value ? colors.textPrimary : colors.textMuted }}>{value || placeholder}</Text>
+            {value ? caret : null}
+          </View>
         </Pressable>
       </View>;
     })}
@@ -129,13 +162,23 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
       <Text style={{ ...font.body(15, 'semibold'), color: colors.textPrimary }}>{t('training.allDay.summary', [title, sheet.exercises.length])}</Text>
       {!editable && <Text style={{ ...font.body(12), color: colors.textMuted, flexShrink: 1 }}>{t('training.allDay.setCount', [count])}</Text>}
     </View>
-    <View testID="all-day-timeline" style={{ gap: 0 }}>
-    {sheet.exercises.map((block, index) => {
+    <View testID="all-day-exercises" style={{ gap: 22 }}>
+    {sheet.exercises.map(block => {
       const name = exerciseName(block.exercise.exercise_id);
       const done = block.node === 'complete';
       const expanded = !block.collapsed;
       const current = block.node === 'current';
-      const nodeColor = done ? colors.success : current ? colors.gold500 : colors.textGhost;
+      const progress = setProgress(block.rows);
+      const showCount = !block.exercise.id.startsWith('added:');
+      // Athletes missed notes hidden inside a collapsed exercise.
+      const notes = workoutCoachNotes(null, block.exercise.notes).exerciseNote;
+      const note = (look: 'folded' | 'open' | 'done') => notes
+        ? <CoachNote testID={`all-day-note-${block.exercise.id}`} note={notes} look={look} /> : null;
+      const title = showCount ? t('training.finish.progress', [name, progress.done, progress.total]) : name;
+      const label = notes && !expanded ? `${title}. ${t('training.allDay.coachNote', [notes])}` : title;
+      const checkInset = editable ? CHECK_SIZE : 0;
+      // Header padding, gap and note margin add 17, so the note starts below the check and cannot finish the exercise.
+      const clearsCheck = editable && notes && !expanded ? { minHeight: CHECK_SIZE - 17, alignContent: 'center' as const } : null;
       const workingRows = block.rows.filter(row => row.kind !== 'warmup');
       const warmups = block.rows.filter(row => row.kind === 'warmup');
       const summary = summarizeExercise(block.exercise.sets,
@@ -148,21 +191,24 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
         if (expanded || switchingWithHints) pad.current?.dismiss();
         onExpand(block.exercise.id);
       };
-      const content = <View key={block.exercise.id} style={{ flexDirection: 'row', gap: 12 }}>
-        <View style={{ width: 22, alignItems: 'center' }}>
-          {index < sheet.exercises.length - 1 ? <TimelineConnector exerciseId={block.exercise.id} current={current} color={nodeColor} /> : null}
-          <View style={{ width: 22, height: 22, borderRadius: 11, overflow: 'hidden', backgroundColor: nodeColor, alignItems: 'center', justifyContent: 'center', marginTop: 5, outlineColor: colors.goldSoft, outlineWidth: current ? 4 : 0 }}>
-            {current ? <GradientFill direction="vertical" stops={[{ color: colors.goldGradientStart, offset: 0 }, { color: colors.goldGradientEnd, offset: 1 }]} /> : null}
-            {done ? <MaterialCommunityIcons name="check" size={15} color={colors.inkOnCTAFill} /> : null}
-          </View>
-        </View>
-        <View style={{ flex: 1, gap: 8, paddingBottom: 16 }}>
-          <View style={{ minHeight: 48, paddingHorizontal: 6, borderRadius: 12, borderWidth: 1, borderColor: expanded || current ? colors.gold500 : 'transparent', backgroundColor: current ? colors.goldSoft : undefined }}>
-            <Pressable onTouchEnd={event => event.stopPropagation()} testID={`all-day-exercise-${block.exercise.id}`} accessibilityRole="button" accessibilityLabel={name} accessibilityState={{ expanded }} onPress={toggleExpanded} style={{ flex: 1, minHeight: 48, justifyContent: 'center', gap: 4, paddingVertical: 8 }}>
-              <View style={{ paddingRight: 64, minHeight: 30, justifyContent: 'center' }}>
-                {!block.repeatName ? <Text numberOfLines={2} testID={`all-day-name-${block.exercise.id}`} style={{ ...font.body(15, 'bold'), color: done ? colors.textSecondary : colors.textPrimary }}>{name}{block.rows[0]?.kind === 'added' ? ` · ${t('student.added.added')}` : ''}</Text> : null}
+      const content = <View key={block.exercise.id} style={{ flexDirection: 'row', gap: 13 }}>
+        <ExerciseBar exerciseId={block.exercise.id} current={current} done={done}
+          ratio={done && (!editable || !progress.total) ? 1 : progress.total ? progress.done / progress.total : 0} />
+        <View style={{ flex: 1 }}>
+          <View>
+            <Pressable onTouchEnd={event => event.stopPropagation()} testID={`all-day-exercise-${block.exercise.id}`}
+              accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ expanded }} onPress={toggleExpanded}
+              style={{ minHeight: 48, justifyContent: 'center', gap: 5, paddingVertical: 8 }}>
+              <View testID={`all-day-title-${block.exercise.id}`} style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 8, paddingRight: checkInset, ...clearsCheck }}>
+                {!block.repeatName && <Text testID={`all-day-name-${block.exercise.id}`}
+                  style={{ ...font.body(18, 'bold'), maxWidth: '100%', color: done ? colors.textSecondary : colors.textPrimary }}>{name}{block.rows[0]?.kind === 'added' ? ` · ${t('student.added.added')}` : ''}</Text>}
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  {showCount && <Text style={{ ...font.mono(12), color: current ? colors.goldText : colors.textMuted }}>{`${progress.done}/${progress.total}`}</Text>}
+                  <MaterialCommunityIcons name={expanded ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} />
+                </View>
               </View>
-              <View style={{ gap: 4, paddingRight: 44 }}>
+              {!expanded && note('folded')}
+              {!expanded && <View style={{ gap: 4, paddingRight: checkInset }}>
                 {summary.map((segment, index) => <View key={index} testID={`all-day-summary-${block.exercise.id}-${index}`} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 4 }}>
                   <View style={{ flexBasis: 0, flexGrow: 0.87, minWidth: 0 }}>
                     <Text testID={`all-day-reps-${block.exercise.id}-${index}`} style={{ ...font.body(13), fontVariant: ['tabular-nums'], color: segment.short ? colors.danger : segment.repsChanged ? colors.goldText : colors.textPrimary }}>{segment.setsReps}</Text>
@@ -174,22 +220,27 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
                     <Text testID={`all-day-effort-${block.exercise.id}-${index}`} style={{ ...font.body(13), fontVariant: ['tabular-nums'], color: colors.goldText }}>{(segment.effort === '—' ? 'RPE —' : segment.effort).replace(/\s*\/\s*/g, '/').replace(/(RIR|RPE) /g, '$1\u00a0')}</Text>
                   </View>
                 </View>)}
-              </View>
+              </View>}
             </Pressable>
-            <View style={{ position: 'absolute', right: 6, top: 8, flexDirection: 'row', gap: 6, alignItems: 'center' }}>
-            <Pressable onTouchEnd={event => event.stopPropagation()} accessibilityRole="button" accessibilityLabel={name} accessibilityState={{ expanded }} onPress={toggleExpanded} style={{ minHeight: 30, width: 16, justifyContent: 'center' }}><MaterialCommunityIcons name={expanded ? 'chevron-up' : 'chevron-down'} size={12} color={colors.textSecondary} /></Pressable>
-            {editable ? <Pressable testID={`all-day-check-${block.exercise.id}`} accessibilityRole="checkbox" accessibilityLabel={t(done ? 'training.allDay.expand' : 'training.allDay.completeExercise')} accessibilityState={{ checked: done }} onPress={() => { pad.current?.dismiss(); onToggle(block.exercise.id); }} style={{ width: 30, height: 30, borderRadius: 15, borderWidth: 1.5, borderColor: done ? colors.success : colors.textSecondary, backgroundColor: done ? colors.success : undefined, alignItems: 'center', justifyContent: 'center' }}><MaterialCommunityIcons name="check" size={17} color={done ? colors.inkOnCTAFill : colors.textSecondary} /></Pressable> : null}
-            </View>
+            {editable && <Pressable testID={`all-day-check-${block.exercise.id}`} accessibilityRole="checkbox"
+              accessibilityLabel={t(done ? 'training.allDay.expand' : 'training.allDay.completeExercise')} accessibilityState={{ checked: done }}
+              onPress={() => { pad.current?.dismiss(); onToggle(block.exercise.id); }}
+              style={{ position: 'absolute', right: 0, top: 0, width: CHECK_SIZE, height: CHECK_SIZE, alignItems: 'center', justifyContent: 'center' }}>
+              <View style={{ width: 30, height: 30, borderRadius: 15, borderWidth: 1.5, borderColor: done ? colors.success : colors.textSecondary,
+                backgroundColor: done ? colors.success : undefined, alignItems: 'center', justifyContent: 'center' }}>
+                <MaterialCommunityIcons name="check" size={17} color={done ? colors.inkOnCTAFill : colors.textSecondary} />
+              </View>
+            </Pressable>}
           </View>
           {expanded ? <>
-            {editable && block.rows[0]?.kind === 'added' ? <Pressable onPress={() => onRemoveExercise(block.exercise)}><Text style={{ color: colors.danger }}>{t('student.added.remove')}</Text></Pressable> : null}
-            {block.exercise.notes ? <Text style={{ ...font.body(12), color: colors.goldText }}>{t('training.allDay.coachNote', [block.exercise.notes])}</Text> : null}
+            {note(done ? 'done' : 'open')}
+            {editable && block.rows[0]?.kind === 'added' ? <Pressable style={{ minHeight: 48, justifyContent: 'center' }} onPress={() => onRemoveExercise(block.exercise)}><Text style={{ color: colors.danger }}>{t('student.added.remove')}</Text></Pressable> : null}
             {editable && !block.exercise.id.startsWith('added:') ? <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
               <Pressable accessibilityRole="button" accessibilityLabel={t(warmups.length >= 5 ? 'training.warmup.limit' : 'training.warmup.add')} disabled={warmups.length >= 5}
-                accessibilityState={{ disabled: warmups.length >= 5 }} onPress={() => onAddWarmup?.(block.exercise)} style={{ minHeight: 44, justifyContent: 'center' }}>
+                accessibilityState={{ disabled: warmups.length >= 5 }} onPress={() => onAddWarmup?.(block.exercise)} style={{ minHeight: 48, justifyContent: 'center' }}>
                 <Text style={{ ...font.body(13, 'semibold'), color: warmups.length >= 5 ? colors.textMuted : colors.goldText }}>{warmups.length >= 5 ? t('training.warmup.limit') : `＋ ${t('training.warmup.add')}`}</Text>
               </Pressable>
-              {onNote && block.rows[0] ? <Pressable accessibilityRole="button" ref={entry=>noteEntry?.(block.rows[0],entry)} onLayout={measureNoteEntries} accessibilityLabel={t('training.allDay.note', [name])} onPress={() => onNote(block.rows[0])} style={{ alignItems: 'center', justifyContent: 'center', minWidth: 44, minHeight: 44 }}><MaterialCommunityIcons name="message-outline" size={16} color={colors.textSecondary} /></Pressable> : null}
+              {onNote && block.rows[0] ? <Pressable accessibilityRole="button" ref={entry=>noteEntry?.(block.rows[0],entry)} onLayout={measureNoteEntries} accessibilityLabel={t('training.allDay.note', [name])} onPress={() => onNote(block.rows[0])} style={{ alignItems: 'center', justifyContent: 'center', minWidth: 48, minHeight: 48 }}><MaterialCommunityIcons name="message-outline" size={16} color={colors.textSecondary} /></Pressable> : null}
             </View> : null}
             <GestureHandlerRootView style={{}}>
             <View style={{ borderRadius: 12, backgroundColor: colors.surfaceCard, overflow: 'hidden' }}>
@@ -231,7 +282,7 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
                 const textColor = (historyPrefill || (weightChanged && !historicalWeight)) ? colors.goldText : colors.textPrimary;
                 const resultColor = row.status === 'complete' ? colors.success : row.status === 'failed' ? colors.danger : undefined;
                 const rowContent = <View onTouchEnd={event => event.stopPropagation()} testID={`all-day-row-${row.stableSetId}`} key={row.stableSetId} ref={view => { if (view) rowViews.current.set(row.stableSetId, view); else rowViews.current.delete(row.stableSetId); }} style={{ backgroundColor: active ? colors.goldSoft : short ? colors.dangerSoft : colors.surfaceCard }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 54 }}>
                   {!row.kind ? <Pressable accessibilityRole="button" disabled={!editable} testID={`all-day-result-${row.stableSetId}`}
                     accessibilityLabel={t(row.status === 'complete' ? 'training.result.markFailed' : row.status === 'failed' ? 'training.result.clear' : 'training.result.complete', [ordinal])}
                     onPress={() => { pad.current?.dismiss(); onResult(display); }}
@@ -247,7 +298,7 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
                   </View>}
                   {range ? <SuggestedFields row={display} range={range} unit={unit} prescription={prescription}
                     editing={active ? editing : null} edit={edit} /> : active ? <View style={{ flex: 1, flexDirection: 'row', padding: 8, gap: 8 }}>
-                    {(['weight', 'reps', display.effortKind === 'rir' ? 'rir' : 'rpe'] as const).map(field => <View key={field} style={{ flex: field === 'weight' ? 1.5 : 1, gap: 4 }}>
+                    {(['weight', 'reps', display.effortKind === 'rir' ? 'rir' : 'rpe'] as const).map(field => <View key={field} style={{ flex: field === 'weight' ? 1.5 : 1, minWidth: 48, gap: 4, paddingBottom: 5 }}>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4, marginVertical: -4 }}>
                       <Pressable disabled={field === 'weight' || field === 'reps' || !allowsRIR(row.exercise.exercise_id)} onPress={() => {
                         const switched = { ...(editor.settle() ?? display), effortKind: display.effortKind === 'rir' ? 'rpe' as const : 'rir' as const, rpeText: '' };
@@ -255,10 +306,12 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
                       }}><Text style={{ ...font.body(11), color: colors.textSecondary }}>{field === 'weight' ? t('training.allDay.weightUnit', [unit]) : field === 'reps' ? t('student.accessory.pad.reps') : field.toUpperCase()}</Text></Pressable>
                       {field === 'rpe' || field === 'rir' ? <EffortHelpButton kind={field} inline /> : null}
                       </View>
-                      <Pressable accessibilityRole="button" accessibilityLabel={field} onPress={() => edit(display, field)} style={{ minHeight: 38, borderRadius: 8, borderWidth: 1.5, borderColor: editing.field === field ? colors.gold500 : colors.borderDefault, outlineWidth: editing.field === field ? 2 : 0, outlineColor: colors.goldSoft, justifyContent: 'center', paddingHorizontal: 8 }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 4 }}>
-                          <Text style={{ ...font.mono(16), color: field === 'weight' && historyPrefill ? colors.goldText : colors.textPrimary }}>{(field === 'weight' ? editing.weightInput ?? displayWeight(display.weightText, unit) : field === 'reps' ? display.repsText : display.rpeText) || '—'}</Text>
-                          {field === 'weight' && historyPrefill ? <Text style={{ ...font.body(9), color: colors.goldText }}>{t('training.allDay.previousWeight')}</Text> : null}
+                      <Pressable accessibilityRole="button" accessibilityLabel={field} onPress={() => edit(display, field)} style={{ minHeight: 48, marginVertical: -5, justifyContent: 'center' }}>
+                        <View style={{ minHeight: 38, borderRadius: 8, borderWidth: 1.5, borderColor: editing.field === field ? colors.gold500 : colors.borderDefault, outlineWidth: editing.field === field ? 2 : 0, outlineColor: colors.goldSoft, justifyContent: 'center', paddingHorizontal: 8 }}>
+                          <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 4 }}>
+                            <Text {...singleLine} style={{ flexShrink: 1, ...font.mono(16), color: field === 'weight' && historyPrefill ? colors.goldText : colors.textPrimary }}>{(field === 'weight' ? editing.weightInput ?? displayWeight(display.weightText, unit) : field === 'reps' ? display.repsText : display.rpeText) || '—'}</Text>
+                            {field === 'weight' && historyPrefill ? <Text style={{ ...font.body(9), color: colors.goldText }}>{t('training.allDay.previousWeight')}</Text> : null}
+                          </View>
                         </View>
                       </Pressable>
                     </View>)}
@@ -285,7 +338,7 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
                       {percentage}
                     </Pressable>
                   </>}
-                  {warmup ? <View style={{ width: spacing.xxl }} /> : editable ? <VideoAttachmentControls context={rowContext(display)} onActivityChange={onVideoActivity} compact studentId={studentId} stableSetId={row.stableSetId} editable
+                  {warmup ? <View style={{ width: spacing.point56 }} /> : editable ? <VideoAttachmentControls context={rowContext(display)} onActivityChange={onVideoActivity} compact studentId={studentId} stableSetId={row.stableSetId} editable
                     badge={badge}
                     buildLogRequest={() => allDayLogRequest(display)} ensureSetLog={() => ensureSetLog(display)} /> : <CompletedSetVideo compact setLogId={row.sourceLog?.id ?? null} stableSetId={row.stableSetId}
                     badge={badge} />}
@@ -302,8 +355,8 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
             </View>
             </GestureHandlerRootView>
             {editable ? <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <Pressable accessibilityRole="button" accessibilityLabel={`＋ ${t('student.added.addSet')}`} onPress={() => onAddSet(block.exercise)}><Text style={{ ...font.body(13, 'semibold'), color: colors.goldText }}>{`＋ ${t('student.added.addSet')}`}</Text></Pressable>
-              {onNote && block.rows[0] && block.exercise.id.startsWith('added:') ? <Pressable accessibilityRole="button" ref={entry=>noteEntry?.(block.rows[0],entry)} onLayout={measureNoteEntries} accessibilityLabel={t('training.allDay.note', [name])} onPress={() => onNote(block.rows[0])} style={{ alignItems: 'center', justifyContent: 'center', minWidth: 44, minHeight: 44 }}><MaterialCommunityIcons name="message-outline" size={16} color={colors.textSecondary} /></Pressable> : null}
+              <Pressable accessibilityRole="button" accessibilityLabel={`＋ ${t('student.added.addSet')}`} style={{ minHeight: 48, justifyContent: 'center' }} onPress={() => onAddSet(block.exercise)}><Text style={{ ...font.body(13, 'semibold'), color: colors.goldText }}>{`＋ ${t('student.added.addSet')}`}</Text></Pressable>
+              {onNote && block.rows[0] && block.exercise.id.startsWith('added:') ? <Pressable accessibilityRole="button" ref={entry=>noteEntry?.(block.rows[0],entry)} onLayout={measureNoteEntries} accessibilityLabel={t('training.allDay.note', [name])} onPress={() => onNote(block.rows[0])} style={{ alignItems: 'center', justifyContent: 'center', minWidth: 48, minHeight: 48 }}><MaterialCommunityIcons name="message-outline" size={16} color={colors.textSecondary} /></Pressable> : null}
             </View> : null}
           </> : null}
         </View>
@@ -314,10 +367,10 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
       </CompletedVideoGroup>;
     })}
     </View>
-    {editable ? <Pressable accessibilityRole="button" onPress={onAddExercise}><Text style={{ color: colors.goldText, ...font.body(14) }}>{t('student.added.addExercise')}</Text></Pressable> : null}
+    {editable ? <Pressable accessibilityRole="button" onPress={onAddExercise} style={{ minHeight: 48, justifyContent: 'center', alignItems: 'center' }}><Text style={{ color: colors.goldText, ...font.body(14) }}>{t('student.added.addExercise')}</Text></Pressable> : null}
 
   </>;
-  return editable ? body : <CompletedVideoReplayProvider studentId={studentId}>{body}</CompletedVideoReplayProvider>;
+  return editable ? body : <CompletedVideoReplayProvider studentId={studentId} onVideoActivity={onVideoActivity}>{body}</CompletedVideoReplayProvider>;
 }
 
 

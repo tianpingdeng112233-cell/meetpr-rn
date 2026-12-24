@@ -131,6 +131,7 @@ test('102: an already loaded workout survives an offline cold start with its pen
   jest.mocked(authenticatedRequest).mockRejectedValue(new ApiError('network', 'Offline'));
   await act(async () => body().props.onResult({ ...draft, weightText: '90', repsText: '5', rpeText: '8' }));
   expect(body().props.sheet.exercises.flatMap((block: { rows: WorkoutSetDraft[] }) => block.rows)[0].sourceLog.completed).toBe(true);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 530)); });
   expect(renderer.root.findAllByType(WorkoutCompletionFlowView)).toHaveLength(1);
   expect(jest.mocked(authenticatedRequest).mock.calls.some(([path]) => path.endsWith('/complete'))).toBe(false);
   act(() => renderer.unmount()); client.clear();

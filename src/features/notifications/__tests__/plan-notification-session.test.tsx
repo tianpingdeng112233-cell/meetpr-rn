@@ -22,12 +22,14 @@ test.each(['coached_student', 'self_train_student'])('native plan publication re
   mockState.user.role = role;
   client = new QueryClient(); const plan = '20000000-0000-4000-8000-000000000000';
   client.setQueryData(planKeys.list(mockState.user.id), []); client.setQueryData(planKeys.detail(plan), {});
+  client.setQueryData(planKeys.handoff(mockState.user.id), {});
   client.setQueryData(bindKeys.mine, { bind_request: null });
   await act(async () => { tree = create(<QueryClientProvider client={client}><PlanNotificationSession /></QueryClientProvider>); });
   const response = { notification: { request: { identifier: 'shift', content: { data: { kind: 'plan_published', student_id: mockState.user.id, plan_id: plan } } } } } as unknown as Notifications.NotificationResponse;
   await act(async () => { jest.mocked(Notifications.addNotificationResponseReceivedListener).mock.calls[0][0](response); });
   expect(client.getQueryState(planKeys.list(mockState.user.id))?.isInvalidated).toBe(true);
   expect(client.getQueryState(planKeys.detail(plan))?.isInvalidated).toBe(true);
+  expect(client.getQueryState(planKeys.handoff(mockState.user.id))?.isInvalidated).toBe(role === 'coached_student');
   expect(client.getQueryState(bindKeys.mine)?.isInvalidated).toBe(role === 'coached_student');
   expect(mockNavigate).toHaveBeenCalledWith('/(student)/training');
   expect(Notifications.clearLastNotificationResponseAsync).toHaveBeenCalledTimes(1);

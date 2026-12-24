@@ -11,6 +11,7 @@ const common = z.object({
   operation_id:id, offset_min:z.number().int().optional(),
 });
 const shapes = {
+  review: z.object({ plan_day_id: z.uuid(), stage: z.enum(['shown', 'open']), entry: z.enum(['reward', 'dock']) }),
   field_edit: common.extend({ field, source:z.enum(['coach','calculated','student','inherited','restored','copied','unknown']),
     direction:z.enum(['up','down','same','filled','cleared','changed','unknown']), count,
     is_reverted:z.boolean().optional(), is_corrected:z.boolean().optional() }),
@@ -54,4 +55,16 @@ export function studentAction<K extends keyof typeof shapes>(action: K, input: S
     const parsed = shapes[action].safeParse(input);
     if (parsed.success) sink?.emit({action,...Object.fromEntries(Object.entries(parsed.data).filter(([, value]) => value !== undefined))},occurredAt);
   } catch { /* Telemetry never controls a business operation. */ }
+}
+
+const shownReviews = new Set<string>();
+export function recordReview(dayId: string, entry: 'reward' | 'dock', stage: 'shown' | 'open') {
+  const owner = studentScope();
+  if (!owner) return;
+  if (stage === 'shown') {
+    const key = `${owner}:${dayId}:${entry}`;
+    if (shownReviews.has(key)) return;
+    shownReviews.add(key);
+  }
+  studentAction('review', { plan_day_id: dayId, entry, stage }, owner);
 }

@@ -233,3 +233,25 @@ test('failed completion storage leaves the next successful hold eligible for one
     expect(saved).toHaveBeenCalledTimes(1);
   } finally { write.mockRestore(); s.stop(); }
 });
+
+test('leaving while the first write is still saving never brings the syncing state back', async () => {
+  const s = setup();
+  s.send(() => new Promise(() => {}));
+  await s.enqueue();
+  await flush();
+  // Leave the day while the finish itself is being written to disk.
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const write = s.storage.setItem;
+  s.storage.setItem = async (key, value) => { if (key.includes('completion-gate')) await wait; return write(key, value); };
+  const begun = s.flow.begin('day');
+  await flush();
+  s.flow.reset();
+  const states: string[] = [];
+  s.flow.subscribe(() => states.push(s.flow.snapshot()));
+  release();
+  await begun; await flush();
+  expect(states).not.toContain('syncing');
+  expect(s.flow.snapshot()).toBe('idle');
+  s.stop();
+});

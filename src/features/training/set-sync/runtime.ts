@@ -4,7 +4,7 @@ import { Alert, AppState } from 'react-native';
 import { useMemo, useSyncExternalStore } from 'react';
 import { useSessionStore } from '@/api/session';
 import { plansRepository, type PlanDetail, type CompletionBody, type DayCompletion } from '@/api/domains/plans';
-import { setsRepository, type SetLogUpsertRequest } from '@/api/domains/sets';
+import { setsRepository, type SetLog, type SetLogUpsertRequest } from '@/api/domains/sets';
 import { trainingE1RMRepository } from '../storage';
 import { track } from '@/analytics/client';
 import { AnalyticsEvent } from '@/analytics/types';
@@ -17,7 +17,8 @@ import { CompletionGate, type VideoCompletionContext } from './completion';
 import { hydrateVideoUploads, useVideoUploadStore, videoUploadsForCompletion } from '../video-upload/store';
 import { completionVideoSummary, dayCompletionVideos } from '../video-upload/completion-delivery';
 
-type AccountSync = { dayVideos: (dayId: string, context?: VideoCompletionContext) => ReturnType<typeof dayCompletionVideos>; queue: SetSyncQueue; gate: CompletionGate; stop: () => void; setCompletionHandler: (handler: (dayId: string, body?: CompletionBody) => Promise<DayCompletion | null>) => () => void };
+export type RestoredHistory = { sets: SetLog[]; completionDays: (string | undefined)[] };
+type AccountSync = { restoredHistory: Promise<RestoredHistory>; dayVideos: (dayId: string, context?: VideoCompletionContext) => ReturnType<typeof dayCompletionVideos>; queue: SetSyncQueue; gate: CompletionGate; stop: () => void; setCompletionHandler: (handler: (dayId: string, body?: CompletionBody) => Promise<DayCompletion | null>) => () => void };
 const accounts = new Map<string, AccountSync>();
 type CompletionListener = (studentId: string, dayId: string) => Promise<void> | void;
 const completionListeners = new Set<CompletionListener>();
@@ -87,6 +88,14 @@ export function accountSetSync(studentId: string): AccountSync {
     await Promise.all([...completionListeners].map(fn => fn(studentId, dayId)));
   }, { summary: (dayId, context) => completionVideoSummary(dayVideos(dayId, context).map(row => row.upload)),
     delivered: notify });
+  // Capture each outbox before startup sync can drain it.
+  const restoredHistory = Promise.all([
+    queue.ready.then(() => queue.snapshot().pending.filter(entry => !entry.remove).map(entry => entry.log)).catch(() => []),
+    gate.ready.then(() => gate.pendingDays().map(id => {
+      const day = gate.intent(id);
+      return day?.startedAt ? gymDayText(new Date(day.startedAt)) : day?.actualDate;
+    })).catch(() => []),
+  ]).then(([sets, completionDays]) => ({ sets, completionDays }));
   const resumeGate = async () => {
     await Promise.all([queue.ready, gate.ready]);
     if (!active() || !gate.pendingDays().length) return;
@@ -115,7 +124,7 @@ export function accountSetSync(studentId: string): AccountSync {
   });
   const appState = AppState.addEventListener('change', state => { if (state === 'active' && active()) { queue.sendNow(); void resumeGate().catch(() => {}); } });
   const stopSession = useSessionStore.subscribe(state => { if (state.user?.id !== studentId) { accounts.get(studentId)?.stop(); accounts.delete(studentId); } });
-  const account = { queue, gate, dayVideos, setCompletionHandler: (handler: (dayId: string, body?: CompletionBody) => Promise<DayCompletion | null>) => {
+  const account = { queue, gate, dayVideos, restoredHistory, setCompletionHandler: (handler: (dayId: string, body?: CompletionBody) => Promise<DayCompletion | null>) => {
     completionHandler = handler; return () => { if (completionHandler === handler) completionHandler = defaultCompletionHandler; };
   }, stop: () => { if (disposed) return; disposed = true; accounts.delete(studentId); queue.dispose(); gate.dispose(); stopVideos(); stopReceipts(); stopNetwork(); appState.remove(); stopSession(); } };
   accounts.set(studentId, account);

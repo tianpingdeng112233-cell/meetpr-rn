@@ -1,7 +1,7 @@
 import { ApiError } from '@/api/client';
 import { SetLogUpsertRequestSchema, type SetLog, type SetLogUpsertRequest, type SetLogUpsertResponse } from '@/api/domains/sets';
 import { localDateText } from '@/domain/plan/workout-date-policy';
-import type { WorkoutSetDraft } from '../model';
+import { hasNewSetResult, setResultStatus, type WorkoutSetDraft } from '../model';
 import { SerialTaskQueue } from '../serial-task-queue';
 import { sameSet } from './overlay';
 
@@ -328,7 +328,7 @@ export class SetSyncQueue {
         try {
           await this.persist();
           if (saved.remove) this.deps.onRemoved?.(saved);
-          else if (response && (saved.log.completed || saved.log.failed) && (!confirmed || confirmed.log.completed !== saved.log.completed || confirmed.log.failed !== saved.log.failed)) {
+          else if (response && hasNewSetResult(setResultStatus(confirmed?.log), setResultStatus(saved.log))) {
             try { this.deps.onSaved?.(saved); } catch { /* The receipt is already durable. */ }
           }
           this.emit();

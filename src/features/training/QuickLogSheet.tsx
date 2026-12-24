@@ -4,7 +4,7 @@ import { effortKindFor } from './actual-effort';
 import { LoadTypeSummary } from './LoadTypeSummary';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Modal, ScrollView, Text, View } from 'react-native';
+import { Alert, Modal, ScrollView, Text, View } from 'react-native';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import { Card, font, Screen, useColors } from '@/design';
 import { NumberPad } from '@/design/NumberPad';
@@ -13,7 +13,7 @@ import { decodePrescription, effectiveLoadMode, prescriptionSummary } from '@/do
 import { localDateText } from '@/domain/plan/workout-date-policy';
 import { getLocale, t } from '@/i18n';
 import { training22 as copy } from './build22-strings';
-import { HoldToCompleteButton } from './HoldToCompleteButton';
+import { FinishWorkoutButton } from './FinishWorkoutButton';
 import { localNoon, type QuickLogOutcome, type QuickLogPlan, type QuickLogRow } from './quick-log';
 
 type QuickLogField = Exclude<NumberPadField, 'rir'>;
@@ -117,7 +117,7 @@ export function QuickLogSheet({ initialPlan, dayCode, subtitle, exerciseName, on
       </ScrollView>
       <View style={{ paddingHorizontal: 18, paddingVertical: 12, gap: 10, borderTopWidth: 1, borderTopColor: colors.borderDefault }}>
         <Text style={{ ...font.body(12), color: colors.textSecondary, alignSelf: 'center', paddingHorizontal: 14, paddingVertical: 7, borderRadius: 20, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.borderStrong }}>{included.length ? copy.summary(new Set(included.map(row => row.draft.exercise.id)).size, included.length) : copy.empty}</Text>
-        {busy ? <View style={{ minHeight: 58, justifyContent: 'center', alignItems: 'center', gap: 5 }}><ActivityIndicator color={colors.gold500} /><Text style={{ ...font.body(12), color: colors.textMuted }}>{copy.saving}</Text></View> : <HoldToCompleteButton label={copy.hold} disabled={!included.length} onComplete={() => void submit()} />}
+        <FinishWorkoutButton label={busy ? copy.saving : copy.finish} syncing={busy} disabled={!included.length} onComplete={() => void submit()} />
       </View>
       {cell && selected ? <NumberPad key={`${cell.id}:${cell.field}`} field={cell.field === 'rpe' && selected?.draft.effortKind === 'rir' ? 'rir' : cell.field} initialValue={selected.draft[fieldKey[cell.field]] || '0'} minimumWeight={0} contextText={copy.padContext(selected.draft.setIndex + 1, cell.field === 'rpe' && selected.draft.effortKind === 'rir' ? 'rir' : cell.field)} syncTitle={copy.sync(groups.find(group => group.id === selected.draft.exercise.id)?.rows.length ?? 0)} nextTitle={copy.next} commitTitle={copy.done} onSync={cell.field === 'weight' ? value => update(value, true) : undefined} onNext={next} onCancel={() => setCell(null)} onCommit={value => { update(value); setCell(null); }} /> : null}
       {calendarOpen ? <QuickLogCalendar selected={plan.selectedDate} minimum={plan.minimumDate} maximum={plan.maximumDate} onClose={() => setCalendarOpen(false)} onSelect={date => { setPlan(previous => ({ ...previous, selectedDate: date })); setCalendarOpen(false); }} /> : null}
