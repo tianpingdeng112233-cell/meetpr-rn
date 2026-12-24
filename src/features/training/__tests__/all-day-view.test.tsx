@@ -3398,7 +3398,9 @@ test('134C6 sets cannot be added or removed while an earlier save still blocks t
   await pressControl('finish-workout');
   await press('＋ Add set');
   expect(sheetRows()).toHaveLength(2);
+  jest.mocked(Alert.alert).mockClear();
   await act(async () => { renderer.root.findByType(AllDayBody).props.onRemoveSet(sheetRows()[1]); });
+  expect(Alert.alert).not.toHaveBeenCalled();
   await act(async () => { release(); await new Promise(resolve => setTimeout(resolve, 80)); });
   const indexes = jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path === '/sets/log')
     .map(([, options]) => (options?.body as { set_index: number }).set_index);
