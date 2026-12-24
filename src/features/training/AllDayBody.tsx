@@ -24,6 +24,7 @@ import { VideoAttachmentControls } from './video-upload/VideoAttachmentControls'
 import { CompletedSetVideo, CompletedVideoGroup, CompletedVideoReplayProvider } from './video-upload/CompletedVideoReplay';
 import { allDayLogRequest } from './all-day-sheet';
 import { summarizeExercise, type ExerciseSummaryActual } from './exercise-summary';
+import { workoutCoachNotes } from './coach-notes';
 import { metricDisplay, metricStored, POUNDS_PER_KG } from '@/domain/measurement';
 
 const cell = { height: spacing.xxl, justifyContent: 'center' } as const;
@@ -65,6 +66,8 @@ function ExerciseBar({ exerciseId, current, done, ratio }: {
     </Animated.View>
   </View>;
 }
+
+const CHECK_SIZE = 48;
 
 /** A coach badge beside the note. It stands out in a quiet block while open, and stays plain when folded or done. */
 function CoachNote({ note, look, testID }: { note: string; look: 'folded' | 'open' | 'done'; testID: string }) {
@@ -168,12 +171,14 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
       const progress = setProgress(block.rows);
       const showCount = !block.exercise.id.startsWith('added:');
       // Athletes missed notes hidden inside a collapsed exercise.
-      const notes = block.exercise.notes;
+      const notes = workoutCoachNotes(null, block.exercise.notes).exerciseNote;
       const note = (look: 'folded' | 'open' | 'done') => notes
         ? <CoachNote testID={`all-day-note-${block.exercise.id}`} note={notes} look={look} /> : null;
       const title = showCount ? t('training.finish.progress', [name, progress.done, progress.total]) : name;
       const label = notes && !expanded ? `${title}. ${t('training.allDay.coachNote', [notes])}` : title;
-      const beside = editable ? 48 : 0;
+      const checkInset = editable ? CHECK_SIZE : 0;
+      // Header padding, gap and note margin add 17, so the note starts below the check and cannot finish the exercise.
+      const clearsCheck = editable && notes && !expanded ? { minHeight: CHECK_SIZE - 17, alignContent: 'center' as const } : null;
       const workingRows = block.rows.filter(row => row.kind !== 'warmup');
       const warmups = block.rows.filter(row => row.kind === 'warmup');
       const summary = summarizeExercise(block.exercise.sets,
@@ -194,7 +199,7 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
             <Pressable onTouchEnd={event => event.stopPropagation()} testID={`all-day-exercise-${block.exercise.id}`}
               accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ expanded }} onPress={toggleExpanded}
               style={{ minHeight: 48, justifyContent: 'center', gap: 5, paddingVertical: 8 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 8, paddingRight: beside }}>
+              <View testID={`all-day-title-${block.exercise.id}`} style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 8, paddingRight: checkInset, ...clearsCheck }}>
                 {!block.repeatName && <Text testID={`all-day-name-${block.exercise.id}`}
                   style={{ ...font.body(18, 'bold'), maxWidth: '100%', color: done ? colors.textSecondary : colors.textPrimary }}>{name}{block.rows[0]?.kind === 'added' ? ` · ${t('student.added.added')}` : ''}</Text>}
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -203,7 +208,7 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
                 </View>
               </View>
               {!expanded && note('folded')}
-              {!expanded && <View style={{ gap: 4, paddingRight: beside }}>
+              {!expanded && <View style={{ gap: 4, paddingRight: checkInset }}>
                 {summary.map((segment, index) => <View key={index} testID={`all-day-summary-${block.exercise.id}-${index}`} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 4 }}>
                   <View style={{ flexBasis: 0, flexGrow: 0.87, minWidth: 0 }}>
                     <Text testID={`all-day-reps-${block.exercise.id}-${index}`} style={{ ...font.body(13), fontVariant: ['tabular-nums'], color: segment.short ? colors.danger : segment.repsChanged ? colors.goldText : colors.textPrimary }}>{segment.setsReps}</Text>
@@ -220,7 +225,7 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
             {editable && <Pressable testID={`all-day-check-${block.exercise.id}`} accessibilityRole="checkbox"
               accessibilityLabel={t(done ? 'training.allDay.expand' : 'training.allDay.completeExercise')} accessibilityState={{ checked: done }}
               onPress={() => { pad.current?.dismiss(); onToggle(block.exercise.id); }}
-              style={{ position: 'absolute', right: 0, top: 0, width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}>
+              style={{ position: 'absolute', right: 0, top: 0, width: CHECK_SIZE, height: CHECK_SIZE, alignItems: 'center', justifyContent: 'center' }}>
               <View style={{ width: 30, height: 30, borderRadius: 15, borderWidth: 1.5, borderColor: done ? colors.success : colors.textSecondary,
                 backgroundColor: done ? colors.success : undefined, alignItems: 'center', justifyContent: 'center' }}>
                 <MaterialCommunityIcons name="check" size={17} color={done ? colors.inkOnCTAFill : colors.textSecondary} />

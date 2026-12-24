@@ -1034,6 +1034,31 @@ test.each(['expanded', 'collapsed'])('107-2 %s exercises show every line of the 
   expect(StyleSheet.flatten(block().props.style).backgroundColor).toBeUndefined();
   const done = block().findAllByType(Text).find(node => node.props.children === notes)!;
   expect(StyleSheet.flatten(done.props.style).color).toBe(ink.textMuted);
+  // Opening a finished exercise again keeps the plain look.
+  if (!control(`all-day-exercise-${exercise.id}`).props.accessibilityState.expanded) await pressControl(`all-day-exercise-${exercise.id}`);
+  expect(StyleSheet.flatten(block().props.style).backgroundColor).toBeUndefined();
+});
+
+test('134 a folded coach note starts below the check so tapping it cannot finish the exercise', async () => {
+  const exercise = plan.days[0].exercises[0];
+  servedPlan = { ...plan, days: [{ ...plan.days[0], exercises: [{ ...exercise, notes: 'Pause at the bottom.' }] }] };
+  await mount();
+  await expandFirst();
+  await pressControl(`all-day-exercise-${exercise.id}`);
+  const styleOf = (testID: string) => StyleSheet.flatten(renderer.root.findAll(node => node.props.testID === testID && node.props.style)[0].props.style);
+  const header = styleOf(`all-day-exercise-${exercise.id}`);
+  const top = header.paddingVertical + (styleOf(`all-day-title-${exercise.id}`).minHeight ?? 0) + header.gap + styleOf(`all-day-note-${exercise.id}`).marginVertical;
+  expect(top).toBeGreaterThanOrEqual(styleOf(`all-day-check-${exercise.id}`).height);
+});
+
+test.each(['expanded', 'collapsed'])('134 a blank coach note leaves no badge on %s exercises', async mode => {
+  const exercise = plan.days[0].exercises[0];
+  servedPlan = { ...plan, days: [{ ...plan.days[0], exercises: [{ ...exercise, notes: ' \n ' }] }] };
+  await mount();
+  await expandFirst();
+  if (mode === 'collapsed') await pressControl(`all-day-exercise-${exercise.id}`);
+  expect(renderer.root.findAll(node => node.props.testID === `all-day-note-${exercise.id}`)).toHaveLength(0);
+  expect(control(`all-day-exercise-${exercise.id}`).props.accessibilityLabel).not.toContain('Coach');
 });
 
 
