@@ -28,7 +28,8 @@ import { CoachDayDetailView } from '@/features/coach/student-detail/CoachDayDeta
 import { setLocaleOverride, t, type Locale } from '@/i18n';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFocusEffect } from 'expo-router';
-import { AccessibilityInfo, Alert, AppState, Text, TextInput, Modal, ScrollView, StyleSheet, Vibration, View } from 'react-native';
+import { Profiler } from 'react';
+import { AccessibilityInfo, ActivityIndicator, Alert, AppState, Text, TextInput, Modal, ScrollView, StyleSheet, Vibration, View } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { MeetWeightStrip } from '../MeetWeightStrip';
 import { TrainingWeekStrip } from '../TrainingWeekStrip';
@@ -2084,4 +2085,795 @@ test('130 a custom lift uses the named competition estimate even when absent fro
   await expandFirst();
   expect(sheetRows().map(row => row.weightText)).toEqual(['150', '165', '92.5']);
   expect(copy()).toEqual(expect.arrayContaining(['按深蹲 1RM 200 kg 换算', '按深蹲 e1RM 220 kg 换算', '按卧推 1RM 125 kg 换算']));
+});
+
+const benchTriple = { load_mode: 'rpe', target_rpe: '8', target_reps: 3, intensity_mode: 'rpe', target_value: '8' } as const;
+const serveBench = (targets: Partial<PlanSet>[], profile: object | null = null) => {
+  const day = plan.days[0];
+  const exercise = day.exercises[0];
+  const sets = targets.map((target, index) => ({
+    ...exercise.sets[0], ...benchTriple, ...target, id: `bench-${index}`, set_number: index + 1,
+  }));
+  servedPlan = { ...plan, days: [{ ...day, exercises: [{ ...exercise, sets }] }] };
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path.endsWith('/onboarding')) return profile as never;
+    if (path === '/exercises') return { exercises: [exercise.exercise_id, 'other-bench'].map(id => ({
+      id, name: 'Bench', exercise_type: 'main_lift', main_lift_family: 'bench', is_competition_lift: true,
+    })) } as never;
+    if (path === '/sets/log') {
+      const index = (options?.body as { set_index: number }).set_index;
+      return { id: `90000000-0000-4000-8000-00000000000${index}`, logged_at: new Date().toISOString() } as never;
+    }
+    return original(path, options);
+  });
+};
+const benchHistory = () => trainingE1RMRepository.replaceHistory(studentId, [{
+  id: 'past', studentId, exerciseId: 'other-bench', computedAt: new Date(Date.now() - 86400000),
+  setLogId: 'past', e1RMKg: 133.3, sourceWeightKg: 133.3, sourceReps: 1, sourceRPE: 10,
+  confidence: 'normal', origin: 'logged',
+}]);
+const benchResult = (index: number) => pressControl(`all-day-result-bench-${index}`);
+const benchInput = async (index: number, label: string) => {
+  const row = renderer.root.findByProps({ testID: `all-day-row-bench-${index}` });
+  await act(async () => row.findAllByType(FeedbackPressable).find(node => node.props.accessibilityLabel === label)!.props.onPress());
+};
+
+test('133 four hints appear without a keyboard, only the tapped field edits, and clearing restores the hint', async () => {
+  serveBench([{}, {}, {}, {}]);
+  await benchHistory();
+  await mount();
+  await expandFirst();
+  const hint = 'Suggested weight 112.5 to 117.5 kilograms';
+  expect(copy().filter(text => text === 'Suggested, RPE 8')).toHaveLength(4);
+  expect(copy().filter(text => text === '112.5–117.5 kg')).toHaveLength(4);
+  expect(renderer.root.findAllByType(NumberPad)).toHaveLength(0);
+  expect(sheetRows().map(row => row.weightText)).toEqual(['', '', '', '']);
+  await benchInput(0, hint);
+  expect(renderer.root.findByType(NumberPad).props.initialValue).toBe('');
+  await act(async () => renderer.root.findByType(NumberPad).props.onChangeText('115'));
+  expect(copy()).toContain('Weight kg');
+  expect(copy().filter(text => text === 'Suggested, RPE 8')).toHaveLength(3);
+  await act(async () => renderer.root.findByType(NumberPad).props.onChangeText(''));
+  expect(copy().filter(text => text === 'Suggested, RPE 8')).toHaveLength(4);
+  await benchInput(1, 'rpe');
+  expect(renderer.root.findByType(NumberPad).props.field).toBe('rpe');
+  await act(async () => renderer.root.findByType(NumberPad).props.onChangeText('9'));
+  expect(copy().filter(text => text === 'Suggested, RPE 8')).toHaveLength(4);
+  expect(copy().filter(text => text === '112.5–117.5 kg')).toHaveLength(4);
+  expect(jest.mocked(authenticatedRequest).mock.calls.some(([path]) => path.endsWith('/weight-suggestions'))).toBe(false);
+});
+
+const benchInterval = { load_mode: 'rpe_range', target_rpe: null, rpe_low: '7', rpe_high: '8' } as const;
+const logBodies = () => jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path === '/sets/log')
+  .map(([, options]) => options?.body);
+
+test.each<[Locale, string, string]>([
+  ['zh', '按 RPE 7–8 推荐', '推荐重量 110 到 117.5 公斤'],
+  ['zh-Hant', '按 RPE 7–8 推薦', '推薦重量 110 到 117.5 公斤'],
+  ['en', 'Suggested, RPE 7–8', 'Suggested weight 110 to 117.5 kilograms'],
+])('133 %s shows an interval as placeholder only, including first video and result writes', async (locale, title, label) => {
+  setLocaleOverride(locale);
+  serveBench([benchInterval, { ...benchInterval, target_weight: '80' }], { bench_1rm_kg: '133.3' });
+  await mount();
+  await expandFirst();
+  expect(copy()).toContain(title);
+  expect(copy()).toContain('7–8');
+  expect(renderer.root.findAllByProps({ accessibilityLabel: label }).length).toBeGreaterThan(0);
+  expect(sheetRows().map(row => [row.weightText, row.rpeText])).toEqual([['', ''], ['80', '7']]);
+  const camera = renderer.root.findAllByType(VideoAttachmentControls)[0];
+  expect(camera.props.buildLogRequest()).toMatchObject({ weight_kg: null, rpe: null });
+  expect(camera.props.badge).toMatchObject({ weightKg: null, rpe: null });
+  await benchResult(0);
+  expect(logBodies().at(-1)).toMatchObject({ completed: true, weight_kg: null, rpe: null });
+  expect(copy()).not.toContain(title);
+  expect(renderer.root.findByProps({ testID: 'all-day-weight-bench-0' }).props.children).toBe('—');
+  await benchResult(0);
+  expect(logBodies().at(-1)).toMatchObject({ failed: true, weight_kg: null, rpe: null });
+  expect(copy()).not.toContain(title);
+  await benchResult(0);
+  expect(copy()).toContain(title);
+  expect(sheetRows()[0].rpeText).toBe('');
+});
+
+test('133 checking, editing, failing and clearing a bench set update only empty pending hints', async () => {
+  serveBench([{}, {}, {}, {}]);
+  await benchHistory();
+  await mount();
+  await expandFirst();
+  const hint = 'Suggested weight 112.5 to 117.5 kilograms';
+  const enter = async (value: string) => act(async () => renderer.root.findByType(NumberPad).props.onChangeText(value));
+  await benchInput(1, hint);
+  await enter('110');
+  await benchInput(0, hint);
+  await enter('115');
+  await benchInput(0, 'rpe');
+  await enter('9');
+  await benchResult(0);
+  expect(renderer.root.findAllByType(NumberPad)).toHaveLength(0);
+  expect(copy().filter(text => text === '107.5–115 kg')).toHaveLength(2);
+  expect(sheetRows()[1].weightText).toBe('110');
+  await press('Edit set 1');
+  await enter('100');
+  expect(copy().filter(text => text === '95–100 kg')).toHaveLength(2);
+  await benchResult(0);
+  expect(copy().filter(text => text === '112.5–117.5 kg')).toHaveLength(2);
+  await benchResult(0);
+  expect(sheetRows().map(row => row.weightText)).toEqual(['100', '110', '', '']);
+  expect(copy().filter(text => text === 'Weight kg')).toHaveLength(2);
+});
+
+test('133 holding to complete never sends the displayed range or the RPE lower bound', async () => {
+  serveBench([benchInterval, {}], { bench_1rm_kg: '133.3', unit_preference: 'lb' });
+  await mount();
+  await expandFirst();
+  expect(copy()).toContain('245–260 lb');
+  expect(renderer.root.findAllByProps({ accessibilityLabel: 'Suggested weight 245 to 260 pounds' }).length).toBeGreaterThan(0);
+  await act(async () => renderer.root.findAllByProps({ accessibilityLabel: t('student.todayWorkoutScreen.copy022') })[0].props.onAccessibilityAction());
+  expect(logBodies()).toEqual([]);
+  expect(jest.mocked(authenticatedRequest).mock.calls.find(([path]) => path.endsWith('/complete'))?.[1]?.body)
+    .toEqual({ fill_remaining: true });
+  expect(sheetRows().map(row => row.sourceLog?.weight_kg)).toEqual([null, null]);
+  expect(sheetRows()[0].sourceLog?.rpe).toBeNull();
+});
+
+test('133 waits for local history before showing sets and survives a failed read', async () => {
+  serveBench([{}, {}], { bench_1rm_kg: '46.4' });
+  let rejectRead!: () => void;
+  const read = new Promise<never>((_, reject) => { rejectRead = () => reject(new Error('unreadable history')); });
+  jest.spyOn(trainingE1RMRepository, 'historySnapshot').mockReturnValue(read);
+  await mount();
+  expect(renderer.root.findAllByType(AllDayBody)).toHaveLength(0);
+  await act(async () => rejectRead());
+  await expandFirst();
+  expect(copy().filter(text => text === '37.5–40 kg')).toHaveLength(2);
+});
+
+test('133 an interval without a qualifying estimate keeps the existing collapsed row and RPE prefill', async () => {
+  serveBench([benchInterval]);
+  await mount();
+  await expandFirst();
+  expect(copy()).not.toContain('Suggested, RPE 7–8');
+  expect(sheetRows()[0].rpeText).toBe('7');
+  await press('Edit set 1');
+  expect(renderer.root.findByType(NumberPad).props.initialValue).toBe('');
+});
+
+const serveBenchLogs = (patches: object[]) => {
+  const first = servedPlan.days[0].exercises[0];
+  const logs = patches.map((patch, index) => ({
+    id: `logged-${index}`, student_id: studentId, plan_exercise_id: first.id, exercise_id: first.exercise_id,
+    set_index: index, weight_kg: '115', reps: 3, rpe: '8', completed: true, failed: false, assumed: false,
+    adhoc: false, is_warmup: false, logged_date: gymDayToday(), logged_at: new Date().toISOString(), ...patch,
+  }));
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) =>
+    path.includes('/sets?') ? { logs } as never : original(path, options));
+};
+
+test('133 a saved coach calibration still applies when editing a completed set locally', async () => {
+  serveBench([{}, {}, {}]);
+  serveBenchLogs([{ coach_rpe: '9' }, { completed: false, weight_kg: '97.5' }]);
+  await mount();
+  await expandFirst();
+  expect(copy()).toContain('107.5–115 kg');
+  await press('Edit set 1');
+  await act(async () => renderer.root.findByType(NumberPad).props.onChangeText('100'));
+  expect(copy()).toContain('95–100 kg');
+  expect(sheetRows()[1].weightText).toBe('97.5');
+  expect(logBodies().at(-1)).toMatchObject({ weight_kg: '100', rpe: '8' });
+});
+
+test('133 imported pending sets keep their inputs and show the fields without becoming today’s source', async () => {
+  serveBench([{}, {}], { bench_1rm_kg: '46.4' });
+  serveBenchLogs([{ assumed: true }]);
+  await mount();
+  await expandFirst();
+  expect(copy()).toContain('37.5–40 kg');
+  expect(copy()).toContain('Weight kg');
+  expect(sheetRows()[0]).toMatchObject({ weightText: '115', status: 'pending' });
+});
+
+test('133 switching to a repeated bench closes the hidden editor and follows the same-day set', async () => {
+  serveBench([{}, {}], { bench_1rm_kg: '133.3' });
+  const day = servedPlan.days[0];
+  const first = day.exercises[0];
+  day.exercises.push({ ...first, id: 'repeat', sort_order: 1,
+    sets: [{ ...first.sets[0], id: 'more', plan_exercise_id: 'repeat' }] });
+  serveBenchLogs([{ rpe: '9' }]);
+  await mount();
+  await expandFirst();
+  await benchInput(1, 'reps');
+  expect(renderer.root.findByType(NumberPad).props.field).toBe('reps');
+  await pressControl('all-day-exercise-repeat');
+  expect(renderer.root.findAllByType(NumberPad)).toHaveLength(0);
+  expect(copy()).toContain('107.5–115 kg');
+  await expandFirst();
+  await press('Edit set 1');
+  expect(renderer.root.findByType(NumberPad).props.field).toBe('weight');
+  await pressControl('all-day-exercise-repeat');
+  expect(renderer.root.findAllByType(NumberPad)).toHaveLength(0);
+});
+
+test('133 a stored point from a known warmup, failure or incomplete set cannot replace registration', async () => {
+  serveBench([{}], { bench_1rm_kg: '46.4' });
+  const day = servedPlan.days[0];
+  const exercise = day.exercises[0];
+  servedPlan.days.push({ ...day, id: 'prior', week_number: 2, day_of_week: 3, exercises: [{
+    ...exercise, id: 'prior-press', plan_day_id: 'prior',
+    sets: [{ ...exercise.sets[0], id: 'warmup', set_type: 'warmup', plan_exercise_id: 'prior-press' }],
+  }] });
+  serveBenchLogs([{ plan_exercise_id: 'prior-press' }, { plan_exercise_id: 'other', is_warmup: true },
+    { plan_exercise_id: 'other', failed: true }, { plan_exercise_id: 'other', completed: false }]);
+  await trainingE1RMRepository.replaceHistory(studentId, [0, 1, 2, 3].map(index => ({
+    id: `p-${index}`, studentId, exerciseId: exercise.exercise_id, computedAt: new Date(Date.now() - 86400000),
+    setLogId: `logged-${index}`, e1RMKg: 133.3, sourceWeightKg: 115, sourceReps: 3, sourceRPE: 8,
+    confidence: 'normal', origin: 'logged',
+  })));
+  await mount();
+  await expandFirst();
+  expect(copy()).toContain('37.5–40 kg');
+});
+
+test('133 offline failure excludes the original server point even when the queue replaces the log ID', async () => {
+  const network = jest.mocked(NetInfo.addEventListener).mockClear();
+  serveBench([{}, {}], { bench_1rm_kg: '46.4' });
+  serveBenchLogs([{ rpe: '9' }]);
+  await trainingE1RMRepository.replaceHistory(studentId, [{
+    id: 'today', studentId, exerciseId: plan.days[0].exercises[0].exercise_id, computedAt: new Date(Date.now() - 60000),
+    setLogId: 'logged-0', e1RMKg: 128.92, sourceWeightKg: 115, sourceReps: 3, sourceRPE: 9,
+    confidence: 'normal', origin: 'logged',
+  }]);
+  await mount();
+  await expandFirst();
+  await act(async () => {
+    network.mock.calls.forEach(([listener]) => listener({ type: 'none', isConnected: false, isInternetReachable: false, details: null } as Parameters<typeof listener>[0]));
+  });
+  expect(copy()).toContain('107.5–115 kg');
+  await benchResult(0);
+  expect(copy()).toContain('37.5–40 kg');
+  expect(logBodies()).toEqual([]);
+});
+
+test('133 completing the first set through video creates a real log with empty weight and effort', async () => {
+  serveBench([benchInterval, {}], { bench_1rm_kg: '133.3' });
+  await mount();
+  await expandFirst();
+  const camera = renderer.root.findAllByType(VideoAttachmentControls)[0];
+  await act(async () => { await camera.props.ensureSetLog(); });
+  expect(logBodies()).toEqual([expect.objectContaining({ weight_kg: null, rpe: null })]);
+});
+
+test('133 a settled day with a registered 1RM keeps the read-only line', async () => {
+  serveBench([benchInterval], { bench_1rm_kg: '133.3' });
+  const settled = { ...servedPlan.days[0], completed_at: new Date(Date.now() - 86400000).toISOString() };
+  servedPlan = { ...servedPlan, days: [settled, { ...plan.days[0], id: 'open', day_of_week: 4, exercises: [] }] };
+  await mount();
+  await act(async () => renderer.root.findByType(TrainingWeekStrip).props.onSelect(settled.id));
+  await expandFirst();
+  expect(copy()).not.toContain('Suggested, RPE 7–8');
+  expect(renderer.root.findByProps({ testID: 'all-day-weight-bench-0' }).props.children).toBe('—');
+  expect(control('all-day-result-bench-0').props.disabled).toBe(true);
+});
+
+test('133 a later coach calibration of a historical log takes priority over the original point', async () => {
+  serveBench([{}]);
+  serveBenchLogs([{ plan_exercise_id: 'prior-press', coach_rpe: '9' }]);
+  await trainingE1RMRepository.replaceHistory(studentId, [{
+    id: 'prior', studentId, exerciseId: plan.days[0].exercises[0].exercise_id, computedAt: new Date(Date.now() - 86400000),
+    setLogId: 'logged-0', e1RMKg: 133.3, sourceWeightKg: 115, sourceReps: 3, sourceRPE: 8,
+    confidence: 'normal', origin: 'logged',
+  }]);
+  await mount();
+  await expandFirst();
+  expect(copy()).toContain('107.5–115 kg');
+});
+
+test('133 day changes keep the week strip and render remembered fields on the first frame while history refreshes', async () => {
+  serveBench([{}]);
+  await benchHistory();
+  const first = servedPlan.days[0];
+  const exercise = first.exercises[0];
+  const later = { ...first, id: 'later-day', day_of_week: 3, exercises: [{
+    ...exercise, id: 'later-lift', plan_day_id: 'later-day',
+    sets: [{ ...exercise.sets[0], id: 'later-set', plan_exercise_id: 'later-lift' }],
+  }] };
+  servedPlan.days.push(later);
+  const frames: { day?: string; loading: boolean; hint: boolean }[] = [];
+  let watching = false;
+  const observe = () => {
+    if (!watching) return;
+    const strip = renderer.root.findAllByType(TrainingWeekStrip)[0];
+    frames.push({ day: strip?.props.strip.selectedDay.id, loading: renderer.root.findAllByType(ActivityIndicator).length > 0,
+      hint: copy().includes('112.5–117.5 kg') });
+  };
+  await act(async () => { renderer = create(<QueryClientProvider client={client}>
+    <Profiler id="day" onRender={observe}><TodayWorkoutView /></Profiler>
+  </QueryClientProvider>); });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+  await expandFirst();
+  expect(copy()).toContain('112.5–117.5 kg');
+  const snapshot = await trainingE1RMRepository.historySnapshot(studentId);
+  let finish!: () => void;
+  const pending = new Promise<typeof snapshot>(resolve => { finish = () => resolve({ ...snapshot, points: snapshot.points.map(point => ({ ...point, e1RMKg: 46.4 })) }); });
+  jest.spyOn(trainingE1RMRepository, 'historySnapshot').mockReturnValue(pending);
+  const select = async (id: string) => act(async () => renderer.root.findByType(TrainingWeekStrip).props.onSelect(id));
+  watching = true;
+  await select(later.id);
+  expect(frames.some(frame => frame.loading || !frame.day)).toBe(false);
+  await pressControl('all-day-exercise-later-lift');
+  expect(copy()).toContain('112.5–117.5 kg');
+  await select(first.id);
+  expect(frames.find(frame => frame.day === first.id)?.hint).toBe(true);
+  await act(async () => finish());
+  expect(copy()).toContain('37.5–40 kg');
+  expect(frames.every(frame => frame.day && !frame.loading)).toBe(true);
+  watching = false;
+});
+
+test('133 R2 pending catalog and profile reads keep the week visible and never expose the lower bound', async () => {
+  serveBench([benchInterval, {}], { bench_1rm_kg: '133.3' });
+  const target = servedPlan.days[0];
+  const initial = { ...plan.days[0], id: 'fixed-day', exercises: plan.days[0].exercises.map(exercise => ({
+    ...exercise, id: 'fixed-lift', plan_day_id: 'fixed-day',
+    sets: exercise.sets.map(set => ({ ...set, id: 'fixed-set', plan_exercise_id: 'fixed-lift' })),
+  })) };
+  servedPlan.days = [initial, { ...target, day_of_week: 3 }];
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path === '/exercises' || path.endsWith('/onboarding')) await pending;
+    return request(path, options);
+  });
+  await mount();
+  const strip = () => renderer.root.findByType(TrainingWeekStrip).props;
+  expect(strip().strip.selectedDay.id).toBe(initial.id);
+  await act(async () => strip().onSelect(target.id));
+  expect(renderer.root.findAllByType(ActivityIndicator)).toHaveLength(0);
+  expect(strip().strip.selectedDay.id).toBe(target.id);
+  await expandFirst();
+  expect(sheetRows()[0].rpeText).toBe('');
+  expect(renderer.root.findAllByProps({ testID: 'all-day-row-bench-0' })).toHaveLength(0);
+  expect(strip().strip.selectedDay.id).toBe(target.id);
+  await act(async () => { finish(); await new Promise(resolve => setTimeout(resolve, 30)); });
+  expect(copy()).toContain('110–117.5 kg');
+  expect(copy()).toContain('112.5–117.5 kg');
+  await benchResult(0);
+  expect(logBodies().at(-1)).toMatchObject({ rpe: null, weight_kg: null });
+});
+
+test('133 R2 fixed-weight RPE needs no history to display its ordinary row', async () => {
+  serveBench([{ ...benchInterval, target_weight: '80' }]);
+  jest.spyOn(trainingE1RMRepository, 'historySnapshot').mockReturnValue(new Promise(() => {}));
+  await mount();
+  expect(renderer.root.findAllByType(AllDayBody)).toHaveLength(1);
+  await expandFirst();
+  expect(sheetRows()[0]).toMatchObject({ weightText: '80', rpeText: '7' });
+});
+
+test.each(['metadata', 'history'])('133 R2 a hung %s read has a bounded wait and checking never submits the lower bound', async source => {
+  serveBench([benchInterval, {}], { bench_1rm_kg: '133.3' });
+  let release!: () => void;
+  const metadata = new Promise<void>(resolve => { release = resolve; });
+  const pending = new Promise<never>(() => {});
+  if (source === 'history') jest.spyOn(trainingE1RMRepository, 'historySnapshot').mockReturnValue(pending);
+  else {
+    const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+    jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+      if (path === '/exercises' || path.endsWith('/onboarding')) await metadata;
+      return request(path, options);
+    });
+  }
+  jest.useFakeTimers();
+  await act(async () => { renderer = create(<QueryClientProvider client={client}><TodayWorkoutView /></QueryClientProvider>); });
+  for (const delay of [50, 50, 50, 3000]) await act(async () => { await jest.advanceTimersByTimeAsync(delay); });
+  expect(renderer.root.findAllByType(TrainingWeekStrip)).toHaveLength(1);
+  expect(renderer.root.findAllByType(ActivityIndicator)).toHaveLength(0);
+  await expandFirst();
+  if (source === 'history') expect(copy()).toContain('110–117.5 kg');
+  await benchResult(0);
+  expect(logBodies().at(-1)).toMatchObject({ rpe: null, weight_kg: null });
+  if (source === 'metadata') {
+    const ordinary = { testID: 'all-day-weight-bench-1' };
+    expect(renderer.root.findAllByProps(ordinary).length).toBeGreaterThan(0);
+    await act(async () => { release(); await jest.advanceTimersByTimeAsync(50); });
+    expect(renderer.root.findAllByProps(ordinary).length).toBeGreaterThan(0);
+    await expandFirst();
+    await expandFirst();
+    expect(copy()).toContain('112.5–117.5 kg');
+  }
+});
+
+const anotherBenchDay = () => {
+  const first = servedPlan.days[0];
+  const exercise = first.exercises[0];
+  servedPlan.days.push({ ...first, id: 'next-day', day_of_week: 3, exercises: [{
+    ...exercise, id: 'next-press', plan_day_id: 'next-day',
+    sets: [{ ...exercise.sets.at(-1)!, id: 'next-set', plan_exercise_id: 'next-press', set_number: 1 }],
+  }] });
+};
+
+const selectBenchDay = async (id: string) => act(async () => renderer.root.findByType(TrainingWeekStrip).props.onSelect(id));
+const openNextBench = async () => {
+  await selectBenchDay('next-day');
+  await pressControl('all-day-exercise-next-press');
+};
+
+test('133 R2 an estimate recorded seconds after mount is available on the next day immediately', async () => {
+  serveBench([{}, {}], { bench_1rm_kg: '46.4' });
+  anotherBenchDay();
+  await mount();
+  await expandFirst();
+  await benchInput(0, 'Suggested weight 37.5 to 40 kilograms');
+  await act(async () => renderer.root.findByType(NumberPad).props.onChangeText('115'));
+  await benchResult(0);
+  await openNextBench();
+  expect(copy()).toContain('112.5–117.5 kg');
+});
+
+const mountOfflineBench = async () => {
+  const network = jest.mocked(NetInfo.addEventListener).mockClear();
+  await mount();
+  await expandFirst();
+  await act(async () => {
+    network.mock.calls.forEach(([listener]) => listener({ type: 'none', isConnected: false, isInternetReachable: false, details: null } as Parameters<typeof listener>[0]));
+  });
+};
+
+const storedPresses = (...ids: string[]) => trainingE1RMRepository.replaceHistory(studentId, ids.map((id, index) => ({
+  id: `point-${index}`, studentId, exerciseId: plan.days[0].exercises[0].exercise_id,
+  setLogId: id, computedAt: new Date(Date.now() - 86400000 + index), e1RMKg: 133.3,
+  sourceWeightKg: 115, sourceReps: 3, sourceRPE: 8, confidence: 'normal', origin: 'logged',
+})));
+
+test('133 R2 offline deletion removes both aliases of an extra set across day switches', async () => {
+  serveBench([{}], { bench_1rm_kg: '46.4' });
+  anotherBenchDay();
+  serveBenchLogs([{ set_index: 1 }]);
+  await storedPresses('logged-0', `local:extra:${plan.days[0].exercises[0].id}:1`);
+  await mountOfflineBench();
+  expect(copy()).toContain('112.5–117.5 kg');
+  await press(t('student.added.removeSet'));
+  await act(async () => {
+    jest.mocked(Alert.alert).mock.calls.at(-1)?.[2]?.find(button => button.style === 'destructive')?.onPress?.();
+  });
+  expect(sheetRows()).toHaveLength(1);
+  await openNextBench();
+  expect(copy()).toContain('37.5–40 kg');
+  await selectBenchDay(plan.days[0].id);
+  expect(copy()).toContain('37.5–40 kg');
+});
+
+test('133 R2 offline weight edits replace a higher server point on the next day', async () => {
+  serveBench([{}, {}]);
+  anotherBenchDay();
+  serveBenchLogs([{}]);
+  await storedPresses('logged-0');
+  await mountOfflineBench();
+  await press('Edit set 1');
+  await act(async () => renderer.root.findByType(NumberPad).props.onChangeText('100'));
+  await press('Hide keyboard');
+  expect(logBodies()).toEqual([]);
+  expect(copy()).toContain('97.5–102.5 kg');
+  await openNextBench();
+  expect(copy()).toContain('97.5–102.5 kg');
+  // The earlier day may disappear from a refreshed plan while the edit is still queued.
+  await act(async () => {
+    client.setQueryData(['plans', 'detail', plan.id], { ...servedPlan, days: servedPlan.days.slice(1) });
+    await new Promise(resolve => setTimeout(resolve, 30));
+  });
+  expect(copy()).toContain('97.5–102.5 kg');
+});
+
+test('133 R2 offline prescribed warmups never become a source on another day', async () => {
+  serveBench([{ set_type: 'warmup', target_weight: '115' }, {}], { bench_1rm_kg: '46.4' });
+  anotherBenchDay();
+  await mountOfflineBench();
+  await benchResult(0);
+  expect(sheetRows()[0].sourceLog).toMatchObject({ weight_kg: '115', completed: true, rpe: '8' });
+  await openNextBench();
+  expect(copy()).toContain('37.5–40 kg');
+  await act(async () => {
+    client.setQueryData(['plans', 'detail', plan.id], { ...servedPlan, days: servedPlan.days.slice(1) });
+    await new Promise(resolve => setTimeout(resolve, 30));
+  });
+  expect(copy()).toContain('37.5–40 kg');
+});
+
+test.each<[object, string]>([
+  [{ reps: 11 }, '37.5–40 kg'],
+  [{ rpe: null }, '37.5–40 kg'],
+  [{ weight_kg: '100', rpe: '9' }, '95–100 kg'],
+  [{ failed: true }, '37.5–40 kg'],
+])('133 R2 newest record %j supersedes all versions of a historic set', async (change, hint) => {
+  serveBench([{}], { bench_1rm_kg: '46.4' });
+  const slot = { plan_exercise_id: 'previous-exercise', set_index: 0 };
+  serveBenchLogs([{ ...slot, ...change }, { ...slot, logged_date: offsetDate(gymDayToday(), -1), logged_at: new Date(Date.now() - 86400000).toISOString() }]);
+  await storedPresses('logged-1');
+  await mount();
+  await expandFirst();
+  expect(copy()).toContain(hint);
+});
+
+test('133 R2 a student-added set with a local point follows the matching day and exercise only', async () => {
+  serveBench([{}], { bench_1rm_kg: '46.4' });
+  const exercise = plan.days[0].exercises[0].exercise_id;
+  const added = { plan_exercise_id: null, adhoc: true, set_index: 0 };
+  serveBenchLogs([{ ...added, plan_day_id: 'prior', weight_kg: '100' }, { ...added, plan_day_id: 'unrelated' }]);
+  await storedPresses(`local:added:added:prior:${exercise}:0`);
+  await mount();
+  await expandFirst();
+  expect(copy()).toContain('97.5–102.5 kg');
+});
+
+const repeatedBench = () => {
+  const first = servedPlan.days[0].exercises[0];
+  return { ...first, id: 'repeat', sort_order: 1, sets: [{ ...first.sets[0], id: 'more', plan_exercise_id: 'repeat' }] };
+};
+
+test('133 R2 repeating a lift does not increase history reads for the same snapshot', async () => {
+  serveBench([{}]);
+  await benchHistory();
+  await mount();
+  const snapshot = await trainingE1RMRepository.historySnapshot(studentId);
+  let reads = 0;
+  const point = snapshot.points[0];
+  jest.spyOn(trainingE1RMRepository, 'historySnapshot').mockImplementation(async () => {
+    reads = 0;
+    const sample = Object.defineProperty({ ...point }, 'exerciseId', { get() { reads++; return point.exerciseId; } });
+    return { ...snapshot, points: [sample] };
+  });
+  const updateDay = async (exercises: PlanDetail['days'][number]['exercises']) => {
+    reads = 0;
+    await act(async () => {
+      client.setQueryData(['plans', 'detail', plan.id], { ...servedPlan, days: [{ ...servedPlan.days[0], exercises }] });
+      await new Promise(resolve => setTimeout(resolve, 30));
+    });
+    return reads;
+  };
+  const first = { ...servedPlan.days[0].exercises[0], notes: 'Bench' };
+  const single = await updateDay([first]);
+  expect(single).toBeGreaterThan(0);
+  expect(await updateDay([first, repeatedBench()])).toBe(single);
+  await pressControl('all-day-exercise-repeat');
+  expect(copy()).toContain('112.5–117.5 kg');
+});
+
+test('133 R2 failed same-day history refresh drops hints to registration and preserves percentage estimates', async () => {
+  serveBench([{ load_mode: 'pct', target_rpe: null, target_pct: '75', pct_anchor: 'e1rm' }, {}], { bench_1rm_kg: '46.4' });
+  servedPlan.days[0].exercises.push(repeatedBench());
+  await storedPresses('past');
+  await mount();
+  await expandFirst();
+  expect(sheetRows()[0].weightText).toBe('97.5');
+  expect(copy()).toContain('112.5–117.5 kg');
+  jest.spyOn(trainingE1RMRepository, 'historySnapshot').mockRejectedValue(new Error('read failed'));
+  await act(async () => {
+    client.setQueryData(['plans', 'detail', plan.id], { ...servedPlan, days: [{ ...servedPlan.days[0], notes: 'updated' }] });
+    await new Promise(resolve => setTimeout(resolve, 30));
+  });
+  expect([sheetRows()[0].weightText, copy().includes('37.5–40 kg')]).toEqual(['97.5', true]);
+});
+
+test('133 R2 failed day-switch history refresh forgets old points for ranges', async () => {
+  serveBench([{}], { bench_1rm_kg: '46.4' });
+  anotherBenchDay();
+  await benchHistory();
+  await mount();
+  await expandFirst();
+  expect(copy()).toContain('112.5–117.5 kg');
+  jest.spyOn(trainingE1RMRepository, 'historySnapshot').mockRejectedValue(new Error('read failed'));
+  await openNextBench();
+  expect(copy()).toContain('37.5–40 kg');
+});
+
+test('133 R2 suggested fields edit a restored and copied RIR in its actual unit', async () => {
+  serveBench([benchInterval, benchInterval, {}], { bench_1rm_kg: '133.3' });
+  serveBenchLogs([{ completed: false, weight_kg: null, rpe: null, actual_rir: 2 }]);
+  await mount();
+  await expandFirst();
+  expect(copy()).toContain('RIR');
+  expect(renderer.root.findAllByProps({ accessibilityLabel: t('training.explainer.rir.help') }).length).toBeGreaterThan(0);
+  await benchInput(0, 'rir');
+  expect(renderer.root.findByType(NumberPad).props.field).toBe('rir');
+  await press('RIR 3');
+  await press('Fill down');
+  await benchInput(1, 'rir');
+  expect(renderer.root.findByType(NumberPad).props).toMatchObject({ field: 'rir', initialValue: '3' });
+  await press('RIR 1');
+  await benchResult(1);
+  expect(logBodies().at(-1)).toMatchObject({ set_index: 1, rpe: null, actual_rir: 1 });
+  await benchInput(0, 'rir');
+  await act(async () => renderer.root.findByType(NumberPad).props.onChangeText(''));
+  expect(renderer.root.findByType(NumberPad).props.field).toBe('rpe');
+  await press('Hide keyboard');
+  await benchInput(0, 'rpe');
+  expect(renderer.root.findByType(NumberPad).props).toMatchObject({ field: 'rpe', initialValue: '' });
+});
+
+test('133 R2 the demo chat quotes the exact squat shown in the workout', async () => {
+  const previous = process.env.EXPO_PUBLIC_DEMO_RPE_RANGE;
+  try {
+    process.env.EXPO_PUBLIC_DEMO_RPE_RANGE = '1';
+    const seed = buildDemoSeed(gymDayToday());
+    resetDemoBackend();
+    useSessionStore.setState({ user: seed.user });
+    jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+      const response = await demoResponse(path, options);
+      const body = JSON.parse(await response.text());
+      return (options?.schema ? options.schema.parse(body) : body) as never;
+    });
+    await mount();
+    const squat = renderer.root.findByType(AllDayBody).props.sheet.exercises[2];
+    await pressControl(`all-day-exercise-${squat.exercise.id}`);
+    const row = squat.rows[0];
+    expect(row.weightText).toBe('140');
+    const message = seed.messages.find(item => item.set_ref)!;
+    expect(message.set_ref).toMatchObject({ plan_set_id: row.stableSetId, weight_kg: row.weightText,
+      exercise_name: seed.exercises.find(item => item.id === row.exercise.exercise_id)!.name,
+      set_total: squat.rows.length, reps: row.planSet.target_reps, rpe: row.planSet.target_rpe });
+    expect(message.body).toContain('140kg×5 @RPE8');
+  } finally {
+    if (previous === undefined) delete process.env.EXPO_PUBLIC_DEMO_RPE_RANGE;
+    else process.env.EXPO_PUBLIC_DEMO_RPE_RANGE = previous;
+    resetDemoBackend();
+  }
+});
+
+test('133 R2 a known variation keeps its ordinary interval even with history still pending', async () => {
+  serveBench([benchInterval]);
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) =>
+    path === '/exercises' ? { exercises: [{ id: plan.days[0].exercises[0].exercise_id, name: 'Paused bench',
+      exercise_type: 'variation', main_lift_family: 'bench', is_competition_lift: false }] } as never : request(path, options));
+  jest.spyOn(trainingE1RMRepository, 'historySnapshot').mockReturnValue(new Promise(() => {}));
+  await mount();
+  expect(renderer.root.findAllByType(AllDayBody)).toHaveLength(1);
+  await expandFirst();
+  expect(sheetRows()[0].rpeText).toBe('7');
+});
+
+test('133 R2 after a failed initial read a successful log still updates the legacy percentage base', async () => {
+  serveBench([{}, { load_mode: 'pct', target_rpe: null, target_pct: '75', pct_anchor: 'e1rm' }], { bench_1rm_kg: '46.4' });
+  const read = jest.spyOn(trainingE1RMRepository, 'historySnapshot').mockRejectedValue(new Error('read failed'));
+  await mount();
+  await expandFirst();
+  expect(sheetRows()[1].weightText).toBe('32.5');
+  read.mockRestore();
+  await benchInput(0, 'Suggested weight 37.5 to 40 kilograms');
+  await act(async () => renderer.root.findByType(NumberPad).props.onChangeText('115'));
+  await benchResult(0);
+  expect(sheetRows()[1].weightText).toBe('97.5');
+});
+
+test('133 R3 the first recorded estimate reaches an already opened day on its first frame', async () => {
+  serveBench([{}, benchInterval]);
+  anotherBenchDay();
+  await mount();
+  await openNextBench();
+  expect(sheetRows()[0].rpeText).toBe('7');
+  await selectBenchDay(servedPlan.days[0].id);
+  await expandFirst();
+  await press('Edit set 1');
+  await act(async () => renderer.root.findByType(NumberPad).props.onChangeText('115'));
+  await benchResult(0);
+  jest.spyOn(trainingE1RMRepository, 'historySnapshot').mockReturnValue(new Promise(() => {}));
+  await selectBenchDay('next-day');
+  expect(sheetRows()[0].rpeText).toBe('');
+  expect(copy()).toContain('107.5–117.5 kg');
+});
+
+test('133 R3 a known variation keeps its RPE lower bound while only the profile is pending', async () => {
+  serveBench([benchInterval]);
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path.endsWith('/onboarding')) return new Promise(() => {});
+    return path === '/exercises' ? { exercises: [{ id: plan.days[0].exercises[0].exercise_id, name: 'Paused bench',
+      exercise_type: 'variation', main_lift_family: 'bench', is_competition_lift: false }] } as never : request(path, options);
+  });
+  await mount();
+  expect(renderer.root.findAllByType(AllDayBody)).toHaveLength(1);
+  await expandFirst();
+  expect(sheetRows()[0].rpeText).toBe('7');
+});
+
+test('133 R3 checking a set after a timed-out catalog brings the hints back', async () => {
+  serveBench([{}, {}], { bench_1rm_kg: '133.3' });
+  let release!: () => void;
+  const catalog = new Promise<void>(resolve => { release = resolve; });
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path === '/exercises') await catalog;
+    return request(path, options);
+  });
+  jest.useFakeTimers();
+  await act(async () => { renderer = create(<QueryClientProvider client={client}><TodayWorkoutView /></QueryClientProvider>); });
+  for (const delay of [50, 50, 50, 3000]) await act(async () => { await jest.advanceTimersByTimeAsync(delay); });
+  await expandFirst();
+  await act(async () => { release(); await jest.advanceTimersByTimeAsync(50); });
+  expect(copy()).not.toContain('112.5–117.5 kg');
+  await benchResult(0);
+  await act(async () => { await jest.advanceTimersByTimeAsync(50); });
+  expect(copy()).toContain('112.5–117.5 kg');
+});
+
+test('133 R4 switching days while the first set is still saving uses it at once', async () => {
+  serveBench([{}, benchInterval]);
+  anotherBenchDay();
+  await mount();
+  await openNextBench();
+  await selectBenchDay(servedPlan.days[0].id);
+  await expandFirst();
+  await press('Edit set 1');
+  await act(async () => renderer.root.findByType(NumberPad).props.onChangeText('115'));
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const write = jest.mocked(AsyncStorage.setItem).getMockImplementation() ?? AsyncStorage.setItem.bind(AsyncStorage);
+  const slow = jest.spyOn(AsyncStorage, 'setItem').mockImplementation(async (...args) => { await gate; return write(...args); });
+  const save = renderer.root.findByType(AllDayBody).props;
+  await act(async () => { save.onResult(sheetRows()[0]); });
+  await selectBenchDay('next-day');
+  expect(sheetRows()[0].rpeText).toBe('');
+  expect(copy()).toContain('107.5–117.5 kg');
+  await act(async () => { release(); await new Promise(resolve => setTimeout(resolve, 30)); });
+  slow.mockImplementation(write);
+});
+
+test('133 R4 a set that finishes saving after a day switch leaves that day’s percentage base alone', async () => {
+  serveBench([{}, { load_mode: 'pct', target_rpe: null, target_pct: '75', pct_anchor: 'e1rm' }], { bench_1rm_kg: '120' });
+  anotherBenchDay();
+  await storedPresses('earlier');
+  await mount();
+  await expandFirst();
+  await benchInput(0, 'Suggested weight 112.5 to 117.5 kilograms');
+  await act(async () => renderer.root.findByType(NumberPad).props.onChangeText('115'));
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const read = trainingE1RMRepository.fetchHistory.bind(trainingE1RMRepository);
+  jest.spyOn(trainingE1RMRepository, 'fetchHistory').mockImplementation(async (...args) => { await gate; return read(...args); });
+  const save = renderer.root.findByType(AllDayBody).props;
+  await act(async () => { save.onResult(sheetRows()[0]); });
+  await openNextBench();
+  expect(sheetRows()[0].weightText).toBe('97.5');
+  await act(async () => { release(); await new Promise(resolve => setTimeout(resolve, 60)); });
+  expect(sheetRows()[0].weightText).toBe('97.5');
+});
+
+test('133 R4 correcting a completed set after a timed-out catalog brings the hints back', async () => {
+  serveBench([{}, {}], { bench_1rm_kg: '133.3' });
+  serveBenchLogs([{}]);
+  let release!: () => void;
+  const catalog = new Promise<void>(resolve => { release = resolve; });
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path === '/exercises') await catalog;
+    return request(path, options);
+  });
+  jest.useFakeTimers();
+  await act(async () => { renderer = create(<QueryClientProvider client={client}><TodayWorkoutView /></QueryClientProvider>); });
+  for (const delay of [50, 50, 50, 3000]) await act(async () => { await jest.advanceTimersByTimeAsync(delay); });
+  await expandFirst();
+  await act(async () => { release(); await jest.advanceTimersByTimeAsync(50); });
+  expect(copy()).not.toContain('112.5–117.5 kg');
+  await press('Edit set 1');
+  await act(async () => { renderer.root.findByType(NumberPad).props.onChangeText('100'); await jest.advanceTimersByTimeAsync(50); });
+  expect(copy()).toContain('97.5–102.5 kg');
+});
+
+test('133 R5 an offline typo on a stored set is judged again like a new one', async () => {
+  serveBench([{}, {}], { bench_1rm_kg: '46.4' });
+  serveBenchLogs([{ weight_kg: '100' }]);
+  anotherBenchDay();
+  await trainingE1RMRepository.replaceHistory(studentId, ['logged-0', 'elsewhere'].map((id, index) => ({
+    id: `point-${index}`, studentId, exerciseId: plan.days[0].exercises[0].exercise_id, setLogId: id,
+    computedAt: new Date(Date.now() - 86400000 + index), e1RMKg: 100 / 0.863, sourceWeightKg: 100, sourceReps: 3,
+    sourceRPE: 8, confidence: 'normal', origin: 'logged',
+  })));
+  await mountOfflineBench();
+  await press('Edit set 1');
+  await act(async () => renderer.root.findByType(NumberPad).props.onChangeText('180'));
+  await press('Hide keyboard');
+  await openNextBench();
+  expect(copy()).toContain('97.5–102.5 kg');
 });

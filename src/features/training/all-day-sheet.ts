@@ -1,3 +1,5 @@
+import { suggestedWeightRange, type RangeInput, type SuggestedWeightRange } from '@/domain/e1rm/suggested-weight-range';
+import { calculateE1RM, classifyE1RMAnomaly, isE1RMPointEligible, type E1RMHistoryPoint, type LiftFamily } from '@/domain/e1rm';
 import { prefillTopSetDrop, usesLiveWeight, type ReferenceDisplay } from './suggestion-gating';
 import { withAccessoryWeightHistory, type AccessoryWeightHistory } from './accessory-history-weight';
 import type { CompletionBody, PlanDay, PlanExercise } from '@/api/domains/plans';
@@ -6,6 +8,7 @@ import type { SetLog, SetLogUpsertRequest } from '@/api/domains/sets';
 import { decodePrescription, hasCoachWeight } from '@/domain/plan/prescription';
 import { needsSetResult } from './exercise-progress';
 import { synthesizeDrafts, studentAddedDrafts } from './drafts';
+import type { SetSyncSnapshot } from './set-sync/queue';
 import type { WorkoutSetDraft } from './model';
 
 export type AllDayWeightSuggestion = {
@@ -15,10 +18,175 @@ export type AllDayExercise = {
   exercise: PlanExercise; rows: WorkoutSetDraft[]; collapsed: boolean; repeatName: boolean;
   node: 'complete' | 'current' | 'pending'; lastSet: WorkoutSetDraft | null;
 };
-export type AllDaySheet = { exercises: AllDayExercise[] };
+type RangeDisplay = {
+  ranges?: ReadonlyMap<string, SuggestedWeightRange>;
+  pendingRanges?: ReadonlySet<string>;
+  waitingForRanges?: boolean;
+};
+export type AllDaySheet = RangeDisplay & { exercises: AllDayExercise[] };
+
+const orderedSets = (exercise: PlanExercise) => [...exercise.sets].sort((a, b) => a.set_number - b.set_number);
+
+export const prescribedWarmups = (days: readonly PlanDay[]) => days.flatMap(day => day.exercises.flatMap(exercise =>
+  orderedSets(exercise).flatMap((set, index) => set.set_type === 'warmup' ? [`${exercise.id}:${index}`] : [])));
+
+// Keep aliases even when an offline edit replaces the server ID or a deletion hides the row.
+export function rangeLogSnapshot(days: readonly PlanDay[], server: readonly SetLog[], sync: SetSyncSnapshot, warmups: ReadonlySet<string>) {
+  const slots = new Map<string, string>();
+  for (const day of days) {
+    for (const exercise of day.exercises) {
+      orderedSets(exercise).forEach((set, index) => slots.set(`${exercise.id}:${index}`, set.id));
+    }
+  }
+  const aliases = new Map<string, string>();
+  const latest = new Map<string, SetLog>();
+  const recent = new Set<string>();
+  const remember = (log: SetLog, stableSetId?: string) => {
+    // Keep the slot identity even when a previous day's prescription is no longer in the plan.
+    const key = log.plan_exercise_id ? `${log.plan_exercise_id}:${log.set_index}`
+      : log.adhoc && log.plan_day_id ? `added:added:${log.plan_day_id}:${log.exercise_id}:${log.set_index}`
+        : stableSetId ?? log.id;
+    aliases.set(log.id, key);
+    const local = log.plan_exercise_id ? slots.get(key) ?? `extra:${key}` : key;
+    aliases.set(`local:${local}`, key);
+    if (stableSetId) aliases.set(`local:${stableSetId}`, key);
+    return key;
+  };
+  for (const log of server) {
+    const key = remember(log);
+    const previous = latest.get(key);
+    if (!previous || Date.parse(log.logged_at) >= Date.parse(previous.logged_at)) latest.set(key, log);
+  }
+  // Receipts bridge stale GETs. Unsent edits win in queue order, including a delete after an add.
+  for (const entry of [...Object.values(sync.confirmed), ...sync.pending]) {
+    if (entry.remove && entry.awaitingCorrection) continue;
+    const { stableSetId, log } = entry;
+    const key = remember(log, stableSetId);
+    const previous = latest.get(key);
+    if (sync.confirmed[stableSetId] === entry && previous && Date.parse(previous.logged_at) > Date.parse(log.logged_at)) continue;
+    if (entry.remove) {
+      latest.delete(key);
+      recent.delete(key);
+      continue;
+    }
+    recent.add(key);
+    latest.set(key, log.coach_rpe === undefined && previous?.coach_rpe != null
+      ? { ...log, coach_rpe: previous.coach_rpe } : log);
+  }
+  return { aliases, latest, recent, warmups };
+}
+
+export function indexRangeHistory(
+  points: readonly E1RMHistoryPoint[], { aliases, latest, recent, warmups }: ReturnType<typeof rangeLogSnapshot>,
+  familyFor: (id: string) => LiftFamily | null,
+) {
+  const byFamily = new Map<LiftFamily, E1RMHistoryPoint[]>();
+  const newest = new Map<string, E1RMHistoryPoint>();
+  for (const point of points) {
+    const key = aliases.get(point.setLogId) ?? point.setLogId;
+    const previous = newest.get(key);
+    if (!previous || point.computedAt >= previous.computedAt) newest.set(key, point);
+  }
+  const add = (family: LiftFamily, point: E1RMHistoryPoint) => {
+    const history = byFamily.get(family);
+    if (history) history.push(point);
+    else byFamily.set(family, [point]);
+  };
+  // The stored verdict covers the stored numbers only; a heavier correction is judged like a new set.
+  const unproven: [LiftFamily, E1RMHistoryPoint][] = [];
+  const measured = (key: string, log: SetLog) => {
+    if (!log.completed || log.failed || log.is_warmup || warmups.has(key)) return null;
+    const sourceWeightKg = Number(log.weight_kg);
+    const sourceRPE = log.rpe == null ? null : Number(log.rpe);
+    const sourceCoachRPE = log.coach_rpe == null ? null : Number(log.coach_rpe);
+    const rpe = sourceCoachRPE ?? sourceRPE;
+    const e1RMKg = rpe == null ? null : calculateE1RM(sourceWeightKg, log.reps, rpe);
+    return e1RMKg == null ? null : { setLogId: log.id, sourceWeightKg, sourceReps: log.reps, sourceRPE, sourceCoachRPE, e1RMKg };
+  };
+  for (const [key, point] of newest) {
+    const log = latest.get(key);
+    // A known alias without a live row was deleted. Unmatched history keeps its stored estimate.
+    if (!log && aliases.has(point.setLogId)) continue;
+    const family = familyFor(log?.exercise_id ?? point.exerciseId);
+    if (!family) continue;
+    const current = log && measured(key, log);
+    if (!log) add(family, point);
+    else if (current && current.e1RMKg > point.e1RMKg + 1e-6) unproven.push([family, { ...point, ...current }]);
+    else if (current) add(family, { ...point, ...current });
+  }
+  // A set counts as soon as it is queued, before its stored point can be read back.
+  for (const key of recent) {
+    if (newest.has(key)) continue;
+    const log = latest.get(key)!;
+    const family = log.exercise_id ? familyFor(log.exercise_id) : null;
+    const current = measured(key, log);
+    if (family && current) unproven.push([family, { id: log.id, studentId: log.student_id, exerciseId: log.exercise_id!,
+      computedAt: new Date(log.logged_at), confidence: 'normal', origin: 'logged', ...current }]);
+  }
+  // Same trust rule as the recorder.
+  unproven.sort(([, a], [, b]) => a.computedAt.getTime() - b.computedAt.getTime());
+  for (const [family, point] of unproven) {
+    if (point.confidence !== 'normal' || !isE1RMPointEligible(point, family)) continue;
+    const best = Math.max(0, ...(byFamily.get(family) ?? []).filter(item => item.origin === 'logged' &&
+      item.confidence === 'normal' && isE1RMPointEligible(item, family)).map(item => item.e1RMKg));
+    if (classifyE1RMAnomaly(point.e1RMKg, best || null) === 'normal') add(family, point);
+  }
+  return byFamily;
+}
+
+/** Keep display-only values outside the drafts shared by logging, video and completion. */
+export function allDayWeightRanges(
+  day: PlanDay, drafts: readonly WorkoutSetDraft[], serverLogs: readonly SetLog[],
+  input: Pick<RangeInput, 'unit' | 'now'> & {
+    historyByFamily: ReadonlyMap<LiftFamily, readonly E1RMHistoryPoint[]>;
+    familyFor: (id: string) => LiftFamily | null;
+    registeredKg: (family: LiftFamily) => number | null;
+  },
+) {
+  const ranges = new Map<string, SuggestedWeightRange>();
+  const exerciseIds = new Set(day.exercises.map(ex => ex.id));
+  const calibrations = new Map<string, string>();
+  const dayLogIds = new Set(drafts.map(row => `local:${row.stableSetId}`));
+  for (const log of serverLogs) {
+    if (log.plan_day_id !== day.id && !exerciseIds.has(log.plan_exercise_id ?? '')) continue;
+    dayLogIds.add(log.id);
+    if (log.coach_rpe != null && !log.assumed) calibrations.set(`${log.plan_exercise_id ?? log.exercise_id}:${log.set_index}`, log.coach_rpe);
+  }
+  const families = new Set(day.exercises.map(ex => input.familyFor(ex.exercise_id)));
+  for (const family of families) {
+    if (!family) continue;
+    const rows = drafts.filter(row => input.familyFor(row.exercise.exercise_id) === family);
+    const daySets = rows.flatMap(row => {
+      const log = row.sourceLog;
+      if (!log) return [];
+      if (row.planSet.filled_by) {
+        dayLogIds.add(log.id);
+        return [];
+      }
+      // Optimistic writes contain student fields only. Keep the coach's calibration for calculations.
+      const coach = calibrations.get(`${log.plan_exercise_id ?? log.exercise_id}:${log.set_index}`);
+      return [{
+        exerciseOrder: row.kind === 'added' ? Number.MAX_SAFE_INTEGER : row.exercise.sort_order,
+        warmup: row.kind === 'warmup' || row.planSet.set_type === 'warmup',
+        log: coach && log.coach_rpe === undefined ? { ...log, coach_rpe: coach } : log,
+      }];
+    });
+    const history = input.historyByFamily.get(family) ?? [];
+    const suggest = suggestedWeightRange({
+      family, daySets, dayLogIds, history, registeredKg: input.registeredKg(family),
+      unit: input.unit, now: input.now,
+    });
+    for (const row of rows) {
+      if (!needsSetResult(row) || row.sourceLog?.is_warmup) continue;
+      const range = suggest(row.planSet, row.kind);
+      if (range) ranges.set(row.stableSetId, range);
+    }
+  }
+  return ranges;
+}
 
 export function buildAllDaySheet(planDay: PlanDay, logs: readonly SetLog[], suggestions: readonly AllDayWeightSuggestion[],
-  options: ReferenceDisplay & { accessoryHistory?: AccessoryWeightHistory; effortPreferences?: Readonly<Record<string, EffortKind>>; drafts?: readonly WorkoutSetDraft[]; exerciseChecks?: Readonly<Record<string, boolean>>; expandedExerciseId?: string | null } = {}): AllDaySheet {
+  options: ReferenceDisplay & RangeDisplay & { accessoryHistory?: AccessoryWeightHistory; effortPreferences?: Readonly<Record<string, EffortKind>>; drafts?: readonly WorkoutSetDraft[]; exerciseChecks?: Readonly<Record<string, boolean>>; expandedExerciseId?: string | null } = {}): AllDaySheet {
   const drafts = options.drafts ?? [...synthesizeDrafts(planDay, logs), ...studentAddedDrafts(planDay.id, logs)];
   const display = {
     plan: options.plan,
@@ -35,7 +203,8 @@ export function buildAllDaySheet(planDay: PlanDay, logs: readonly SetLog[], sugg
     if (row.sourceLog || row.kind) return row;
     const prescription = decodePrescription(row.planSet);
     const effort = prescription.intensity;
-    const targetOnly = prescription.loadMode === 'weight_range' || row.planSet.load_mode === 'bodyweight';
+    const targetOnly = prescription.loadMode === 'weight_range' || row.planSet.load_mode === 'bodyweight' ||
+      (effort?.kind === 'rpeRange' && (options.ranges?.has(row.stableSetId) || options.pendingRanges?.has(row.stableSetId)));
     const suggestion = !hasCoachWeight(prescription) && (effort?.kind === 'rpe' || effort?.kind === 'rpeRange')
       ? suggestions.find(item => item.plan_set_id === row.planSet.id) : undefined;
     return { ...row,
@@ -48,7 +217,7 @@ export function buildAllDaySheet(planDay: PlanDay, logs: readonly SetLog[], sugg
   const exercises = [...planDay.exercises].sort((a, b) => a.sort_order - b.sort_order);
   rows.forEach(row => { if (!exercises.some(exercise => exercise.id === row.exercise.id)) exercises.push(row.exercise); });
   const expandedId = options.expandedExerciseId;
-  return { exercises: exercises.map((exercise, index) => {
+  return { ranges: options.ranges, pendingRanges: options.pendingRanges, waitingForRanges: options.waitingForRanges, exercises: exercises.map((exercise, index) => {
     const exerciseRows = rows.filter(row => row.exercise.id === exercise.id).sort((a, b) => Number(b.kind === 'warmup') - Number(a.kind === 'warmup') || a.setIndex - b.setIndex);
     const prescribed = exerciseRows.filter(row => !row.kind);
     const complete = Boolean(planDay.completed_at) || (options.exerciseChecks?.[exercise.id] ?? (prescribed.length > 0 && prescribed.every(row => !needsSetResult(row))));

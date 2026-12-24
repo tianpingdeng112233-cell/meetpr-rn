@@ -39,7 +39,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { ActivityIndicator, Alert, AppState, RefreshControl, ScrollView, StyleSheet, Text, Vibration, View } from 'react-native';
 import { isAccessoryExercise } from './accessory-quick-log';
 import { effortFields, type EffortKind } from './actual-effort';
-import { allDayLogRequest, buildAllDaySheet, completionWrites, holdCompletionBody } from './all-day-sheet';
+import { rangeIntensities } from '@/domain/e1rm/suggested-weight-range';
+import { allDayLogRequest, allDayWeightRanges, buildAllDaySheet, completionWrites, holdCompletionBody, indexRangeHistory, prescribedWarmups, rangeLogSnapshot } from './all-day-sheet';
 import type { AddedSetSwipeOffer } from './AddedSetSwipeRow';
 import { AllDayBody, useAllDayEditor } from './AllDayBody';
 import { completionError } from './completion-errors';
@@ -63,7 +64,7 @@ import { setKeys, useSetLogs, useUpsertSetLog, useWeightSuggestions } from '@/ap
 import { useSessionStore } from '@/api/session';
 import { Card, Screen, font, radius, spacing, typography, useColors, type Colors } from '@/design';
 import { showToast } from '@/design/Toast';
-import { E1RMRecorder, buildE1RMSeries } from '@/domain/e1rm';
+import { E1RMRecorder, buildE1RMSeries, type E1RMHistoryPoint, type LiftFamily } from '@/domain/e1rm';
 import { useStudentTabsStore } from '@/features/student-tabs';
 import { t } from '@/i18n';
 import { localNoon } from './quick-log';
@@ -176,8 +177,12 @@ export function TodayWorkoutView() {
   const pinnedDates = useRef(new Map<string, string>());
   const [heldDay, setHeldDay] = useState<{ owner: string; dayId: string; at: string; body: CompletionBody } | null>(null);
   const [pickerVisible, setPickerVisible] = useState(false);
+  const [hasShownWorkoutForStudent, setHasShownWorkoutForStudent] = useState(false);
+  const [rangeWaitExpired, setRangeWaitExpired] = useState(false);
   const [draftOwner, setDraftOwner] = useState(studentId);
   if (draftOwner !== studentId) {
+    setHasShownWorkoutForStudent(false);
+    setRangeWaitExpired(false);
     setDraftOwner(studentId); setRequestedDayID(null); setDraftOverrides({}); setPickerVisible(false);
     setLastCompletedSetId(null);
   }
@@ -194,6 +199,9 @@ export function TodayWorkoutView() {
     key: string;
     values: Record<string, number | null>;
   }>({ key: '', values: {} });
+  // A day switch resets percentage estimates, but the athlete's local history stays usable.
+  const [rangeHistory, setRangeHistory] = useState<{ studentId: string; points: readonly E1RMHistoryPoint[] } | null>(null);
+  const rangePoints = rangeHistory?.studentId === studentId ? rangeHistory.points : undefined;
   const [videoRefresh, setVideoRefresh] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const saveQueue = useRef(new SerialTaskQueue());
@@ -410,13 +418,42 @@ export function TodayWorkoutView() {
       logged_at: heldAt, logged_date: gymDayText(new Date(heldAt)) };
     return { ...row, weightText: sourceLog.weight_kg ?? '', repsText: String(sourceLog.reps), status: 'complete' as const, sourceLog };
   });
+  const mayShowRanges = editable && Boolean(planDay?.exercises.some(exercise => exercise.sets.some(rangeIntensities)));
+  // Logs carry no prescribed warm-up mark, so remember the slots after a plan refresh drops their day.
+  const warmupSlots = useMemo(() => prescribedWarmups(plan?.days ?? []), [plan?.days]);
+  const [knownWarmups, setKnownWarmups] = useState<ReadonlySet<string>>(new Set());
+  if (warmupSlots.some(slot => !knownWarmups.has(slot))) setKnownWarmups(new Set([...knownWarmups, ...warmupSlots]));
+  const historyByFamily = useMemo(() => {
+    if (!mayShowRanges || !rangePoints) return new Map<LiftFamily, E1RMHistoryPoint[]>();
+    const records = rangeLogSnapshot(plan?.days ?? [], [...(historyQuery.data?.logs ?? []), ...(serverLogs ?? [])], syncSnapshot, knownWarmups);
+    return indexRangeHistory(rangePoints, records, resolveE1RMFamily);
+  }, [mayShowRanges, knownWarmups, rangePoints, plan?.days, historyQuery.data?.logs, serverLogs, syncSnapshot, resolveE1RMFamily]);
+  const catalogPending = catalogQuery.isPending && !savedWorkout.snapshot?.exercises;
+  const profilePending = profileQuery.isPending && workoutProfile === undefined;
+  // An unknown stance resolves to its family, so a null family is final once the catalog is here.
+  const pendingRanges = editable && !planDay?.completed_at && (catalogPending || profilePending || rangePoints === undefined)
+    ? new Set(visibleDrafts.filter(row => needsSetResult(row) && !row.sourceLog?.is_warmup &&
+      (catalogPending || resolveE1RMFamily(row.exercise.exercise_id)) && rangeIntensities(row.planSet))
+      .map(row => row.stableSetId)) : undefined;
+  const waitingForRanges = Boolean(pendingRanges?.size) && !rangeWaitExpired;
+  useEffect(() => {
+    if (!waitingForRanges) return;
+    // Optional inputs must never block the workout indefinitely, even without an offline snapshot.
+    const timer = setTimeout(() => setRangeWaitExpired(true), 2000);
+    return () => clearTimeout(timer);
+  }, [studentId, waitingForRanges]);
+  const ranges = editable && planDay && !planDay.completed_at && !waitingForRanges
+    ? allDayWeightRanges(planDay, visibleDrafts, serverLogs ?? [], {
+      familyFor: resolveE1RMFamily, historyByFamily, unit, now: new Date(),
+      registeredKg: family => parseFiniteDecimal(workoutProfile?.[`${family}_1rm_kg`] ?? ''),
+    }) : undefined;
   const sheet = planDay ? buildAllDaySheet(planDay, availableLogs, HISTORY_WEIGHT_PREFILL_ENABLED ? suggestionsQuery.data?.suggestions ?? [] : [], {
     plan: plan ?? undefined, planDays: orderedDays, exerciseName: id => resolveExerciseMetadata(id)?.name,
     unit,
     effortPreferences: { ...history.efforts, ...effortChoices.choices },
     accessoryHistory: history.weights ? { weights: history.weights,
       isAccessory: id => resolveExerciseMetadata(id)?.exerciseType === 'accessory' } : undefined,
-    drafts: visibleDrafts, exerciseChecks: checkedExercises[reviewKey], expandedExerciseId: expandedExercises[reviewKey],
+    ranges, pendingRanges, waitingForRanges, drafts: visibleDrafts, exerciseChecks: checkedExercises[reviewKey], expandedExerciseId: expandedExercises[reviewKey],
   }) : { exercises: [] };
   const liveDrafts = sheet.exercises.flatMap(block => block.rows);
   const restExercise = currentRestExercise(sheet.exercises);
@@ -495,21 +532,25 @@ export function TodayWorkoutView() {
     const generation = loadGeneration.current.begin('e1rm');
     if (!studentId || !planDay) return;
     const key = `${studentId}:${planDay.id}`;
-    const exerciseIds = planDay.exercises.map(
-      (exercise) => exercise.exercise_id,
-    );
-    void trainingE1RMRepository
-      .fetchHistories(studentId, exerciseIds)
-      .then((histories) => {
+    // One local snapshot covers all competition stances, including lifts absent from this day.
+    void trainingE1RMRepository.historySnapshot(studentId)
+      .then(({ points }) => {
         if (!loadGeneration.current.isCurrent('e1rm', generation)) return;
         const next: Record<string, number | null> = {};
-        histories.forEach((history, exerciseId) => {
+        const exerciseIds = new Set(planDay.exercises.map(exercise => exercise.exercise_id));
+        for (const exerciseId of exerciseIds) {
+          const history = points.filter(point => point.exerciseId === exerciseId);
           const metadata = resolveExerciseMetadata(exerciseId);
           next[exerciseId] = metadata
             ? buildE1RMSeries(history, metadata.competitionFamily).currentKg
             : null;
-        });
+        }
         setE1rmState({ key, values: next });
+        setRangeHistory({ studentId, points });
+      }).catch(() => {
+        if (!loadGeneration.current.isCurrent('e1rm', generation)) return;
+        // Percentage estimates keep their last successful read for this day.
+        setRangeHistory({ studentId, points: [] });
       });
   }, [planDay, resolveExerciseMetadata, studentId, removalRevision]);
 
@@ -621,7 +662,7 @@ export function TodayWorkoutView() {
   },[trainingVisible,foreground,phase]);
   useEffect(() => { measureNoteEntries(); },[measureNoteEntries]);
   const state: TrainingLoadState =
-    (syncReadyOwner !== studentId) || (!savedWorkout.ready && !plansQuery.data) ||
+    (!hasShownWorkoutForStudent && waitingForRanges) || (syncReadyOwner !== studentId) || (!savedWorkout.ready && !plansQuery.data) ||
     (!selectedPlan && plansQuery.isLoading) ||
     (selectedPlan && ((!plan && planQuery.isLoading) || (!serverLogs && logsQuery.isLoading)))
       ? { kind: 'loading' }
@@ -634,6 +675,7 @@ export function TodayWorkoutView() {
         : !planDay
           ? { kind: 'noPlan' }
           : { kind: 'loaded', planDay, drafts: liveDrafts };
+  if (state.kind === 'loaded' && !hasShownWorkoutForStudent) setHasShownWorkoutForStudent(true);
   const removeRecordedE1RM = async (draft: WorkoutSetDraft, setLogId: string) => {
     await trainingE1RMRepository.removeSetLog(studentId, setLogId);
     const exerciseId = draft.exercise.exercise_id;
@@ -919,13 +961,18 @@ export function TodayWorkoutView() {
           if (confirmedId && !input.quickLogDate) await trainingE1RMRepository.resolveSetLogId(studentId, `local:${draft.stableSetId}`, confirmedId);
           if (e1rm.refreshed) {
             if (estimateIds.includes(draft.exercise.exercise_id)) void estimates.refetch();
-            setE1rmState((current) => ({
+            // Another day may have loaded while this set was saving; its estimates stay.
+            setE1rmState((current) => current.key && current.key !== e1rmKey ? current : ({
               key: e1rmKey,
               values: {
                 ...(current.key === e1rmKey ? current.values : {}),
                 [draft.exercise.exercise_id]: e1rm.currentKg,
               },
             }));
+            // Queued sets already count; this keeps their points once the receipts are pruned.
+            void trainingE1RMRepository.historySnapshot(studentId).then(({ points }) => {
+              if (useSessionStore.getState().user?.id === studentId) setRangeHistory({ studentId, points });
+            }).catch(() => undefined);
           }
           if (e1rm.pr && !input.quickLogDate) {
             await trainingE1RMRepository.acknowledgePR(e1rm.pr.id).catch(() => undefined);
@@ -987,7 +1034,7 @@ export function TodayWorkoutView() {
       () => undefined,
     );
   };
-  const editor = useAllDayEditor(saveEditedRow, id => exerciseTitle(resolveExerciseMetadata(id)), onAccessoryPadLayout, `${reviewKey}:${trainingVisible}:${editable}:${workoutProfile?.unit_preference}`, workoutProfile?.unit_preference === 'lb' ? 'lb' : 'kg', rememberEffort, liveDrafts, addSet, trainingActions);
+  const editor = useAllDayEditor(saveEditedRow, id => exerciseTitle(resolveExerciseMetadata(id)), onAccessoryPadLayout, `${reviewKey}:${trainingVisible}:${editable}:${workoutProfile?.unit_preference}`, workoutProfile?.unit_preference === 'lb' ? 'lb' : 'kg', rememberEffort, liveDrafts, addSet, trainingActions, ranges);
   const toggleExercise = async (id: string) => {
     const version = (exerciseCheckVersions.current[reviewKey] ?? 0) + 1;
     exerciseCheckVersions.current[reviewKey] = version;
