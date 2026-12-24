@@ -113,7 +113,7 @@ let s,timer,rest=null,look={dark:false},was={};
 const cur=()=>SC[s.k].days.find(x=>x.n==s.sel),list=()=>EX[cur().d%2?0:1],blank=()=>list().map(e=>e.s.map(()=>0));
 const own=()=>s.own[s.sel]||(s.own[s.sel]=blank()),flat=()=>own().flat(),total=()=>flat().length,got=()=>s.fin[s.sel]?total():flat().filter(Boolean).length,left=()=>total()-got();
 const reps=()=>list().reduce((a,e)=>a+e.s.reduce((q,x)=>q+x[1],0),0);
-const focus=()=>{s.open=-1},un=i=>!!s.un[s.sel+'-'+i];
+const un=i=>!!s.un[s.sel+'-'+i],focus=()=>{s.open=s.fin[s.sel]?-1:own().findIndex((a,i)=>a.includes(0)||un(i))};
 const stopRest=()=>{clearInterval(rest);rest=null;s.rest=180};
 const start=k=>{clearTimeout(timer);const c=SC[k];s={k,sel:c.pick,page:Math.floor(c.pick/7),got:false,pop:false,cel:false,ask:false,rem:false,skip:false,toast:'',own:{},fin:{},un:{},open:-1,rest:180};stopRest();was={};
  c.days.forEach(x=>{if(x.done||(k!='first'&&x.n==2))s.fin[x.n]=1});focus();draw();open()};
