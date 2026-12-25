@@ -39,3 +39,9 @@ export function progressEdge(width: number, done: number, total: number) {
   if (!total || !done) return -fadeWidth;
   return done >= total ? width : width * done / total - fadeWidth / 2;
 }
+
+// A whole-exercise check can turn green while its prescribed sets are still saving.
+export function exerciseBarRatio({ done, total }: SetProgress, checked: boolean, editable: boolean) {
+  if (checked && (!editable || !total)) return 1;
+  return total ? done / total : 0;
+}

@@ -63,7 +63,7 @@ export function useVideoDeliveryRetry(studentId: string, callbacks?: {
             setMissing(current => current.slice(1));
           })().catch(cause => setError(cause instanceof VideoNativeError ? cause.copy : t('student.videoAttachmentViewModel.copy001'))).finally(() => setBusy(false));
         }} />
-        <AppButton variant="link" disabled={busy} label={t('student.videoDelivery.later')} onPress={close} />
+        <AppButton variant="link" chevron={false} disabled={busy} label={t('student.videoDelivery.later')} onPress={close} />
       </View>
     </View>
   </Modal> : null;

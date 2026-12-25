@@ -1,7 +1,7 @@
 import { expect, test } from '@jest/globals';
 import { day, set } from '@/domain/plan/test-fixtures';
 import { synthesizeDrafts } from '../drafts';
-import { progressEdge, partitionExerciseProgress, setProgress, setProgressSegments } from '../exercise-progress';
+import { exerciseBarRatio, progressEdge, partitionExerciseProgress, setProgress, setProgressSegments } from '../exercise-progress';
 
 const planDay = day('day', { exercises: ['squat', 'bench', 'row'].map((id, sort_order) => ({
   id, exercise_id: id, plan_day_id: 'day', sort_order, is_main_lift: sort_order < 2, notes: null,
@@ -77,4 +77,12 @@ test('134 full-width gradient has a centered 36dp transition and clears both cap
   expect(progressEdge(308, 7, 14)).toBe(136);
   expect(progressEdge(308, 13, 14)).toBe(268);
   expect(progressEdge(308, 14, 14)).toBe(308);
+});
+
+test('134D1 the bar tracks saved results through rapid changes and only fills zero-set exercises on check', () => {
+  expect(exerciseBarRatio({ done: 2, total: 3 }, false, true)).toBeCloseTo(0.666667);
+  expect(exerciseBarRatio({ done: 2, total: 3 }, true, true)).toBeCloseTo(0.666667);
+  expect(exerciseBarRatio({ done: 2, total: 3 }, true, false)).toBe(1);
+  expect(exerciseBarRatio({ done: 0, total: 0 }, false, true)).toBe(0);
+  expect(exerciseBarRatio({ done: 0, total: 0 }, true, true)).toBe(1);
 });

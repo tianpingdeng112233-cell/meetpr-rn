@@ -190,8 +190,14 @@ export function allDayWeightRanges(
   return ranges;
 }
 
+// Extras affect an exercise check, never the prescribed count or automatic day completion.
+export function needsExerciseResult(row: WorkoutSetDraft) {
+  if (row.kind !== 'extra') return needsSetResult(row);
+  return row.status === 'pending' && Boolean(row.weightText.trim() || row.repsText.trim() || row.rpeText.trim());
+}
+
 export function buildAllDaySheet(planDay: PlanDay, logs: readonly SetLog[], suggestions: readonly AllDayWeightSuggestion[],
-  options: ReferenceDisplay & RangeDisplay & { accessoryHistory?: AccessoryWeightHistory; effortPreferences?: Readonly<Record<string, EffortKind>>; drafts?: readonly WorkoutSetDraft[]; exerciseChecks?: Readonly<Record<string, boolean>>; expandedExerciseId?: string | null } = {}): AllDaySheet {
+  options: ReferenceDisplay & RangeDisplay & { logsFresh?: boolean; accessoryHistory?: AccessoryWeightHistory; effortPreferences?: Readonly<Record<string, EffortKind>>; drafts?: readonly WorkoutSetDraft[]; exerciseChecks?: Readonly<Record<string, boolean>>; expandedExerciseId?: string | null } = {}): AllDaySheet {
   const drafts = options.drafts ?? [...synthesizeDrafts(planDay, logs), ...studentAddedDrafts(planDay.id, logs)];
   const display = {
     plan: options.plan,
@@ -225,7 +231,9 @@ export function buildAllDaySheet(planDay: PlanDay, logs: readonly SetLog[], sugg
   return { ranges: options.ranges, pendingRanges: options.pendingRanges, waitingForRanges: options.waitingForRanges, exercises: exercises.map((exercise, index) => {
     const exerciseRows = rows.filter(row => row.exercise.id === exercise.id).sort((a, b) => Number(b.kind === 'warmup') - Number(a.kind === 'warmup') || a.setIndex - b.setIndex);
     const prescribed = exerciseRows.filter(row => !row.kind);
-    const complete = Boolean(planDay.completed_at) || (options.exerciseChecks?.[exercise.id] ?? (prescribed.length > 0 && prescribed.every(row => !needsSetResult(row))));
+    // For prescribed sets a positive check is only an optimistic preview during a batch save.
+    const complete = Boolean(planDay.completed_at) || options.exerciseChecks?.[exercise.id] === true ||
+      (prescribed.length > 0 && !(options.logsFresh ? exerciseRows : prescribed).some(needsExerciseResult));
     const node = complete ? 'complete' : hasCurrent ? 'pending' : 'current';
     if (!complete) hasCurrent = true;
     return { exercise, rows: exerciseRows, collapsed: exercise.id !== expandedId,
@@ -262,4 +270,11 @@ export function holdCompletionBody(rows: readonly WorkoutSetDraft[]): Completion
       ...(rpe != null ? { rpe } : {}) }];
   });
   return { fill_remaining: true, ...(fill.length ? { fill } : {}) };
+}
+
+export function nextUnfinishedExercise(blocks: readonly AllDayExercise[], id: string): string | null {
+  const index = blocks.findIndex(block => block.exercise.id === id);
+  if (index < 0) return null;
+  const unfinished = (block: AllDayExercise) => block.node !== 'complete';
+  return (blocks.slice(index + 1).find(unfinished) ?? blocks.slice(0, index).find(unfinished))?.exercise.id ?? null;
 }

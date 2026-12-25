@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { Alert, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { AccessibilityInfo, Alert, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { authenticatedRequest, useSessionStore } from '@/api/session';
 import type { PlanDetail } from '@/api/domains/plans';
@@ -164,5 +164,36 @@ test.each(['accessory', 'main_lift'].flatMap(kind => [0, 2, 5].map(position => (
     await act(async () => pad().props.onCancel());
     expect(padding()).toBe(originalPadding);
     expect(scrollTo).not.toHaveBeenCalled();
+  },
+);
+
+test.each<[number, boolean, boolean]>([[80, true, false], [140, false, false], [740, true, true], [880, true, false]])(
+  '134D0 after checking an exercise scroll only for a clipped title at y=%i', async (y, clipped, reduced) => {
+    jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(reduced);
+    await mountCards('main_lift', 0);
+    const [first, second] = servedPlan.days[0].exercises;
+    const scroll = renderer.root.findAllByType(ScrollView)[0];
+    const native = scroll.find(node => typeof node.instance?.getNativeScrollRef === 'function').instance.getNativeScrollRef();
+    const title = renderer.root.findAllByType(View).find(node => node.props.testID === 'all-day-title-' + second.id)!.instance;
+    const geometry = (top: number, height: number) => (callback: unknown) =>
+      (callback as (x: number, y: number, w: number, h: number) => void)(0, top, 360, height);
+    jest.spyOn(native, 'measureInWindow').mockImplementation(geometry(120, 680));
+    const measured = jest.spyOn(title, 'measureInWindow').mockClear().mockImplementation(callback => {
+      const expanded = renderer.root.findByProps({ testID: 'all-day-exercise-' + second.id }).props.accessibilityState.expanded;
+      geometry(expanded ? y : 140, 28)(callback);
+    });
+    jest.spyOn(title, 'measureLayout').mockImplementation((_content, callback) => geometry(860, 28)(callback));
+    const scrollTo = jest.spyOn(Commands, 'scrollTo').mockImplementation(() => {});
+    if (y === 880) await act(async () => scroll.props.onMomentumScrollBegin());
+    await act(async () => renderer.root.findAll(node => node.props.testID === 'all-day-check-' + first.id && node.props.onPress)[0].props.onPress());
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+    expect(renderer.root.findByProps({ testID: 'all-day-exercise-' + second.id }).props.accessibilityState.expanded).toBe(true);
+    if (y === 880) {
+      await act(async () => scroll.props.onMomentumScrollEnd());
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+    }
+    expect(measured).toHaveBeenCalledTimes(1);
+    expect(scrollTo).toHaveBeenCalledTimes(clipped ? 1 : 0);
+    if (clipped) expect(scrollTo).toHaveBeenCalledWith(expect.anything(), 0, 860 - spacing.base, !reduced);
   },
 );
