@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { Screen, useColors } from '@/design';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
+import { wrapSummaryLoad } from '@/features/training/exercise-summary';
 import { CompletedSetVideo, CompletedVideoReplayProvider } from '@/features/training/video-upload/CompletedVideoReplay';
 import { VideoFailureSummary } from '@/features/training/video-upload/VideoFailureSummary';
 import { t } from '@/i18n';
@@ -111,7 +112,11 @@ function ExerciseRow({ exercise, expanded }: { exercise?: CalendarExercise; expa
       {(exercise?.summary ?? [{ reps: t('student.calendar.reps'), weight: t('student.calendar.kg') }]).map((segment, i) =>
         <View key={i} style={styles.row}>
           <Label size={size} muted style={[styles.middle, styles.fill]} lines={2}>{segment.reps}</Label>
-          <Label size={size} strong={Boolean(exercise)} muted={!exercise} style={[styles.middle, styles.fill]} lines={2}>{segment.weight}</Label>
+          {segment.weight.includes(t('loadTypes.bodyweight'))
+            ? <View accessible accessibilityLabel={segment.weight} style={styles.fill}>
+              <Label size={size} strong style={styles.middle} lines={0}>{wrapSummaryLoad(segment.weight)}</Label>
+            </View>
+            : <Label size={size} strong={Boolean(exercise)} muted={!exercise} style={[styles.middle, styles.fill]} lines={2}>{segment.weight}</Label>}
         </View>)}
     </View>
     <View style={[styles.center, { width: '16%' }]}>

@@ -266,3 +266,56 @@ test('130 the header shows reference expressions or computed loads even after a 
   expect(summarizeExercise(planned, pending, weights).map(s => s.load)).toEqual(['172.5', '180/185']);
   expect(summarizeExercise(planned, [actual(0, '170', 5)], weights)[0].load).toBe('170');
 });
+
+test.each<[(string | null)[], string]>([
+  [[null, '0', null], '自重'],
+  [['10', '10', '10'], '自重+10'],
+  [[null, '10', '10'], '自重+10'],
+  [['5', '10'], '自重+5/10'],
+  [['5', '10', '10'], '自重+5/10/10'],
+  [[null, '5', '10'], '自重+0/5/10'],
+])('137 actual bodyweight loads %j display as %s without highlighting added weight', (weights, expected) => {
+  const planned = sets(weights.length, { load_mode: 'bodyweight', target_reps: 10, target_weight: '15' });
+  const logs = weights.map((kg, index) => actual(index, kg, 10));
+  expect(summarizeExercise(planned, logs.reverse(), [])).toMatchObject([{
+    load: expected, loadChanged: false, loadParts: [{ text: expected, changed: false }],
+    setsReps: `${weights.length}×10`, effort: 'RPE —',
+  }]);
+});
+
+test('137 preview uses prescribed loads and converts the ordered values to lb', () => {
+  const planned = sets(3, { load_mode: 'bodyweight', target_reps: 10, rir_target: 2 });
+  planned[1].target_weight = '5';
+  planned[2].target_weight = '10';
+  expect(summarize(planned, [], [], { unit: 'lb' })).toMatchObject([{ load: 'BW+0/11/22', effort: 'RIR 2' }]);
+});
+
+test('137 mixed exercise keeps per-set labels for legacy and explicit bodyweight', () => {
+  const planned = sets(3, { target_reps: 10, target_value: '80' });
+  Object.assign(planned[0], { intensity_mode: 'rpe', target_value: '10', coach_note: '自重 慢放' });
+  planned[2].load_mode = 'bodyweight';
+  const logs = [actual(0, null, 10), actual(2, '10', 10)];
+  expect(summarizeExercise(planned, logs, [])).toMatchObject([{ load: '自重 / 80 / 自重+10', loadChanged: false }]);
+});
+
+test('137 R1 extra loads join the bodyweight sequence, even with a gap for a warm-up', () => {
+  const planned = sets(2, { load_mode: 'bodyweight', target_reps: 10 });
+  const logs = [actual(0, '5', 10), actual(1, '10', 10), actual(3, null, 10)];
+  expect(summarizeExercise(planned, logs, [])).toMatchObject([{ setsReps: '3×10', load: '自重+5/10/0' }]);
+  expect(summarizeExercise(planned, [actual(0, '55', 10), actual(3, '55', 10)], []))
+    .toMatchObject([{ load: '自重+55' }]);
+  expect(summarizeExercise(planned, [actual(3, '55', 8)], []).map(segment => segment.load))
+    .toEqual(['自重', '自重+55']);
+});
+
+test('137 R1 mixed exercise extras follow the last non-warmup prescription by set number only', () => {
+  const [fixed, legacy, warmup] = sets(3, { target_reps: 10, target_value: '80' });
+  Object.assign(legacy, { intensity_mode: 'rpe', target_value: '10', coach_note: 'Bodyweight' });
+  warmup.set_type = 'warmup';
+  const extras = [actual(3, '0', 10), actual(4, '5', 10)];
+  expect(summarizeExercise([warmup, legacy, fixed], extras, [])[0].load).toBe('80 / 自重 / 80 / 自重 / 自重+5');
+  fixed.set_number = 2;
+  legacy.set_number = 1;
+  expect(summarizeExercise([legacy, fixed], extras, [])[0].load).toBe('自重 / 80 / 0 / 5');
+  expect(summarizeExercise([], extras, [])[0].load).toBe('0 / 5');
+});

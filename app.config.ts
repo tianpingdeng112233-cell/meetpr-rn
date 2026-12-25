@@ -25,6 +25,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       ...(config.plugins ?? []).filter(plugin => !china || !Array.isArray(plugin) || plugin[0] !== 'expo-media-library'),
       ...(china ? ['./plugins/with-cn-permissions', ['expo-font', { android: { fonts: startupFonts } }] as [string, object]] : []),
       ['expo-build-properties', { android: { usesCleartextTraffic: china, ...(store ? { extraProguardRules } : {}) } }],
+      './plugins/with-brand-accent',
       './plugins/with-release-signing',
       ...(store ? ['./plugins/with-distribution-channel'] : []),
     ],

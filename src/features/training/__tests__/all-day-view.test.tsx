@@ -42,7 +42,8 @@ import { StudentExercisePicker } from '../StudentExercisePicker';
 import { FinishWorkoutButton } from '../FinishWorkoutButton';
 import { DayCompletionBanner, WorkoutCompletionFlowView } from '../CompletionControls';
 import { VideoAttachmentControls } from '../video-upload/VideoAttachmentControls';
-import { saveWorkoutSnapshot } from '../set-sync/workout-snapshot';
+import { readWorkoutSnapshot, saveWorkoutSnapshot } from '../set-sync/workout-snapshot';
+import { accountSetSync } from '../set-sync/runtime';
 import { SetSyncQueue } from '../set-sync/queue';
 import * as e1rmLive from '../e1rm-live';
 import { ApiError } from '@/api/client';
@@ -479,7 +480,7 @@ const serveTwoExercises = () => {
   return { first, second };
 };
 
-test('107 exercise check vibrates once on completion and stays silent on cancellation', async () => {
+test('107 exercise check vibrates once on completion and stays silent on reopening', async () => {
   const { first } = serveTwoExercises();
   await mount();
   const check = `all-day-check-${first.id}`;
@@ -490,7 +491,7 @@ test('107 exercise check vibrates once on completion and stays silent on cancell
   expect(vibrate.mock.calls).toEqual([[15]]);
   vibrate.mockClear();
   await pressControl(check);
-  expect(control(check).props.accessibilityState.checked).toBe(false);
+  expect(control(check).props.accessibilityState.checked).toBe(true);
   expect(vibrate).not.toHaveBeenCalled();
 });
 
@@ -811,9 +812,9 @@ test('single expanded exercise, repeated name indentation, manual collapse and c
   await act(async () => row(first.id).props.onPress());
   expect(isExpanded(first.id)).toBe(false); expect(isExpanded(second.id)).toBe(false);
   expect(jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path === '/sets/log')).toHaveLength(0);
-  // Checking a collapsed exercise leaves every exercise collapsed.
+  // Checking the last collapsed exercise wraps back to the first unfinished one.
   await act(async () => renderer.root.findAll(node => node.props.testID === `all-day-check-${second.id}` && node.props.onPress)[0].props.onPress());
-  expect(isExpanded(first.id)).toBe(false); expect(isExpanded(second.id)).toBe(false);
+  expect(isExpanded(first.id)).toBe(true); expect(isExpanded(second.id)).toBe(false);
   await act(async () => row(second.id).props.onPress());
   expect(isExpanded(second.id)).toBe(true);
   expect(renderer.root.findAll(node => node.props.testID === `all-day-check-${second.id}`)[0].props.accessibilityState.checked).toBe(true);
@@ -1075,7 +1076,10 @@ test('134 exercise progress uses a vertical gradient and the same count as the d
   const { first } = serveTwoExercises();
   await mount();
   const bar = () => renderer.root.findByProps({ testID: `exercise-bar-${first.id}` });
-  expect(bar().findByType(LinearGradient).props).toMatchObject({ y1: '0%', y2: '100%' });
+  // An Svg fill kept its first height on devices while the bar grew. Only the platform gradient follows it.
+  expect(bar().findAllByType(LinearGradient)).toHaveLength(0);
+  const { exerciseStart, exerciseEnd } = resolveColors('light');
+  expect(exerciseFill(first.id)?.experimental_backgroundImage).toBe(`linear-gradient(to bottom, ${exerciseStart}, ${exerciseEnd})`);
   for (const count of [1, 1, 0]) {
     await pressControl(`all-day-result-${first.sets[0].id}`);
     expect(control('finish-workout').props.accessibilityLabel).toContain(`${count} of 2 sets done`);
@@ -1255,7 +1259,8 @@ test.each(['saved', 'failed'])('cancelling a pending check stays on that exercis
     expect(check().props.accessibilityState.checked).toBe(true);
     await act(async () => check().props.onPress());
     await act(async () => { release!(); await new Promise(resolve => setTimeout(resolve, 30)); });
-    expect(check().props.accessibilityState.checked).toBe(false);
+    // The queue keeps a set whose write failed and shows it as done, so the exercise agrees with its rows.
+    expect(check().props.accessibilityState.checked).toBe(true);
     expect(vibrate).not.toHaveBeenCalled();
     const expanded = (id: string) => renderer.root.findAll(node => node.props.testID === `all-day-exercise-${id}` && node.props.onPress)[0].props.accessibilityState.expanded;
     expect(expanded(first.id)).toBe(true); expect(expanded(second.id)).toBe(false);
@@ -1444,7 +1449,7 @@ test.each(['bodyweight', 'pct', 'weight_range'] as const)('109 leaves %s editors
     load_mode, target_pct: '70', weight_low: '22.5', weight_high: '25' };
   await mount();
   await expandFirst();
-  await press('Edit set 1');
+  await press(load_mode === 'bodyweight' ? 'Bodyweight, add weight' : 'Edit set 1');
   expect(copy().filter(text => text.startsWith('Last'))).toEqual([]);
 });
 
@@ -3735,6 +3740,21 @@ test('135 a completed day’s exercise check leaves an optional draft alone and 
   expect(sheetRows().at(-1)?.status).toBe('pending');
 });
 
+test.each(['sets', 'check'])('135 catching up by %s closes a finished exercise and opens the next one with open sets, wrapping around', async by => {
+  const { first, second } = serveTwoExercises();
+  const old = pastWorkout();
+  const third = { ...first, id: '50000000-0000-4000-8000-000000000003', sort_order: 9, sets: first.sets.map(set => ({ ...set, id: 'third-set', plan_exercise_id: '50000000-0000-4000-8000-000000000003' })) };
+  servedPlan = { ...servedPlan, days: [{ ...old, exercises: [first, second, third] }, servedPlan.days[1]] };
+  await mount();
+  await act(async () => renderer.root.findByType(TrainingWeekStrip).props.onSelect(old.id));
+  expect(openBlocks()).toEqual([first.id]);
+  await pressControl('all-day-exercise-' + third.id);
+  jest.useFakeTimers();
+  await pressControl(by === 'sets' ? 'all-day-result-third-set' : 'all-day-check-' + third.id);
+  await elapse(800);
+  expect(openBlocks()).toEqual([first.id]);
+});
+
 test('135 a new prescription after Mark all done is never inferred as a local fill', async () => {
   await mount();
   await tapFinish();
@@ -3801,4 +3821,702 @@ test.each([true, false])('135 silent completion waits for server confirmation an
   if (fill) expect(badge()).toHaveLength(0);
   else expect(badge()[0].findByType(Text).props.children).toBe(1);
   expect(jest.mocked(authenticatedRequest).mock.calls.some(([path]) => path.endsWith('/complete'))).toBe(false);
+});
+
+const bodyweightSet = { load_mode: 'bodyweight', target_reps: 10, target_rpe: null, rir_target: 2 } as const;
+
+test('137 backspacing both digits and hiding the pad saves an empty bodyweight load', async () => {
+  serveBench([bodyweightSet]);
+  await mount();
+  await expandFirst();
+  await press('Bodyweight, add weight');
+  await pressPad('1');
+  await pressPad('0');
+  expect(logBodies().at(-1)).toMatchObject({ weight_kg: '10' });
+  await pressPad('Backspace');
+  await pressPad('Backspace');
+  await pressPad('Hide keyboard');
+  const saved = logBodies().at(-1);
+  expect(saved).toMatchObject({ weight_kg: null, completed: false });
+  expect(sheetRows()[0].weightText).toBe('');
+  expect(copy()).toContain('＋ kg');
+  await act(async () => renderer.unmount());
+  client.clear();
+  serveBenchLogs([saved as object]);
+  await mount();
+  await expandFirst();
+  expect(copy()).toEqual(expect.arrayContaining(['BW', '＋ kg']));
+  expect(sheetRows()[0].weightText).toBe('');
+});
+
+test('137 three pending sets show bodyweight and RIR targets, checking the exercise records neither', async () => {
+  setLocaleOverride('zh');
+  const { second } = serveTwoExercises();
+  serveBench([bodyweightSet, bodyweightSet, bodyweightSet]);
+  servedPlan.days[0].exercises.push(second);
+  await mount();
+  await expandFirst();
+  expect(copy().filter(text => text === '自重')).toHaveLength(3);
+  expect(copy().filter(text => text === '＋ kg')).toHaveLength(3);
+  expect(copy().filter(text => text === 'RIR 2')).toHaveLength(3);
+  expect(copy().join(' ')).not.toContain('目标 自重');
+  const cells = renderer.root.findAllByType(FeedbackPressable).filter(node => node.props.accessibilityLabel === '自重，加负重');
+  expect(cells).toHaveLength(3);
+  expect(cells[0].props.style.height).toBe(48);
+  await pressControl(`all-day-check-${plan.days[0].exercises[0].id}`);
+  expect(logBodies()).toHaveLength(3);
+  for (const body of logBodies()) expect(body).toMatchObject({ weight_kg: null, reps: 10, rpe: null, actual_rir: null, completed: true });
+  expect(copy()).toContain('自重');
+  await expandFirst();
+  expect(copy().filter(text => text === '自重')).toHaveLength(3);
+  expect(copy()).not.toContain('＋ kg');
+  expect(copy()).toEqual(expect.arrayContaining(['RIR —', '原 RIR 2']));
+});
+
+test('137 after checking a set the weight cell still opens for added load', async () => {
+  serveBench([bodyweightSet, bodyweightSet]);
+  await mount();
+  await expandFirst();
+  await benchResult(0);
+  await benchInput(0, 'Bodyweight, add weight');
+  await pressPad('1');
+  await pressPad('0');
+  await pressPad('Hide keyboard');
+  expect(logBodies().at(-1)).toMatchObject({ weight_kg: '10', completed: true, actual_rir: null });
+  const cell = renderer.root.findAllByType(FeedbackPressable).find(button => button.props.accessibilityLabel === 'Bodyweight plus 10 kilograms')!;
+  const texts = cell.findAllByType(Text);
+  expect(texts.map(node => [node.props.children].flat()[0])).toEqual(['BW', '+10', ' kg']);
+  expect(texts.map(node => StyleSheet.flatten(node.props.style).color)).toEqual([
+    resolveColors('light').textPrimary, resolveColors('light').textPrimary, resolveColors('light').textMuted,
+  ]);
+  expect(copy()).not.toContain('was —');
+});
+
+test('137 legacy null, failed zero and read-only bodyweight sets retain actual reps and effort', async () => {
+  serveBench([{ ...bodyweightSet, load_mode: null, target_value: '10', coach_note: '自重 Slow down' }, bodyweightSet, bodyweightSet]);
+  const settled = servedPlan.days[0];
+  settled.completed_at = new Date(Date.now() - 86_400_000).toISOString();
+  // The third set has no result. Only backfilled history keeps such a set read-only (spec 135).
+  settled.completion_source = 'backfill';
+  servedPlan.days.push({ ...plan.days[0], id: 'open', week_number: 2, exercises: [] });
+  serveBenchLogs([{ weight_kg: null, reps: 10 }, { weight_kg: '0', reps: 11, completed: false, failed: true }]);
+  await mount();
+  await act(async () => renderer.root.findByType(TrainingWeekStrip).props.onSelect(settled.id));
+  await expandFirst();
+  expect(renderer.root.findByType(AllDayBody).props.editable).toBe(false);
+  expect(copy().filter(text => text === 'BW')).toHaveLength(3);
+  expect(copy()).not.toContain('＋ kg');
+  expect(copy()).toEqual(expect.arrayContaining(['× 10', '× 11', 'RPE 8']));
+  expect(copy().join(' ')).toContain('Slow down');
+  expect(copy().join(' ')).not.toContain('自重');
+});
+
+test('137 bodyweight targets are secondary text only, including legacy projections', async () => {
+  const base = { ...bodyweightSet, rir_target: null };
+  serveBench([{ ...base, target_rpe: '9' }, { ...base, rpe_low: '7', rpe_high: '8' },
+    { ...base, target_pct: '75' }, base,
+    { ...base, load_mode: null, target_value: '10', coach_note: 'bodyweight', target_rpe: '7' },
+    { ...bodyweightSet, load_mode: null, target_value: '10', coach_note: '自重' }]);
+  await mount();
+  await expandFirst();
+  const efforts = sheetRows().map(row => control(`all-day-edit-effort-${row.stableSetId}`).findByType(Text));
+  expect(efforts.map(node => node.props.children)).toEqual(['RPE 9', 'RPE 7–8', '75% · 1RM', 'RPE —', 'RPE 7', 'RIR 2']);
+  expect(efforts.every(node => StyleSheet.flatten(node.props.style).color === resolveColors('light').textSecondary)).toBe(true);
+  for (const video of renderer.root.findAllByType(VideoAttachmentControls)) {
+    expect(video.props.buildLogRequest()).toMatchObject({ weight_kg: null, rpe: null, actual_rir: null });
+  }
+});
+
+test.each<[Locale, string, string, string, string, string]>([
+  ['zh', 'kg', '自重', '自重，加负重', '额外负重 kg', '第 1 组'],
+  ['zh-Hant', 'lb', '自重', '自重，加負重', '額外負重 lb', '第 1 組'],
+  ['en', 'lb', 'BW', 'Bodyweight, add weight', 'Extra weight lb', 'Set 1'],
+])('137 %s zero load opens with a muted placeholder and the same title above the pad', async (locale, unit, placeholder, label, title, ordinal) => {
+  setLocaleOverride(locale);
+  serveBench([bodyweightSet], { unit_preference: unit });
+  serveBenchLogs([{ completed: false, weight_kg: '0', reps: 10, rpe: null }]);
+  await mount();
+  await expandFirst();
+  expect(copy()).toContain(`＋ ${unit}`);
+  await press(label);
+  expect(copy()).toContain(title);
+  expect(copy()).toContain(`Bench · ${ordinal} · ${title}`);
+  const field = renderer.root.findAllByType(FeedbackPressable).find(button => button.props.accessibilityLabel === 'weight')!;
+  expect(field.findByType(Text).props.children).toBe(placeholder);
+  expect(StyleSheet.flatten(field.findByType(Text).props.style).color).toBe(resolveColors('light').textMuted);
+  await pressPad('1');
+  await pressPad('0');
+  await pressPad(t('training.pad.hide'));
+  expect(logBodies().at(-1)).toMatchObject({ weight_kg: unit === 'kg' ? '10' : '4.5' });
+  const spoken = locale === 'zh' ? '自重加 10 千克' : locale === 'zh-Hant' ? '自重加 9.9 磅' : 'Bodyweight plus 9.9 pounds';
+  expect(renderer.root.findAllByProps({ accessibilityLabel: spoken }).length).toBeGreaterThan(0);
+});
+
+test('137 folded BW loads allow breaks after slashes and speak the full name', async () => {
+  serveBench([bodyweightSet, bodyweightSet, bodyweightSet]);
+  serveBenchLogs([null, '5', '10'].map(weight_kg => ({ weight_kg, reps: 10 })));
+  await mount();
+  await expandFirst();
+  const header = `all-day-exercise-${plan.days[0].exercises[0].id}`;
+  await pressControl(header);
+  expect(copy()).toContain('BW+0/\u200b5/\u200b10');
+  expect(control(header).props.accessibilityLabel).toContain('Bodyweight+0/5/10');
+});
+
+test('137 fixed, free, range, percentage and top-set drop keep their weight cells and targets', async () => {
+  serveBench([
+    { load_mode: 'fixed_weight', target_weight: '100', target_rpe: null },
+    { load_mode: 'free_weight', target_rpe: null, coach_note: '自重' },
+    { load_mode: 'weight_range', weight_low: '80', weight_high: '85' },
+    { load_mode: 'pct', target_pct: '75', target_weight: '90', target_rpe: null },
+    { load_mode: 'free_weight', top_set_drop_kg: '5', target_rpe: null },
+  ]);
+  await mount();
+  await expandFirst();
+  expect(sheetRows().map(row => renderer.root.findByProps({ testID: `all-day-weight-${row.stableSetId}` }).props.children))
+    .toEqual(['100', '—', '80', '90', 'Top set −5']);
+  expect(copy()).toEqual(expect.arrayContaining(['Target 80–85 kg · RPE 8', 'Target 90 kg · 75% · 1RM']));
+  expect(copy()).not.toContain('＋ kg');
+  await press('Edit set 1');
+  expect(copy()).toContain('Weight kg');
+  await pressPad('6');
+  await pressPad('Backspace');
+  await pressPad('Hide keyboard');
+  expect(sheetRows()[0].weightText).toBe('6');
+});
+
+test('137 a warm-up added to bodyweight keeps the regular pad and unit', async () => {
+  serveBench([bodyweightSet]);
+  await mount();
+  await expandFirst();
+  await press('Add warm-up set');
+  expect(copy()).toContain('Weight kg');
+  await pressPad('Hide keyboard');
+  const warmup = renderer.root.findAllByType(FeedbackPressable).find(button => button.props.accessibilityLabel === 'Warm-up set 1')!;
+  expect(warmup.findAllByType(Text).map(node => node.props.children)).toEqual(['—', 'kg']);
+});
+
+test('137 R1 adding a bodyweight set copies the preceding load and reps but no coach target', async () => {
+  setLocaleOverride('zh');
+  serveBench([{ ...bodyweightSet, target_weight: '5' }, { ...bodyweightSet, target_weight: '10' }]);
+  await mount();
+  await expandFirst();
+  await press(`＋ ${t('student.added.addSet')}`);
+  expect(copy()).toContain('Bench · 第 3 组 · 额外负重 kg');
+  expect(copy()).toContain('额外负重 kg');
+  const field = renderer.root.findAllByType(FeedbackPressable).find(button => button.props.accessibilityLabel === 'weight')!;
+  expect(field.findByType(Text).props.children).toBe('10');
+  await pressPad('收起键盘');
+  const extra = sheetRows()[2];
+  expect(extra).toMatchObject({ kind: 'extra', weightText: '10', repsText: '10', rpeText: '' });
+  expect(extra.planSet.load_mode).toBeUndefined();
+  const row = renderer.root.findByProps({ testID: `all-day-row-${extra.stableSetId}` });
+  const values = row.findAllByType(Text).flatMap(node => node.props.children).filter(value => typeof value === 'string');
+  expect(values).toEqual(expect.arrayContaining(['自重', '+10', ' kg', 'RPE —']));
+  expect(values).not.toContain('RIR 2');
+  expect(logBodies()).toHaveLength(0);
+  await pressControl(`all-day-exercise-${extra.exercise.id}`);
+  expect(copy().map(text => text.replaceAll('\u200b', ''))).toContain('自重+5/10/10');
+});
+
+test('137 R1 a restored extra follows the last legacy bodyweight set, edits without gold and clears to null', async () => {
+  serveBench([{ ...bodyweightSet, load_mode: null, target_value: '10', coach_note: '自重' }]);
+  serveBenchLogs([{ set_index: 1, is_warmup: true, weight_kg: '20' },
+    { set_index: 2, weight_kg: '55', reps: 10, rpe: null }]);
+  await mount();
+  await expandFirst();
+  const extra = sheetRows().find(row => row.kind === 'extra')!;
+  const row = () => renderer.root.findByProps({ testID: `all-day-row-${extra.stableSetId}` });
+  const labels = () => row().findAllByType(FeedbackPressable).map(button => button.props.accessibilityLabel);
+  expect(labels()).toContain('Bodyweight plus 55 kilograms');
+  await press('Bodyweight plus 55 kilograms');
+  expect(copy()).toContain('Bench · Set 2 · Extra weight kg');
+  await pressPad('1');
+  await pressPad('0');
+  await pressPad('Hide keyboard');
+  expect(labels()).toContain('Bodyweight plus 10 kilograms');
+  const added = row().findAllByType(Text).find(text => [text.props.children].flat()[0] === '+10')!;
+  expect(StyleSheet.flatten(added.props.style).color).toBe(resolveColors('light').textPrimary);
+  expect(copy()).not.toContain('was 55');
+  await press('Bodyweight plus 10 kilograms');
+  await pressPad('Backspace');
+  await pressPad('Backspace');
+  await pressPad('Hide keyboard');
+  expect(logBodies().at(-1)).toMatchObject({ plan_exercise_id: extra.exercise.id, set_index: 2,
+    weight_kg: null, reps: 10, rpe: null, actual_rir: null, completed: true });
+  expect(labels()).toContain('Bodyweight, add weight');
+});
+
+test('137 R1 keypad add uses bodyweight for extras only when the last prescription does', async () => {
+  serveBench([bodyweightSet, { load_mode: 'fixed_weight', target_weight: '80', target_rpe: null }]);
+  await mount();
+  await expandFirst();
+  await press('Bodyweight, add weight');
+  await pressPad('Add set');
+  expect(copy()).toContain('Bench · Set 3 · Weight kg');
+  expect(renderer.root.findByType(NumberPad).props.initialValue).toBe('80');
+  await pressPad('Hide keyboard');
+  await press('Edit set 3');
+  expect(copy()).toContain('Weight kg');
+});
+
+test('137 R1 keypad add on a bodyweight exercise copies the load in lb and leaves student-added exercises alone', async () => {
+  serveBench([{ ...bodyweightSet, target_weight: '10' }], { unit_preference: 'lb' });
+  await mount();
+  await expandFirst();
+  await press('Bodyweight plus 22 pounds');
+  await pressPad('Add set');
+  expect(copy()).toContain('Bench · Set 2 · Extra weight lb');
+  expect(renderer.root.findByType(NumberPad).props.initialValue).toBe('22');
+  await pressPad('Hide keyboard');
+  await act(async () => renderer.root.findByType(AllDayBody).props.onAddExercise());
+  await act(async () => renderer.root.findByType(StudentExercisePicker).props.onSelect('60000000-0000-4000-8000-000000000009'));
+  const added = renderer.root.findByType(AllDayBody).props.sheet.exercises.at(-1);
+  await expandExercise(added.exercise.id);
+  await press('Edit set 1');
+  await pressPad('Add set');
+  expect(copy()).toContain('Weight lb');
+  expect(copy()).not.toContain('Extra weight lb');
+});
+
+test('134D0 after a failed whole check, individual results recover and green toggles only the rows', async () => {
+  const { first } = serveTwoExercises();
+  await mount();
+  const check = 'all-day-check-' + first.id;
+  const header = 'all-day-exercise-' + first.id;
+  jest.spyOn(SetSyncQueue.prototype, 'enqueue').mockRejectedValueOnce(new Error('storage'));
+  await pressControl(check);
+  expect(control(check).props.accessibilityState.checked).toBe(false);
+  expect(control(header).props.accessibilityState.expanded).toBe(true);
+  await pressControl('all-day-result-' + first.sets[0].id);
+  expect(control(check).props.accessibilityState.checked).toBe(true);
+  for (const expanded of [false, true]) {
+    await pressControl(check);
+    expect(control(header).props.accessibilityState.expanded).toBe(expanded);
+    expect(control(check).props.accessibilityState.checked).toBe(true);
+    expect(sheetRows()[0].status).toBe('complete');
+  }
+  expect(SetSyncQueue.prototype.enqueue).toHaveBeenCalledTimes(2);
+});
+
+test('134D0 unfinished exercise is an empty circle, only a finished one has a white tick', async () => {
+  const { first } = serveTwoExercises();
+  await mount();
+  const id = 'all-day-check-' + first.id;
+  expect(control(id).props.accessibilityLabel).toBe(t('training.allDay.completeExercise'));
+  expect(control(id).findAllByType(MaterialCommunityIcons)).toHaveLength(0);
+  await pressControl(id);
+  expect(control(id).props.accessibilityLabel).toBe(t('training.allDay.expand'));
+  expect(control(id).findByType(MaterialCommunityIcons).props).toMatchObject({ name: 'check', color: '#FFFFFF' });
+});
+
+const openBlocks = () => renderer.root.findByType(AllDayBody).props.sheet.exercises
+  .filter((block: { collapsed: boolean }) => !block.collapsed)
+  .map((block: { exercise: { id: string } }) => block.exercise.id);
+const elapse = async (ms: number) => act(async () => { await jest.advanceTimersByTimeAsync(ms); });
+
+test('134D0 rapid results wait for storage, keep the note and rest, then advance once', async () => {
+  AppState.currentState = 'active';
+  const { first, second } = serveTwoExercises();
+  const extra = { ...first.sets[0], id: '70000000-0000-4000-8000-000000000009', set_number: 2, rest_seconds: 120 };
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => path === '/sets/log'
+    ? { id: '90000000-0000-4000-8000-00000000000' + (options?.body as { set_index: number }).set_index, logged_at: new Date().toISOString() } as never
+    : request(path, options));
+  servedPlan.days[0].exercises[0] = { ...first, notes: 'Full depth', sets: [...first.sets, extra] };
+  await mount();
+  jest.useFakeTimers();
+  const release = blockNextSetSave();
+  await act(async () => {
+    for (const set of [first.sets[0], extra]) control('all-day-result-' + set.id).props.onPress();
+  });
+  await elapse(700);
+  expect(openBlocks()).toEqual([first.id]);
+  await act(async () => release());
+  expect(control('all-day-check-' + first.id).props.accessibilityState.checked).toBe(true);
+  await elapse(550);
+  expect(openBlocks()).toEqual([first.id]);
+  expect(renderer.root.findAllByProps({ testID: 'all-day-note-' + first.id }).find(n => n.props.style)!.props.style.backgroundColor).toBe(resolveColors('light').coachNoteBase);
+  await elapse(75);
+  expect(openBlocks()).toEqual([second.id]);
+  expect(ring().props.accessibilityLabel).toBe(t('training.restRing.expand'));
+  await pressControl('all-day-exercise-' + first.id);
+  await pressControl('all-day-result-' + extra.id);
+  await elapse(800);
+  expect(openBlocks()).toEqual([first.id]);
+});
+
+test.each(['single', 'batch'])('134D0 %s wraps from the last exercise to the first unfinished', async path => {
+  const { first, second } = serveTwoExercises();
+  await mount();
+  await expandExercise(second.id);
+  jest.useFakeTimers();
+  await pressControl(path === 'batch' ? 'all-day-check-' + second.id : 'all-day-result-' + second.sets[0].id);
+  if (path === 'single') await elapse(620);
+  expect(openBlocks()).toEqual([first.id]);
+});
+
+test('134D0 checking the last prescribed row leaves a copied extra open for recording', async () => {
+  const { first } = serveTwoExercises();
+  await mount();
+  await press('＋ Add set'); await press('Hide keyboard');
+  jest.useFakeTimers();
+  await pressControl('all-day-result-' + first.sets[0].id);
+  await elapse(650);
+  expect(openBlocks()).toEqual([first.id]);
+  expect(control('all-day-check-' + first.id).props.accessibilityState.checked).toBe(true);
+});
+
+test('134D0 tapping the set circle with the weight keypad open saves the edit and advances', async () => {
+  const { first, second } = serveTwoExercises();
+  await mount();
+  await press('Edit set 1');
+  await press('9'); await press('0');
+  expect(renderer.root.findAllByType(NumberPad)).toHaveLength(1);
+  jest.useFakeTimers();
+  await pressControl('all-day-result-' + first.sets[0].id);
+  expect(renderer.root.findAllByType(NumberPad)).toHaveLength(0);
+  expect(sheetRows()[0]).toMatchObject({ weightText: '90', status: 'complete' });
+  expect(openBlocks()).toEqual([first.id]);
+  await elapse(620);
+  expect(openBlocks()).toEqual([second.id]);
+});
+
+test.each(['edit', 'video', 'note', 'finish', 'collapse', 'clear', 'blur', 'other'])(
+  '134D0 %s interrupts the pending automatic switch even after the interaction ends', async action => {
+    const { first, second } = serveTwoExercises();
+    const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+    jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => path === '/bind-requests/mine'
+      ? { bind_request: { status: 'accepted', coach_id: 'coach' } } as never : request(path, options));
+    await mount();
+    const cleanups: (() => void)[] = [];
+    if (action === 'blur') await act(async () => {
+      for (const [focus] of [...jest.mocked(useFocusEffect).mock.calls]) {
+        const cleanup = focus();
+        if (typeof cleanup === 'function') cleanups.push(cleanup);
+      }
+    });
+    jest.useFakeTimers();
+    const set = 'all-day-result-' + first.sets[0].id;
+    await pressControl(set);
+    await elapse(150);
+    if (action === 'edit') { await press('Edit set 1'); await press('Hide keyboard'); }
+    if (action === 'video') {
+      for (const active of [true, false]) await act(async () => renderer.root.findByType(VideoAttachmentControls).props.onActivityChange(first.sets[0].id, active));
+    }
+    if (action === 'note') {
+      await act(async () => renderer.root.findByType(AllDayBody).props.onNote(sheetRows()[0]));
+      await act(async () => renderer.root.findByType(ExerciseNoteSheet).props.onClose());
+    }
+    if (action === 'finish') { await pressControl('finish-workout'); await press('Keep training'); }
+    if (action === 'collapse') await pressControl('all-day-exercise-' + first.id);
+    if (action === 'other') { await expandExercise(second.id); await expandFirst(); }
+    if (action === 'clear') { await pressControl(set); await pressControl(set); }
+    if (action === 'blur') await act(async () => cleanups.forEach(blur => blur()));
+    await elapse(650);
+    expect(openBlocks()).toEqual(['blur', 'collapse'].includes(action) ? [] : [first.id]);
+  },
+);
+
+test('134D0 a refresh supplying the other result during a slow save still advances from 2/2', async () => {
+  const { first, second } = serveTwoExercises();
+  const extra = { ...first.sets[0], id: '70000000-0000-4000-8000-000000000009', set_number: 2 };
+  servedPlan.days[0].exercises[0] = { ...first, sets: [...first.sets, extra] };
+  await mount();
+  const release = blockNextSetSave();
+  await pressControl('all-day-result-' + first.sets[0].id);
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => path.includes('/sets?')
+    ? { logs: [{ ...recordedSet(first), set_index: 1 }] } as never : request(path, options));
+  await act(async () => { await client.invalidateQueries({ queryKey: ['set-logs'] }); await new Promise(resolve => setTimeout(resolve, 30)); });
+  expect(sheetRows()[1].status).toBe('complete');
+  jest.useFakeTimers();
+  await act(async () => release());
+  await elapse(650);
+  expect(control('all-day-check-' + first.id).props.accessibilityState.checked).toBe(true);
+  expect(openBlocks()).toEqual([second.id]);
+});
+
+test('134D0 a slow clear does not cancel the next check on the same set', async () => {
+  const { first, second } = serveTwoExercises();
+  await mount();
+  const result = 'all-day-result-' + first.sets[0].id;
+  await pressControl(result); await pressControl(result);
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  jest.spyOn(trainingE1RMRepository, 'removeSetLog').mockImplementationOnce(async () => wait);
+  jest.useFakeTimers();
+  await pressControl(result);
+  expect(sheetRows()[0].status).toBe('pending');
+  await pressControl(result);
+  await act(async () => release());
+  await elapse(650);
+  expect(sheetRows()[0].status).toBe('complete');
+  expect(openBlocks()).toEqual([second.id]);
+});
+
+test('134D0 finishing the day one set at a time leaves all rows folded under the reward', async () => {
+  await mount();
+  jest.useFakeTimers();
+  await press('Complete set 1');
+  await elapse(650);
+  expect(renderer.root.findAllByType(WorkoutCompletionFlowView)).toHaveLength(1);
+  expect(openBlocks()).toEqual([]);
+});
+
+test('134D0 a save from a cancelled advance cannot end the next one', async () => {
+  const { first, second } = serveTwoExercises();
+  const last = { ...first.sets[0], id: '70000000-0000-4000-8000-000000000009', set_number: 2 };
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => path === '/sets/log'
+    ? { id: '90000000-0000-4000-8000-00000000000' + (options?.body as { set_index: number }).set_index, logged_at: new Date().toISOString() } as never
+    : request(path, options));
+  servedPlan.days[0].exercises[0] = { ...first, sets: [...first.sets, last] };
+  await mount();
+  jest.useFakeTimers();
+  const release = blockNextSetSave();
+  await pressControl('all-day-result-' + first.sets[0].id);
+  // Folding and reopening cancels the first tap's advance while its save is still running.
+  await pressControl('all-day-exercise-' + first.id); await pressControl('all-day-exercise-' + first.id);
+  await pressControl('all-day-result-' + last.id);
+  await act(async () => release());
+  await elapse(650);
+  expect(sheetRows().slice(0, 2).map(row => row.status)).toEqual(['complete', 'complete']);
+  expect(openBlocks()).toEqual([second.id]);
+});
+
+test('134D0 a double tap on the last set still advances', async () => {
+  const { first, second } = serveTwoExercises();
+  await mount();
+  jest.useFakeTimers();
+  const tap = control('all-day-result-' + first.sets[0].id).props.onPress;
+  await act(async () => { tap(); tap(); });
+  await elapse(650);
+  expect(sheetRows()[0].status).toBe('complete');
+  expect(openBlocks()).toEqual([second.id]);
+});
+
+test('134D0 a set recorded elsewhere takes over from a whole check that is still saving', async () => {
+  const { first, second } = serveTwoExercises();
+  const copy = (n: number) => {
+    const id = `5000000${n}-0000-4000-8000-000000000001`;
+    return { ...first, id, sort_order: n, sets: [{ ...first.sets[0], id: `7000000${n}-0000-4000-8000-000000000001`, plan_exercise_id: id }] };
+  };
+  servedPlan = { ...servedPlan, days: [{ ...servedPlan.days[0], exercises: [first, second, copy(2), copy(3)] }] };
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  let saved = 0;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => path === '/sets/log'
+    ? { id: `90000000-0000-4000-8000-00000000000${saved += 1}`, logged_at: new Date().toISOString() } as never : request(path, options));
+  await mount();
+  jest.useFakeTimers();
+  const release = blockNextSetSave();
+  await pressControl('all-day-check-' + first.id);
+  await pressControl('all-day-exercise-' + copy(2).id);
+  await pressControl('all-day-result-' + copy(2).sets[0].id);
+  await act(async () => release());
+  await elapse(100);
+  expect(openBlocks()).toEqual([copy(2).id]);
+  await elapse(650);
+  expect(openBlocks()).toEqual([copy(3).id]);
+});
+
+test.each(['fails again', 'succeeds'])('134D0 a whole check retries a set whose slow write failed ahead of it and %s', async retry => {
+  const { first, second } = serveTwoExercises();
+  const last = { ...first.sets[0], id: '70000000-0000-4000-8000-000000000009', set_number: 2 };
+  servedPlan.days[0].exercises[0] = { ...first, sets: [...first.sets, last] };
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  let saved = 0;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => path === '/sets/log'
+    ? { id: `90000000-0000-4000-8000-00000000000${saved += 1}`, logged_at: new Date().toISOString() } as never : request(path, options));
+  await mount();
+  const original = jest.mocked(AsyncStorage.setItem).getMockImplementation()!;
+  const gate = () => { let open!: () => void; const wait = new Promise<void>(resolve => { open = resolve; }); return { open, wait }; };
+  const firstWrite = gate(), secondWrite = gate();
+  let failures = 0;
+  jest.mocked(AsyncStorage.setItem).mockImplementation(async (key, value, callback) => {
+    if (key.startsWith('training.set-sync.')) {
+      const pending: { request?: { set_index: number } }[] = JSON.parse(value).pending ?? [];
+      if (pending.some(entry => entry.request?.set_index === 1)) {
+        await secondWrite.wait;
+        if (!failures || retry === 'fails again') { failures += 1; throw new Error('disk'); }
+      } else if (pending.length) await firstWrite.wait;
+    }
+    return original(key, value, callback);
+  });
+  try {
+    jest.useFakeTimers();
+    await act(async () => { for (const set of [first.sets[0], last]) control('all-day-result-' + set.id).props.onPress(); });
+    await pressControl('all-day-check-' + first.id);
+    await act(async () => firstWrite.open());
+    await elapse(20);
+    // Both rows now read as done, but the second one is not on disk yet.
+    expect(sheetRows().slice(0, 2).map(row => row.status)).toEqual(['complete', 'complete']);
+    await act(async () => secondWrite.open());
+    await elapse(800);
+    expect(failures).toBeGreaterThan(0);
+    expect(openBlocks()).toEqual([retry === 'succeeds' ? second.id : first.id]);
+  } finally { jest.mocked(AsyncStorage.setItem).mockImplementation(original); }
+});
+
+test('134D0 an added set is recorded by unchecking and checking a finished exercise, then it moves on', async () => {
+  const { first, second } = serveTwoExercises();
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  let saved = 0;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => path === '/sets/log'
+    ? { id: `90000000-0000-4000-8000-00000000000${saved += 1}`, logged_at: new Date().toISOString() } as never : request(path, options));
+  await mount();
+  const check = 'all-day-check-' + first.id;
+  await pressControl(check);
+  await expandExercise(first.id);
+  await press('＋ Add set'); await press('Hide keyboard');
+  expect(control(check).props.accessibilityState.checked).toBe(true);
+  await pressControl(check);
+  expect(control(check).props.accessibilityState.checked).toBe(false);
+  expect(openBlocks()).toEqual([first.id]);
+  await pressControl(check);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+  const written = jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path === '/sets/log')
+    .map(([, options]) => (options?.body as { set_index: number }).set_index);
+  expect(written).toContain(1);
+  expect(control(check).props.accessibilityState.checked).toBe(true);
+  expect(openBlocks()).toEqual([second.id]);
+});
+
+// Mirrors the backend: one row per exercise and set index, and a later write to the same index replaces it.
+const serveStoredSets = () => {
+  const rows = new Map<string, Record<string, unknown> & { set_index: number; weight_kg: string | null }>();
+  const offline = new Set<string>();
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if ([...offline].some(part => path.includes(part))) throw new Error('Offline');
+    if (path === '/sets/log') {
+      const body = options?.body as { plan_exercise_id: string; set_index: number; weight_kg: string | null; logged_date?: string };
+      const key = `${body.plan_exercise_id}:${body.set_index}`;
+      const saved = { id: rows.get(key)?.id ?? `90000000-0000-4000-8000-00000000000${rows.size + 1}`, logged_at: new Date().toISOString() };
+      rows.set(key, { ...recordedSet(servedPlan.days[0].exercises[0]), ...body, ...saved });
+      return saved as never;
+    }
+    if (path.includes('/sets?')) return { logs: [...rows.values()] } as never;
+    return request(path, options);
+  });
+  const weights = () => Object.fromEntries([...rows.values()].map(row => [row.set_index, row.weight_kg]));
+  return { offline, weights };
+};
+const addSetWeighing = async (weight: string) => {
+  await press('＋ Add set');
+  await act(async () => renderer.root.findByType(NumberPad).props.onChangeText(weight));
+  await press('Hide keyboard');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 60)); });
+};
+const restartApp = async () => {
+  await act(async () => renderer.unmount()); client.clear();
+  const user = useSessionStore.getState().user;
+  useSessionStore.setState({ user: null }); useSessionStore.setState({ user });
+  await mount();
+};
+
+const receiptExercises = () => Object.values(accountSetSync(studentId).queue.snapshot().confirmed)
+  .map(entry => entry.log.plan_exercise_id);
+
+test.each(['/onboarding', '/exercises', `/students/${studentId}/plans`])('134 slot an added set recorded while %s is down is still there after an offline restart', async down => {
+  const server = serveStoredSets();
+  await saveWorkoutSnapshot(studentId, servedPlan, []);
+  server.offline.add(down);
+  await mount(); await expandFirst();
+  await addSetWeighing('90');
+  expect(server.weights()).toEqual({ 1: '90' });
+
+  server.offline.add('/sets?');
+  await restartApp(); await expandFirst();
+  expect(sheetRows().filter(row => row.kind === 'extra').map(row => row.weightText)).toEqual(['90']);
+  await addSetWeighing('100');
+  expect(server.weights()).toEqual({ 1: '90', 2: '100' });
+});
+
+test('134 slot a failed snapshot write leaves the receipt available after an offline restart', async () => {
+  const server = serveStoredSets();
+  await mount(); await expandFirst();
+  const write = jest.mocked(AsyncStorage.setItem).getMockImplementation()!;
+  let failed = false;
+  jest.mocked(AsyncStorage.setItem).mockImplementation(async (key, value, callback) => {
+    if (!failed && key.startsWith('training.workout-snapshot.') && JSON.parse(value)?.logs.length) {
+      failed = true;
+      throw new Error('disk full');
+    }
+    return write(key, value, callback);
+  });
+  try { await addSetWeighing('90'); }
+  finally { jest.mocked(AsyncStorage.setItem).mockImplementation(write); }
+  expect(failed).toBe(true);
+  expect(receiptExercises()).toEqual([plan.days[0].exercises[0].id]);
+  server.offline.add('/sets?');
+  await restartApp(); await expandFirst();
+  expect(sheetRows().filter(row => row.kind === 'extra').map(row => row.weightText)).toEqual(['90']);
+});
+
+test('134 slot browsing another plan retires only its own receipt from a mixed response', async () => {
+  const { first, second } = serveTwoExercises();
+  servedPlan = plan;
+  const id = '30000000-0000-4000-8000-000000000001';
+  const dayId = '40000000-0000-4000-8000-000000000001';
+  const next = { ...plan, id, start_date: '2026-10-01', days: [{ ...plan.days[0], id: dayId, plan_id: id,
+    exercises: [{ ...second, plan_day_id: dayId }] }] };
+  const server = serveStoredSets();
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path.endsWith('/plan-handoff')) return { current_plan_id: plan.id, plans: [plan, next].map((p, i) => ({
+      ...p, total_training_days: 1, completed_training_days: 0, handoff_status: i ? 'upcoming' : 'current',
+    })) } as never;
+    if (path === `/plans/${id}`) return next as never;
+    return request(path, options);
+  });
+  await mount(); await expandFirst();
+  server.offline.add('/sets?');
+  await addSetWeighing('90');
+  expect(receiptExercises()).toEqual([first.id]);
+  server.offline.delete('/sets?');
+  await press(t('student.trainingWeekStrip.next'));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 35)); });
+  await expandExercise(second.id);
+  await addSetWeighing('100');
+  expect(authenticatedRequest).toHaveBeenCalledWith('/sets/log', expect.objectContaining({
+    body: expect.objectContaining({ plan_exercise_id: second.id, weight_kg: '100' }),
+  }));
+  expect(receiptExercises()).toEqual([first.id]);
+  expect((await readWorkoutSnapshot(studentId))?.plan.id).toBe(plan.id);
+});
+
+test('134 slot a successful snapshot keeps the added set and retires its receipt', async () => {
+  serveStoredSets();
+  await mount(); await expandFirst();
+  await addSetWeighing('90');
+  expect((await readWorkoutSnapshot(studentId))?.logs).toMatchObject([{ set_index: 1, weight_kg: '90' }]);
+  expect(receiptExercises()).toEqual([]);
+});
+
+test('134 slot a plan list with no current plan clears the snapshot', async () => {
+  await saveWorkoutSnapshot(studentId, plan);
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) =>
+    path.endsWith('/plan-handoff') ? { current_plan_id: null, plans: [] } as never : request(path, options));
+  await mount();
+  expect(await readWorkoutSnapshot(studentId)).toBeNull();
+});
+
+test('134 slot a finished cycle still on screen retires its receipts without a snapshot', async () => {
+  const server = serveStoredSets();
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  let current: string | null = plan.id;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => path.endsWith('/plan-handoff')
+    ? { current_plan_id: current, plans: [{ ...plan, total_training_days: 1, completed_training_days: 0, handoff_status: current ? 'current' : 'past' }] } as never
+    : request(path, options));
+  await mount(); await expandFirst();
+  server.offline.add('/sets?');
+  await addSetWeighing('90');
+  expect(receiptExercises()).toHaveLength(1);
+  current = null;
+  server.offline.delete('/sets?');
+  await act(async () => { await client.invalidateQueries(); await new Promise(resolve => setTimeout(resolve, 60)); });
+  expect(receiptExercises()).toEqual([]);
+  expect(await readWorkoutSnapshot(studentId)).toBeNull();
 });

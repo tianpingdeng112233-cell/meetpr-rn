@@ -15,9 +15,11 @@ export type AppButtonProps = Omit<PressableProps, 'children' | 'style'> & {
   fullWidth?: boolean;
   style?: StyleProp<ViewStyle> | ((state: PressableStateCallbackType) => StyleProp<ViewStyle>);
   variant?: 'primary' | 'secondary' | 'danger' | 'link';
+  /** Links lead somewhere by default. Turn this off for cancel and close. */
+  chevron?: boolean;
 };
 
-export function AppButton({ disabled = false, label, labelStyle, sub, icon = 'none', loading = false, fullWidth = true, style, variant = 'primary', accessibilityState, onPress, haptic, ...props }: AppButtonProps) {
+export function AppButton({ disabled = false, label, labelStyle, sub, icon = 'none', loading = false, fullWidth = true, style, variant = 'primary', chevron = true, accessibilityState, onPress, haptic, ...props }: AppButtonProps) {
   const colors = useColors();
   const blocked = disabled || loading;
   const foreground = { primary: colors.ctaText, secondary: colors.textSecondary, danger: colors.dangerMuted, link: colors.textMuted }[variant];
@@ -49,7 +51,7 @@ export function AppButton({ disabled = false, label, labelStyle, sub, icon = 'no
           <View style={styles.labelRow}>
             {icon === 'play' && variant !== 'link' ? <Svg width={13} height={13} viewBox="0 0 24 24" style={{ marginRight: 7 }}><Path d="M7 4.5V19.5C7 20.3 7.9 20.8 8.6 20.4L20.6 12.9C21.2 12.5 21.2 11.5 20.6 11.1L8.6 3.6C7.9 3.2 7 3.7 7 4.5Z" fill={foreground} /></Svg> : null}
             <Text style={[labelFont, { color: foreground }, labelStyle]}>{label}</Text>
-            {variant === 'link' ? <Svg width={13} height={13} viewBox="0 0 24 24" style={{ marginLeft: 3 }}><Path d="M9 6L15 12 9 18" stroke={foreground} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" fill="none" /></Svg> : null}
+            {variant === 'link' && chevron ? <Svg width={13} height={13} viewBox="0 0 24 24" style={{ marginLeft: 3 }}><Path d="M9 6L15 12 9 18" stroke={foreground} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" fill="none" /></Svg> : null}
           </View>
           {sub && variant !== 'link' ? <Text style={{ ...font.mono(12, 'bold'), letterSpacing: 0.72, color: foreground, opacity: 0.72 }}>{sub}</Text> : null}
         </View>

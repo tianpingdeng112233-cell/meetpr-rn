@@ -1,6 +1,7 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PanResponder, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import { useColors } from '@/design';
+import { wrapSummaryLoad } from '@/features/training/exercise-summary';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import { getLocale, t } from '@/i18n';
 import compactNames from '@/i18n/catalog/calendar-exercises.json';
@@ -42,7 +43,7 @@ function ExercisePill({ exercise, width, height, compact, current, onPress }: {
     </Label>
     {!compact && <>
       <Label size={size} lines={lines} style={[styles.middle, { width: '23%', color: colors.textSecondary, fontWeight: '500' }]}>{reps}</Label>
-      <Label strong size={size} lines={lines} style={[styles.end, { width: '21%' }]}>{kg}</Label>
+      <Label strong size={size} lines={lines} style={[styles.end, { width: '21%' }]}>{wrapSummaryLoad(kg)}</Label>
     </>}
   </Pressable>;
 }

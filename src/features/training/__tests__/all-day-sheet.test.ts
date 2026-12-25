@@ -6,7 +6,7 @@ import { day, set } from '@/domain/plan/test-fixtures';
 import type { SetLog } from '@/api/domains/sets';
 import { addExtraDraft, addStudentExercise } from '../drafts';
 import { indexAccessoryWeights } from '../accessory-history-weight';
-import { buildAllDaySheet, completionWrites } from '../all-day-sheet';
+import { buildAllDaySheet, completionWrites, nextUnfinishedExercise } from '../all-day-sheet';
 
 const exercise = { id: 'exercise', plan_day_id: 'day', exercise_id: 'squat', sort_order: 0, is_main_lift: true, notes: null,
   sets: [set({ id: 'one', target_value: '100' }), set({ id: 'two', set_number: 2, intensity_mode: 'rpe', target_value: '8' }), set({ id: 'three', set_number: 3, intensity_mode: 'rpe', target_value: '7' })] };
@@ -255,4 +255,39 @@ test('130 each 92% link waits for a completed set and follows only its own refer
   expect(rows({ ...a, completed: false, assumed: false, filled_by: null })[1].weightText).toBe('');
   expect(rows(a, { ...b, completed: false, weight_kg: '188' })[1].weightText).toBe('188');
   expect(rows(a, { ...b, completed: false, weight_kg: null })[1].weightText).toBe('172.5');
+});
+
+test('134D0 a stale negative check cannot hide four recorded results', () => {
+  const four = day('day', { exercises: [{ ...exercise, sets: [...exercise.sets, set({ id: 'four', set_number: 4 })] }] });
+  const logs = [0, 1, 2, 3].map(set_index => ({ ...log, set_index, completed: set_index !== 2, failed: set_index === 2 }));
+  const status = (records: SetLog[]) => buildAllDaySheet(four, records, [], { exerciseChecks: { exercise: false } }).exercises[0].node;
+  expect(status(logs)).toBe('complete');
+  expect(status(logs.slice(1))).toBe('current');
+});
+
+test('134D0 advance skips completed exercises, wraps to the first unfinished and stops when all done', () => {
+  const entries = ['a', 'b', 'c', 'd'].map((id, sort_order) => ({ ...exercise, id, sort_order }));
+  const blocks = buildAllDaySheet(day('day', { exercises: entries }), [], []).exercises;
+  const finish = (index: number) => { blocks[index].node = 'complete'; };
+  finish(1);
+  finish(2);
+  expect(nextUnfinishedExercise(blocks, 'b')).toBe('d');
+  finish(3);
+  expect(nextUnfinishedExercise(blocks, 'b')).toBe('a');
+  finish(0);
+  expect(nextUnfinishedExercise(blocks, 'a')).toBeNull();
+  expect(nextUnfinishedExercise(blocks, 'missing')).toBeNull();
+});
+
+test('134D0 sets decide completion, and an uncheck only counts while an added set waits to be recorded', () => {
+  const base = buildAllDaySheet(selected, [0, 1, 2].map(set_index => ({ ...log, set_index })), []).exercises[0].rows;
+  const extra = { ...addExtraDraft(exercise, base)!, weightText: '', repsText: '', rpeText: '' };
+  const node = (checked: boolean | undefined, ...rows: typeof base) => buildAllDaySheet(selected, [], [], {
+    drafts: [...base, ...rows], ...(checked === undefined ? {} : { exerciseChecks: { [exercise.id]: checked } }) }).exercises[0].node;
+  // The stuck 4/4 from the field report: an old uncheck used to win over recorded sets for good.
+  expect(node(false)).toBe('complete');
+  expect(node(false, extra)).toBe('complete');
+  expect(node(undefined, { ...extra, weightText: '50' })).toBe('complete');
+  expect(node(false, { ...extra, weightText: '50' })).toBe('current');
+  expect(node(false, { ...extra, status: 'complete', weightText: '50' })).toBe('complete');
 });

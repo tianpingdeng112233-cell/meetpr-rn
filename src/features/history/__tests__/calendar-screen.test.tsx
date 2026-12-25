@@ -145,3 +145,18 @@ test('one actual set plus four imported sets shows 1/5 for both the day and the 
   await tap('calendar-exercise-fixture-plan-exercise');
   expect(texts()).toEqual(expect.arrayContaining(['1 / 5', '1/5', '导入']));
 });
+
+test('137 calendar and day detail show the compact bodyweight summary with the full spoken name', async () => {
+  const exercise = workout.days[0].exercises[0];
+  const bodyweight = plan([day('day', { exercises: [{ ...exercise,
+    sets: exercise.sets.map(item => ({ ...item, load_mode: 'bodyweight' as const })),
+  }] })]);
+  jest.mocked(plansRepository.list).mockResolvedValue({ plans: [bodyweight] });
+  jest.spyOn(plansRepository, 'detail').mockResolvedValue(bodyweight);
+  jest.mocked(setsRepository.range).mockResolvedValue({ logs: [{ ...recorded, weight_kg: '10' }] });
+  await render(<TrainingHistoryScreen />);
+  expect(texts()).toContain('BW+10');
+  expect(renderer.root.findByProps({ testID: 'calendar-exercise-ex' }).props.accessibilityLabel).toContain('Bodyweight+10');
+  await tap('calendar-exercise-ex');
+  expect(texts()).toContain('BW+10');
+});

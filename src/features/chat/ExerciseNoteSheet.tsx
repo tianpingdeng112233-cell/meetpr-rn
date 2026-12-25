@@ -71,10 +71,10 @@ function ExerciseNoteEditor({ studentId, coachId, reference, onClose, phase = 'u
     <View style={{ flex: 1, justifyContent: 'center', padding: 24, backgroundColor: colors.numberPadScrim }}>
       <View style={{ padding: 20, gap: 16, borderRadius: 20, width: '100%', maxWidth: 480, alignSelf: 'center', backgroundColor: colors.surfaceCard }}>
         <Text style={{ ...font.body(18, 'bold'), color: colors.textPrimary }}>{t('training.allDay.note', [reference.exercise_name])}</Text>
-        <TextInput multiline autoFocus value={text} editable={!sending} onChangeText={value => { edited.current = true; setText(value); setError(''); }} placeholder={t('training.allDay.notePlaceholder')} placeholderTextColor={colors.textMuted} maxLength={4000 - exerciseNoteBody(reference, '').length} style={{ minHeight: 110, color: colors.textPrimary, ...font.body(16), textAlignVertical: 'top' }} />
+        <TextInput multiline autoFocus cursorColor={colors.goldText} value={text} editable={!sending} onChangeText={value => { edited.current = true; setText(value); setError(''); }} placeholder={t('training.allDay.notePlaceholder')} placeholderTextColor={colors.textMuted} maxLength={4000 - exerciseNoteBody(reference, '').length} style={{ minHeight: 110, color: colors.textPrimary, ...font.body(16), textAlignVertical: 'top' }} />
         {error ? <Text style={{ color: colors.danger }}>{error}</Text> : null}
         <AppButton label={t('training.allDay.send')} disabled={sending || !text.trim()} onPress={() => { void send(); }} />
-        <AppButton variant="link" label={t('designSystem.action.cancel')} onPress={close} />
+        <AppButton variant="link" chevron={false} label={t('designSystem.action.cancel')} onPress={close} />
       </View>
     </View>
   </Modal>;

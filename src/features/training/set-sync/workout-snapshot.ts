@@ -48,14 +48,18 @@ export function updateSnapshotPlan(studentId: string, planId: string, update: (p
   });
 }
 
-export function saveWorkoutSnapshot(studentId: string, plan: PlanDetail | null, logs: readonly SetLog[] = [], exercises: readonly Exercise[] = [], profile?: OnboardingProfile | null) {
-  if (plan && plan.trainee_id !== studentId) return Promise.resolve();
-  const dayIds = new Set(plan?.days.map(day => day.id));
-  const exerciseIds = new Set(plan?.days.flatMap(day => day.exercises.map(exercise => exercise.id)));
-  const planLogs = logs.filter(log => log.student_id === studentId &&
+export function logsForPlan(plan: PlanDetail, logs: readonly SetLog[]) {
+  const dayIds = new Set(plan.days.map(day => day.id));
+  const exerciseIds = new Set(plan.days.flatMap(day => day.exercises.map(exercise => exercise.id)));
+  return logs.filter(log => log.student_id === plan.trainee_id &&
     (log.plan_exercise_id ? exerciseIds.has(log.plan_exercise_id) : log.plan_day_id && dayIds.has(log.plan_day_id)));
+}
+
+export async function saveWorkoutSnapshot(studentId: string, plan: PlanDetail | null, logs: readonly SetLog[] = [], exercises: readonly Exercise[] = [], profile?: OnboardingProfile | null) {
+  if (plan && plan.trainee_id !== studentId) return;
   // Keep the loaded catalog: offline additions can reference any picker exercise.
-  const snapshot = plan ? { plan, logs: planLogs, exercises, profile: profile ? profileSchema.parse(profile) : null } : null;
+  const snapshot = plan ? { plan, logs: logsForPlan(plan, logs), exercises, profile: profile ? profileSchema.parse(profile) : null } : null;
   const key = keyFor(studentId);
-  return storageQueue(AsyncStorage, key).enqueue(() => AsyncStorage.setItem(key, JSON.stringify(snapshot)));
+  await storageQueue(AsyncStorage, key).enqueue(() => AsyncStorage.setItem(key, JSON.stringify(snapshot)));
+  return snapshot?.logs;
 }
