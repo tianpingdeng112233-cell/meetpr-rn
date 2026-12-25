@@ -4451,3 +4451,23 @@ test.each([['added', 'replaced'], ['added', 'synced then replaced'], ['added', '
   expect(renderer.root.findByType(VideoPlayback).props.badge.weightKg).toBe(90);
   for (const action of ['replace', 'retry', 'delete']) expect(renderer.root.findAllByProps({ testID: 'replay-' + action })).toHaveLength(0);
 });
+
+test('136R4 a first clip still goes to the set it was filmed for after another set takes the slot', async () => {
+  const { day } = serveBoundReplay();
+  const log = (id: string) => ({ id, student_id: studentId, plan_day_id: day.id, plan_exercise_id: null, exercise_id: '60000000-0000-4000-8000-000000000009',
+    set_index: 0, weight_kg: '90', reps: 5, rpe: '7', adhoc: true, completed: true, failed: false, assumed: false,
+    logged_date: gymDayToday(), logged_at: new Date().toISOString() });
+  let logs = [log('91000000-0000-4000-8000-000000000010')];
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) =>
+    path.includes('/sets?') ? { logs } as never : request(path, options));
+  await mountForReplay();
+  const body = () => renderer.root.findByType(AllDayBody);
+  // The camera keeps the callback and row it was opened with while the clip is copied.
+  const { ensureSetLog } = body().props;
+  const filmed = body().props.sheet.exercises.at(-1).rows[0];
+  logs = [log('91000000-0000-4000-8000-000000000011')];
+  await act(async () => { await client.invalidateQueries({ queryKey: ['set-logs'] }); await new Promise(resolve => setTimeout(resolve, 60)); });
+  expect(body().props.sheet.exercises.at(-1).rows[0].sourceLog.id).toBe('91000000-0000-4000-8000-000000000011');
+  await expect(ensureSetLog(filmed)).resolves.toBe('91000000-0000-4000-8000-000000000010');
+});

@@ -480,6 +480,8 @@ test('136R3 the rate menu closes from the title while the close button still clo
   expect(buttons.indexOf(behindHeader)).toBeLessThan(buttons.findIndex(node => node.props.accessibilityLabel === t('chat.closePlayback')));
   expect(StyleSheet.flatten(below.props.style).top).toBeGreaterThanOrEqual(24 + 10 + 48);
   expect(StyleSheet.flatten(behindHeader.props.style).height).toBe(StyleSheet.flatten(below.props.style).top);
+  const title = renderer.root.findAllByType(Text).find(node => node.props.children === t('training.replay.title'))!;
+  expect(renderer.root.findAllByType(View).some(node => node.props.pointerEvents === 'none' && node.findAllByType(Text).includes(title))).toBe(true);
   act(() => behindHeader.props.onPress());
   expect(renderer.root.findAllByType(FeedbackPressable).filter(node => node.props.accessible === false)).toHaveLength(0);
   press(t('training.previewSpeed'));

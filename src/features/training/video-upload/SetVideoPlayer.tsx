@@ -232,7 +232,10 @@ export function ReplayHeader({ onClose, children }: { onClose?: () => void; chil
     <Pressable accessibilityRole="button" accessibilityLabel={t('chat.closePlayback')} onPress={onClose} style={replayCircle}>
       <MaterialCommunityIcons name="close" size={22} color="white" />
     </Pressable>
-    <Text pointerEvents="none" style={{ flex: 1, ...font.body(16, 'semibold'), color: 'white' }}>{t('training.replay.title')}</Text>
+    {/* Android Text ignores pointerEvents, so its parent lets touches through to the menu backdrop. */}
+    <View pointerEvents="none" style={{ flex: 1 }}>
+      <Text style={{ ...font.body(16, 'semibold'), color: 'white' }}>{t('training.replay.title')}</Text>
+    </View>
     {children}
   </View>;
 }

@@ -1365,11 +1365,10 @@ export function TodayWorkoutView() {
     if (dayID) selectDay(dayID);
     setCalendarMonday(monday);
   };
-  const ensureSetLog = async (row: WorkoutSetDraft, logId?: string) => {
+  // The caller's own row decides. The slot may hold another set by the time a copy finishes.
+  const ensureSetLog = async (row: WorkoutSetDraft, logId = savedLogId(row)) => {
     if (setSyncQueue.pending().some(entry => entry.stableSetId === row.stableSetId)) return setSyncQueue.waitForSet(row.stableSetId);
     if (logId) return logId;
-    const saved = accessoryDraftsRef.current.find(item => item.stableSetId === row.stableSetId)?.sourceLog ?? row.sourceLog;
-    if (saved && !isLocalSetId(saved.id)) return saved.id;
     await saveRow(row);
     return setSyncQueue.waitForSet(row.stableSetId);
   };
