@@ -1,0 +1,78 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>首次休息设置 · 长按提醒</title>
+<style>
+:root{--bg:#0A0A0C;--card:#141416;--raised:#232327;--key:#1C1C20;--line:#262629;--strong:#2E2E32;--t1:#EDEDED;--t2:#C8C8CC;--t3:#A1A1A6;--gold:#F5A623;--on:#141414;--goldsoft:rgba(245,166,35,.14);--ok:#5E9E78;--fin:#17120A;--fint:#FFD98A;--desk:#1f1f23;--deskt:#eee}
+.light{--bg:#F5F6F8;--card:#fff;--raised:#EEF0F3;--key:#F3F4F6;--line:#E5E7EB;--strong:#D1D5DB;--t1:#111827;--t2:#4B5563;--t3:#5C6371;--gold:#D97706;--on:#fff;--goldsoft:rgba(217,119,6,.14);--ok:#15803D;--fin:#FBF8F1;--fint:#8A3F05;--desk:#dcdce2;--deskt:#111}
+*{box-sizing:border-box;margin:0;-webkit-user-select:none;user-select:none}
+body{background:var(--desk);color:var(--deskt);font:15px/1.35 -apple-system,"PingFang SC",sans-serif;min-height:100vh;padding:24px 16px 40px}
+header{display:flex;gap:12px;justify-content:center;align-items:center;margin-bottom:22px;flex-wrap:wrap}
+h1{font-size:18px;margin-right:12px}
+header button{border:1px solid currentColor;background:none;color:inherit;border-radius:18px;padding:7px 14px;font:inherit;font-size:13px;cursor:pointer}
+.boards{display:flex;gap:44px;justify-content:center;flex-wrap:wrap}
+h2{font-size:15px;text-align:center;margin-bottom:12px}
+.ph{position:relative;width:393px;height:852px;background:var(--bg);color:var(--t1);border-radius:46px;overflow:hidden;box-shadow:0 0 0 9px #1c1c1e,0 24px 50px rgba(0,0,0,.35)}
+.st{display:flex;justify-content:space-between;padding:18px 30px 0;font-weight:600}
+.pg{padding:20px 16px}
+.w{font-size:28px;font-weight:800}
+.pill{font-size:12px;font-weight:600;color:var(--gold);background:var(--goldsoft);border-radius:12px;padding:4px 10px;margin-left:8px;vertical-align:5px}
+.days{display:flex;justify-content:space-between;margin:20px 12px;text-align:center;font-size:12px;color:var(--t3)}
+.days b{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;margin-top:6px;font-weight:500;font-size:14px}
+.days .d b{background:var(--goldsoft);color:var(--t1)}.days .n b{box-shadow:0 0 0 2px var(--gold)}
+.ex{border-left:4px solid var(--gold);padding-left:14px;margin-top:18px}
+.ex h3{font-size:18px;font-weight:600}.ex h3 small{font-size:13px;color:var(--gold);font-weight:400;margin-left:6px}
+.sets{background:var(--card);border-radius:14px;margin-top:12px;border:1px solid var(--line)}
+.r{display:grid;grid-template-columns:48px 1fr 60px 70px;align-items:center;height:54px;border-top:1px solid var(--line);font-size:15px}
+.r:first-child{border:0}.r i{font-style:normal;width:28px;height:28px;border-radius:50%;border:1.5px solid var(--t3);display:grid;place-items:center;font-size:12px;margin-left:10px;cursor:pointer;color:var(--t2)}
+.r i.ok{background:var(--ok);border-color:var(--ok);color:#fff}
+.ex.two{border-color:var(--strong);opacity:.8}
+.fin{position:absolute;left:16px;right:16px;bottom:92px;height:52px;border-radius:26px;border:1.5px solid var(--gold);background:var(--fin);color:var(--fint);display:grid;place-items:center;font-weight:600}
+.tab{position:absolute;left:0;right:0;bottom:0;height:80px;border-top:1px solid var(--line);background:var(--bg);display:flex;justify-content:space-around;padding-top:18px;font-size:12px;color:var(--t3)}.tab b{color:var(--gold)}
+.ring{position:absolute;right:16px;bottom:158px;width:76px;height:76px;border-radius:50%;background:var(--raised);border:1.5px solid var(--gold);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font:600 13px ui-monospace,Menlo,monospace;color:var(--t1);cursor:pointer;transition:transform .5s;touch-action:none}
+.ring:active{transform:scale(1.06)}.ring svg{color:var(--gold)}
+.ring.run{border-width:5px;font-size:18px}.ring.run svg{display:none}
+.mask{position:absolute;inset:0;z-index:2;background:rgba(0,0,0,.6);display:none}.open .mask{display:block}
+.disk{position:absolute;left:50%;top:50%;width:340px;height:340px;margin:-170px;border-radius:50%;background:var(--card);border:1px solid var(--strong);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px}
+.disk>b{font-size:14px;color:var(--t2)}
+.wh{display:flex;gap:16px}.wh div{width:112px;text-align:center;font-size:13px;color:var(--t2)}
+.wh p{height:34px;display:grid;place-items:center;font:16px ui-monospace,Menlo,monospace;color:var(--t3);cursor:pointer}
+.wh p.s{background:var(--raised);border-radius:10px;font-size:22px;font-weight:700;color:var(--t1)}
+.sw{display:flex;gap:40px;text-align:center;font-size:11px;color:var(--t2)}
+.sw span{display:grid;place-items:center;width:48px;height:48px;border-radius:50%;background:var(--gold);color:var(--on);margin:0 auto 6px}
+.hintA,.hintB{display:none;color:#fff}
+.first.a .hintA{display:flex;position:absolute;left:0;right:0;top:calc(50% + 170px + 20px);justify-content:center;align-items:center;gap:8px;font-size:15px;font-weight:500}
+.mini{width:34px;height:34px;border-radius:50%;border:1.5px solid #F5A623;display:grid;place-items:center;color:#F5A623;background:rgba(0,0,0,.35)}
+.first.b.open .ring{z-index:3}
+.first.b.open .ring:before{content:"";position:absolute;inset:-2px;border-radius:50%;border:2px solid var(--gold);animation:p 1.8s ease-out infinite}
+@keyframes p{0%{transform:scale(1);opacity:.9}100%{transform:scale(1.45);opacity:0}}
+.first.b.open .hintB{display:block;position:absolute;z-index:3;right:112px;bottom:185px;font-size:15px;font-weight:500}
+@media(prefers-reduced-motion:reduce){.first.b.open .ring:before{animation:none}}
+</style></head><body>
+<header><h1>首次休息设置 · 长按提醒</h1><button id="re">重看首次</button><button id="th">浅色 / 深色</button></header>
+<div class="boards" id="bs"></div>
+<script>
+const clock=s=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="14" r="7.5"/><path d="M12 14V10M9.5 2.5h5"/></svg>`
+const vib='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="8" y="4" width="8" height="16" rx="2"/><path d="M4 9v6M20 9v6"/></svg>',snd='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4h3l5 4V6L7 10zM16 9a4 4 0 0 1 0 6"/></svg>'
+const f=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0')
+bs.innerHTML=[['a','A　盘下一行'],['b','B　圆环亮起']].map(([k,n])=>`<section><h2>${n}</h2><div class="ph ${k} first open">
+<div class="st"><span>9:41</span><span>100%</span></div><div class="pg"><span class="w">W4</span><span class="pill">整个周期 ›</span>
+<div class="days">${[['一',21],['二',22,'d'],['三',23],['四',24,'d'],['五',25,'d n'],['六',26],['日',27,'d']].map(d=>`<span class="${d[2]||''}">${d[0]}<b>${d[1]}</b></span>`).join('')}</div>
+<b>今天 · 5 个动作</b><div class="ex"><h3>深蹲<small>0/3</small></h3><div class="sets">${[1,2,3].map(i=>`<div class="r"><i data-n="${i}">${i}</i><span>145 kg</span><span>× 5</span><span>RPE 8</span></div>`).join('')}</div></div>
+<div class="ex two"><h3>卧推<small>0/3</small></h3></div></div>
+<div class="fin">长按 · 完成今天</div><div class="tab"><b>训练</b><span>教练</span><span>进步</span><span>我的</span></div>
+<div class="mask"><div class="disk"><b>休息设置</b><div class="wh"><div>主项<section data-v="180"></section></div><div>辅助项<section data-v="60"></section></div></div><div class="sw"><div><span>${vib}</span>震动 · 开</div><div><span>${snd}</span>提示音 · 开</div></div></div>
+<div class="hintA">长按<span class="mini">${clock(18)}</span>可再次打开</div></div>
+<div class="hintB">长按可再次打开</div><div class="ring">${clock(20)}<span>3:00</span></div></div></section>`).join('')
+document.querySelectorAll('.ph').forEach(p=>{const ring=p.querySelector('.ring'),lab=ring.querySelector('span'),ws=[...p.querySelectorAll('.wh section')];let t,left=0,h,held
+const idle=()=>{clearInterval(t);t=0;ring.classList.remove('run');lab.textContent=f(+ws[0].dataset.v)}
+const start=()=>{clearInterval(t);left=+ws[0].dataset.v;ring.classList.add('run');lab.textContent=f(left);t=setInterval(()=>{lab.textContent=f(--left);if(left<=0)idle()},1000)}
+const wheel=w=>{const v=+w.dataset.v;w.innerHTML=[-15,0,15].map(d=>`<p class="${d?'':'s'}" data-d="${d}">${v+d<30||v+d>600?'':f(v+d)}</p>`).join('')}
+const move=(w,d)=>{const v=+w.dataset.v+d;if(v<30||v>600)return;w.dataset.v=v;wheel(w);if(!t)lab.textContent=f(+ws[0].dataset.v)}
+ws.forEach(w=>{wheel(w);w.onclick=e=>move(w,+e.target.dataset.d||0);w.onwheel=e=>{e.preventDefault();move(w,e.deltaY>0?15:-15)}})
+const close=()=>p.classList.remove('open','first')
+p.querySelector('.mask').onclick=e=>{if(!e.target.closest('.disk'))close()}
+ring.onpointerdown=()=>{held=false;h=setTimeout(()=>{held=true;p.classList.remove('first');p.classList.add('open')},500)}
+ring.onpointerup=()=>{clearTimeout(h);if(held)return;if(p.classList.contains('open'))return close();t?idle():start()}
+ring.onpointerleave=()=>clearTimeout(h);ring.oncontextmenu=e=>e.preventDefault()
+p.querySelectorAll('.r i').forEach(i=>i.onclick=()=>{const on=i.classList.toggle('ok');i.textContent=on?'✓':i.dataset.n;p.querySelector('.ex small').textContent=p.querySelectorAll('.ok').length+'/3';on?start():idle()})
+p.reset=()=>{idle();p.classList.add('first','open')}})
+re.onclick=()=>document.querySelectorAll('.ph').forEach(p=>p.reset());th.onclick=()=>document.body.classList.toggle('light')
+</script></body></html>
