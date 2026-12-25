@@ -1124,6 +1124,19 @@ test('138 mixed offline exercises survive a snapshot update and a repeated name 
   expect(tempoCopy(bad.id)).toEqual(['触胸暂停2\u2060秒']);
 });
 
+test('138 an added row never shows or announces tempo retained from a deleted plan exercise', async () => {
+  setLocaleOverride('zh');
+  const { first } = serveTwoExercises();
+  servedPlan.days[0].exercises[0] = { ...first, ...squatTempo };
+  await mount();
+  const props = renderer.root.findByType(AllDayBody).props as React.ComponentProps<typeof AllDayBody>;
+  const block = props.sheet.exercises[0];
+  const added = { ...block, rows: [{ ...block.rows[0], kind: 'added' as const }] };
+  await act(async () => renderer.update(<AllDayBody {...props} sheet={{ ...props.sheet, exercises: [added] }} />));
+  expect(tempoRow(first.id)).toBeUndefined();
+  expect(control('all-day-exercise-' + first.id).props.accessibilityLabel).not.toMatch(/节奏|控制下降|3 1 0/);
+});
+
 test('138 title reads name and progress, then tempo, then the folded note and keeps finished colors', async () => {
   setLocaleOverride('zh');
   const { first } = serveTwoExercises();

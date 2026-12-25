@@ -192,7 +192,8 @@ export function AllDayBody({ titleRef, keepNoteOpen, swipeOffer, onVideoActivity
       const current = block.node === 'current';
       const progress = setProgress(block.rows);
       const showCount = !block.exercise.id.startsWith('added:');
-      const tempo = trainingTempo(block.exercise);
+      const added = block.rows[0]?.kind === 'added';
+      const tempo = added ? null : trainingTempo(block.exercise);
       const highlighted = expanded && (!done || keepNoteOpen === block.exercise.id);
       // Athletes missed notes hidden inside a collapsed exercise.
       const notes = workoutCoachNotes(null, block.exercise.notes).exerciseNote;
@@ -229,7 +230,7 @@ export function AllDayBody({ titleRef, keepNoteOpen, swipeOffer, onVideoActivity
               style={{ minHeight: 48, justifyContent: 'center', gap: 5, paddingVertical: 8 }}>
               <View ref={view => titleRef?.(block.exercise.id, view)} testID={`all-day-title-${block.exercise.id}`} style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 8, paddingRight: checkInset, ...clearsCheck }}>
                 {!block.repeatName && <Text testID={`all-day-name-${block.exercise.id}`}
-                  style={{ ...font.body(18, 'bold'), maxWidth: '100%', color: done ? colors.textSecondary : colors.textPrimary }}>{name}{block.rows[0]?.kind === 'added' ? ` · ${t('student.added.added')}` : ''}</Text>}
+                  style={{ ...font.body(18, 'bold'), maxWidth: '100%', color: done ? colors.textSecondary : colors.textPrimary }}>{name}{added ? ` · ${t('student.added.added')}` : ''}</Text>}
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   {showCount && <Text style={{ ...font.mono(12), color: current ? colors.goldText : colors.textMuted }}>{`${progress.done}/${progress.total}`}</Text>}
                   <MaterialCommunityIcons name={expanded ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} />
@@ -263,7 +264,7 @@ export function AllDayBody({ titleRef, keepNoteOpen, swipeOffer, onVideoActivity
           </View>
           {expanded ? <>
             {note(highlighted ? 'open' : 'done')}
-            {editable && block.rows[0]?.kind === 'added' ? <Pressable style={{ minHeight: 48, justifyContent: 'center' }} onPress={() => onRemoveExercise(block.exercise)}><Text style={{ color: colors.danger }}>{t('student.added.remove')}</Text></Pressable> : null}
+            {editable && added ? <Pressable style={{ minHeight: 48, justifyContent: 'center' }} onPress={() => onRemoveExercise(block.exercise)}><Text style={{ color: colors.danger }}>{t('student.added.remove')}</Text></Pressable> : null}
             {editable && !block.exercise.id.startsWith('added:') ? <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
               <Pressable accessibilityRole="button" accessibilityLabel={t(warmups.length >= 5 ? 'training.warmup.limit' : 'training.warmup.add')} disabled={warmups.length >= 5}
                 accessibilityState={{ disabled: warmups.length >= 5 }} onPress={() => onAddWarmup?.(block.exercise)} style={{ minHeight: 48, justifyContent: 'center' }}>
