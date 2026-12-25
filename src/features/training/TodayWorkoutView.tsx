@@ -52,7 +52,7 @@ import { overlaySetLogs } from './set-sync/overlay';
 import { isLocalSetId } from './set-sync/queue';
 import { onSyncedDayCompletion, useSetSync } from './set-sync/runtime';
 import { SetSyncCompletionControl } from './set-sync/SetSyncCompletionControl';
-import { saveWorkoutSnapshot, useWorkoutSnapshot } from './set-sync/workout-snapshot';
+import { logsForPlan, saveWorkoutSnapshot, useWorkoutSnapshot } from './set-sync/workout-snapshot';
 import { StudentExercisePicker } from './StudentExercisePicker';
 import { useReducedMotion } from '@/design/useReducedMotion';
 import { useFinishReminder } from '@/features/settings/finish-reminder';
@@ -293,12 +293,18 @@ export function TodayWorkoutView() {
   const logsQuery = useSetLogs(studentId, range, Boolean(plan));
   const serverLogs = logsQuery.data?.logs ?? savedPlan?.logs;
   useEffect(() => {
-    if (planQuery.data && planQuery.data.id === currentSummary?.id && logsQuery.data && catalogQuery.data && profileQuery.isSuccess) void saveWorkoutSnapshot(studentId, planQuery.data, logsQuery.data.logs, catalogQuery.data.exercises, profileQuery.data).catch(() => {});
-    else if (plansQuery.data && !plansQuery.data.current_plan_id) void saveWorkoutSnapshot(studentId, null).catch(() => {});
-  }, [studentId, planQuery.data, logsQuery.data, plansQuery.data, catalogQuery.data, profileQuery.data, profileQuery.isSuccess, currentSummary?.id]);
-  useEffect(() => {
-    if (logsQuery.data) void setSyncQueue.reconcileServerLogs(logsQuery.data.logs).catch(() => {});
-  }, [setSyncQueue, logsQuery.data]);
+    if (plansQuery.data && !plansQuery.data.current_plan_id) void saveWorkoutSnapshot(studentId, null).catch(() => {});
+    const detail = planQuery.data;
+    if (!plansQuery.data || !detail || detail.trainee_id !== studentId || !logsQuery.data) return;
+    // Only the current plan has a snapshot. Sets of any other plan are not shown offline.
+    if (detail.id !== plansQuery.data.current_plan_id) {
+      void setSyncQueue.reconcileServerLogs(logsForPlan(detail, logsQuery.data.logs)).catch(() => {});
+    } else if (catalogQuery.data && profileQuery.isSuccess) {
+      // Until the snapshot is durable, receipts may be the only offline copy of these sets.
+      void saveWorkoutSnapshot(studentId, detail, logsQuery.data.logs, catalogQuery.data.exercises, profileQuery.data)
+        .then(saved => saved && setSyncQueue.reconcileServerLogs(saved)).catch(() => {});
+    }
+  }, [studentId, planQuery.data, logsQuery.data, plansQuery.data, catalogQuery.data, profileQuery.data, profileQuery.isSuccess, setSyncQueue]);
   const logs = useMemo(
     () => overlaySetLogs(serverLogs ?? [], syncSnapshot),
     [serverLogs, syncSnapshot],

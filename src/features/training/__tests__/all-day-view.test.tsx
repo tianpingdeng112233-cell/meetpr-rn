@@ -42,7 +42,8 @@ import { StudentExercisePicker } from '../StudentExercisePicker';
 import { FinishWorkoutButton } from '../FinishWorkoutButton';
 import { DayCompletionBanner, WorkoutCompletionFlowView } from '../CompletionControls';
 import { VideoAttachmentControls } from '../video-upload/VideoAttachmentControls';
-import { saveWorkoutSnapshot } from '../set-sync/workout-snapshot';
+import { readWorkoutSnapshot, saveWorkoutSnapshot } from '../set-sync/workout-snapshot';
+import { accountSetSync } from '../set-sync/runtime';
 import { SetSyncQueue } from '../set-sync/queue';
 import * as e1rmLive from '../e1rm-live';
 import { ApiError } from '@/api/client';
@@ -4081,4 +4082,143 @@ test('134D0 an added set is recorded by unchecking and checking a finished exerc
   expect(written).toContain(1);
   expect(control(check).props.accessibilityState.checked).toBe(true);
   expect(openBlocks()).toEqual([second.id]);
+});
+
+// Mirrors the backend: one row per exercise and set index, and a later write to the same index replaces it.
+const serveStoredSets = () => {
+  const rows = new Map<string, Record<string, unknown> & { set_index: number; weight_kg: string | null }>();
+  const offline = new Set<string>();
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if ([...offline].some(part => path.includes(part))) throw new Error('Offline');
+    if (path === '/sets/log') {
+      const body = options?.body as { plan_exercise_id: string; set_index: number; weight_kg: string | null; logged_date?: string };
+      const key = `${body.plan_exercise_id}:${body.set_index}`;
+      const saved = { id: rows.get(key)?.id ?? `90000000-0000-4000-8000-00000000000${rows.size + 1}`, logged_at: new Date().toISOString() };
+      rows.set(key, { ...recordedSet(servedPlan.days[0].exercises[0]), ...body, ...saved });
+      return saved as never;
+    }
+    if (path.includes('/sets?')) return { logs: [...rows.values()] } as never;
+    return request(path, options);
+  });
+  const weights = () => Object.fromEntries([...rows.values()].map(row => [row.set_index, row.weight_kg]));
+  return { offline, weights };
+};
+const addSetWeighing = async (weight: string) => {
+  await press('＋ Add set');
+  await act(async () => renderer.root.findByType(NumberPad).props.onChangeText(weight));
+  await press('Hide keyboard');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 60)); });
+};
+const restartApp = async () => {
+  await act(async () => renderer.unmount()); client.clear();
+  const user = useSessionStore.getState().user;
+  useSessionStore.setState({ user: null }); useSessionStore.setState({ user });
+  await mount();
+};
+
+const receiptExercises = () => Object.values(accountSetSync(studentId).queue.snapshot().confirmed)
+  .map(entry => entry.log.plan_exercise_id);
+
+test.each(['/onboarding', '/exercises', `/students/${studentId}/plans`])('134 slot an added set recorded while %s is down is still there after an offline restart', async down => {
+  const server = serveStoredSets();
+  await saveWorkoutSnapshot(studentId, servedPlan, []);
+  server.offline.add(down);
+  await mount(); await expandFirst();
+  await addSetWeighing('90');
+  expect(server.weights()).toEqual({ 1: '90' });
+
+  server.offline.add('/sets?');
+  await restartApp(); await expandFirst();
+  expect(sheetRows().filter(row => row.kind === 'extra').map(row => row.weightText)).toEqual(['90']);
+  await addSetWeighing('100');
+  expect(server.weights()).toEqual({ 1: '90', 2: '100' });
+});
+
+test('134 slot a failed snapshot write leaves the receipt available after an offline restart', async () => {
+  const server = serveStoredSets();
+  await mount(); await expandFirst();
+  const write = jest.mocked(AsyncStorage.setItem).getMockImplementation()!;
+  let failed = false;
+  jest.mocked(AsyncStorage.setItem).mockImplementation(async (key, value, callback) => {
+    if (!failed && key.startsWith('training.workout-snapshot.') && JSON.parse(value)?.logs.length) {
+      failed = true;
+      throw new Error('disk full');
+    }
+    return write(key, value, callback);
+  });
+  try { await addSetWeighing('90'); }
+  finally { jest.mocked(AsyncStorage.setItem).mockImplementation(write); }
+  expect(failed).toBe(true);
+  expect(receiptExercises()).toEqual([plan.days[0].exercises[0].id]);
+  server.offline.add('/sets?');
+  await restartApp(); await expandFirst();
+  expect(sheetRows().filter(row => row.kind === 'extra').map(row => row.weightText)).toEqual(['90']);
+});
+
+test('134 slot browsing another plan retires only its own receipt from a mixed response', async () => {
+  const { first, second } = serveTwoExercises();
+  servedPlan = plan;
+  const id = '30000000-0000-4000-8000-000000000001';
+  const dayId = '40000000-0000-4000-8000-000000000001';
+  const next = { ...plan, id, start_date: '2026-10-01', days: [{ ...plan.days[0], id: dayId, plan_id: id,
+    exercises: [{ ...second, plan_day_id: dayId }] }] };
+  const server = serveStoredSets();
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path.endsWith('/plan-handoff')) return { current_plan_id: plan.id, plans: [plan, next].map((p, i) => ({
+      ...p, total_training_days: 1, completed_training_days: 0, handoff_status: i ? 'upcoming' : 'current',
+    })) } as never;
+    if (path === `/plans/${id}`) return next as never;
+    return request(path, options);
+  });
+  await mount(); await expandFirst();
+  server.offline.add('/sets?');
+  await addSetWeighing('90');
+  expect(receiptExercises()).toEqual([first.id]);
+  server.offline.delete('/sets?');
+  await press(t('student.trainingWeekStrip.next'));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 35)); });
+  await expandExercise(second.id);
+  await addSetWeighing('100');
+  expect(authenticatedRequest).toHaveBeenCalledWith('/sets/log', expect.objectContaining({
+    body: expect.objectContaining({ plan_exercise_id: second.id, weight_kg: '100' }),
+  }));
+  expect(receiptExercises()).toEqual([first.id]);
+  expect((await readWorkoutSnapshot(studentId))?.plan.id).toBe(plan.id);
+});
+
+test('134 slot a successful snapshot keeps the added set and retires its receipt', async () => {
+  serveStoredSets();
+  await mount(); await expandFirst();
+  await addSetWeighing('90');
+  expect((await readWorkoutSnapshot(studentId))?.logs).toMatchObject([{ set_index: 1, weight_kg: '90' }]);
+  expect(receiptExercises()).toEqual([]);
+});
+
+test('134 slot a plan list with no current plan clears the snapshot', async () => {
+  await saveWorkoutSnapshot(studentId, plan);
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) =>
+    path.endsWith('/plan-handoff') ? { current_plan_id: null, plans: [] } as never : request(path, options));
+  await mount();
+  expect(await readWorkoutSnapshot(studentId)).toBeNull();
+});
+
+test('134 slot a finished cycle still on screen retires its receipts without a snapshot', async () => {
+  const server = serveStoredSets();
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  let current: string | null = plan.id;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => path.endsWith('/plan-handoff')
+    ? { current_plan_id: current, plans: [{ ...plan, total_training_days: 1, completed_training_days: 0, handoff_status: current ? 'current' : 'past' }] } as never
+    : request(path, options));
+  await mount(); await expandFirst();
+  server.offline.add('/sets?');
+  await addSetWeighing('90');
+  expect(receiptExercises()).toHaveLength(1);
+  current = null;
+  server.offline.delete('/sets?');
+  await act(async () => { await client.invalidateQueries(); await new Promise(resolve => setTimeout(resolve, 60)); });
+  expect(receiptExercises()).toEqual([]);
+  expect(await readWorkoutSnapshot(studentId)).toBeNull();
 });
