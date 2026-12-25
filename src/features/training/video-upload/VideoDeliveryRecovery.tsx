@@ -12,12 +12,14 @@ export type RetryVideo = { stableSetId: string; badge?: VideoBadgeInfo };
 
 /** Shared by editable sets and read-only history; identity stays with the failed set. */
 export function useVideoDeliveryRetry(studentId: string, callbacks?: {
+  canReplace?: () => boolean; disabled?: boolean;
   ensureSetLog: () => Promise<string>; buildLogRequest?: () => SetLogUpsertRequest;
 }) {
   const colors = useColors();
   const [missing, setMissing] = useState<RetryVideo[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  if (callbacks?.disabled && missing.length) setMissing([]);
   const selected = missing[0];
   const record = useVideoUploadStore(state => selected ? state.records[`${studentId}:${selected.stableSetId}`] : undefined);
   const retry = async (videos: readonly RetryVideo[]) => {
@@ -57,6 +59,7 @@ export function useVideoDeliveryRetry(studentId: string, callbacks?: {
             const { videoUploadManager } = await import('./manager');
             const selection = await pickTrainingVideo();
             if (!selection) return;
+            if (callbacks?.canReplace && !callbacks.canReplace()) { selection.release(); return; }
             const replacement = videoUploadManager.replaceMissing({ studentId, stableSetId: selected.stableSetId }, selection.video, callbacks?.ensureSetLog);
             selection.release(false); // attach takes ownership before its first await
             await replacement;

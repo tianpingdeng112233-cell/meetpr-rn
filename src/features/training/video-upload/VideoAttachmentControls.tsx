@@ -11,6 +11,7 @@ import type { SetLogUpsertRequest } from '@/api/domains/sets';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { CameraRecorder } from './CameraRecorder';
 import { VideoTrimView } from './VideoTrimView';
+import { TrainingReplay } from './TrainingReplay';
 import { VideoPlayback } from './VideoPlayback';
 import { useOverlayHost } from '../OverlayHost';
 import { useCameraAvailability } from './use-camera-availability';
@@ -18,15 +19,15 @@ import type { SelectedVideo } from './model';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { t } from '@/i18n';
-import { ActivityIndicator, Alert, Modal, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Alert, Text, View, useWindowDimensions } from 'react-native';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 
 import { useColors, radius, spacing, font, fontMetrics } from '@/design';
 
 import { requestVideoUploadConsent } from './consent';
 import { videoUploadManager } from './manager';
-import { pickTrainingVideo, VideoNativeError, type VideoSource } from './native';
-import { preserveVideoAttachment, selectVideoUpload, useVideoUploadStore } from './store';
+import { deleteLocalVideo, pickTrainingVideo, VideoNativeError, type VideoSource } from './native';
+import { holdReplayAttachment, preserveVideoAttachment, selectVideoUpload, useVideoUploadStore } from './store';
 
 const cameraLabels = {
   empty: 'student.videoAttachmentV3Controls.copy001',
@@ -36,6 +37,8 @@ const cameraLabels = {
 } as const;
 
 type Props = {
+  onReplay?: () => void;
+  closeReplay?: () => void;
   onActivityChange?: (stableSetId: string, active: boolean) => void;
   compact?: boolean;
   context?: StudentContext;
@@ -79,17 +82,9 @@ function promptConsent(input: {
 }
 
 export function VideoAttachmentControls({
-  onActivityChange,
-  compact: cameraOnly = false,
-  context,
-  editable,
-  ensureSetLog,
-  stableSetId,
-  studentId,
-  initialCamera,
-  inputReady = true,
-  buildLogRequest,
-  badge,
+  onReplay, closeReplay, onActivityChange, compact: cameraOnly = false,
+  context, editable, ensureSetLog, stableSetId, studentId, initialCamera,
+  inputReady = true, buildLogRequest, badge,
 }: Props) {
   // Camera overlays keep the element created at presentation time. Resolve form
   // callbacks at handoff so async prefill and edits made meanwhile are included.
@@ -98,27 +93,58 @@ export function VideoAttachmentControls({
   const colors = useColors();
   const { width, fontScale } = useWindowDimensions();
   const compact = width / fontScale < 440;
-  const { retry, recovery } = useVideoDeliveryRetry(studentId, { ensureSetLog, buildLogRequest: inputReady ? buildLogRequest : undefined });
   const record = useVideoUploadStore(selectVideoUpload(studentId, stableSetId));
-  const [detailVisible, setDetailVisible] = useState(false);
+  const empty = record.status === 'none';
+  const [localReplay, setLocalReplay] = useState(false);
+  const detailVisible = Boolean(closeReplay) || localReplay;
+  useLayoutEffect(() => {
+    if (detailVisible) return holdReplayAttachment(studentId, stableSetId);
+  }, [detailVisible, studentId, stableSetId]);
   const [choosing, setChoosing] = useState(false);
   const [cameraPresented, setCameraPresented] = useState(false);
   const [videoToTrim, setVideoToTrim] = useState<SelectedVideo | null>(null);
   const releasePicker = useRef<(() => void) | null>(null);
   const releaseOriginal = useRef<(() => void) | null>(null);
   const mounted = useRef(true);
-  useEffect(() => {
+  const mayWrite = useRef(editable);
+  useLayoutEffect(() => {
+    mayWrite.current = editable;
+    if (cameraOnly && !editable) {
+      releaseOriginal.current?.();
+      releaseOriginal.current = null;
+      releasePicker.current?.();
+      releasePicker.current = null;
+    }
+  }, [cameraOnly, editable]);
+  if (cameraOnly && !editable && videoToTrim) setVideoToTrim(null);
+  const canFinishSelection = () => mounted.current && (!cameraOnly || mayWrite.current);
+  const { retry, recovery } = useVideoDeliveryRetry(studentId, {
+    ensureSetLog, buildLogRequest: inputReady ? buildLogRequest : undefined,
+    canReplace: cameraOnly ? canFinishSelection : undefined,
+    disabled: cameraOnly && !editable,
+  });
+  useLayoutEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; releaseOriginal.current?.(); releasePicker.current?.(); };
   }, []);
   const [isPreparing, setIsPreparing] = useState(false);
-  const interactionActive = choosing || cameraPresented || Boolean(videoToTrim) || isPreparing || detailVisible;
+  const selecting = choosing || Boolean(videoToTrim) || isPreparing;
+  // The delete may have started in an earlier replay of this set.
+  const replayEnded = detailVisible && empty && !selecting;
+  if (localReplay && replayEnded) setLocalReplay(false);
+  useLayoutEffect(() => {
+    if (replayEnded) closeReplay?.();
+  }, [closeReplay, replayEnded]);
+  const interactionActive = selecting || cameraPresented || detailVisible;
   useLayoutEffect(() => { onActivityChange?.(stableSetId, interactionActive); }, [onActivityChange, stableSetId, interactionActive]);
   useEffect(() => () => onActivityChange?.(stableSetId, false), [onActivityChange, stableSetId]);
   useEffect(() => useVideoUploadStore.subscribe((next, previous) => {
     const select = selectVideoUpload(studentId, stableSetId);
-    if (select(next) !== select(previous)) setIsPreparing(false);
-  }), [studentId, stableSetId]);
+    const updated = select(next);
+    // A previous delete may finish before the replacement publishes its durable copy.
+    if (detailVisible && updated.status === 'none') return;
+    if (updated !== select(previous)) setIsPreparing(false);
+  }), [detailVisible, studentId, stableSetId]);
   const [actionErrorMessage, setActionErrorMessage] = useState<string | null>(null);
   const showActionError = useCallback((error: unknown) => {
     const message = error instanceof VideoNativeError
@@ -157,6 +183,7 @@ export function VideoAttachmentControls({
     try {
       if (!(await requestVideoUploadConsent(AsyncStorage, promptConsent)))
         return;
+      if (!canFinishSelection()) return;
       if (source === 'camera') {
         if (!(await allowRecorder())) { studentAction('camera',{...context,stage:'permission'}); return; }
         if (!mounted.current) return;
@@ -185,7 +212,7 @@ export function VideoAttachmentControls({
       const selection = await pickTrainingVideo();
       if (selection) {
         const { video, release } = selection;
-        if (!mounted.current) { release(); return; }
+        if (!canFinishSelection()) { release(); return; }
         trimming = true;
         releasePicker.current = release;
         setVideoToTrim(video);
@@ -233,79 +260,86 @@ export function VideoAttachmentControls({
     try {
       await videoUploadManager.remove(identity);
     } catch (error) {
-      showActionError(error);
+      if (mounted.current) showActionError(error);
     }
   };
   const localUri = record.localUri ?? record.source?.uri ?? null;
   const playbackId = record.status === 'uploaded' ? record.attachmentId : null;
   const playable = Boolean(localUri || playbackId);
   const failed = hasVideoDeliveryFailure(record);
-  const preparing = isPreparing && record.status === 'none';
+  const preparing = isPreparing && empty;
+  const percentage = Math.round(record.progress * 100);
+  const delivered = record.status === 'uploaded' && Boolean(record.setLogId && record.attachmentId);
+  const transferring = record.status === 'uploading';
+  const cameraState = setVideoCameraState(record, delivered, detailVisible ? selecting : isPreparing);
+  const trim = videoToTrim ? <VideoTrimView context={context} onConfirm={confirm} onProcessingError={processingFailed} uri={videoToTrim.uri} onOutcome={outcome => {
+      releaseOriginal.current?.(); releaseOriginal.current = null; releasePicker.current?.(); releasePicker.current = null; setVideoToTrim(null);
+      if (outcome.type === 'saved' && !canFinishSelection()) deleteLocalVideo(outcome.video.uri);
+      else if (outcome.type === 'saved') attach({ ...videoToTrim, ...outcome.video, mimeType: 'video/mp4', fileName: null });
+      else if (outcome.type === 'failed') showActionError(new Error('Trim failed'));
+    }} /> : null;
+  if (cameraOnly) {
+    const writable = editable && cameraState !== 'empty';
+    const open = () => {
+      if (empty) void choose('camera');
+      else if (onReplay) onReplay();
+      else setLocalReplay(true);
+    };
+    return <>
+      {!closeReplay && <Pressable accessibilityRole="button" accessibilityValue={transferring ? { min: 0, max: 100, now: percentage } : undefined}
+        accessibilityLabel={t(cameraLabels[cameraState])} onPress={open}
+        style={{ ...setCameraTarget, justifyContent: 'center', alignItems: 'center' }}>
+        <SetVideoCamera compact state={cameraState} />
+      </Pressable>}
+      {detailVisible && cameraState !== 'empty' && <TrainingReplay state={cameraState} progress={record.progress}
+        createdAt={record.createdAt} localUri={localUri} attachmentId={playbackId} badge={badge} editable={writable}
+        busy={selecting || Boolean(recovery)} onClose={closeReplay ?? (() => setLocalReplay(false))}
+        onAction={action => {
+          if (action === 'delete') return remove();
+          if (action === 'replace') return choose('library');
+          return retry([{ stableSetId, badge: badge ?? undefined }]);
+        }} />}
+      {writable && recovery}
+      {trim}
+      {overlay.isFallback ? fallbackNode : null}
+    </>;
+  }
   const errorMessage = actionErrorMessage ?? (failed && videoUploadManager.needsReselection(identity)
     ? t('student.videoDelivery.missingBody') : failed ? record.errorMessage : null);
-  const percentage = Math.round(record.progress * 100);
   const statusLabel = failed ? t('student.videoDelivery.notUploaded') : record.status === 'uploaded'
     ? t('student.videoAttachmentV3Controls.copy006')
     : t(percentage > 0 ? 'student.videoUpload.sendingProgress' : 'student.videoUpload.sending', [percentage]);
-  const delivered = record.status === 'uploaded' && Boolean(record.setLogId && record.attachmentId);
-  const transferring = record.status === 'uploading';
-  const cameraState = setVideoCameraState(record, delivered, isPreparing);
   const statusText = <Text style={{ ...font.body(fontMetrics.size12), color: failed ? colors.videoFailure : colors.textSecondary, flexShrink: 1 }}>
     {statusLabel}
   </Text>;
   const statusRow = <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-        {!playable && record.status === 'none' ? <Text style={{ color: colors.textPrimary, ...font.body(fontMetrics.size16, 'medium') }}>{t('student.videoAttachmentSection.copy001')}</Text> : null}
+        {!playable && empty ? <Text style={{ color: colors.textPrimary, ...font.body(fontMetrics.size16, 'medium') }}>{t('student.videoAttachmentSection.copy001')}</Text> : null}
         {preparing ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flex: 1 }}>
           <ActivityIndicator color={colors.gold500} />
           <Text style={{ ...font.body(fontMetrics.size12, 'medium'), color: colors.textSecondary, flexShrink: 0 }}>{t('student.videoAttachmentV3Controls.copy003')}</Text>
-        </View> : record.status !== 'none' ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flex: 1 }}>
+        </View> : !empty ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flex: 1 }}>
           {statusText}
         </View> : <View style={{ flex: 1 }} />}
         {!preparing ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginLeft: 'auto', flexShrink: 0 }}>
-          {record.status === 'none' ? <>
+          {empty ? <>
             <VideoAction icon="video" label={t('student.videoAttachmentV3Controls.copy001')} disabled={!editable || choosing || isPreparing || !hasCamera} onPress={() => void choose('camera')} />
             <VideoAction icon="image" label={t('student.videoAttachmentV3Controls.copy002')} disabled={!editable || choosing || isPreparing} onPress={() => void choose('library')} />
           </> : <>
             {failed ? <VideoAction compact={compact} icon="refresh" label={t('student.videoAttachmentV3Controls.copy009')} disabled={!editable || choosing || isPreparing}
               onPress={() => void retry([{ stableSetId, badge: badge ?? undefined }])} /> : null}
-            <VideoAction compact={compact && failed} icon={cameraOnly && delivered ? 'video' : 'image'}
-              label={t(cameraOnly && delivered ? 'student.videoAttachmentV3Controls.copy001' : 'student.videoAttachmentV3Controls.copy004')} disabled={!editable || choosing || isPreparing} onPress={() => void choose(cameraOnly && delivered ? 'camera' : 'library')} />
-            <VideoAction compact={compact && failed} icon="trash-can-outline" label={t('student.videoAttachmentV3Controls.copy005')} disabled={!editable || choosing || isPreparing} onPress={() => void remove().then(() => setDetailVisible(false))} />
+            <VideoAction compact={compact && failed} icon="image"
+              label={t('student.videoAttachmentV3Controls.copy004')} disabled={!editable || choosing || isPreparing} onPress={() => void choose('library')} />
+            <VideoAction compact={compact && failed} icon="trash-can-outline" label={t('student.videoAttachmentV3Controls.copy005')} disabled={!editable || choosing || isPreparing} onPress={() => void remove()} />
           </>}
         </View> : null}
       </View>;
-  if (cameraOnly) return <>
-    <Pressable accessibilityRole="button" accessibilityValue={transferring ? { min: 0, max: 100, now: percentage } : undefined} accessibilityLabel={t(cameraLabels[cameraState])} onPress={() => { if (record.status !== 'none') setDetailVisible(true); else void choose('camera'); }} style={{ ...setCameraTarget, justifyContent: 'center', alignItems: 'center' }}>
-      <SetVideoCamera compact state={cameraState} />
-    </Pressable>
-    {detailVisible ? <Modal visible animationType="slide" onRequestClose={() => setDetailVisible(false)}><View style={{ flex: 1, backgroundColor: colors.bgBase, padding: 16, paddingTop: 48 }}>
-      <VideoAction icon="close" label={t('training.allDay.done')} disabled={false} onPress={() => setDetailVisible(false)} />
-      {playable ? <VideoPlayback allowGalleryExport inline badge={badge} localUri={localUri} attachmentId={playbackId} onClose={() => setDetailVisible(false)} /> : null}
-      {statusRow}
-    </View></Modal> : null}
-    {recovery}
-    {videoToTrim ? <VideoTrimView context={context} onConfirm={confirm} onProcessingError={processingFailed} uri={videoToTrim.uri} onOutcome={outcome => {
-      releaseOriginal.current?.(); releaseOriginal.current = null; releasePicker.current?.(); releasePicker.current = null; setVideoToTrim(null);
-      if (outcome.type === 'saved') attach({ ...videoToTrim, ...outcome.video, mimeType: 'video/mp4', fileName: null });
-      else if (outcome.type === 'failed') showActionError(new Error('Trim failed'));
-    }} /> : null}
-    {overlay.isFallback ? fallbackNode : null}
-  </>;
   return (
     <View style={{ backgroundColor: colors.surfaceCard, borderRadius: radius.card, paddingHorizontal: spacing.point14, paddingVertical: spacing.point11, gap: spacing.space2 }}>
       {playable ? <VideoPlayback allowGalleryExport key={record.createdAt} inline badge={badge} localUri={localUri} attachmentId={playbackId} onClose={() => undefined} /> : null}
       {statusRow}
       {errorMessage ? <Text style={{ ...font.body(fontMetrics.size11, 'medium'), color: colors.danger }}>{errorMessage}</Text> : null}
       {recovery}
-      {videoToTrim ? <VideoTrimView context={context} onConfirm={confirm} onProcessingError={processingFailed} uri={videoToTrim.uri} onOutcome={outcome => {
-        releaseOriginal.current?.();
-        releaseOriginal.current = null;
-        releasePicker.current?.();
-        releasePicker.current = null;
-        setVideoToTrim(null);
-        if (outcome.type === 'saved') attach({ ...videoToTrim, ...outcome.video, mimeType: 'video/mp4', fileName: null });
-        else if (outcome.type === 'failed') showActionError(new Error('Trim failed'));
-      }} /> : null}
+      {trim}
       {overlay.isFallback ? fallbackNode : null}
     </View>
   );

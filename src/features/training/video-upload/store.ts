@@ -99,6 +99,18 @@ let persistChain: Promise<void> = Promise.resolve();
 const remoteRequests = new Map<string, symbol>();
 const attachmentEdits = new Map<string, Map<symbol, SetLogUpsertRequest | undefined>>();
 
+// Viewing does not count as a pending edit for the workout completion gate.
+const replaying = new Set<string>();
+export function holdReplayAttachment(studentId: string, stableSetId: string) {
+  const key = uploadKey(studentId, stableSetId);
+  replaying.add(key);
+  remoteRequests.delete(key);
+  return () => {
+    replaying.delete(key);
+    remoteRequests.delete(key);
+  };
+}
+
 /** Picker/trim is provisional: refreshes must not replace its original attachment. */
 export function preserveVideoAttachment(studentId: string, stableSetId: string, logRequest?: SetLogUpsertRequest): () => void {
   const key = uploadKey(studentId, stableSetId);
@@ -275,7 +287,7 @@ export async function hydrateRemoteVideoAttachments(
     for (const { stableSetId, setLogId } of sets) {
       const key = uploadKey(studentId, stableSetId);
       // Local mutations and newer refreshes win over an in-flight response.
-      if (remoteRequests.get(key) !== request || attachmentEdits.has(key)) continue;
+      if (remoteRequests.get(key) !== request || replaying.has(key) || attachmentEdits.has(key)) continue;
       const remote = bySetLog.get(setLogId) ?? [];
       const current = records[key];
       if (current) {
@@ -328,6 +340,7 @@ export function resetVideoUploadStoreForTests(): void {
   persistChain = Promise.resolve();
   remoteRequests.clear();
   attachmentEdits.clear();
+  replaying.clear();
   useVideoUploadStore.setState({ hydrated: false, protectedUris: [], abandoned: {}, lastWeakAt: {}, records: {}, attachmentEditRevision: 0 });
 }
 

@@ -858,3 +858,55 @@ test('an unreadable picker directory cannot block the rest of startup maintenanc
     expect(mockDeleted).toContain('file:///cache/training-trim-orphan.mp4');
   } finally { stub.mockRestore(); }
 });
+
+test('136 replay stays below trim, restores the original on Back and replaces only after Save', async () => {
+  const original = { ...EMPTY_VIDEO_UPLOAD, status: 'uploaded' as const, attachmentId: 'old', setLogId: 'log',
+    localUri: 'file:///documents/existing.mp4', createdAt: 1 };
+  useVideoUploadStore.setState({ hydrated: true, records: { 'trim-student:trim-set': original } });
+  const activity = jest.fn();
+  await act(async () => { renderer = create(<VideoAttachmentControls compact editable studentId="trim-student" stableSetId="trim-set"
+    onActivityChange={activity} ensureSetLog={async () => 'log'} buildLogRequest={() => { throw new Error('unused'); }} />); });
+  await press('Delivered to coach');
+  const player = renderer.root.findByType(Video);
+  activity.mockClear();
+  await press('Replace');
+  expect(renderer.root.findAllByType(Modal)).toHaveLength(2);
+  await act(async () => renderer.root.findAllByType(Modal)[1].props.onRequestClose());
+  expect(renderer.root.findByType(Video)).toBe(player);
+  expect(videoUploadManager.attach).not.toHaveBeenCalled();
+  jest.mocked(ExpoModules.uuid.v4).mockReturnValue('22222222-2222-4222-8222-222222222222');
+  await press('Replace');
+  const trim = renderer.root.findAllByType(Video).find(n => n.props.source.uri !== original.localUri)!;
+  await act(async () => trim.props.onLoad?.({ duration: 8 } as never));
+  let publish!: () => void;
+  jest.mocked(videoUploadManager.attach).mockImplementationOnce(async (id, video) => {
+    await new Promise<void>(resolve => { publish = resolve; });
+    useVideoUploadStore.getState().dispatch(id.studentId, id.stableSetId, { type: 'attach', source: video });
+  });
+  await press(t('student.videoTrimView.copy003'));
+  expect(videoUploadManager.attach).toHaveBeenCalledTimes(1);
+  // A delete from an earlier replay may finish while the new copy is being retained.
+  await act(async () => { useVideoUploadStore.getState().dispatch('trim-student', 'trim-set', { type: 'remove' }); });
+  expect(renderer.root.findAllByType(Modal)).toHaveLength(1);
+  await act(async () => { publish(); });
+  expect(renderer.root.findAllByType(Modal)).toHaveLength(1);
+  expect(renderer.root.findByType(Video).props.source.uri).toBe('file:///cache/export.mp4');
+  expect(renderer.root.findAllByType(Text).map(n => n.props.children)).toContain('Sending');
+  expect(activity).not.toHaveBeenCalledWith('trim-set', false);
+});
+
+test('136 losing write access during trim returns to the original without attaching', async () => {
+  const original = { ...EMPTY_VIDEO_UPLOAD, status: 'uploaded' as const, attachmentId: 'old', setLogId: 'log',
+    localUri: 'file:///documents/existing.mp4', createdAt: 1 };
+  useVideoUploadStore.setState({ hydrated: true, records: { 'trim-student:trim-set': original } });
+  const screen = (editable: boolean) => <VideoAttachmentControls compact editable={editable} studentId="trim-student" stableSetId="trim-set"
+    ensureSetLog={async () => 'log'} buildLogRequest={() => { throw new Error('unused'); }} />;
+  await act(async () => { renderer = create(screen(true)); });
+  await press('Delivered to coach');
+  await press('Replace');
+  expect(renderer.root.findAllByType(Modal)).toHaveLength(2);
+  await act(async () => renderer.update(screen(false)));
+  expect(renderer.root.findAllByType(Modal)).toHaveLength(1);
+  expect(renderer.root.findByType(Video).props.source.uri).toBe(original.localUri);
+  expect(videoUploadManager.attach).not.toHaveBeenCalled();
+});

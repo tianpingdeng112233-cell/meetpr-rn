@@ -44,7 +44,7 @@ import { effortFields, type EffortKind } from './actual-effort';
 import { rangeIntensities } from '@/domain/e1rm/suggested-weight-range';
 import { allDayLogRequest, allDayWeightRanges, buildAllDaySheet, completionWrites, holdCompletionBody, indexRangeHistory, isUnrecordedExtra, nextUnfinishedExercise, prescribedWarmups, rangeLogSnapshot } from './all-day-sheet';
 import type { AddedSetSwipeOffer } from './AddedSetSwipeRow';
-import { AllDayBody, useAllDayEditor } from './AllDayBody';
+import { AllDayBody, allDayVideoBadge, useAllDayEditor } from './AllDayBody';
 import { completionError } from './completion-errors';
 import { StudentTodayRefreshThrottle } from './refresh-throttle';
 import { SetCompletionCoordinator } from './set-sync/completion';
@@ -60,6 +60,7 @@ import { needsSetResult, setProgress } from './exercise-progress';
 import { TrainingWeekStrip } from './TrainingWeekStrip';
 import { completionVideoSummary } from './video-upload/completion-delivery';
 import { hydrateRemoteVideoAttachments, hydrateVideoUploads, useVideoUploadStore, type VideoAttachmentSet } from './video-upload/store';
+import { VideoAttachmentControls } from './video-upload/VideoAttachmentControls';
 import { VideoCompletionControl } from './video-upload/VideoCompletionControl';
 
 import { AnalyticsEvent, AnalyticsScreen, track } from '@/analytics';
@@ -86,7 +87,7 @@ import { currentRestExercise, gymDayText, parseFiniteDecimal, prescribedRestSeco
 import { saveErrorCopy } from './save-errors';
 import { SerialTaskQueue } from './serial-task-queue';
 import { readReview, trainingE1RMRepository, writeReview } from './storage';
-import { TrainingActions } from './training-actions';
+import { TrainingActions, rowContext } from './training-actions';
 import { trackTrainingTabVisit } from './training-analytics';
 
 const EMPTY_E1RM_BY_EXERCISE: Record<string, number | null> = {};
@@ -205,6 +206,10 @@ export function TodayWorkoutView() {
   const savingSets = useRef(0);
   const [saving, setSaving] = useState(false);
   const [restBusy, setRestBusy] = useState(false);
+  // The row can disappear on a receipt or auto-collapse. Own the replay above the day list.
+  const [selection, setSelection] = useState<{ row: WorkoutSetDraft; plan: PlanDetail; dayId: string } | null>(null);
+  const replay = selection?.plan.trainee_id === studentId ? selection : null;
+  if (selection && !replay) setSelection(null);
   const videoInteractions = useRef(new Set<string>());
   const weightEditing = useRef(false);
   const [trainingModalVisible, setTrainingModalVisible] = useState(false);
@@ -216,6 +221,7 @@ export function TodayWorkoutView() {
     if (active) videoInteractions.current.add(id); else videoInteractions.current.delete(id);
     setTrainingModalVisible(weightEditing.current || videoInteractions.current.size > 0);
   }, []);
+  const onReplayActivity = useCallback((id: string, active: boolean) => onVideoActivity('replay:' + id, active), [onVideoActivity]);
   const jumpToken = useStudentTabsStore((state) => state.trainingJumpToken);
   const planRevision = useStudentTabsStore((state) => state.planRevision);
   const previousJump = useRef(jumpToken);
@@ -279,7 +285,8 @@ export function TodayWorkoutView() {
   const [dragLocked, setDragLocked] = useState(false);
   const sourcePlan = editingPlan && editingPlan.id === selectedPlan?.id ? editingPlan : planQuery.data ?? savedPlan?.plan;
   const pendingDates = useStore(dates.state, state => state.pending);
-  const plan = useMemo(() => dates.preview(sourcePlan, pendingDates), [dates, sourcePlan, pendingDates]);
+  const refreshedPlan = useMemo(() => dates.preview(sourcePlan, pendingDates), [dates, sourcePlan, pendingDates]);
+  const plan = replay?.plan ?? refreshedPlan;
   const outlookKey = `${studentId}:${plan?.id}`;
   const outlookOpen = outlookOwner === outlookKey;
   const hasOutlook = !upcoming && plan?.status === 'published' && plan.days.some(day => day.week_number >= 1 && day.week_number <= plan.plan_weeks && day.exercises.some(exercise => resolveExerciseMetadata(exercise.exercise_id)?.competitionFamily && exercise.sets.some(set => set.set_type !== 'warmup')));
@@ -318,7 +325,7 @@ export function TodayWorkoutView() {
   const defaultEntry = !browsing || browsing.edge === 'default';
   const initialDayID = defaultEntry ? cursor?.id ?? orderedDays.at(-1)?.id
     : browsing.edge === 'last' ? orderedDays.at(-1)?.id : orderedDays[0]?.id;
-  if (trainingVisible && requestedDayID === null && serverLogs && plan && syncReadyOwner === studentId) {
+  if (!replay && trainingVisible && requestedDayID === null && serverLogs && plan && syncReadyOwner === studentId) {
     if (defaultEntry && !cursor && nextPlan && !pendingSync && !uploadsIn(['preparing', 'uploading'])) setBrowsing({ summary: nextPlan, edge: 'default' });
     else if (initialDayID && (!defaultEntry || orderedDays.some(day => !day.completed_at) || completedToday(orderedDays, clockNow))) setRequestedDayID(initialDayID);
   }
@@ -394,7 +401,7 @@ export function TodayWorkoutView() {
   const rowsLocked = useRef(false);
   const lockRows = (locked: boolean) => { rowsLocked.current = locked; setPreparingFinish(locked); };
   const filling = fillingDay === reviewKey && !reduced;
-  const dayLocked = preparingFinish || filling || !!completionPhase;
+  const dayLocked = !!replay || preparingFinish || filling || !!completionPhase;
   const keepCompletionDay = useRef(false);
   useEffect(() => { keepCompletionDay.current = dayLocked; }, [dayLocked]);
   if (fillingDay && !filling) setFillingDay(undefined);
@@ -723,10 +730,10 @@ export function TodayWorkoutView() {
     });
   }, [handoff, jumpToken, queryClient, studentId, setRequestedDayID, dayLocked]);
   useEffect(() => {
-    if (planRevision === previousRevision.current) return;
+    if (replay || planRevision === previousRevision.current) return;
     previousRevision.current = planRevision;
     void refreshRef.current();
-  }, [planRevision]);
+  }, [planRevision, replay]);
   const startKey = `${studentId}:${selectedDayID}`;
   const noteEntries = useRef(new Map<string,{entry:View;row:WorkoutSetDraft}>());
   const noteViews = useRef(new Set<string>());
@@ -1338,9 +1345,17 @@ export function TodayWorkoutView() {
     if (dayID) selectDay(dayID);
     setCalendarMonday(monday);
   };
+  const ensureSetLog = async (row: WorkoutSetDraft) => {
+    if (setSyncQueue.pending().some(entry => entry.stableSetId === row.stableSetId)) return setSyncQueue.waitForSet(row.stableSetId);
+    const saved = accessoryDraftsRef.current.find(item => item.stableSetId === row.stableSetId)?.sourceLog ?? row.sourceLog;
+    if (saved && !isLocalSetId(saved.id)) return saved.id;
+    await saveRow(row);
+    return setSyncQueue.waitForSet(row.stableSetId);
+  };
+  const replayRow = replay && (liveDrafts.find(row => row.stableSetId === replay.row.stableSetId && row.sourceLog) ?? replay.row);
   const startupBlocked = useContext(StartupOverlayContext);
   const bond = binding.data?.bind_request;
-  const safeForIntro = !startupBlocked && !(bond && restBusy) && !saving && !filling && !completion.isPending &&
+  const safeForIntro = !replay && !startupBlocked && !(bond && restBusy) && !saving && !filling && !completion.isPending &&
     !undoCompletion.isPending && syncCompletionState !== 'syncing' && trainingVisible && foreground && state.kind === 'loaded' &&
     !showEmpty && !trainingModalVisible && !outlookOpen && !confirming && !completionPhase && !editor.editing && !noteRow &&
     !pickerVisible && phase !== 'during' && !dragLocked && !pendingDates.length;
@@ -1428,7 +1443,9 @@ export function TodayWorkoutView() {
         {showEmpty && emptyState ? <StudentEmptyState state={emptyState} coachName={coachName} hasCoach={binding.data?.bind_request?.status === 'accepted'} /> : null}
         {state.kind === 'loaded' && !showEmpty ? (
           <>
-            <AllDayBody keepNoteOpen={advance?.id} swipeOffer={swipeOffer} onVideoActivity={onVideoActivity} key={startKey} sheet={sheet} editable={editable} studentId={studentId} unit={workoutProfile?.unit_preference === 'lb' ? 'lb' : 'kg'}
+            <AllDayBody onReplay={row => {
+              if (plan && planDay) setSelection({ row, plan, dayId: planDay.id });
+            }} keepNoteOpen={advance?.id} swipeOffer={swipeOffer} onVideoActivity={onVideoActivity} key={startKey} sheet={sheet} editable={editable} studentId={studentId} unit={workoutProfile?.unit_preference === 'lb' ? 'lb' : 'kg'}
               title={planDay && (upcoming || planDay.id !== cursor?.id) && recommendedDate(plan!, planDay) !== today ? (planDay.coach_date ? weekDateLabel(recommendedDate(plan!, planDay)) : dayCode(planDay, orderedDays)) : t('training.allDay.today')}
               exerciseName={id => exerciseTitle(resolveExerciseMetadata(id))}
               allowsRIR={id => isAccessoryExercise(resolveExerciseMetadata(id)?.exerciseType)}
@@ -1485,11 +1502,7 @@ export function TodayWorkoutView() {
               onRemoveSet={row => requestRemoval([row], false)}
               onRemoveExercise={exercise => requestRemoval(liveDrafts.filter(row => row.exercise.id === exercise.id), true)}
               onAddExercise={() => setPickerVisible(true)}
-              ensureSetLog={async row => {
-                if (setSyncQueue.pending().some(entry => entry.stableSetId === row.stableSetId)) return setSyncQueue.waitForSet(row.stableSetId);
-                if (row.sourceLog && !isLocalSetId(row.sourceLog.id)) return row.sourceLog.id;
-                await saveRow(row); return setSyncQueue.waitForSet(row.stableSetId);
-              }} />
+              ensureSetLog={ensureSetLog} />
           </>
         ) : null}
       </ScrollView>
@@ -1501,7 +1514,7 @@ export function TodayWorkoutView() {
       <WeekDatePill session={dates} onUndo={goToPage} bottom={completionDockHeight + 12} />
       {confirming && <FinishConfirmation progress={progress} cancel={() => setConfirmDay(undefined)}
         confirm={skip => requestFinish(true, skip)} />}
-      {!intro.visible && planNotice.notice && <PlanNoticeDialog notice={planNotice.notice} coach={coachName.trim() || t('student.dashboardView.copy003')}
+      {!replay && !intro.visible && planNotice.notice && <PlanNoticeDialog notice={planNotice.notice} coach={coachName.trim() || t('student.dashboardView.copy003')}
         dismiss={() => planNotice.dismiss()} accept={receipt => {
           void planNotice.accept().then(saved => {
             dates.state.setState({ receipt: saved ? receipt : t('weekDates.localError') });
@@ -1533,7 +1546,7 @@ export function TodayWorkoutView() {
         const draft = addStudentExercise(planDay, exerciseId, liveDrafts);
         if (draft) { setDraftOverrides(current => ({ ...current, [draft.stableSetId]: draft })); void setSyncQueue.saveDraft(draft); setPickerVisible(false); }
       }} /> : null}
-      {completionPhase && !filling && reviewLoaded && planDay && plan ? (
+      {!replay && completionPhase && !filling && reviewLoaded && planDay && plan ? (
         <WorkoutCompletionFlowView
           key={reviewKey}
           dayId={planDay.id}
@@ -1581,6 +1594,13 @@ export function TodayWorkoutView() {
           else selectDay(id);
         }} /> : null}
       {editor.panel}
+      {replay && replayRow && <VideoAttachmentControls compact studentId={studentId} stableSetId={replayRow.stableSetId}
+        context={rowContext(replayRow)}
+        badge={allDayVideoBadge(replayRow, exerciseTitle(resolveExerciseMetadata(replayRow.exercise.exercise_id)))}
+        ensureSetLog={() => ensureSetLog(replayRow)} buildLogRequest={() => allDayLogRequest(replayRow)}
+        closeReplay={() => setSelection(current => current === replay ? null : current)} onActivityChange={onReplayActivity}
+        editable={editable && selectedDayID === replay.dayId && !!refreshedPlan &&
+          canWriteTrainingDay(refreshedPlan, replay.dayId, clockNow) && (!binding.isSuccess || bond?.status === 'accepted')} />}
     </Screen>
   );
 }
