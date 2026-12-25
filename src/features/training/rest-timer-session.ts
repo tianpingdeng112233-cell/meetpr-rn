@@ -211,49 +211,31 @@ export class RestTimerSession {
   }
 }
 
-/** Independent of the retired explanation marker: upgrades receive the new introduction. */
+/** Tracks the first settings disk presentation per student on this device. */
 export class RestRingIntroduction {
   private lastWrite: Promise<void> = Promise.resolve();
 
   private constructor(
     private readonly studentId: string,
     private settingsSeen: boolean,
-    private hintSeen: boolean,
   ) {}
   static async load(studentId: string) {
     const raw = await AsyncStorage.getItem(
       `meetpr.rest-ring.intro.v1.${studentId}`,
     );
-    let saved: {
-      settingsSeen?: boolean;
-      hintSeen?: boolean;
-      version?: number;
-    } = {};
+    let settingsSeen = false;
     try {
-      saved = raw ? (JSON.parse(raw) ?? {}) : {};
+      if (raw) settingsSeen = JSON.parse(raw)?.settingsSeen === true;
     } catch {
-      /* Treat corrupt flags as unseen. */
+      /* Treat a corrupt record as unseen. */
     }
-    return new RestRingIntroduction(
-      studentId,
-      saved.settingsSeen === true,
-      // The original record saved settings when closing the disk onto its hint.
-      saved.hintSeen === true ||
-        (saved.version !== 2 && saved.settingsSeen === true),
-    );
+    return new RestRingIntroduction(studentId, settingsSeen);
   }
   snapshot() {
-    return {
-      settings: !this.settingsSeen,
-      hint: this.settingsSeen && !this.hintSeen,
-    };
+    return { settings: !this.settingsSeen };
   }
   markSettingsShown() {
     this.settingsSeen = true;
-    return this.save();
-  }
-  markHintShown() {
-    this.hintSeen = true;
     return this.save();
   }
   retryPendingWrite() {
@@ -262,11 +244,7 @@ export class RestRingIntroduction {
   private save() {
     this.lastWrite = AsyncStorage.setItem(
       `meetpr.rest-ring.intro.v1.${this.studentId}`,
-      JSON.stringify({
-        version: 2,
-        settingsSeen: this.settingsSeen,
-        hintSeen: this.hintSeen,
-      }),
+      JSON.stringify({ settingsSeen: this.settingsSeen }),
     );
     return this.lastWrite;
   }
