@@ -8,9 +8,9 @@ import { useBadgeCapture } from './BadgeCaptureHost';
 import { presentBadge } from './badge-presentation';
 import type { VideoBadgeInfo } from './types';
 
-type ExportButtonProps = { uri: string; videoId?: string; badge: VideoBadgeInfo; getBadge?: () => Promise<VideoBadgeInfo>; refreshURL: () => Promise<string> };
+type ExportButtonProps = { replay?: boolean; uri: string; videoId?: string; badge: VideoBadgeInfo; getBadge?: () => Promise<VideoBadgeInfo>; refreshURL: () => Promise<string> };
 
-export function GalleryExportButton({ uri, videoId, badge, getBadge, refreshURL }: ExportButtonProps) {
+export function GalleryExportButton({ uri, videoId, badge, getBadge, refreshURL, replay }: ExportButtonProps) {
   const capture = useBadgeCapture();
   const busy = useRef(false);
   const [saving, setSaving] = useState(false);
@@ -29,7 +29,8 @@ export function GalleryExportButton({ uri, videoId, badge, getBadge, refreshURL 
       if (!presentBadge(current, 'export')) throw new Error('Badge unavailable');
       setupStage = null;
       try {
-        await saveReplayVideo(uri, current, capture, galleryPermission, refreshURL, videoId);
+        const source = replay && uri.startsWith('file:') ? await refreshURL() : uri;
+        await saveReplayVideo(source, current, capture, galleryPermission, refreshURL, videoId);
       } catch (error) {
         if (error instanceof GallerySaveCancelled) return;
         throw error;
@@ -49,7 +50,8 @@ export function GalleryExportButton({ uri, videoId, badge, getBadge, refreshURL 
     accessibilityState={{ busy: saving, disabled: saving }} disabled={saving} onPress={() => void save()}
     style={{ minWidth: spacing.minimumHitTarget, minHeight: spacing.minimumHitTarget, justifyContent: 'center', alignItems: 'center' }}>
     {/* Same dark backing as the other player chrome, so the icon reads on bright footage. */}
-    <View style={{ width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center',
+    <View style={replay ? { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center',
+      backgroundColor: 'rgba(12,15,22,0.55)', borderWidth: 1, borderColor: 'rgba(255,255,255,.18)' } : { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center',
       backgroundColor: 'rgba(0,0,0,0.35)', borderColor: 'rgba(255,255,255,0.18)', borderWidth: 1 }}>
       {saving ? <ActivityIndicator size="small" color="white" /> :
         <MaterialCommunityIcons name="download-outline" size={20} color="white" />}

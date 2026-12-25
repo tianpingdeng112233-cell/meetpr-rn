@@ -23,7 +23,7 @@ import type {
   VideoUploadEvent,
   VideoUploadRecord,
 } from './model';
-import { VIDEO_PART_SIZE_BYTES, VIDEO_UPLOAD_ERRORS } from './model';
+import { sameVideo, VIDEO_PART_SIZE_BYTES, VIDEO_UPLOAD_ERRORS } from './model';
 import {
   cancelVideoCompression,
   deleteLocalVideo,
@@ -187,8 +187,12 @@ function canRegenerateLow(record: VideoUploadRecord) {
   return Boolean(record.lowFile && record.localUri && record.sizeBytes && localVideoSize(record.localUri) === record.sizeBytes);
 }
 
+export function hasRetryVideo(record: VideoUploadRecord): boolean {
+  return canRegenerateLow(record) || hasUsableLocalVideo(record);
+}
+
 function requiresNewVideoFile(record: VideoUploadRecord): boolean {
-  return !canRegenerateLow(record) && !hasUsableLocalVideo(record) && !hasAllVideoParts(record.session, record.parts);
+  return !hasRetryVideo(record) && !hasAllVideoParts(record.session, record.parts);
 }
 
 function missingVideoError(): VideoNativeError {
@@ -479,15 +483,24 @@ async function stop(id: UploadIdentity): Promise<void> {
   cancelVideoCompression(job?.compressionId ?? null);
   await job?.done;
 }
-async function removeRecord(id: UploadIdentity): Promise<void> {
+async function removeRecord(id: UploadIdentity, confirmed?: VideoUploadRecord): Promise<void> {
+  const checkedRecord = () => {
+    const current = recordFor(id);
+    if (confirmed && !sameVideo(confirmed, current)) throw new Error('Video changed');
+    return current;
+  };
+  // A replacement queued ahead of us must not even have its upload stopped.
+  checkedRecord();
   await stop(id);
-  const record = recordFor(id);
+  const record = checkedRecord();
   if (!record) return;
   if (record.attachmentId && !record.session)
     await uploadsRepository.remove(record.attachmentId).catch((error) => {
       if (!(error instanceof ApiError && error.status === 404)) throw error;
     });
   removedVideoUris(record).forEach(deleteLocalVideo);
+  const current = recordFor(id);
+  if (current && !sameVideo(record, current)) return;
   pendingPhotoSaves.delete(keyFor(id));
   dispatch(id, { type: 'remove' });
   notify(id.studentId);
@@ -533,7 +546,7 @@ function mutate<T>(
   }
   return queue.enqueue(operation);
 }
-const remove = (id: UploadIdentity) => mutate(id, () => removeRecord(id));
+const remove = (id: UploadIdentity, confirmed?: VideoUploadRecord) => mutate(id, () => removeRecord(id, confirmed));
 
 export const videoUploadManager = {
   needsReselection(id: UploadIdentity): boolean {

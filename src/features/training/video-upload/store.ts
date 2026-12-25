@@ -99,6 +99,19 @@ let persistChain: Promise<void> = Promise.resolve();
 const remoteRequests = new Map<string, symbol>();
 const attachmentEdits = new Map<string, Map<symbol, SetLogUpsertRequest | undefined>>();
 
+// Viewing does not count as a pending edit for the workout completion gate.
+const replaying = new Map<string, VideoAttachmentSet | null>();
+
+export function holdReplayAttachment(studentId: string, stableSetId: string) {
+  const key = uploadKey(studentId, stableSetId);
+  replaying.set(key, null);
+  return () => {
+    const skipped = replaying.get(key);
+    replaying.delete(key);
+    if (skipped) void hydrateRemoteVideoAttachments(studentId, [skipped]);
+  };
+}
+
 /** Picker/trim is provisional: refreshes must not replace its original attachment. */
 export function preserveVideoAttachment(studentId: string, stableSetId: string, logRequest?: SetLogUpsertRequest): () => void {
   const key = uploadKey(studentId, stableSetId);
@@ -214,6 +227,7 @@ export const useVideoUploadStore = create<VideoUploadStore>((set, get) => ({
   dispatch: (studentId, stableSetId, event) => {
     const key = uploadKey(studentId, stableSetId);
     remoteRequests.delete(key);
+    if (replaying.has(key) && (event.type === 'remove' || event.type === 'attach')) replaying.set(key, null);
     const current = get().records[key] ?? EMPTY_VIDEO_UPLOAD;
     const next = videoUploadReducer(current, event);
     if (event.type === 'remove') deliveryEvent(current,'removed');
@@ -275,7 +289,12 @@ export async function hydrateRemoteVideoAttachments(
     for (const { stableSetId, setLogId } of sets) {
       const key = uploadKey(studentId, stableSetId);
       // Local mutations and newer refreshes win over an in-flight response.
-      if (remoteRequests.get(key) !== request || attachmentEdits.has(key)) continue;
+      if (remoteRequests.get(key) !== request) continue;
+      if (replaying.has(key)) {
+        replaying.set(key, { stableSetId, setLogId });
+        continue;
+      }
+      if (attachmentEdits.has(key)) continue;
       const remote = bySetLog.get(setLogId) ?? [];
       const current = records[key];
       if (current) {
@@ -328,6 +347,7 @@ export function resetVideoUploadStoreForTests(): void {
   persistChain = Promise.resolve();
   remoteRequests.clear();
   attachmentEdits.clear();
+  replaying.clear();
   useVideoUploadStore.setState({ hydrated: false, protectedUris: [], abandoned: {}, lastWeakAt: {}, records: {}, attachmentEditRevision: 0 });
 }
 

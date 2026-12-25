@@ -135,10 +135,20 @@ function SuggestedFields({ row, range, unit, editing, edit, prescription }: {
   </View>;
 }
 
-export function AllDayBody({ titleRef, keepNoteOpen, swipeOffer, onVideoActivity, sheet, editable, studentId, title, exerciseName, allowsRIR, onSave, onResult, onToggle, onExpand, onNote, noteEntry, measureNoteEntries, onAddWarmup, onAddSet, onRemoveSet, onAddExercise, onRemoveExercise, ensureSetLog, editor, onEffortChoice, unit = 'kg' }: {
+export function allDayVideoBadge(row: WorkoutSetDraft, exerciseName: string) {
+  return {
+    exerciseName, setOrdinal: row.setIndex + 1,
+    weightKg: row.weightText ? Number(row.weightText) : null,
+    reps: row.repsText ? Number(row.repsText) : null,
+    rpe: row.effortKind !== 'rir' && row.rpeText ? Number(row.rpeText) : null,
+  };
+}
+
+export function AllDayBody({ titleRef, keepNoteOpen, swipeOffer, onVideoActivity, onReplay, sheet, editable, studentId, title, exerciseName, allowsRIR, onSave, onResult, onToggle, onExpand, onNote, noteEntry, measureNoteEntries, onAddWarmup, onAddSet, onRemoveSet, onAddExercise, onRemoveExercise, ensureSetLog, editor, onEffortChoice, unit = 'kg' }: {
   titleRef?: (id: string, view: View | null) => void;
   keepNoteOpen?: string;
   swipeOffer?: AddedSetSwipeOffer | null;
+  onReplay?: (row: WorkoutSetDraft) => void;
   onVideoActivity?: (stableSetId: string, active: boolean) => void;
   onEffortChoice?: (row: WorkoutSetDraft) => void;
   unit?: 'kg' | 'lb'; onExpand: (id: string) => void;
@@ -266,12 +276,7 @@ export function AllDayBody({ titleRef, keepNoteOpen, swipeOffer, onVideoActivity
                 const removable = editable && !active && studentRow;
                 const display = active ? editing.row : row;
                 const range = editable && row.status === 'pending' && block.exercise.id !== fallbackExercise ? sheet.ranges?.get(row.stableSetId) : undefined;
-                const badge = {
-                  exerciseName: name, setOrdinal: row.setIndex + 1,
-                  weightKg: display.weightText ? Number(display.weightText) : null,
-                  reps: display.repsText ? Number(display.repsText) : null,
-                  rpe: display.effortKind !== 'rir' && display.rpeText ? Number(display.rpeText) : null,
-                };
+                const badge = allDayVideoBadge(display, name);
                 const historyPrefill = Boolean(display.weightPrefilledFromHistory && !row.sourceLog);
                 const prescription = decodePrescription(row.planSet);
                 const bodyweight = isBodyweightRow(row);
@@ -370,7 +375,7 @@ export function AllDayBody({ titleRef, keepNoteOpen, swipeOffer, onVideoActivity
                       {percentage}
                     </Pressable>
                   </>}
-                  {warmup ? <View style={{ width: spacing.point56 }} /> : editable ? <VideoAttachmentControls context={rowContext(display)} onActivityChange={onVideoActivity} compact studentId={studentId} stableSetId={row.stableSetId} editable
+                  {warmup ? <View style={{ width: spacing.point56 }} /> : editable ? <VideoAttachmentControls onReplay={onReplay ? () => onReplay(display) : undefined} context={rowContext(display)} onActivityChange={onVideoActivity} compact studentId={studentId} stableSetId={row.stableSetId} editable
                     badge={badge}
                     buildLogRequest={() => allDayLogRequest(display)} ensureSetLog={() => ensureSetLog(display)} /> : <CompletedSetVideo compact setLogId={row.sourceLog?.id ?? null} stableSetId={row.stableSetId}
                     badge={badge} />}
