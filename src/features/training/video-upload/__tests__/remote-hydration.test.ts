@@ -4,6 +4,7 @@ import { videosRepository, type StudentVideo } from '@/api/domains/videos';
 import type { VideoUploadStatus } from '../model';
 import {
   flushVideoUploads,
+  holdReplayAttachment,
   preserveVideoAttachment,
   hydrateRemoteVideoAttachments,
   resetVideoUploadStoreForTests,
@@ -196,4 +197,17 @@ test('a legacy unknown retry treated as network by v1 can still resume after upg
   } }));
   await useVideoUploadStore.getState().hydrate();
   expect(useVideoUploadStore.getState().records.old).toMatchObject({ status: 'waiting', retry: { failure: 'network' } });
+});
+
+test('136R2 replay coalesces skipped refreshes and checks for remote deletion on close', async () => {
+  seedLocal('uploaded');
+  const close = holdReplayAttachment('student', 'set-2');
+  jest.mocked(videosRepository.list).mockResolvedValue({ videos: [] });
+  await hydrateRemoteVideoAttachments('student', sets);
+  await hydrateRemoteVideoAttachments('student', sets);
+  expect(read().status).toBe('uploaded');
+  close();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(videosRepository.list).toHaveBeenCalledTimes(3);
+  expect(read().status).toBe('none');
 });

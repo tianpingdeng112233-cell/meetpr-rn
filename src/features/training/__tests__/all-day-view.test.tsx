@@ -16,7 +16,7 @@ import contract from '../__fixtures__/107-contract-provisional.json';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
 
-import type { PlanDetail, PlanSet } from '@/api/domains/plans';
+import { planKeys, type PlanDetail, type PlanSet } from '@/api/domains/plans';
 import { authenticatedRequest, useSessionStore } from '@/api/session';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { LinearGradient } from 'react-native-svg';
@@ -47,7 +47,11 @@ import { accountSetSync } from '../set-sync/runtime';
 import { SetSyncQueue } from '../set-sync/queue';
 import * as e1rmLive from '../e1rm-live';
 import { ApiError } from '@/api/client';
-import { resetVideoUploadStoreForTests } from '../video-upload/store';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
+import { VideoPlayback } from '../video-upload/VideoPlayback';
+import { EMPTY_VIDEO_UPLOAD } from '../video-upload/model';
+import { uploadsRepository } from '@/api/domains/uploads';
+import { resetVideoUploadStoreForTests, useVideoUploadStore } from '../video-upload/store';
 
 
 jest.mock('expo-media-library', () => ({}));
@@ -4895,4 +4899,299 @@ test('134 slot a finished cycle still on screen retires its receipts without a s
   await act(async () => { await client.invalidateQueries(); await new Promise(resolve => setTimeout(resolve, 60)); });
   expect(receiptExercises()).toEqual([]);
   expect(await readWorkoutSnapshot(studentId)).toBeNull();
+});
+
+async function mountForReplay() {
+  await act(async () => { renderer = create(<SafeAreaInsetsContext.Provider value={{ top: 22, bottom: 24, left: 0, right: 0 }}>
+    <QueryClientProvider client={client}><TodayWorkoutView /></QueryClientProvider>
+  </SafeAreaInsetsContext.Provider>); });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+}
+
+function serveBoundReplay() {
+  const days = serveFinishDays();
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => path === '/bind-requests/mine'
+    ? { bind_request: { status: 'accepted', coach_id: 'coach' } } as never : request(path, options));
+  return days;
+}
+
+test.each(['set', 'exercise', 'index'])('136R2 refreshed %s makes missing-file recovery read-only', async change => {
+  const { day } = serveBoundReplay();
+  await mountForReplay();
+  await expandFirst();
+  const id = sheetRows()[0].stableSetId;
+  await act(async () => useVideoUploadStore.setState({ records: { [studentId + ':' + id]: {
+    ...EMPTY_VIDEO_UPLOAD, status: 'failed',
+  } } }));
+  await press('Not uploaded');
+  await pressControl('replay-retry');
+  expect(copy()).toContain(t('student.videoDelivery.missingTitle'));
+  const exercise = day.exercises[0];
+  const first = exercise.sets[0];
+  const other = { ...first, id: '70000000-0000-4000-8000-000000000009' };
+  const edited = change === 'exercise' ? { ...exercise, exercise_id: '50000000-0000-4000-8000-000000000009' }
+    : { ...exercise, sets: change === 'set' ? [other] : [other, { ...first, set_number: first.set_number + 1 }] };
+  await act(async () => {
+    client.setQueryData(planKeys.detail(plan.id), { ...servedPlan, days: [{ ...day, exercises: [edited] }] });
+    await new Promise(resolve => setTimeout(resolve, 15));
+  });
+  expect(renderer.root.findAllByType(VideoPlayback)).toHaveLength(1);
+  expect(copy()).not.toContain(t('student.videoDelivery.missingTitle'));
+  for (const action of ['replace', 'retry', 'delete']) expect(renderer.root.findAllByProps({ testID: 'replay-' + action })).toHaveLength(0);
+  expect(jest.mocked(authenticatedRequest).mock.calls.some(([path]) => path === '/sets/log')).toBe(false);
+});
+
+test('136R2 reopened replay shares pending delete and receives its failure', async () => {
+  serveBoundReplay();
+  let fail!: () => void;
+  const remove = jest.spyOn(uploadsRepository, 'remove').mockImplementationOnce(() => new Promise<void>((_, reject) => {
+    fail = () => reject(new Error('offline'));
+  }));
+  jest.spyOn(uploadsRepository, 'url').mockResolvedValue({ url: 'https://video.test/clip.mp4', expires_in: 900 });
+  await mountForReplay();
+  await expandFirst();
+  const id = sheetRows()[0].stableSetId;
+  await act(async () => useVideoUploadStore.setState({ records: { [studentId + ':' + id]: {
+    ...EMPTY_VIDEO_UPLOAD, status: 'uploaded', setLogId: 'log', attachmentId: 'clip',
+  } } }));
+  await press('Delivered to coach');
+  await press('Delete');
+  await pressControl('replay-confirm-delete');
+  await press(t('chat.closePlayback'));
+  await press('Delivered to coach');
+  try {
+    for (const action of ['replace', 'delete']) expect(control('replay-' + action).props.disabled).toBe(true);
+    await pressControl('replay-delete');
+    expect(renderer.root.findAllByProps({ testID: 'replay-confirm-delete' })).toHaveLength(0);
+  } finally { await act(async () => { fail(); }); }
+  expect(remove).toHaveBeenCalledTimes(1);
+  expect(Alert.alert).toHaveBeenCalledWith('', t('student.videoAttachmentViewModel.copy001'), expect.anything());
+  expect(control('replay-delete').props.disabled).toBe(false);
+  expect(renderer.root.findAllByType(VideoPlayback)).toHaveLength(1);
+});
+
+test('136R3 a delete that fails after the replay closed still tells the student', async () => {
+  serveBoundReplay();
+  let fail!: () => void;
+  jest.spyOn(uploadsRepository, 'remove').mockImplementationOnce(() => new Promise<void>((_, reject) => { fail = () => reject(new Error('offline')); }));
+  jest.spyOn(uploadsRepository, 'url').mockResolvedValue({ url: 'https://video.test/clip.mp4', expires_in: 900 });
+  await mountForReplay();
+  await expandFirst();
+  const id = sheetRows()[0].stableSetId;
+  await act(async () => useVideoUploadStore.setState({ records: { [studentId + ':' + id]: {
+    ...EMPTY_VIDEO_UPLOAD, status: 'uploaded', setLogId: 'log', attachmentId: 'clip',
+  } } }));
+  await press('Delivered to coach');
+  await press('Delete');
+  await pressControl('replay-confirm-delete');
+  await press(t('chat.closePlayback'));
+  jest.mocked(Alert.alert).mockClear();
+  await act(async () => { fail(); });
+  expect(Alert.alert).toHaveBeenCalledWith('', t('student.videoAttachmentViewModel.copy001'), expect.anything());
+});
+
+test('136 reopened replay closes when the first delete finally removes the record', async () => {
+  const { next } = serveBoundReplay();
+  let finish!: () => void;
+  const remove = jest.spyOn(uploadsRepository, 'remove').mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  jest.spyOn(uploadsRepository, 'url').mockResolvedValue({ url: 'https://video.test/clip.mp4', expires_in: 900 });
+  await mountForReplay();
+  await expandFirst();
+  const id = sheetRows()[0].stableSetId;
+  await act(async () => useVideoUploadStore.setState({ records: { [studentId + ':' + id]: {
+    ...EMPTY_VIDEO_UPLOAD, status: 'uploaded', setLogId: 'log', attachmentId: 'clip',
+  } } }));
+  await press('Delivered to coach');
+  await press('Delete');
+  await pressControl('replay-confirm-delete');
+  expect(remove).toHaveBeenCalledWith('clip');
+  await press(t('chat.closePlayback'));
+  expect(renderer.root.findAllByType(VideoPlayback)).toHaveLength(0);
+  await press('Delivered to coach');
+  expect(renderer.root.findAllByType(VideoPlayback)).toHaveLength(1);
+  try {
+    await act(async () => useStudentTabsStore.setState({ videoNotificationDay: { studentId, dayId: next.id } }));
+    await act(async () => { finish(); });
+    expect(useVideoUploadStore.getState().records[studentId + ':' + id]).toBeUndefined();
+    expect(renderer.root.findAllByType(VideoPlayback)).toHaveLength(0);
+    expect(renderer.root.findByType(TrainingWeekStrip).props.strip.selectedDay.id).toBe(next.id);
+  } finally { act(() => useStudentTabsStore.setState({ videoNotificationDay: null })); }
+});
+
+test('135 on an old day only the clip of a set recorded today can be replaced or deleted', async () => {
+  serveBoundReplay();
+  serveBench([{}, {}]);
+  const old = pastWorkout();
+  servedPlan = { ...servedPlan, trainee_id: studentId };
+  serveBenchLogs([{ logged_date: '2026-09-07' }, { logged_date: gymDayToday() }]);
+  await mountForReplay();
+  await act(async () => renderer.root.findByType(TrainingWeekStrip).props.onSelect(old.id));
+  await act(async () => useVideoUploadStore.setState({ records: Object.fromEntries(sheetRows().map(row =>
+    [studentId + ':' + row.stableSetId, { ...EMPTY_VIDEO_UPLOAD, status: 'failed' as const, setLogId: row.sourceLog!.id }])) }));
+  const writable = async (index: number) => {
+    await act(async () => renderer.root.findByType(AllDayBody).props.onReplay(sheetRows()[index]));
+    const replay = renderer.root.findAllByType(VideoAttachmentControls).find(node => node.props.canWriteReplay)!;
+    const result = replay.props.canWriteReplay();
+    expect(replay.props.editable).toBe(result);
+    await act(async () => replay.props.closeReplay());
+    return result;
+  };
+  expect(await writable(0)).toBe(false);
+  expect(await writable(1)).toBe(true);
+});
+
+test('136 replay survives collapse and defers a notification jump until close', async () => {
+  const { day, next } = serveFinishDays();
+  await mountForReplay();
+  await expandFirst();
+  const id = sheetRows()[0].stableSetId;
+  await act(async () => useVideoUploadStore.setState({ records: { [studentId + ':' + id]: {
+    ...EMPTY_VIDEO_UPLOAD, status: 'failed', setLogId: 'log',
+  } } }));
+  await press(t('student.videoDelivery.notUploaded'));
+  const replay = renderer.root.findByType(VideoPlayback);
+  try {
+    await pressControl('all-day-exercise-' + day.exercises[0].id);
+    await act(async () => useStudentTabsStore.setState({ videoNotificationDay: { studentId, dayId: next.id } }));
+    expect(renderer.root.findByType(TrainingWeekStrip).props.strip.selectedDay.id).toBe(day.id);
+    expect(renderer.root.findByType(VideoPlayback)).toBe(replay);
+    await act(async () => replay.props.onClose());
+    expect(renderer.root.findByType(TrainingWeekStrip).props.strip.selectedDay.id).toBe(next.id);
+  } finally { act(() => useStudentTabsStore.setState({ videoNotificationDay: null })); }
+});
+
+test('136 the pending reward waits for the replay window before mounting', async () => {
+  jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(false);
+  const { day } = serveFinishDays();
+  await mountForReplay();
+  await press('Complete set 1');
+  await expandFirst();
+  const id = sheetRows()[0].stableSetId;
+  await act(async () => useVideoUploadStore.setState({ records: { [studentId + ':' + id]: {
+    ...EMPTY_VIDEO_UPLOAD, status: 'uploaded', setLogId: 'log', attachmentId: 'clip',
+  } } }));
+  await press(t('student.videoAttachmentV3Controls.copy006'));
+  const replay = renderer.root.findByType(VideoPlayback);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 550)); });
+  expect(renderer.root.findAllByType(WorkoutCompletionFlowView)).toHaveLength(0);
+  expect(renderer.root.findByType(VideoPlayback)).toBe(replay);
+  await act(async () => replay.props.onClose());
+  expect(renderer.root.findByType(WorkoutCompletionFlowView).props.dayId).toBe(day.id);
+});
+
+test.each(['another day', 'nothing'])('136R3 a reward earned before the replay is dropped when the plan leaves %s', async left => {
+  jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(false);
+  const { next } = serveFinishDays();
+  await mountForReplay();
+  await press('Complete set 1');
+  await expandFirst();
+  const id = sheetRows()[0].stableSetId;
+  await act(async () => useVideoUploadStore.setState({ records: { [studentId + ':' + id]: {
+    ...EMPTY_VIDEO_UPLOAD, status: 'uploaded', setLogId: 'log', attachmentId: 'clip',
+  } } }));
+  await press(t('student.videoAttachmentV3Controls.copy006'));
+  const replay = renderer.root.findByType(VideoPlayback);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 550)); });
+  servedPlan = { ...servedPlan, days: left === 'nothing' ? [] : [next] };
+  await act(async () => { client.setQueryData(planKeys.detail(plan.id), servedPlan); await new Promise(resolve => setTimeout(resolve, 15)); });
+  await act(async () => replay.props.onClose());
+  expect(renderer.root.findAllByType(WorkoutCompletionFlowView)).toHaveLength(0);
+  // A reward nobody can see must not keep the page locked.
+  if (left === 'nothing') {
+    jest.mocked(authenticatedRequest).mockClear();
+    const { refreshControl } = renderer.root.findAllByType(ScrollView).find(node => node.props.refreshControl)!.props;
+    await act(async () => { refreshControl.props.onRefresh(); await new Promise(resolve => setTimeout(resolve, 15)); });
+    expect(authenticatedRequest).toHaveBeenCalled();
+  }
+  servedPlan = { ...servedPlan, days: [next] };
+  await act(async () => { client.setQueryData(planKeys.detail(plan.id), servedPlan); await new Promise(resolve => setTimeout(resolve, 15)); });
+  expect(renderer.root.findByType(TrainingWeekStrip).props.strip.selectedDay.id).toBe(next.id);
+  expect(renderer.root.findAllByType(WorkoutCompletionFlowView)).toHaveLength(0);
+  await press('Complete set 1');
+  expect(logBodies()).toContainEqual(expect.objectContaining({ plan_exercise_id: next.exercises[0].id }));
+});
+
+test.each([['added', 'replaced'], ['added', 'synced then replaced'], ['added', 'deleted'], ['prescribed', 'replaced']])(
+  '136R3 the replay of an %s set stays read-only on its own numbers once the set is %s', async (kind, change) => {
+  const { day } = serveBoundReplay();
+  const exercise = day.exercises[0];
+  const log = (id: string, weight: string) => ({ id, student_id: studentId, plan_day_id: day.id, set_index: 0, weight_kg: weight, reps: 5, rpe: '7',
+    plan_exercise_id: kind === 'added' ? null : exercise.id, exercise_id: kind === 'added' ? '60000000-0000-4000-8000-000000000009' : exercise.exercise_id,
+    adhoc: kind === 'added', completed: true, failed: false, assumed: false, logged_date: gymDayToday(), logged_at: new Date().toISOString() });
+  const refresh = async () => { await act(async () => { await Promise.all(['set-logs', 'plans'].map(key => client.invalidateQueries({ queryKey: [key] }))); await new Promise(resolve => setTimeout(resolve, 60)); }); };
+  const saved = '91000000-0000-4000-8000-000000000010';
+  let logs = [log(change.startsWith('synced') ? 'local:pending' : saved, '90')];
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) =>
+    path.includes('/sets?') ? { logs } as never : request(path, options));
+  await mountForReplay();
+  const body = renderer.root.findByType(AllDayBody);
+  const block = body.props.sheet.exercises.at(kind === 'added' ? -1 : 0);
+  await act(async () => body.props.onExpand(block.exercise.id));
+  await act(async () => useVideoUploadStore.setState({ records: { [studentId + ':' + block.rows[0].stableSetId]: {
+    ...EMPTY_VIDEO_UPLOAD, status: 'failed', localUri: 'file:///documents/a.mp4',
+  } } }));
+  await act(async () => body.props.onReplay(block.rows[0]));
+  expect(renderer.root.findByType(VideoPlayback).props.badge.weightKg).toBe(90);
+  expect(renderer.root.findAllByProps({ testID: 'replay-replace' })).not.toHaveLength(0);
+  if (change.startsWith('synced')) {
+    logs = [log(saved, '90')];
+    await refresh();
+    expect(renderer.root.findAllByProps({ testID: 'replay-replace' })).not.toHaveLength(0);
+  }
+  logs = change === 'deleted' ? [] : [log('91000000-0000-4000-8000-000000000011', '70')];
+  if (kind === 'prescribed') servedPlan = { ...servedPlan, days: servedPlan.days.map(item => item.id !== day.id ? item
+    : { ...item, exercises: [{ ...exercise, sets: [{ ...exercise.sets[0], id: '70000000-0000-4000-8000-000000000009' }] }] }) };
+  await refresh();
+  expect(renderer.root.findByType(VideoPlayback).props.badge.weightKg).toBe(90);
+  for (const action of ['replace', 'retry', 'delete']) expect(renderer.root.findAllByProps({ testID: 'replay-' + action })).toHaveLength(0);
+});
+
+test('136R4 a first clip still goes to the set it was filmed for after another set takes the slot', async () => {
+  const { day } = serveBoundReplay();
+  const log = (id: string) => ({ id, student_id: studentId, plan_day_id: day.id, plan_exercise_id: null, exercise_id: '60000000-0000-4000-8000-000000000009',
+    set_index: 0, weight_kg: '90', reps: 5, rpe: '7', adhoc: true, completed: true, failed: false, assumed: false,
+    logged_date: gymDayToday(), logged_at: new Date().toISOString() });
+  let logs = [log('91000000-0000-4000-8000-000000000010')];
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) =>
+    path.includes('/sets?') ? { logs } as never : request(path, options));
+  await mountForReplay();
+  const body = () => renderer.root.findByType(AllDayBody);
+  // The camera keeps the callback and row it was opened with while the clip is copied.
+  const { ensureSetLog } = body().props;
+  const filmed = body().props.sheet.exercises.at(-1).rows[0];
+  logs = [log('91000000-0000-4000-8000-000000000011')];
+  await act(async () => { await client.invalidateQueries({ queryKey: ['set-logs'] }); await new Promise(resolve => setTimeout(resolve, 60)); });
+  expect(body().props.sheet.exercises.at(-1).rows[0].sourceLog.id).toBe('91000000-0000-4000-8000-000000000011');
+  await expect(ensureSetLog(filmed)).resolves.toBe('91000000-0000-4000-8000-000000000010');
+});
+
+test.each(['receipt', 'server list'])('136R5 a clip copied across the sync finds its failed set in the %s without saving it again', async source => {
+  const { day } = serveBoundReplay();
+  const exercise = day.exercises[0];
+  const failed = { id: 'local:pending', student_id: studentId, plan_day_id: day.id, plan_exercise_id: exercise.id, exercise_id: exercise.exercise_id, set_index: 0,
+    weight_kg: '90', reps: 5, rpe: '7', adhoc: false, completed: false, failed: true, assumed: false, logged_date: gymDayToday(), logged_at: new Date().toISOString() };
+  const saved = { ...failed, id: '91000000-0000-4000-8000-000000000010' };
+  let logs = [failed];
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) =>
+    path.includes('/sets?') ? { logs } as never : request(path, options));
+  await mountForReplay();
+  const body = () => renderer.root.findByType(AllDayBody);
+  // The replay closed during the copy, so its callback still holds the unsynced row.
+  const { ensureSetLog } = body().props;
+  const row = body().props.sheet.exercises[0].rows[0];
+  expect(row.sourceLog.id).toBe('local:pending');
+  if (source === 'server list') {
+    logs = [saved];
+    await act(async () => { await client.invalidateQueries({ queryKey: ['set-logs'] }); await new Promise(resolve => setTimeout(resolve, 60)); });
+  } else {
+    const queue = accountSetSync(studentId).queue;
+    const snapshot = queue.snapshot();
+    jest.spyOn(queue, 'snapshot').mockReturnValue({ ...snapshot, confirmed: { [row.stableSetId]: { stableSetId: row.stableSetId, remove: false, log: saved } as never } });
+  }
+  await expect(ensureSetLog(row)).resolves.toBe(saved.id);
+  expect(logBodies()).toEqual([]);
 });

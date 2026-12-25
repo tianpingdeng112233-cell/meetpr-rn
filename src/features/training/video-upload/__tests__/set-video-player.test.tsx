@@ -1,7 +1,7 @@
 import { afterEach, expect, jest, test } from '@jest/globals';
 import { createRef, type ComponentProps } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
-import { ActivityIndicator, Animated, Modal, ScrollView, StyleSheet, Text, ToastAndroid, View } from 'react-native';
+import { ActivityIndicator, Animated, AppState, Modal, ScrollView, StyleSheet, Text, ToastAndroid, View } from 'react-native';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import Video, { type VideoRef } from 'react-native-video';
 import { FeedbackPressable } from '@/design/FeedbackPressable';
@@ -418,4 +418,99 @@ test('a reopened replay joins its pending save even when the signed URL has chan
   try { expect(mockDownload).toHaveBeenCalledTimes(1); }
   finally { await act(async () => finish({ uri: 'file:///cache/badged.mp4' })); }
   expect(mockSave).toHaveBeenCalledTimes(1);
+});
+
+test('136 full-screen scrub restores play or pause, badge toggles and returning stays paused', async () => {
+  const alreadyMocked = jest.isMockFunction(AppState.addEventListener);
+  const listener = jest.spyOn(AppState, 'addEventListener');
+  try {
+    await act(async () => { renderer = create(<SafeAreaInsetsContext.Provider value={{ top: 24, bottom: 24, left: 0, right: 0 }}>
+      <SetVideoPlayer trainingReplay={{ suspended: false }} uri="file:///sample.mp4" refreshURL={async () => 'file:///sample.mp4'}
+        badge={{ exerciseName: 'Squat', setOrdinal: 1, weightKg: 125, reps: 3, rpe: 8 }} />
+    </SafeAreaInsetsContext.Provider>); });
+    const player = renderer.root.findByType(Video);
+    const track = renderer.root.findAllByType(View).find(node => node.props.accessibilityRole === 'adjustable')!;
+    act(() => {
+      player.props.onLoad?.({ duration: 20 } as never);
+      track.props.onLayout({ nativeEvent: { layout: { width: 200 } } });
+      renderer.root.findByProps({ testID: 'set-video-badge-layer' }).props.onLayout({ nativeEvent: { layout: { width: 360, height: 540 } } });
+    });
+    for (const paused of [true, false]) {
+      if (!paused) press(t('chat.playVideo'));
+      expect(player.props.paused).toBe(paused);
+      act(() => track.props.onResponderGrant({ nativeEvent: { locationX: 50 } }));
+      expect(player.props.paused).toBe(true);
+      act(() => track.props.onResponderRelease({ nativeEvent: { locationX: 100 } }));
+      expect(mockSeek).toHaveBeenLastCalledWith(10);
+      act(() => player.props.onSeek?.({ seekTime: 10 } as never));
+      expect(player.props.paused).toBe(paused);
+    }
+    press(t('chat.videoBadge.collapse'));
+    expect(renderer.root.findByType(VideoBadgeOverlay).props.expanded).toBe(false);
+    press(t('chat.videoBadge.expand'));
+    expect(renderer.root.findByType(VideoBadgeOverlay).props.expanded).toBe(true);
+    expect(player.props.paused).toBe(false);
+    const change = listener.mock.calls.find(([type]) => type === 'change')![1] as (value: string) => void;
+    act(() => change('background'));
+    act(() => change('active'));
+    expect(player.props.paused).toBe(true);
+    expect(mockMounted).toHaveBeenCalledTimes(1);
+  } finally { if (!alreadyMocked) listener.mockRestore(); }
+});
+
+test.each(['inline', 'readOnly', 'training'])('136R2 %s progress focus stays scoped to training', async mode => {
+  await act(async () => { renderer = create(<SafeAreaInsetsContext.Provider value={{ top: 24, left: 0, bottom: 0, right: 0 }}>
+    <SetVideoPlayer uri="file:///sample.mp4" refreshURL={async () => ''} readOnly={mode === 'readOnly'}
+      trainingReplay={mode === 'training' ? { suspended: false } : undefined} />
+  </SafeAreaInsetsContext.Provider>); });
+  const track = renderer.root.findAllByType(View).find(node => node.props.accessibilityRole === 'adjustable')!;
+  expect(track.props.accessible).toBe(mode === 'training' ? true : undefined);
+});
+
+test('136R3 the rate menu closes from the title while the close button still closes the page', async () => {
+  const close = jest.fn();
+  await act(async () => { renderer = create(<SafeAreaInsetsContext.Provider value={{ top: 24, left: 0, bottom: 0, right: 0 }}>
+    <SetVideoPlayer uri="file:///sample.mp4" refreshURL={async () => ''} onClose={close} trainingReplay={{ suspended: false }} />
+  </SafeAreaInsetsContext.Provider>); });
+  press(t('training.previewSpeed'));
+  const buttons = renderer.root.findAllByType(FeedbackPressable);
+  const backdrops = buttons.filter(node => node.props.accessible === false && node.props.feedback === 'none');
+  expect(backdrops).toHaveLength(2);
+  const [behindHeader, below] = backdrops;
+  expect(buttons.indexOf(behindHeader)).toBeLessThan(buttons.findIndex(node => node.props.accessibilityLabel === t('chat.closePlayback')));
+  expect(StyleSheet.flatten(below.props.style).top).toBeGreaterThanOrEqual(24 + 10 + 48);
+  expect(StyleSheet.flatten(behindHeader.props.style).height).toBe(StyleSheet.flatten(below.props.style).top);
+  const title = renderer.root.findAllByType(Text).find(node => node.props.children === t('training.replay.title'))!;
+  expect(renderer.root.findAllByType(View).some(node => node.props.pointerEvents === 'none' && node.findAllByType(Text).includes(title))).toBe(true);
+  act(() => behindHeader.props.onPress());
+  expect(renderer.root.findAllByType(FeedbackPressable).filter(node => node.props.accessible === false)).toHaveLength(0);
+  press(t('training.previewSpeed'));
+  press(t('chat.closePlayback'));
+  expect(close).toHaveBeenCalledTimes(1);
+});
+
+test('136R3 touching the save button or the bar below the video closes the rate menu', async () => {
+  const screen = (barTouches: number) => <SafeAreaInsetsContext.Provider value={{ top: 24, left: 0, bottom: 0, right: 0 }}>
+    <SetVideoPlayer uri="file:///sample.mp4" refreshURL={async () => ''} badge={{ rpe: 8 }} allowGalleryExport trainingReplay={{ suspended: false, barTouches }} />
+  </SafeAreaInsetsContext.Provider>;
+  const open = () => renderer.root.findAllByType(FeedbackPressable).some(node => node.props.accessibilityLabel === '0.5×');
+  await act(async () => { renderer = create(screen(0)); });
+  press(t('training.previewSpeed'));
+  expect(open()).toBe(true);
+  act(() => renderer.root.findAllByType(View).find(node => node.props.onTouchStart)!.props.onTouchStart());
+  expect(open()).toBe(false);
+  press(t('training.previewSpeed'));
+  expect(open()).toBe(true);
+  await act(async () => renderer.update(screen(1)));
+  expect(open()).toBe(false);
+});
+
+test('136R2 all three training header buttons have a one pixel outline', async () => {
+  await act(async () => { renderer = create(<SafeAreaInsetsContext.Provider value={{ top: 24, left: 0, bottom: 0, right: 0 }}>
+    <SetVideoPlayer uri="file:///sample.mp4" refreshURL={async () => ''} badge={{ rpe: 8 }} allowGalleryExport trainingReplay={{ suspended: false }} />
+  </SafeAreaInsetsContext.Provider>); });
+  const circles = renderer.root.findAllByType(View).map(node => StyleSheet.flatten(node.props.style))
+    .filter(style => style?.borderRadius === 24 && style.width === 48);
+  expect(circles).toHaveLength(3);
+  for (const circle of circles) expect(circle).toMatchObject({ borderWidth: 1, borderColor: 'rgba(255,255,255,.18)' });
 });

@@ -14,6 +14,7 @@ import { VideoAttachmentControls } from '../VideoAttachmentControls';
 import { EMPTY_VIDEO_UPLOAD } from '../model';
 import { useVideoUploadStore } from '../store';
 import { aliasRecordingSource, beginUploadPreparation, startRecordingSave, uploadPreparationFinished } from '../recording-gallery';
+import { uploadsRepository } from '@/api/domains/uploads';
 import { setsRepository } from '@/api/domains/sets';
 
 const source = 'file:///documents/training-videos/synthetic.mp4';
@@ -29,7 +30,7 @@ jest.mock('expo-media-library', () => ({ getPermissionsAsync: () => mockPermissi
 jest.mock('expo-file-system', () => ({
   Paths: { cache: { uri: 'file:///cache' }, document: { uri: 'file:///documents' } },
   File: class {
-    uri: string; constructor(path: string) { this.uri = path; }
+    uri: string; constructor(path: string | { uri: string }, name?: string) { this.uri = typeof path === 'string' ? path : path.uri + '/' + name; }
     exists = true;
     delete() {}
     static downloadFileAsync(...args: unknown[]) { return mockDownload(...args); }
@@ -51,7 +52,7 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
-async function openAttachmentAndExport() {
+async function openAttachmentAndExport(cleaned = false) {
   jest.useFakeTimers();
   jest.spyOn(jest.requireMock<typeof import('expo-modules-core')>('expo-modules-core'), 'requireNativeModule')
     .mockReturnValue({ hasCamera: async () => true, trimInfo: mockInfo, captureBadge: mockCapture, burnBadge: mockBurn });
@@ -76,10 +77,16 @@ async function openAttachmentAndExport() {
     tree.root.findAllByType(FeedbackPressable).find(node => node.props.accessibilityLabel === label)!.props.onPress();
   });
   await press(t('student.videoAttachmentV3Controls.copy006'));
-  await press(t('training.previewExpand'));
+  if (cleaned) {
+    jest.spyOn(uploadsRepository, 'url').mockResolvedValue({ url: 'https://example.test/renewed', expires_in: 900 });
+    await act(async () => { useVideoUploadStore.getState().dispatch('student', 'set', { type: 'localCleared' }); });
+  }
   const controls = tree.root.findByType(RN.Modal).findAllByType(FeedbackPressable).map(node => node.props.accessibilityLabel);
-  expect(controls).toEqual(expect.arrayContaining([t('training.previewCollapse'), t('training.previewSpeed'),
-    t('student.videoAttachmentV3Controls.copy001'), t('student.videoAttachmentV3Controls.copy005')]));
+  expect(controls).toEqual(expect.arrayContaining([t('chat.closePlayback'), t('training.previewSpeed'),
+    t('student.videoAttachmentV3Controls.copy004'), t('student.videoAttachmentV3Controls.copy005')]));
+  expect(controls).not.toContain(t('student.videoAttachmentV3Controls.copy001'));
+  expect(controls).not.toContain(t('training.previewExpand'));
+  expect(controls).not.toContain(t('training.previewCollapse'));
   await press(t('student.cameraRecorderComponents.copy006'));
   return { toast, query };
 }
@@ -116,19 +123,30 @@ test.each(['PERMISSION', 'INSPECT', 'BACKGROUND', 'CAPTURE'] as const)('a replay
   expect(toast).toHaveBeenCalledWith(t(stage === 'PERMISSION' ? 'chat.videoExport.photoPermissionDenied' : 'chat.videoExport.failed'), RN.ToastAndroid.LONG);
 });
 
-test.each(['collapse before capture', 'close during capture'] as const)('%s keeps the accepted replay save alive', async transition => {
+test('after cleanup an accepted save downloads the current attachment without switching the player', async () => {
+  const { toast } = await openAttachmentAndExport(true);
+  expect(uploadsRepository.url).toHaveBeenCalledWith('attachment');
+  expect(mockDownload).toHaveBeenCalledWith('https://example.test/renewed', expect.anything(), expect.anything());
+  const card = tree.root.findByType(RN.Modal).findAllByType(VideoBadgeCard).find(node => node.props.form === 'export')!;
+  await act(async () => card.parent!.props.onLayout());
+  expect(toast).toHaveBeenCalledWith(t('chat.videoExport.saved'), RN.ToastAndroid.SHORT);
+});
+
+test.each(['back before capture', 'close during capture'] as const)('%s keeps the accepted replay save alive', async transition => {
   let finishInspect!: () => void;
-  if (transition === 'collapse before capture') {
+  if (transition === 'back before capture') {
     mockInfo.mockImplementationOnce(() => new Promise(resolve => {
       finishInspect = () => resolve({ durationMs: 5000, displayWidth: 720, displayHeight: 1280 });
     }));
   }
   const { toast } = await openAttachmentAndExport();
-  const dismissLabel = t(transition === 'collapse before capture' ? 'training.previewCollapse' : 'training.allDay.done');
-  await act(async () => tree.root.findAllByType(FeedbackPressable).find(node => node.props.accessibilityLabel === dismissLabel)!.props.onPress());
+  await act(async () => {
+    if (transition === 'back before capture') tree.root.findByType(RN.Modal).props.onRequestClose();
+    else tree.root.findAllByType(FeedbackPressable).find(node => node.props.accessibilityLabel === t('chat.closePlayback'))!.props.onPress();
+  });
+  expect(tree.root.findAllByType(RN.Modal)).toHaveLength(0);
   if (finishInspect) await act(async () => finishInspect());
-  const visible = transition === 'collapse before capture' ? tree.root.findByType(RN.Modal) : tree.root;
-  const exportCard = visible.findAllByType(VideoBadgeCard).find(node => node.props.form === 'export');
+  const exportCard = tree.root.findAllByType(VideoBadgeCard).find(node => node.props.form === 'export');
   if (exportCard) await act(async () => exportCard.parent!.props.onLayout());
   await act(async () => jest.advanceTimersByTime(5100));
   expect(toast.mock.calls.map(call => call[0])).toEqual([t('chat.videoExport.saved')]);

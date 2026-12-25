@@ -167,7 +167,7 @@ export class SetCompletionCoordinator {
   private timer?: ReturnType<typeof setTimeout>;
   private unsubscribe?: () => void;
   constructor(private queue: SetSyncQueue, private gate: CompletionGate, private callbacks: {
-    reward: () => void; prepareVideos?: () => Promise<void>; videosDelivered: (dayId: string, context?: VideoCompletionContext) => boolean; error?: (error: unknown) => void;
+    reward: (dayId: string) => void; prepareVideos?: () => Promise<void>; videosDelivered: (dayId: string, context?: VideoCompletionContext) => boolean; error?: (error: unknown) => void;
   }, private clock: SyncClock = systemClock) {}
   snapshot = () => this.state;
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; };
@@ -197,7 +197,7 @@ export class SetCompletionCoordinator {
     const reward = async () => {
       this.clear();
       if (generation !== this.generation) return;
-      this.set('reward'); this.callbacks.reward();
+      this.set('reward'); this.callbacks.reward(dayId);
       try {
         if (!localCompletion) await this.gate.release(dayId);
         await this.gate.updateConditions(dayId, { setsSynchronized: this.queue.pending(dayId).length === 0, videosDelivered: this.callbacks.videosDelivered(dayId, context) });

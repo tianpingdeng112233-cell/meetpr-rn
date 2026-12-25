@@ -479,6 +479,11 @@
 "training.restNotification.add": { "en": "+15s", "zh": "+15s" },
 "training.restNotification.timerChannel": { "en": "Rest timer", "zh": "休息倒计时" },
 "training.restNotification.completeChannel": { "en": "Rest complete", "zh": "休息结束" },
+"training.replay.title": {"en": "Video", "zh": "视频回放"},
+"training.replay.local": {"en": "Still on this phone", "zh": "视频还在手机里"},
+"training.replay.delete": {"en": "Delete this video?", "zh": "删除这条视频？"},
+"training.replay.delivered": {"en": "Your coach will lose access too.", "zh": "教练那边也会看不到。"},
+"training.replay.undelivered": {"en": "Your coach hasn't received this video.", "zh": "教练还没收到这条视频。"},
 "student.videoUpload.sending": {
 "en": "Sending",
 "zh": "发送中"
