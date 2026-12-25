@@ -3755,6 +3755,19 @@ test.each(['sets', 'check'])('135 catching up by %s closes a finished exercise a
   expect(openBlocks()).toEqual([first.id]);
 });
 
+test('135 the last open set shows its check for a moment before the exercise closes', async () => {
+  const old = pastWorkout();
+  await mount();
+  await act(async () => renderer.root.findByType(TrainingWeekStrip).props.onSelect(old.id));
+  expect(openBlocks()).toEqual([old.exercises[0].id]);
+  jest.useFakeTimers();
+  await pressControl('all-day-result-' + old.exercises[0].sets[0].id);
+  expect(copy()).toContain('All sets done');
+  expect(openBlocks()).toEqual([old.exercises[0].id]);
+  await elapse(800);
+  expect(openBlocks()).toEqual([]);
+});
+
 test('135 a new prescription after Mark all done is never inferred as a local fill', async () => {
   await mount();
   await tapFinish();

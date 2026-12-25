@@ -1115,7 +1115,6 @@ export function TodayWorkoutView() {
           const rows = finished ? nextDrafts : synthesizeDrafts(planDay, overlaySetLogs(serverLogs ?? [], setSyncQueue.snapshot()));
           hasPendingPrescribedSets = rows.some(needsSetResult);
           if (finished && needsSetResult(draft) && !hasPendingPrescribedSets) {
-            expand(null);
             setRestCompletionSignal(value => value + 1);
             dates.state.setState({ receipt: t('training.finish.caughtUp') });
           } else if (!finished && rows.some(row => !row.kind) && !hasPendingPrescribedSets && useSessionStore.getState().user?.id === studentId) {
@@ -1244,7 +1243,7 @@ export function TodayWorkoutView() {
   }
   // Resolve the destination on the latest sheet, after the last write and any intervening refresh.
   if (advance) {
-    if (advance.key !== reviewKey || !trainingVisible || !foreground || !canTrain || trainingModalVisible ||
+    if (advance.key !== reviewKey || !trainingVisible || !foreground || !(canTrain || planDay?.completed_at) || trainingModalVisible ||
         editor.editing || noteRow || pickerVisible || confirming || dayLocked || syncCompletionState === 'syncing') {
       setAdvance(undefined);
     } else if (advance.stage === 'ready') {
@@ -1509,7 +1508,7 @@ export function TodayWorkoutView() {
                 void saveRow(row, request).then(result => {
                   const { hasPendingPrescribedSets } = result;
                   // The last set of the day opens the reward instead.
-                  settle?.(hasPendingPrescribedSets && 'finishedExercise' in result && result.finishedExercise === true);
+                  settle?.((hasPendingPrescribedSets || !!planDay?.completed_at) && 'finishedExercise' in result && result.finishedExercise === true);
                   recordSingle([row]);
                   if (useSessionStore.getState().user?.id !== studentId) return;
                   if (request.completed) {
