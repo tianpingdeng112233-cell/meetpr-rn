@@ -3730,7 +3730,8 @@ test('135 a completed day’s exercise check leaves an optional draft alone and 
   const check = 'all-day-check-' + day.exercises[0].id;
   await pressControl(check);
   expect(logBodies()).toEqual([expect.objectContaining({ set_index: 1 })]);
-  expect(control(check).props.disabled).toBe(true);
+  await pressControl(check);
+  expect(logBodies()).toHaveLength(1);
   expect(sheetRows().at(-1)?.status).toBe('pending');
 });
 

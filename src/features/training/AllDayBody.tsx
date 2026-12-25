@@ -224,7 +224,7 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, compl
                 </View>)}
               </View>}
             </Pressable>
-            {showCheck && <Pressable disabled={!canCheck} testID={`all-day-check-${block.exercise.id}`} accessibilityRole="checkbox"
+            {showCheck && <Pressable disabled={!canCheck && !done} testID={`all-day-check-${block.exercise.id}`} accessibilityRole="checkbox"
               accessibilityLabel={t(done ? 'training.allDay.expand' : 'training.allDay.completeExercise')} accessibilityState={{ checked: done }}
               onPress={() => { pad.current?.dismiss(); onToggle(block.exercise.id); }}
               style={{ position: 'absolute', right: 0, top: 0, width: CHECK_SIZE, height: CHECK_SIZE, alignItems: 'center', justifyContent: 'center' }}>

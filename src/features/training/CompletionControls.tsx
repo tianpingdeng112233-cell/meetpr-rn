@@ -71,10 +71,10 @@ export function DayCompletionBanner({ count, progress, past, onPress, dayId, vis
   const title = progress ? t('training.finish.partial', [progress.done, progress.total])
     : t(past ? 'training.finish.past' : 'student.dayCompletionBanner.copy001', [count]);
   const review = t('student.dayCompletionBanner.copy002');
-  return <View style={[styles.banner, progress && { backgroundColor: colors.surfaceCard, borderColor: colors.borderDefault, borderWidth: 1 }]}>
+  return <View style={[styles.banner, progress && { backgroundColor: colors.surfaceCard, borderColor: colors.borderDefault }]}>
     <Pressable accessibilityRole="button" accessibilityLabel={progress || past ? title + ', ' + review : t('student.dayCompletionBanner.copy003', [count])}
       onPress={() => { if (dayId) recordReview(dayId, 'dock', 'open'); onPress(); }}
-      style={{ flex: 1, minHeight: progress ? 50 : 52, flexDirection: 'row', gap: 6, alignItems: 'center', paddingLeft: 14, paddingRight: undo ? 8 : 14 }}>
+      style={{ flex: 1, minHeight: 50, flexDirection: 'row', gap: 6, alignItems: 'center', paddingLeft: 14, paddingRight: undo ? 8 : 14 }}>
       {progress ? <Svg width={22} height={22} viewBox="0 0 22 22">
         <Circle cx={11} cy={11} r={9} fill="none" stroke={colors.borderDefault} strokeWidth={3} />
         <Circle cx={11} cy={11} r={9} fill="none" stroke={colors.gold500} strokeWidth={3}
@@ -90,7 +90,7 @@ export function DayCompletionBanner({ count, progress, past, onPress, dayId, vis
       <View style={{ width: 1, height: 22, backgroundColor: progress ? colors.borderDefault : `${colors.successRGB}55` }} />
       <Pressable accessibilityRole="button" accessibilityLabel={t('student.todayWorkoutScreen.copy023')}
         accessibilityState={{ disabled: undoing }} disabled={undoing} onPress={undo}
-        style={{ minWidth: 56, minHeight: progress ? 50 : 52, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center' }}>
+        style={{ minWidth: 56, minHeight: 50, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center' }}>
         <Text style={{ ...font.body(13, 'semibold'), color: colors.textPrimary }}>{t('training.finish.undo')}</Text>
       </Pressable>
     </>}
@@ -222,7 +222,8 @@ export function SessionSummaryView({ presentation, reflection, onReflectionChang
 }
 
 const createStyles = (colors: Colors) => StyleSheet.create({
-  banner: { overflow: 'hidden', alignItems: 'center', backgroundColor: `${colors.successRGB}1C`, borderRadius: radius.pill, flexDirection: 'row', minHeight: 52 },
+  // Android drops the clipped content if the border width changes while mounted, so it stays.
+  banner: { overflow: 'hidden', borderWidth: 1, borderColor: 'transparent', alignItems: 'center', backgroundColor: `${colors.successRGB}1C`, borderRadius: radius.pill, flexDirection: 'row', minHeight: 52 },
   bannerTitle: { color: colors.textPrimary, ...font.body(14, 'bold'), flex: 1 },
   reviewLink: { color: colors.textSecondary, ...font.body(12), flexShrink: 1 },
   summaryRoot: { backgroundColor: colors.bgBase, flex: 1 },
