@@ -255,6 +255,7 @@
 "training.pad.hide": {"en": "Hide keyboard", "zh": "收起键盘"},
 
 "training.restRing.settings": {"en": "Rest settings", "zh": "休息设置"},
+"training.restRing.holdToReopen": {"en": "Hold to reopen", "zh": "长按可再次打开"},
 "training.restRing.main": {"en": "Main lifts", "zh": "主项"},
 "training.restRing.accessory": {"en": "Accessories", "zh": "辅助项"},
 "training.restRing.vibration": {"en": "Vibration", "zh": "震动"},

@@ -1,4 +1,5 @@
 import { expect, jest, test } from "@jest/globals";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { RestRingIntroduction, RestTimerSession } from "../rest-timer-session";
 
 function setup() {
@@ -188,21 +189,12 @@ jest.mock("@react-native-async-storage/async-storage", () =>
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   require("@react-native-async-storage/async-storage/jest/async-storage-mock"),
 );
-test("first settings and hint are separate durable per-student milestones, ignoring old explanation", async () => {
+test("only the first settings presentation is recorded per student", async () => {
   const first = await RestRingIntroduction.load("first");
-  expect(first.snapshot()).toEqual({ settings: true, hint: false });
+  expect(first.snapshot()).toEqual({ settings: true });
   await first.markSettingsShown();
-  expect((await RestRingIntroduction.load("first")).snapshot()).toEqual({
-    settings: false,
-    hint: true,
-  });
-  await first.markHintShown();
-  expect((await RestRingIntroduction.load("first")).snapshot()).toEqual({
-    settings: false,
-    hint: false,
-  });
-  expect((await RestRingIntroduction.load("second")).snapshot()).toEqual({
-    settings: true,
-    hint: false,
-  });
+  const saved = await AsyncStorage.getItem("meetpr.rest-ring.intro.v1.first");
+  expect(JSON.parse(saved ?? "null")).toEqual({ settingsSeen: true });
+  expect((await RestRingIntroduction.load("first")).snapshot()).toEqual({ settings: false });
+  expect((await RestRingIntroduction.load("second")).snapshot()).toEqual({ settings: true });
 });

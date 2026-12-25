@@ -7,5 +7,8 @@
   },
   "training.explainer.rpe.footer": {
     "估不准": "估不準"
+  },
+  "training.restRing.holdToReopen": {
+    "打开": "打開"
   }
 }
