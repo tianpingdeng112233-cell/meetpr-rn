@@ -10,7 +10,7 @@ import { cycleDropResult, pendingEditWeight, usesLiveWeight, weightSuggestionOut
 import { useMineBindRequest } from '@/api/domains/bind';
 import { useExerciseCatalog } from '@/api/domains/exercises';
 import { useOnboardingProfile } from '@/api/domains/onboarding';
-import type { SetLog, SetLogsResponse, SetLogUpsertRequest } from '@/api/domains/sets';
+import type { SetLog, SetLogUpsertRequest } from '@/api/domains/sets';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import {
   canWriteTrainingDay,
@@ -42,7 +42,7 @@ import { ActivityIndicator, Alert, AppState, RefreshControl, ScrollView, StyleSh
 import { isAccessoryExercise } from './accessory-quick-log';
 import { effortFields, type EffortKind } from './actual-effort';
 import { rangeIntensities } from '@/domain/e1rm/suggested-weight-range';
-import { allDayLogRequest, allDayWeightRanges, buildAllDaySheet, completionWrites, holdCompletionBody, indexRangeHistory, needsExerciseResult, nextUnfinishedExercise, prescribedWarmups, rangeLogSnapshot } from './all-day-sheet';
+import { allDayLogRequest, allDayWeightRanges, buildAllDaySheet, completionWrites, holdCompletionBody, indexRangeHistory, isUnrecordedExtra, nextUnfinishedExercise, prescribedWarmups, rangeLogSnapshot } from './all-day-sheet';
 import type { AddedSetSwipeOffer } from './AddedSetSwipeRow';
 import { AllDayBody, useAllDayEditor } from './AllDayBody';
 import { completionError } from './completion-errors';
@@ -514,15 +514,13 @@ export function TodayWorkoutView() {
       familyFor: resolveE1RMFamily, historyByFamily, unit, now: new Date(),
       registeredKg: family => parseFiniteDecimal(workoutProfile?.[`${family}_1rm_kg`] ?? ''),
     }) : undefined;
-  // Before the first fetch an extra set can reuse the slot of a recorded one, so it must not be written by a check.
-  const logsFresh = logsQuery.isFetchedAfterMount && logsQuery.isSuccess;
   const sheet = planDay ? buildAllDaySheet(planDay, availableLogs, HISTORY_WEIGHT_PREFILL_ENABLED ? suggestionsQuery.data?.suggestions ?? [] : [], {
     plan: plan ?? undefined, planDays: orderedDays, exerciseName: id => resolveExerciseMetadata(id)?.name,
     unit,
     effortPreferences: { ...history.efforts, ...effortChoices.choices },
     accessoryHistory: history.weights ? { weights: history.weights,
       isAccessory: id => resolveExerciseMetadata(id)?.exerciseType === 'accessory' } : undefined,
-    ranges, pendingRanges, waitingForRanges, logsFresh, drafts: visibleDrafts, exerciseChecks: checkedExercises[reviewKey], expandedExerciseId: expansion.key === reviewKey ? expansion.id : undefined,
+    ranges, pendingRanges, waitingForRanges, drafts: visibleDrafts, exerciseChecks: checkedExercises[reviewKey], expandedExerciseId: expansion.key === reviewKey ? expansion.id : undefined,
   }) : { exercises: [] };
   const liveDrafts = sheet.exercises.flatMap(block => block.rows);
   const progress = setProgress(liveDrafts);
@@ -1006,8 +1004,8 @@ export function TodayWorkoutView() {
         });
         const nextStatus = setResultStatus(request);
         if (!input.attachmentOnly && hasNewSetResult(draft.status, nextStatus)) planNotice.trained();
-        const latestRows = input.accessory ? accessoryDraftsRef.current : currentDrafts;
-        const nextDrafts = latestRows.map((candidate) =>
+        const rowsNow = accessoryDraftsRef.current;
+        const nextDrafts = currentDrafts.map((candidate) =>
           candidate.stableSetId === draft.stableSetId
             ? ({
                 ...candidate,
@@ -1056,8 +1054,7 @@ export function TodayWorkoutView() {
         }
         let hasPendingPrescribedSets = false;
         if (!input.quickLogDate && !planDay?.completed_at && planDay && (completed || input.failed) && !completionGate.intent(planDay.id)) {
-          const freshLogs = queryClient.getQueryData<SetLogsResponse>(setKeys.range(studentId, range))?.logs ?? serverLogs;
-          const rows = synthesizeDrafts(planDay, overlaySetLogs(freshLogs ?? [], setSyncQueue.snapshot())).filter(row => !row.kind);
+          const rows = synthesizeDrafts(planDay, overlaySetLogs(serverLogs ?? [], setSyncQueue.snapshot())).filter(row => !row.kind);
           hasPendingPrescribedSets = rows.some(needsSetResult);
           if (rows.length && !hasPendingPrescribedSets && useSessionStore.getState().user?.id === studentId) {
             setRequestedDayID(planDay.id);
@@ -1109,9 +1106,10 @@ export function TodayWorkoutView() {
           }
 
         }
-        // Compare the serial operation's own before/after rows, even if several taps shared a render.
-        const finishedExercise = needsSetResult(draft) &&
-          !nextDrafts.some(row => row.exercise.id === draft.exercise.id && (row.kind === 'extra' ? logsFresh && needsExerciseResult(row) : needsSetResult(row)));
+        // Several taps can share one render, so look at the other sets as they were when this one was saved.
+        // An added set still to be done keeps the exercise open.
+        const finishedExercise = needsSetResult(draft) && !rowsNow.some(row => row.exercise.id === draft.exercise.id &&
+          row.stableSetId !== draft.stableSetId && (needsSetResult(row) || isUnrecordedExtra(row)));
         return { id: response.id, hasPendingPrescribedSets, finishedExercise };
       } catch (error) {
         if (!input.attachmentOnly && !input.quickLogDate) Alert.alert(t('student.setEntrySheet.copy010'), saveErrorCopy(error), [
@@ -1222,30 +1220,25 @@ export function TodayWorkoutView() {
       delete checks[id];
       return { ...current, [reviewKey]: checks };
     });
+    const check = (value: boolean) => setCheckedExercises(current => ({
+      ...current, [reviewKey]: { ...current[reviewKey], [id]: value },
+    }));
     if (block.node === 'complete') {
-      if (prescribed && !checkedExercises[reviewKey]?.[id]) {
+      if (prescribed && !checkedExercises[reviewKey]?.[id] && !block.rows.some(isUnrecordedExtra)) {
         expand(block.collapsed ? id : null);
       } else {
-        // Reopen an in-flight batch or undo a check on an exercise without prescriptions.
-        clearCheck();
+        // Unchecking lets the next check record an added set. It also undoes an exercise without prescriptions.
+        check(false);
         expand(id);
       }
       return;
     }
-    setCheckedExercises(current => ({ ...current, [reviewKey]: { ...current[reviewKey], [id]: true } }));
-    // The last prescribed result can trigger the reward immediately. Save optional rows first.
-    const writes = completionWrites(sheet, id)
-      .filter(({ row }) => row.kind === 'extra' ? logsFresh && needsExerciseResult(row) : row.kind || needsSetResult(row))
-      .sort((a, b) => Number(!a.row.kind) - Number(!b.row.kind));
+    check(true);
+    const writes = completionWrites(sheet,id).filter(({row}) => row.kind || needsSetResult(row));
     const recordExercise = trainingActions.prepareResult('exercise');
     const affected: WorkoutSetDraft[] = [];
     try {
       for (const { row, request } of writes) {
-        // An edit to an extra set may still be saving. Once it lands, the copied values must not replace it.
-        if (row.kind === 'extra') {
-          const latest = await saveQueue.current.enqueue(async () => accessoryDraftsRef.current.find(item => item.stableSetId === row.stableSetId));
-          if (latest && !needsExerciseResult(latest)) continue;
-        }
         await saveRow(row, request);
         if (row.status === 'pending') affected.push(row);
       }

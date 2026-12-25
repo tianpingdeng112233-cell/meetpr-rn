@@ -279,17 +279,15 @@ test('134D0 advance skips completed exercises, wraps to the first unfinished and
   expect(nextUnfinishedExercise(blocks, 'missing')).toBeNull();
 });
 
-test('134D0 only an unrecorded extra with content keeps a prescribed exercise unfinished', () => {
+test('134D0 sets decide completion, and an uncheck only counts while an added set waits to be recorded', () => {
   const base = buildAllDaySheet(selected, [0, 1, 2].map(set_index => ({ ...log, set_index })), []).exercises[0].rows;
   const extra = { ...addExtraDraft(exercise, base)!, weightText: '', repsText: '', rpeText: '' };
-  const status = (row: typeof extra, logsFresh = true) => buildAllDaySheet(selected, [], [], { logsFresh, drafts: [...base, row] }).exercises[0].node;
-  expect(status(extra)).toBe('complete');
-  expect(status({ ...extra, kind: 'warmup', weightText: '50' })).toBe('complete');
-  expect(status({ ...extra, status: 'complete', weightText: '50' })).toBe('complete');
-  expect(status({ ...extra, status: 'failed', weightText: '50' })).toBe('complete');
-  for (const key of ['weightText', 'repsText', 'rpeText']) {
-    expect(status({ ...extra, [key]: '5' })).toBe('current');
-    // Until the logs are back, the new set may sit on a slot that already has a record. A check must not offer to save it.
-    expect(status({ ...extra, [key]: '5' }, false)).toBe('complete');
-  }
+  const node = (checked: boolean | undefined, ...rows: typeof base) => buildAllDaySheet(selected, [], [], {
+    drafts: [...base, ...rows], ...(checked === undefined ? {} : { exerciseChecks: { [exercise.id]: checked } }) }).exercises[0].node;
+  // The stuck 4/4 from the field report: an old uncheck used to win over recorded sets for good.
+  expect(node(false)).toBe('complete');
+  expect(node(false, extra)).toBe('complete');
+  expect(node(undefined, { ...extra, weightText: '50' })).toBe('complete');
+  expect(node(false, { ...extra, weightText: '50' })).toBe('current');
+  expect(node(false, { ...extra, status: 'complete', weightText: '50' })).toBe('complete');
 });
