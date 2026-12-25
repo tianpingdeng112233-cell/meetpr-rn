@@ -7,12 +7,15 @@ import { storageQueue, systemClock, type SetSyncQueue, type SyncClock, type Sync
 export type CompletionConditions = { setsSynchronized: boolean; videosDelivered: boolean };
 export type VideoCompletionContext = { sets: { stableSetId: string; setLogId?: string | null }[]; exerciseIds: string[] };
 export type VideoCompletionIntent = VideoCompletionContext & { heldAt: number; timedOut?: boolean };
+export type FinishMode = 'all' | 'later';
 type GateDay = {
+  mode?: FinishMode;
   completed: boolean;
   released: boolean;
   video?: VideoCompletionIntent;
   heldOffline?: boolean;
   body?: CompletionBody;
+  fillSetIds?: string[];
   startedAt?: string;
   // Pre-121 outboxes may contain a dated request or its acknowledged receipt.
   actualDate?: string;
@@ -68,8 +71,10 @@ export class CompletionGate {
     });
   }
   intent(dayId: string) { return this.publishedDays[dayId]; }
+  // A sync failure can leave an unreleased hold. Never expose it as a completed day.
+  retryMode(dayId: string) { return this.days[dayId]?.mode; }
   pendingDays() { return Object.keys(this.days).filter(day => this.days[day].released && !this.days[day].completed); }
-  async arm(dayId: string, video?: VideoCompletionIntent, body?: CompletionBody, immediate = false) {
+  async arm(dayId: string, video?: VideoCompletionIntent, body?: CompletionBody, immediate = false, mode?: FinishMode, fillSetIds?: string[]) {
     await this.ready;
     return this.serial.enqueue(async () => {
       if (this.disposed) return;
@@ -77,8 +82,9 @@ export class CompletionGate {
       const day = this.days[dayId];
       if (!day?.released) {
         this.days[dayId] = {
-          completed: false, released: immediate, body, video,
-          startedAt: body || immediate ? new Date(this.clock.now()).toISOString() : undefined,
+          completed: false, released: immediate, mode, body: mode === 'later' ? undefined : body, video,
+          fillSetIds: mode === 'later' ? undefined : fillSetIds,
+          startedAt: mode || body || immediate ? new Date(this.clock.now()).toISOString() : undefined,
         };
         try { await this.persist(); }
         catch (error) {
@@ -168,7 +174,7 @@ export class SetCompletionCoordinator {
   private set(state: SetCompletionState) { this.state = state; this.listeners.forEach(fn => fn()); }
   private clear() { if (this.timer) this.clock.clearTimeout(this.timer); this.unsubscribe?.(); this.unsubscribe = undefined; }
   reset() { this.generation++; this.clear(); this.set('idle'); }
-  async begin(dayId: string, retry = false, context?: VideoCompletionContext, body?: CompletionBody, immediate = false, onFirstPersisted?: () => void) {
+  async begin(dayId: string, retry = false, context?: VideoCompletionContext, body?: CompletionBody, immediate = false, onFirstPersisted?: () => void, mode?: FinishMode) {
     if (this.preparingVideos || this.state === 'syncing' || this.state === 'reward') return;
     const generation = ++this.generation;
     const heldAt = this.clock.now();
@@ -181,7 +187,8 @@ export class SetCompletionCoordinator {
     const localCompletion = immediate || !this.queue.isOnline();
     // intent() deliberately hides prepared, unreleased days. Only arm's serialized
     // write can tell a first durable hold apart from a retry of that same hold.
-    const first = await this.gate.arm(dayId, video, body, localCompletion);
+    const first = await this.gate.arm(dayId, video, body, localCompletion, retry ? this.gate.retryMode(dayId) ?? mode : mode,
+      body?.fill_remaining ? context?.sets.map(set => set.stableSetId) : undefined);
     if (first && generation === this.generation) {
       try { onFirstPersisted?.(); } catch { /* An observer never blocks completion. */ }
     }

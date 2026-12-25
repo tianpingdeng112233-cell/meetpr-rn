@@ -225,7 +225,10 @@ export function buildAllDaySheet(planDay: PlanDay, logs: readonly SetLog[], sugg
   return { ranges: options.ranges, pendingRanges: options.pendingRanges, waitingForRanges: options.waitingForRanges, exercises: exercises.map((exercise, index) => {
     const exerciseRows = rows.filter(row => row.exercise.id === exercise.id).sort((a, b) => Number(b.kind === 'warmup') - Number(a.kind === 'warmup') || a.setIndex - b.setIndex);
     const prescribed = exerciseRows.filter(row => !row.kind);
-    const complete = Boolean(planDay.completed_at) || (options.exerciseChecks?.[exercise.id] ?? (prescribed.length > 0 && prescribed.every(row => !needsSetResult(row))));
+    const allDone = prescribed.length > 0 && !prescribed.some(needsSetResult);
+    const complete = planDay.completed_at
+      ? planDay.completion_source === 'backfill' || (prescribed.length ? allDone : exerciseRows.every(row => row.status !== 'pending'))
+      : options.exerciseChecks?.[exercise.id] ?? allDone;
     const node = complete ? 'complete' : hasCurrent ? 'pending' : 'current';
     if (!complete) hasCurrent = true;
     return { exercise, rows: exerciseRows, collapsed: exercise.id !== expandedId,

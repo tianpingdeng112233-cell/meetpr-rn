@@ -20,11 +20,12 @@ import { videosRepository } from '@/api/domains/videos';
 import { bodyWeightsRepository } from '@/api/domains/body-weights';
 import { localDay } from '@/domain/coach/detail-week';
 import { offsetDate } from '../seed';
-import { recommendedDate } from '@/domain/plan/sequence';
+import { cursorDay, recommendedDate } from '@/domain/plan/sequence';
 import { memoryStorage } from '../memory-storage';
 import { resetDemoBackend } from '../backend';
 import { gymDayToday } from '@/domain/plan/workout-date-policy';
 import { ChatSetCardPresentation } from '@/features/chat/set-ref';
+import { exerciseDisplayName, setLocaleOverride } from '@/i18n';
 
 jest.mock('expo-secure-store');
 jest.mock('expo-file-system/legacy', () => ({ createUploadTask: jest.fn() }));
@@ -312,5 +313,54 @@ test.each([
   } finally {
     if (initial === undefined) delete process.env.EXPO_PUBLIC_DEMO_PLAN_NOTICE;
     else process.env.EXPO_PUBLIC_DEMO_PLAN_NOTICE = initial;
+  }
+});
+
+test.each(['now', 'later', 'silent', 'zero'])('135 %s demo starts at the prototype day and leaves the right sets open', async scene => {
+  const initial = process.env.EXPO_PUBLIC_DEMO_FINISH_LATER;
+  try {
+    process.env.EXPO_PUBLIC_DEMO_FINISH_LATER = scene;
+    if (scene === 'later') setLocaleOverride('zh-Hant');
+    const today = gymDayToday();
+    resetDemoBackend(today);
+    await useSessionStore.getState().loginWithEmail({ email: 'any@example.test', password: '' });
+    const student = useSessionStore.getState().user!.id;
+    const { current_plan_id } = await plansRepository.handoff(student);
+    const detail = () => plansRepository.detail(current_plan_id!);
+    const plan = await detail();
+    const logs = async () => (await setsRepository.range(student, { from: plan.start_date, to: offsetDate(today, 1) })).logs;
+    const d2 = plan.days[1];
+    const current = cursorDay(plan.days, await logs(), today);
+    expect(current).toMatchObject({ week_number: 4, day_of_week: scene === 'silent' ? 4 : scene === 'later' ? 6 : 3 });
+    expect(d2.exercises.map(ex => ex.sets.length)).toEqual([4, 3, 4, 3]);
+    expect(plan.days[2].exercises[2].sets[0]).toMatchObject({ target_weight: '110', target_reps: 8, target_rpe: '7' });
+    expect(Boolean(d2.completed_at)).toBe(scene === 'later');
+    if (scene === 'later') {
+      const { exercises } = await exercisesRepository.list();
+      expect(exerciseDisplayName(exercises.find(ex => ex.id === d2.exercises[3].exercise_id)!)).toBe('繩索面拉');
+    }
+    const recorded = async () => (await logs()).filter(log => d2.exercises.some(ex => ex.id === log.plan_exercise_id));
+    expect(await recorded()).toHaveLength(scene === 'zero' ? 0 : 7);
+    if (scene === 'silent') {
+      await setsRepository.upsert({ plan_exercise_id: current!.exercises[0].id, set_index: 0, weight_kg: '140', reps: 3, completed: true });
+      expect((await detail()).days[1].completion_source).toBe('silent');
+      expect(await recorded()).toHaveLength(7);
+    }
+    if (scene === 'now') {
+      expect((await plansRepository.completeDay(d2.id)).source).toBe('manual');
+      expect(await recorded()).toHaveLength(7);
+      await plansRepository.undoDayCompletion(d2.id);
+      expect((await detail()).days[1].completed_at).toBeNull();
+      expect(await recorded()).toHaveLength(7);
+    }
+    if (scene === 'zero') {
+      await plansRepository.completeDay(d2.id, undefined, { fill_remaining: true });
+      expect(await recorded()).toHaveLength(14);
+    }
+    expect(global.fetch).not.toHaveBeenCalled();
+  } finally {
+    setLocaleOverride(null);
+    if (initial === undefined) delete process.env.EXPO_PUBLIC_DEMO_FINISH_LATER;
+    else process.env.EXPO_PUBLIC_DEMO_FINISH_LATER = initial;
   }
 });

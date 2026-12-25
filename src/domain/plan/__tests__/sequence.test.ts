@@ -243,3 +243,27 @@ test('121 a completed day remains writable until the following 04:00', () => {
   expect(canWriteTrainingDay(plan([finished]), finished.id, new Date(2026, 11, 8, 3, 59))).toBe(true);
   expect(canWriteTrainingDay(plan([finished]), finished.id, new Date(2026, 11, 8, 4))).toBe(false);
 });
+
+test('135 a published day allows open prescriptions and today’s corrections after 04:00, never backfill or past extras', () => {
+  const now = new Date(2026, 11, 25, 4);
+  const days = [
+    day('new'),
+    day('today', { completed_at: now.toISOString() }),
+    day('old', { completed_at: done }),
+    day('silent', { completed_at: now.toISOString(), actual_completion_date: '2026-12-24', completion_source: 'silent' }),
+    day('history', { completed_at: now.toISOString(), completion_source: 'backfill' }),
+  ];
+  const open = { needsResult: true, sourceLog: null };
+  const recorded = { needsResult: false, sourceLog: { logged_date: '2026-12-24' } };
+  const fresh = { needsResult: false, sourceLog: { logged_date: '2026-12-25' } };
+  const permissions = (id: string) => [undefined, open, recorded, fresh, { ...fresh, kind: 'extra' },
+    { ...fresh, sourceLog: { ...fresh.sourceLog, filled_by: 'hold' as const } }].map(row => canWriteTrainingDay(plan(days), id, now, row));
+  expect(permissions('new')).toEqual([true, true, true, true, true, true]);
+  expect(permissions('today')).toEqual(permissions('new'));
+  expect(permissions('old')).toEqual([false, true, false, true, false, false]);
+  expect(permissions('silent')).toEqual(permissions('old'));
+  expect(permissions('history')).toEqual([false, false, false, false, false, false]);
+  expect(canWriteTrainingDay(plan(days, { status: 'paused' }), 'old', now, open)).toBe(false);
+  expect(canWriteTrainingDay(plan(days), 'old', new Date(2026, 11, 26, 3, 59), fresh)).toBe(true);
+  expect(canWriteTrainingDay(plan(days), 'old', new Date(2026, 11, 26, 4), fresh)).toBe(false);
+});

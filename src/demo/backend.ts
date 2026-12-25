@@ -22,7 +22,13 @@ let serial = 100000;
 function seed(today: string) {
   const data = buildDemoSeed(today);
   const { notice, user, plan, binding } = data;
-  if (notice) {
+  if (data.finishLater) {
+    void memoryStorage.setItem('meetpr.rest-ring.intro.v1.' + user.id, '{"settingsSeen":true}');
+    void memoryStorage.setItem('meetpr.finish-reminder.v2.' + user.id, 'true');
+    const received = { [plan.id]: [5, 6, 3] };
+    void memoryStorage.setItem('training.plan-notice.v1.' + user.id + '.' + binding.id,
+      JSON.stringify({ received, known: received, trainedBefore: false }));
+  } else if (notice) {
     void memoryStorage.setItem('meetpr.rest-ring.intro.v1.' + user.id, '{"settingsSeen":true}');
     if (notice !== 'first') {
       const last = notice === 'half' ? [5, 3, 1] : [4, 6, 3];
@@ -55,6 +61,7 @@ function finishDemoDay(day: PlanDay, source: 'auto' | 'hold' | 'silent', at: str
   day.completed_at = at;
   day.actual_completion_date = body?.actual_completion_date ?? gymDayToday(new Date(at));
   day.completion_source = source === 'hold' ? 'manual' : source;
+  if (source === 'silent' && state.finishLater) return;
   for (const exercise of day.exercises) {
     exercise.sets.forEach((set, index) => {
       const existing = state.logs.find(log => log.plan_exercise_id === exercise.id && log.set_index === index);
@@ -84,7 +91,7 @@ export async function demoResponse(path: string, options: ApiRequestOptions<unkn
   const now = new Date().toISOString();
   const student = `/students/${state.user.id}`;
   const hasInjuries = !!(state.profile.injury_notes || state.profile.injury_areas?.length);
-  const plans = state.notice && state.notice !== 'next' ? [state.plan] : [state.plan, state.upcoming];
+  const plans = state.finishLater || (state.notice && state.notice !== 'next') ? [state.plan] : [state.plan, state.upcoming];
   const nextRecorded = state.upcoming.days.some(day => state.logs.some(log => !log.filled_by && belongsToDay(log, day)));
   const current = plans.length > 1 && (nextRecorded || state.plan.days.every(day => day.completed_at)) ? state.upcoming : state.plan;
   let status = 200;
@@ -184,15 +191,15 @@ export async function demoResponse(path: string, options: ApiRequestOptions<unkn
     const exerciseId = exercise?.exercise_id ?? ('exercise_id' in body ? body.exercise_id : null);
     if (!exerciseId) { status = 404; payload = { error: 'SETS_EXERCISE_NOT_FOUND' }; }
     else {
-      const existing = state.logs.find(log => log.logged_date === date && log.set_index === body.set_index &&
-        (exercise ? log.plan_exercise_id === exercise.id : log.adhoc && log.exercise_id === exerciseId));
+      const existing = state.logs.find(log => log.set_index === body.set_index &&
+        (exercise ? log.plan_exercise_id === exercise.id : log.adhoc && log.logged_date === date && log.exercise_id === exerciseId));
       const row = { ...body, id: existing?.id ?? createUUID(), student_id: state.user.id,
         exercise_id: exerciseId, plan_exercise_id: exercise?.id ?? null, logged_date: date, logged_at: now,
         assumed: false, filled_by: null, adhoc: !exercise, rpe: body.rpe ?? null, coach_rpe: null };
       const days = plans.flatMap(plan => plan.days);
       const dayIndex = days.findIndex(day => day.id === (exercise?.plan_day_id ?? ('plan_day_id' in body ? body.plan_day_id : null)));
       const day = days[dayIndex];
-      const firstLog = day && !state.logs.some(log => belongsToDay(log, day));
+      const firstLog = day && !day.completed_at && !state.logs.some(log => belongsToDay(log, day));
       if (existing) Object.assign(existing, row); else state.logs.push(row);
       if (exercise?.sets[body.set_index]) exercise.sets[body.set_index].filled_by = null;
       if (firstLog) {

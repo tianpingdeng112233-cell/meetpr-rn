@@ -94,10 +94,10 @@ test('zero required fields: null planned weights are saved, wholly empty added a
   expect(completionWrites(buildAllDaySheet(day('empty'), [], []))).toEqual([]);
 });
 
-test('a completed day stays complete even if its local optional checks were never selected', () => {
-  const sheet = buildAllDaySheet({ ...selected, completed_at: '2026-11-10T13:00:00Z' }, [], [], { exerciseChecks: {} });
+test('a backfill day stays complete even if its local optional checks were never selected', () => {
+  const sheet = buildAllDaySheet({ ...selected, completed_at: '2026-11-10T13:00:00Z', completion_source: 'backfill' }, [], [], { exerciseChecks: {} });
   expect(sheet.exercises[0]).toMatchObject({ node: 'complete', collapsed: true });
-  expect(buildAllDaySheet({ ...selected, completed_at: '2026-11-10T13:00:00Z' }, [], [], { expandedExerciseId: exercise.id }).exercises[0])
+  expect(buildAllDaySheet({ ...selected, completed_at: '2026-11-10T13:00:00Z', completion_source: 'backfill' }, [], [], { expandedExerciseId: exercise.id }).exercises[0])
     .toMatchObject({ node: 'complete', collapsed: false });
 });
 

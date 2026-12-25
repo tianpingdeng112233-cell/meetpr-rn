@@ -2,6 +2,7 @@ import type { PlanDay } from '@/api/domains/plans';
 import { decodePrescription } from '@/domain/plan/prescription';
 import { chineseWeekday } from '@/features/history/summary-model';
 import { getLocale, t } from '@/i18n';
+import { needsSetResult } from './exercise-progress';
 import { isDraftTerminal } from './drafts';
 import type { WorkoutSetDraft } from './model';
 import { parseFiniteDecimal, parseLocalDate } from './policy';
@@ -38,6 +39,7 @@ const oneDecimal = (value: number) => (Math.round((value + Number.EPSILON) * 10)
 export function workoutCompletionPresentation({ planDay, drafts: allDrafts, references, exerciseNames, weekCode, coachName, date, previousVolumeChangePercent }: Input) {
   const drafts = allDrafts.filter(draft => draft.kind !== 'warmup' && !draft.sourceLog?.is_warmup);
   const completed = drafts.filter(isDraftTerminal);
+  const remaining = planDay.completion_source === 'backfill' ? 0 : drafts.filter(needsSetResult).length;
   const failedCount = completed.filter(draft => draft.status === 'failed').length;
   const mainId = planDay.exercises[0]?.id;
   const mainSets = completed.filter((draft) => draft.exercise.id === mainId);
@@ -95,7 +97,8 @@ export function workoutCompletionPresentation({ planDay, drafts: allDrafts, refe
     personalRecordText: recordNames.length ? t('student.workoutCompletionPresentation.copy004', [recordNames.join(getLocale() !== 'en' ? '、' : ', ')]) : '',
     completedSuccessfulSets: completed.filter(draft => !draft.kind && draft.status === 'complete').length,
     totalPlannedSets: drafts.filter(draft => !draft.kind).length,
-    setCompletionLabel: failedCount ? t('student.workoutCompletionPresentation.copy005', [failedCount]) : t('student.workoutCompletionPresentation.copy006'),
+    setCompletionLabel: failedCount ? t('student.workoutCompletionPresentation.copy005', [failedCount])
+      : remaining ? t('training.finish.left', [remaining]) : t('student.workoutCompletionPresentation.copy006'),
     totalReps, mainRPEText, planComparisonText,
     totalVolumeText: new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(completed.reduce((sum, draft) => { const value = resolved(draft); return sum + (value.weight ?? 0) * value.reps; }, 0)),
     exerciseCount: planDay.exercises.length,

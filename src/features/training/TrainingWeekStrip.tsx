@@ -12,7 +12,7 @@ import { weekDateLabel } from './week-date-label';
 import { useReducedMotion } from '@/design/useReducedMotion';
 import { ARROW_WIDTH, TURN_MS, useWeekDrag } from './useWeekDrag';
 
-export function TrainingWeekStrip({ plan, strip, onSelect, onPage, onMove, onLock, onHold, readOnly = false, onPreviousPlan, onNextPlan }: {
+export function TrainingWeekStrip({ plan, strip, remainingByDay, onSelect, onPage, onMove, onLock, onHold, readOnly = false, onPreviousPlan, onNextPlan }: {
   onPage?: (page: CalendarPage) => void;
   onMove?: (day: string, date: string) => void;
   onLock?: (locked: boolean) => void;
@@ -21,6 +21,7 @@ export function TrainingWeekStrip({ plan, strip, onSelect, onPage, onMove, onLoc
   onPreviousPlan?: () => void;
   onNextPlan?: () => void;
   plan: PlanDetail;
+  remainingByDay?: ReadonlyMap<string, number>;
   strip: ReturnType<typeof trainingWeekStrip>;
   onSelect: (id: string) => void;
 }) {
@@ -90,6 +91,7 @@ export function TrainingWeekStrip({ plan, strip, onSelect, onPage, onMove, onLoc
       </View>;
     }
     const { day, status: dayStatus, isSelected, isBehind } = cell;
+    const remaining = dayStatus === 'done' ? remainingByDay?.get(day.id) ?? 0 : 0;
     const lifted = drag.floating?.kind === 'training' && drag.floating.day.id === day.id;
     const targets = targetsByDay.get(day.id);
     const original = day.coach_date && day.coach_date !== cell.date
@@ -102,7 +104,7 @@ export function TrainingWeekStrip({ plan, strip, onSelect, onPage, onMove, onLoc
     return <Cell key={extraRow || cell.weekday} accessible {...(enabled ? drag.handlers(index, cell, targets, rowTop) : {
       onPress: () => onSelect(day.id),
     })} accessibilityRole="button"
-      accessibilityLabel={original ? label + ', ' + original : label}
+      accessibilityLabel={[label, original, remaining ? t('training.finish.open', [remaining]) : ''].filter(Boolean).join(', ')}
       accessibilityActions={enabled ? [{ name: 'activate' }, ...Array.from(targets?.moves.keys() ?? [], name => ({
         name, label: t('weekDates.move', [weekDateLabel(name)]),
       }))] : undefined}
@@ -122,7 +124,11 @@ export function TrainingWeekStrip({ plan, strip, onSelect, onPage, onMove, onLoc
               borderRadius: circle / 2 + 2, borderWidth: 2, borderColor: colors.gold500 }} />}
             {isSelected && !lifted && !over ? <View testID="week-day-ring" pointerEvents="none" style={{ position: 'absolute', top: -4, right: -4, bottom: -4, left: -4, borderRadius: circle / 2 + 4, borderWidth: 2, borderColor: colors.gold500 }} /> : null}
             <Text style={{ ...font.mono(circle >= 30 ? 15 : 13, 'semibold'), color: lifted ? colors.textDisabled : over ? colors.gold900 : scheme === 'dark' ? colors.bgBase : colors.gold900 }}>{dateValue.getUTCDate()}</Text>
-            {dayStatus === 'done' ? <View style={{ position: 'absolute', right: -2, bottom: -2, width: 16, height: 16, borderRadius: 8, backgroundColor: colors.success, borderWidth: 2, borderColor: colors.bgBase, alignItems: 'center', justifyContent: 'center' }}><MaterialCommunityIcons name="check" size={11} color={colors.inkOnCTAFill} /></View> : null}
+            {remaining ? <View testID={'week-open-' + day.id} style={{ position: 'absolute', right: -5, bottom: -5,
+              minWidth: 19, minHeight: 19, paddingHorizontal: 4, borderRadius: radius.pill, backgroundColor: colors.surfaceCard,
+              borderWidth: 1.5, borderColor: colors.gold500, alignItems: 'center', justifyContent: 'center' }}>
+              <Text maxFontSizeMultiplier={1.2} style={{ ...font.mono(11, 'bold'), color: colors.goldText }}>{remaining}</Text>
+            </View> : dayStatus === 'done' ? <View style={{ position: 'absolute', right: -2, bottom: -2, width: 16, height: 16, borderRadius: 8, backgroundColor: colors.success, borderWidth: 2, borderColor: colors.bgBase, alignItems: 'center', justifyContent: 'center' }}><MaterialCommunityIcons name="check" size={11} color={colors.inkOnCTAFill} /></View> : null}
           </View>
         </View>
       </Animated.View>

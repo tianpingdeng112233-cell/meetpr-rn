@@ -123,7 +123,7 @@ const createStyles = (colors: Colors) => StyleSheet.create({
   receiptText: { ...font.body(12), color: colors.textSecondary, flexShrink: 1 },
   stats: { flexDirection: 'row', width: '100%', maxWidth: 300, marginTop: 30 },
   stat: { flex: 1, alignItems: 'center', gap: 6 },
-  statValue: { flexDirection: 'row', alignItems: 'baseline' },
+  statValue: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'baseline' },
   value: { ...font.display(34), color: colors.goldText },
   suffix: { ...font.display(15), color: colors.goldMuted },
   label: { ...font.mono(11), color: colors.textMuted, textAlign: 'center' },

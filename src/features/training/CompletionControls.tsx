@@ -1,11 +1,12 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Modal, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import { useReducedMotion } from '@/design/useReducedMotion';
+import Svg, { Circle } from 'react-native-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { t } from '@/i18n';
+import { getLocale, t } from '@/i18n';
 import { AppButton, useColors, type Colors, font, radius } from '@/design';
 import { recordReview } from '@/analytics/student-action';
 import type { SetProgress } from './exercise-progress';
@@ -15,14 +16,22 @@ import type { WorkoutCompletionPresentation } from './completion-presentation';
 import { WorkoutCelebrationView } from './WorkoutCelebrationView';
 import { saveErrorCopy } from './save-errors';
 
-export function FinishConfirmation({ progress, cancel, confirm }: {
-  progress: SetProgress; cancel: () => void; confirm: (skip: boolean) => void;
+export function FinishConfirmation({ progress, cancel, later, confirm }: {
+  progress: SetProgress; cancel: () => void; later: () => void; confirm: (skip: boolean) => void;
 }) {
   const colors = useColors();
   const reduced = useReducedMotion();
   const [skip, setSkip] = useState(false);
   const remaining = progress.total - progress.done;
-  const button = { flex: 1, minHeight: 50, padding: 8, justifyContent: 'center', alignItems: 'center', borderRadius: radius.pill } as const;
+  const { width, fontScale } = useWindowDimensions();
+  const stacked = getLocale() === 'en' || Math.min(width - 96, 300) < (progress.done ? 256 : 180) * fontScale;
+  const actions = [
+    { label: t('training.finish.keep'), press: cancel },
+    ...(progress.done ? [{ label: t('training.finish.later'), press: later }] : []),
+    { label: t('training.finish.confirm'), press: () => confirm(skip), primary: true },
+  ];
+  if (stacked) actions.reverse();
+  const button = { flex: stacked ? undefined : 1, minHeight: 50, padding: 8, justifyContent: 'center', alignItems: 'center', borderRadius: radius.pill } as const;
   return <Modal testID="finish-confirmation" transparent visible animationType={reduced ? 'none' : 'fade'} onRequestClose={cancel}>
     <View style={{ flex: 1, backgroundColor: colors.numberPadScrim, justifyContent: 'center', paddingHorizontal: 28 }}>
       <View accessibilityViewIsModal style={{ maxWidth: 340, width: '100%', maxHeight: '90%', alignSelf: 'center',
@@ -31,23 +40,21 @@ export function FinishConfirmation({ progress, cancel, confirm }: {
           <Text accessibilityRole="header" style={{ ...font.body(19, 'bold'), color: colors.textPrimary }}>
             {progress.done ? t('training.finish.remaining', [remaining]) : t('training.finish.none')}
           </Text>
-          <Text style={{ ...font.body(14), color: colors.textSecondary }}>
-            {t(progress.done ? 'training.finish.askRemaining' : 'training.finish.askAll', [remaining])}
-          </Text>
+          {!progress.done && <Text style={{ ...font.body(14), color: colors.textSecondary }}>
+            {t('training.finish.askAll', [remaining])}
+          </Text>}
           <Pressable accessibilityRole="checkbox" accessibilityLabel={t('training.finish.skip')} accessibilityState={{ checked: skip }}
             onPress={() => setSkip(!skip)} style={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <MaterialCommunityIcons name={skip ? 'checkbox-marked' : 'checkbox-blank-outline'} size={24} color={skip ? colors.goldText : colors.textSecondary} />
             <Text style={{ flex: 1, ...font.body(14), color: colors.textSecondary }}>{t('training.finish.skip')}</Text>
           </Pressable>
-          <View style={{ flexDirection: 'row', gap: 10 }}>
-            <Pressable accessibilityRole="button" accessibilityLabel={t('training.finish.keep')} onPress={cancel}
-              style={{ ...button, borderWidth: 1, borderColor: colors.borderStrong }}>
-              <Text style={{ ...font.body(15, 'semibold'), textAlign: 'center', color: colors.textPrimary }}>{t('training.finish.keep')}</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel={t('training.finish.confirm')} onPress={() => confirm(skip)}
-              style={{ ...button, backgroundColor: colors.ctaBackground }}>
-              <Text style={{ ...font.body(15, 'semibold'), textAlign: 'center', color: colors.ctaText }}>{t('training.finish.confirm')}</Text>
-            </Pressable>
+          <View style={{ flexDirection: stacked ? 'column' : 'row', gap: 8 }}>
+            {actions.map(({ label, press, primary }) => (
+              <Pressable key={label} accessibilityRole="button" accessibilityLabel={label} onPress={press}
+                style={[button, primary ? { backgroundColor: colors.ctaBackground } : { borderWidth: 1.5, borderColor: colors.borderStrong }]}>
+                <Text style={{ ...font.body(15, 'semibold'), textAlign: 'center', color: primary ? colors.ctaText : colors.textPrimary }}>{label}</Text>
+              </Pressable>
+            ))}
           </View>
         </ScrollView>
       </View>
@@ -55,28 +62,35 @@ export function FinishConfirmation({ progress, cancel, confirm }: {
   </Modal>;
 }
 
-export function DayCompletionBanner({ count, onPress, dayId, visible, undo, undoing }: {
-  count: number; onPress: () => void; dayId?: string; visible?: boolean; undo?: () => void; undoing?: boolean;
+export function DayCompletionBanner({ count, progress, past, onPress, dayId, visible, undo, undoing }: {
+  count: number; progress?: SetProgress; past?: boolean; onPress: () => void; dayId?: string; visible?: boolean; undo?: () => void; undoing?: boolean;
 }) {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   useEffect(() => { if (visible && dayId) recordReview(dayId, 'dock', 'shown'); }, [dayId, visible]);
-  return <View style={styles.banner}>
-    <Pressable accessibilityRole="button" accessibilityLabel={t('student.dayCompletionBanner.copy003', [count])}
+  const title = progress ? t('training.finish.partial', [progress.done, progress.total])
+    : t(past ? 'training.finish.past' : 'student.dayCompletionBanner.copy001', [count]);
+  const review = t('student.dayCompletionBanner.copy002');
+  return <View style={[styles.banner, progress && { backgroundColor: colors.surfaceCard, borderColor: colors.borderDefault, borderWidth: 1 }]}>
+    <Pressable accessibilityRole="button" accessibilityLabel={progress || past ? title + ', ' + review : t('student.dayCompletionBanner.copy003', [count])}
       onPress={() => { if (dayId) recordReview(dayId, 'dock', 'open'); onPress(); }}
-      style={{ flex: 1, minHeight: 52, flexDirection: 'row', gap: 6, alignItems: 'center', paddingLeft: 14, paddingRight: undo ? 8 : 14 }}>
-      <MaterialCommunityIcons color={colors.success} name="check-circle" size={21} />
-      <Text style={styles.bannerTitle}>{t('student.dayCompletionBanner.copy001', [count])}</Text>
+      style={{ flex: 1, minHeight: progress ? 50 : 52, flexDirection: 'row', gap: 6, alignItems: 'center', paddingLeft: 14, paddingRight: undo ? 8 : 14 }}>
+      {progress ? <Svg width={22} height={22} viewBox="0 0 22 22">
+        <Circle cx={11} cy={11} r={9} fill="none" stroke={colors.borderDefault} strokeWidth={3} />
+        <Circle cx={11} cy={11} r={9} fill="none" stroke={colors.gold500} strokeWidth={3}
+          strokeDasharray={[18 * Math.PI * progress.done / progress.total, 18 * Math.PI]} transform="rotate(-90 11 11)" />
+      </Svg> : <MaterialCommunityIcons color={colors.success} name="check-circle" size={21} />}
+      <Text style={styles.bannerTitle}>{title}</Text>
       <View style={{ flexDirection: 'row', alignItems: 'center', maxWidth: '36%' }}>
-        <Text style={styles.reviewLink}>{t('student.dayCompletionBanner.copy002')}</Text>
+        <Text style={styles.reviewLink}>{review}</Text>
         <MaterialCommunityIcons color={colors.textSecondary} name="chevron-right" size={12} />
       </View>
     </Pressable>
     {undo && <>
-      <View style={{ width: 1, height: 22, backgroundColor: `${colors.successRGB}55` }} />
+      <View style={{ width: 1, height: 22, backgroundColor: progress ? colors.borderDefault : `${colors.successRGB}55` }} />
       <Pressable accessibilityRole="button" accessibilityLabel={t('student.todayWorkoutScreen.copy023')}
         accessibilityState={{ disabled: undoing }} disabled={undoing} onPress={undo}
-        style={{ minWidth: 56, minHeight: 52, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center' }}>
+        style={{ minWidth: 56, minHeight: progress ? 50 : 52, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center' }}>
         <Text style={{ ...font.body(13, 'semibold'), color: colors.textPrimary }}>{t('training.finish.undo')}</Text>
       </Pressable>
     </>}

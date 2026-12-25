@@ -169,7 +169,16 @@ export function workoutDayState(
 }
 
 
-export function canWriteTrainingDay(plan: Pick<PlanDetail, 'status' | 'days'>, dayId: string, now = new Date()): boolean {
-  const selected = plan.days.find(day => day.id === dayId);
-  return plan.status === 'published' && selected != null && (!selected.completed_at || (selected.actual_completion_date ?? gymDayToday(new Date(selected.completed_at))) === gymDayToday(now));
+// Without a set this checks whole-day actions such as adding or removing rows.
+export function canWriteTrainingDay(
+  plan: Pick<PlanDetail, 'status' | 'days'>,
+  dayId: string,
+  now = new Date(),
+  set?: { kind?: string; needsResult: boolean; sourceLog: Pick<SetLog, 'logged_date' | 'filled_by'> | null },
+): boolean {
+  const day = plan.days.find(candidate => candidate.id === dayId);
+  if (plan.status !== 'published' || !day || day.completion_source === 'backfill') return false;
+  const today = gymDayToday(now);
+  if (!day.completed_at || (day.actual_completion_date ?? gymDayToday(new Date(day.completed_at))) === today) return true;
+  return !!set && !set.kind && (set.needsResult || (!set.sourceLog?.filled_by && set.sourceLog?.logged_date === today));
 }

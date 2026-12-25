@@ -22,6 +22,7 @@ import { StartupOverlayContext } from '@/navigation/startup-overlay';
 import { bindKeys } from '@/api/domains/bind';
 import { VideoPlayback } from '../video-upload/VideoPlayback';
 import { AllDayBody } from '../AllDayBody';
+import { TrainingWeekStrip } from '../TrainingWeekStrip';
 import { resumePlanNotices } from '../use-plan-notice';
 import { TodayWorkoutView } from '../TodayWorkoutView';
 import { planKeys, type PlanDetail } from '@/api/domains/plans';
@@ -1516,3 +1517,20 @@ test.each(['released', 'drained', 'prepared', 'before binding'])(
     expect(copy().includes('Accept plan')).toBe(!trained);
   },
 );
+
+test('135 filling a past cycle never completes it again or moves the next plan’s cursor', async () => {
+  currentPlanID = upcoming.id;
+  const prior = plan.days[0];
+  servedPlan = { ...plan, days: [{ ...prior, completed_at: '2026-09-01T12:00:00Z', completion_source: 'manual' }] };
+  await mount();
+  await press(t('student.trainingWeekStrip.previous')); await settle();
+  expect(copy()).toContain('0/1 set done');
+  const result = renderer.root.findAllByProps({ testID: 'all-day-result-' + prior.exercises[0].sets[0].id })[0];
+  await act(async () => result.props.onPress()); await settle();
+  expect(copy()).toContain('Workout completed · 1 set');
+  expect(renderer.root.findAllByType(WorkoutCompletionFlowView)).toHaveLength(0);
+  await press('Back to current training'); await settle();
+  expect(copy()).toContain('Next block · 4 weeks');
+  expect(renderer.root.findByType(TrainingWeekStrip).props.strip.selectedDay.id).toBe(upcoming.days[0].id);
+  expect(jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path.endsWith('/complete'))).toEqual([]);
+});

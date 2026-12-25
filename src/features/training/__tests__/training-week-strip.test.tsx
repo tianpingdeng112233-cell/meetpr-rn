@@ -304,3 +304,19 @@ test('an unfinished second workout at a shared date can be dragged and has the s
   act(() => second.props.onResponderRelease(touch(148)));
   expect(move).toHaveBeenCalledWith('second', '2026-09-09');
 });
+
+test('135 a two-digit open count replaces the check and is announced until the last set', () => {
+  const fixture = plan([day('past', { completed_at: '2026-09-07T12:00:00Z' })]);
+  setLocaleOverride('zh');
+  const render = (left: number) => <TrainingWeekStrip plan={fixture} strip={trainingWeekStrip(fixture, 'past')}
+    remainingByDay={new Map([['past', left]])} onSelect={jest.fn()} />;
+  act(() => { renderer = create(render(14)); });
+  const badge = renderer.root.findByProps({ testID: 'week-open-past' });
+  expect(badge.findByType(Text).props.children).toBe(14);
+  expect(StyleSheet.flatten(badge.props.style)).toMatchObject({ borderWidth: 1.5, minWidth: 19 });
+  expect(renderer.root.findAll(node => node.props.accessibilityLabel?.includes('还有 14 组没做')).length).toBeGreaterThan(0);
+  expect(renderer.root.findAllByProps({ name: 'check' })).toHaveLength(0);
+  act(() => renderer.update(render(0)));
+  expect(renderer.root.findAllByProps({ testID: 'week-open-past' })).toHaveLength(0);
+  expect(renderer.root.findAllByProps({ name: 'check' }).length).toBeGreaterThan(0);
+});

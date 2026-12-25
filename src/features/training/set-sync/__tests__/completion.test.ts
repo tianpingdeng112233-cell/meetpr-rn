@@ -255,3 +255,28 @@ test('leaving while the first write is still saving never brings the syncing sta
   expect(s.flow.snapshot()).toBe('idle');
   s.stop();
 });
+
+test('135 a failed Do later hold survives offline retry, video delivery and a restart without a fill', async () => {
+  const s = setup();
+  s.send(async () => { throw { status: 422 }; });
+  await s.enqueue(); await flush();
+  await s.flow.begin('day', false, undefined, undefined, false, undefined, 'later');
+  expect(s.flow.snapshot()).toBe('failed');
+  expect(s.gate.intent('day')).toBeUndefined();
+  expect(s.gate.retryMode('day')).toBe('later');
+  jest.spyOn(s.queue, 'isOnline').mockReturnValue(false);
+  s.videos(false);
+  await s.flow.begin('day', true, { sets: [{ stableSetId: 'one' }], exerciseIds: ['squat'] });
+  expect(s.reward).toHaveBeenCalledTimes(1);
+  s.stop(); s.gate.dispose();
+  const restored = new CompletionGate('alice', s.storage, s.complete);
+  await restored.ready;
+  expect(restored.intent('day')).toMatchObject({ mode: 'later', startedAt: expect.any(String) });
+  expect(restored.videoIntent('day')?.sets).toEqual([{ stableSetId: 'one' }]);
+  await restored.updateConditions('day', { setsSynchronized: true, videosDelivered: false });
+  expect(s.complete).not.toHaveBeenCalled();
+  await Promise.all([1, 2].map(() => restored.updateConditions('day', { setsSynchronized: true, videosDelivered: true })));
+  expect(s.complete).toHaveBeenCalledTimes(1);
+  expect(s.complete).toHaveBeenCalledWith('day');
+  restored.dispose();
+});
