@@ -1440,7 +1440,7 @@ test.each(['bodyweight', 'pct', 'weight_range'] as const)('109 leaves %s editors
     load_mode, target_pct: '70', weight_low: '22.5', weight_high: '25' };
   await mount();
   await expandFirst();
-  await press('Edit set 1');
+  await press(load_mode === 'bodyweight' ? 'Bodyweight, add weight' : 'Edit set 1');
   expect(copy().filter(text => text.startsWith('Last'))).toEqual([]);
 });
 
@@ -3525,6 +3525,260 @@ test('134F1 closing the D1 reward resumes a deferred jump before the completion 
   } finally {
     await act(async () => { useStudentTabsStore.setState({ videoNotificationDay: null }); release(); });
   }
+});
+
+const bodyweightSet = { load_mode: 'bodyweight', target_reps: 10, target_rpe: null, rir_target: 2 } as const;
+
+test('137 backspacing both digits and hiding the pad saves an empty bodyweight load', async () => {
+  serveBench([bodyweightSet]);
+  await mount();
+  await expandFirst();
+  await press('Bodyweight, add weight');
+  await pressPad('1');
+  await pressPad('0');
+  expect(logBodies().at(-1)).toMatchObject({ weight_kg: '10' });
+  await pressPad('Backspace');
+  await pressPad('Backspace');
+  await pressPad('Hide keyboard');
+  const saved = logBodies().at(-1);
+  expect(saved).toMatchObject({ weight_kg: null, completed: false });
+  expect(sheetRows()[0].weightText).toBe('');
+  expect(copy()).toContain('＋ kg');
+  await act(async () => renderer.unmount());
+  client.clear();
+  serveBenchLogs([saved as object]);
+  await mount();
+  await expandFirst();
+  expect(copy()).toEqual(expect.arrayContaining(['BW', '＋ kg']));
+  expect(sheetRows()[0].weightText).toBe('');
+});
+
+test('137 three pending sets show bodyweight and RIR targets, checking the exercise records neither', async () => {
+  setLocaleOverride('zh');
+  const { second } = serveTwoExercises();
+  serveBench([bodyweightSet, bodyweightSet, bodyweightSet]);
+  servedPlan.days[0].exercises.push(second);
+  await mount();
+  await expandFirst();
+  expect(copy().filter(text => text === '自重')).toHaveLength(3);
+  expect(copy().filter(text => text === '＋ kg')).toHaveLength(3);
+  expect(copy().filter(text => text === 'RIR 2')).toHaveLength(3);
+  expect(copy().join(' ')).not.toContain('目标 自重');
+  const cells = renderer.root.findAllByType(FeedbackPressable).filter(node => node.props.accessibilityLabel === '自重，加负重');
+  expect(cells).toHaveLength(3);
+  expect(cells[0].props.style.height).toBe(48);
+  await pressControl(`all-day-check-${plan.days[0].exercises[0].id}`);
+  expect(logBodies()).toHaveLength(3);
+  for (const body of logBodies()) expect(body).toMatchObject({ weight_kg: null, reps: 10, rpe: null, actual_rir: null, completed: true });
+  expect(copy()).toContain('自重');
+  await expandFirst();
+  expect(copy().filter(text => text === '自重')).toHaveLength(3);
+  expect(copy()).not.toContain('＋ kg');
+  expect(copy()).toEqual(expect.arrayContaining(['RIR —', '原 RIR 2']));
+});
+
+test('137 after checking a set the weight cell still opens for added load', async () => {
+  serveBench([bodyweightSet, bodyweightSet]);
+  await mount();
+  await expandFirst();
+  await benchResult(0);
+  await benchInput(0, 'Bodyweight, add weight');
+  await pressPad('1');
+  await pressPad('0');
+  await pressPad('Hide keyboard');
+  expect(logBodies().at(-1)).toMatchObject({ weight_kg: '10', completed: true, actual_rir: null });
+  const cell = renderer.root.findAllByType(FeedbackPressable).find(button => button.props.accessibilityLabel === 'Bodyweight plus 10 kilograms')!;
+  const texts = cell.findAllByType(Text);
+  expect(texts.map(node => [node.props.children].flat()[0])).toEqual(['BW', '+10', ' kg']);
+  expect(texts.map(node => StyleSheet.flatten(node.props.style).color)).toEqual([
+    resolveColors('light').textPrimary, resolveColors('light').textPrimary, resolveColors('light').textMuted,
+  ]);
+  expect(copy()).not.toContain('was —');
+});
+
+test('137 legacy null, failed zero and read-only bodyweight sets retain actual reps and effort', async () => {
+  serveBench([{ ...bodyweightSet, load_mode: null, target_value: '10', coach_note: '自重 Slow down' }, bodyweightSet, bodyweightSet]);
+  const settled = servedPlan.days[0];
+  settled.completed_at = new Date(Date.now() - 86_400_000).toISOString();
+  servedPlan.days.push({ ...plan.days[0], id: 'open', week_number: 2, exercises: [] });
+  serveBenchLogs([{ weight_kg: null, reps: 10 }, { weight_kg: '0', reps: 11, completed: false, failed: true }]);
+  await mount();
+  await act(async () => renderer.root.findByType(TrainingWeekStrip).props.onSelect(settled.id));
+  await expandFirst();
+  expect(renderer.root.findByType(AllDayBody).props.editable).toBe(false);
+  expect(copy().filter(text => text === 'BW')).toHaveLength(3);
+  expect(copy()).not.toContain('＋ kg');
+  expect(copy()).toEqual(expect.arrayContaining(['× 10', '× 11', 'RPE 8']));
+  expect(copy().join(' ')).toContain('Slow down');
+  expect(copy().join(' ')).not.toContain('自重');
+});
+
+test('137 bodyweight targets are secondary text only, including legacy projections', async () => {
+  const base = { ...bodyweightSet, rir_target: null };
+  serveBench([{ ...base, target_rpe: '9' }, { ...base, rpe_low: '7', rpe_high: '8' },
+    { ...base, target_pct: '75' }, base,
+    { ...base, load_mode: null, target_value: '10', coach_note: 'bodyweight', target_rpe: '7' },
+    { ...bodyweightSet, load_mode: null, target_value: '10', coach_note: '自重' }]);
+  await mount();
+  await expandFirst();
+  const efforts = sheetRows().map(row => control(`all-day-edit-effort-${row.stableSetId}`).findByType(Text));
+  expect(efforts.map(node => node.props.children)).toEqual(['RPE 9', 'RPE 7–8', '75% · 1RM', 'RPE —', 'RPE 7', 'RIR 2']);
+  expect(efforts.every(node => StyleSheet.flatten(node.props.style).color === resolveColors('light').textSecondary)).toBe(true);
+  for (const video of renderer.root.findAllByType(VideoAttachmentControls)) {
+    expect(video.props.buildLogRequest()).toMatchObject({ weight_kg: null, rpe: null, actual_rir: null });
+  }
+});
+
+test.each<[Locale, string, string, string, string, string]>([
+  ['zh', 'kg', '自重', '自重，加负重', '额外负重 kg', '第 1 组'],
+  ['zh-Hant', 'lb', '自重', '自重，加負重', '額外負重 lb', '第 1 組'],
+  ['en', 'lb', 'BW', 'Bodyweight, add weight', 'Extra weight lb', 'Set 1'],
+])('137 %s zero load opens with a muted placeholder and the same title above the pad', async (locale, unit, placeholder, label, title, ordinal) => {
+  setLocaleOverride(locale);
+  serveBench([bodyweightSet], { unit_preference: unit });
+  serveBenchLogs([{ completed: false, weight_kg: '0', reps: 10, rpe: null }]);
+  await mount();
+  await expandFirst();
+  expect(copy()).toContain(`＋ ${unit}`);
+  await press(label);
+  expect(copy()).toContain(title);
+  expect(copy()).toContain(`Bench · ${ordinal} · ${title}`);
+  const field = renderer.root.findAllByType(FeedbackPressable).find(button => button.props.accessibilityLabel === 'weight')!;
+  expect(field.findByType(Text).props.children).toBe(placeholder);
+  expect(StyleSheet.flatten(field.findByType(Text).props.style).color).toBe(resolveColors('light').textMuted);
+  await pressPad('1');
+  await pressPad('0');
+  await pressPad(t('training.pad.hide'));
+  expect(logBodies().at(-1)).toMatchObject({ weight_kg: unit === 'kg' ? '10' : '4.5' });
+  const spoken = locale === 'zh' ? '自重加 10 千克' : locale === 'zh-Hant' ? '自重加 9.9 磅' : 'Bodyweight plus 9.9 pounds';
+  expect(renderer.root.findAllByProps({ accessibilityLabel: spoken }).length).toBeGreaterThan(0);
+});
+
+test('137 folded BW loads allow breaks after slashes and speak the full name', async () => {
+  serveBench([bodyweightSet, bodyweightSet, bodyweightSet]);
+  serveBenchLogs([null, '5', '10'].map(weight_kg => ({ weight_kg, reps: 10 })));
+  await mount();
+  await expandFirst();
+  const header = `all-day-exercise-${plan.days[0].exercises[0].id}`;
+  await pressControl(header);
+  expect(copy()).toContain('BW+0/\u200b5/\u200b10');
+  expect(control(header).props.accessibilityLabel).toContain('Bodyweight+0/5/10');
+});
+
+test('137 fixed, free, range, percentage and top-set drop keep their weight cells and targets', async () => {
+  serveBench([
+    { load_mode: 'fixed_weight', target_weight: '100', target_rpe: null },
+    { load_mode: 'free_weight', target_rpe: null, coach_note: '自重' },
+    { load_mode: 'weight_range', weight_low: '80', weight_high: '85' },
+    { load_mode: 'pct', target_pct: '75', target_weight: '90', target_rpe: null },
+    { load_mode: 'free_weight', top_set_drop_kg: '5', target_rpe: null },
+  ]);
+  await mount();
+  await expandFirst();
+  expect(sheetRows().map(row => renderer.root.findByProps({ testID: `all-day-weight-${row.stableSetId}` }).props.children))
+    .toEqual(['100', '—', '80', '90', 'Top set −5']);
+  expect(copy()).toEqual(expect.arrayContaining(['Target 80–85 kg · RPE 8', 'Target 90 kg · 75% · 1RM']));
+  expect(copy()).not.toContain('＋ kg');
+  await press('Edit set 1');
+  expect(copy()).toContain('Weight kg');
+  await pressPad('6');
+  await pressPad('Backspace');
+  await pressPad('Hide keyboard');
+  expect(sheetRows()[0].weightText).toBe('6');
+});
+
+test('137 a warm-up added to bodyweight keeps the regular pad and unit', async () => {
+  serveBench([bodyweightSet]);
+  await mount();
+  await expandFirst();
+  await press('Add warm-up set');
+  expect(copy()).toContain('Weight kg');
+  await pressPad('Hide keyboard');
+  const warmup = renderer.root.findAllByType(FeedbackPressable).find(button => button.props.accessibilityLabel === 'Warm-up set 1')!;
+  expect(warmup.findAllByType(Text).map(node => node.props.children)).toEqual(['—', 'kg']);
+});
+
+test('137 R1 adding a bodyweight set copies the preceding load and reps but no coach target', async () => {
+  setLocaleOverride('zh');
+  serveBench([{ ...bodyweightSet, target_weight: '5' }, { ...bodyweightSet, target_weight: '10' }]);
+  await mount();
+  await expandFirst();
+  await press(`＋ ${t('student.added.addSet')}`);
+  expect(copy()).toContain('Bench · 第 3 组 · 额外负重 kg');
+  expect(copy()).toContain('额外负重 kg');
+  const field = renderer.root.findAllByType(FeedbackPressable).find(button => button.props.accessibilityLabel === 'weight')!;
+  expect(field.findByType(Text).props.children).toBe('10');
+  await pressPad('收起键盘');
+  const extra = sheetRows()[2];
+  expect(extra).toMatchObject({ kind: 'extra', weightText: '10', repsText: '10', rpeText: '' });
+  expect(extra.planSet.load_mode).toBeUndefined();
+  const row = renderer.root.findByProps({ testID: `all-day-row-${extra.stableSetId}` });
+  const values = row.findAllByType(Text).flatMap(node => node.props.children).filter(value => typeof value === 'string');
+  expect(values).toEqual(expect.arrayContaining(['自重', '+10', ' kg', 'RPE —']));
+  expect(values).not.toContain('RIR 2');
+  expect(logBodies()).toHaveLength(0);
+  await pressControl(`all-day-exercise-${extra.exercise.id}`);
+  expect(copy().map(text => text.replaceAll('\u200b', ''))).toContain('自重+5/10/10');
+});
+
+test('137 R1 a restored extra follows the last legacy bodyweight set, edits without gold and clears to null', async () => {
+  serveBench([{ ...bodyweightSet, load_mode: null, target_value: '10', coach_note: '自重' }]);
+  serveBenchLogs([{ set_index: 1, is_warmup: true, weight_kg: '20' },
+    { set_index: 2, weight_kg: '55', reps: 10, rpe: null }]);
+  await mount();
+  await expandFirst();
+  const extra = sheetRows().find(row => row.kind === 'extra')!;
+  const row = () => renderer.root.findByProps({ testID: `all-day-row-${extra.stableSetId}` });
+  const labels = () => row().findAllByType(FeedbackPressable).map(button => button.props.accessibilityLabel);
+  expect(labels()).toContain('Bodyweight plus 55 kilograms');
+  await press('Bodyweight plus 55 kilograms');
+  expect(copy()).toContain('Bench · Set 2 · Extra weight kg');
+  await pressPad('1');
+  await pressPad('0');
+  await pressPad('Hide keyboard');
+  expect(labels()).toContain('Bodyweight plus 10 kilograms');
+  const added = row().findAllByType(Text).find(text => [text.props.children].flat()[0] === '+10')!;
+  expect(StyleSheet.flatten(added.props.style).color).toBe(resolveColors('light').textPrimary);
+  expect(copy()).not.toContain('was 55');
+  await press('Bodyweight plus 10 kilograms');
+  await pressPad('Backspace');
+  await pressPad('Backspace');
+  await pressPad('Hide keyboard');
+  expect(logBodies().at(-1)).toMatchObject({ plan_exercise_id: extra.exercise.id, set_index: 2,
+    weight_kg: null, reps: 10, rpe: null, actual_rir: null, completed: true });
+  expect(labels()).toContain('Bodyweight, add weight');
+});
+
+test('137 R1 keypad add uses bodyweight for extras only when the last prescription does', async () => {
+  serveBench([bodyweightSet, { load_mode: 'fixed_weight', target_weight: '80', target_rpe: null }]);
+  await mount();
+  await expandFirst();
+  await press('Bodyweight, add weight');
+  await pressPad('Add set');
+  expect(copy()).toContain('Bench · Set 3 · Weight kg');
+  expect(renderer.root.findByType(NumberPad).props.initialValue).toBe('80');
+  await pressPad('Hide keyboard');
+  await press('Edit set 3');
+  expect(copy()).toContain('Weight kg');
+});
+
+test('137 R1 keypad add on a bodyweight exercise copies the load in lb and leaves student-added exercises alone', async () => {
+  serveBench([{ ...bodyweightSet, target_weight: '10' }], { unit_preference: 'lb' });
+  await mount();
+  await expandFirst();
+  await press('Bodyweight plus 22 pounds');
+  await pressPad('Add set');
+  expect(copy()).toContain('Bench · Set 2 · Extra weight lb');
+  expect(renderer.root.findByType(NumberPad).props.initialValue).toBe('22');
+  await pressPad('Hide keyboard');
+  await act(async () => renderer.root.findByType(AllDayBody).props.onAddExercise());
+  await act(async () => renderer.root.findByType(StudentExercisePicker).props.onSelect('60000000-0000-4000-8000-000000000009'));
+  const added = renderer.root.findByType(AllDayBody).props.sheet.exercises.at(-1);
+  await expandExercise(added.exercise.id);
+  await press('Edit set 1');
+  await pressPad('Add set');
+  expect(copy()).toContain('Weight lb');
+  expect(copy()).not.toContain('Extra weight lb');
 });
 
 test('134D0 after a failed whole check, individual results recover and green toggles only the rows', async () => {
