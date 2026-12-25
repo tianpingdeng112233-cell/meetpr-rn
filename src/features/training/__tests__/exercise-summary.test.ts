@@ -266,3 +266,34 @@ test('130 the header shows reference expressions or computed loads even after a 
   expect(summarizeExercise(planned, pending, weights).map(s => s.load)).toEqual(['172.5', '180/185']);
   expect(summarizeExercise(planned, [actual(0, '170', 5)], weights)[0].load).toBe('170');
 });
+
+test.each<[(string | null)[], string]>([
+  [[null, '0', null], '自重'],
+  [['10', '10', '10'], '自重+10'],
+  [[null, '10', '10'], '自重+10'],
+  [['5', '10'], '自重+5/10'],
+  [['5', '10', '10'], '自重+5/10/10'],
+  [[null, '5', '10'], '自重+0/5/10'],
+])('137 actual bodyweight loads %j display as %s without highlighting added weight', (weights, expected) => {
+  const planned = sets(weights.length, { load_mode: 'bodyweight', target_reps: 10, target_weight: '15' });
+  const logs = weights.map((kg, index) => actual(index, kg, 10));
+  expect(summarizeExercise(planned, logs.reverse(), [])).toMatchObject([{
+    load: expected, loadChanged: false, loadParts: [{ text: expected, changed: false }],
+    setsReps: `${weights.length}×10`, effort: 'RPE —',
+  }]);
+});
+
+test('137 preview uses prescribed loads and converts the ordered values to lb', () => {
+  const planned = sets(3, { load_mode: 'bodyweight', target_reps: 10, rir_target: 2 });
+  planned[1].target_weight = '5';
+  planned[2].target_weight = '10';
+  expect(summarize(planned, [], [], { unit: 'lb' })).toMatchObject([{ load: 'BW+0/11/22', effort: 'RIR 2' }]);
+});
+
+test('137 mixed exercise keeps per-set labels for legacy and explicit bodyweight', () => {
+  const planned = sets(3, { target_reps: 10, target_value: '80' });
+  Object.assign(planned[0], { intensity_mode: 'rpe', target_value: '10', coach_note: '自重 慢放' });
+  planned[2].load_mode = 'bodyweight';
+  const logs = [actual(0, null, 10), actual(2, '10', 10)];
+  expect(summarizeExercise(planned, logs, [])).toMatchObject([{ load: '自重 / 80 / 自重+10', loadChanged: false }]);
+});

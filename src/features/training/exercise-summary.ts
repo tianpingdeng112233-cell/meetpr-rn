@@ -2,7 +2,7 @@ import { t } from '@/i18n';
 import { emptyEffortKind, type EffortKind } from './actual-effort';
 import type { PlanSet } from '@/api/domains/plans';
 import type { SetLog } from '@/api/domains/sets';
-import { decodePrescription, hasCoachWeight, targetIntensityText } from '@/domain/plan/prescription';
+import { decodePrescription, effectiveLoadMode, hasCoachWeight, targetIntensityText } from '@/domain/plan/prescription';
 import { metricDisplay, POUNDS_PER_KG } from '@/domain/measurement';
 import { prescriptionDifferences } from '@/domain/plan/prescription-result';
 
@@ -34,13 +34,27 @@ function compress(values: string[], changed: boolean[]): SummaryPart[] {
   ]);
 }
 
+// Keep the full label for accessibility. Allow line breaks between numeric loads.
+export function wrapSummaryLoad(text: string) {
+  const label = t('loadTypes.bodyweight');
+  return text.includes(label) ? text.replaceAll(label, t('loadTypes.bodyweightShort')).replaceAll('/', '/\u200b') : text;
+}
+
+function bodyweightLoad(label: string, weights: string[]) {
+  const added = new Set(weights.filter(value => value !== '0'));
+  if (!added.size) return label;
+  return `${label}+${added.size === 1 ? [...added][0] : weights.join('/')}`;
+}
+
 /** Ordered segments keep different rep prescriptions paired with their own loads. */
 export function summarizeExercise(sets: readonly PlanSet[], logs: readonly ExerciseSummaryActual[], suggestions: readonly Suggestion[], options: ExerciseSummaryOptions = {}): ExerciseSummarySegment[] {
-  const labels = options.labels ?? { bodyweight: 'Bodyweight', freeWeight: 'Choose', topSet: 'top set', unrecorded: 'Not recorded' };
+  const labels = options.labels ?? { bodyweight: 'BW', freeWeight: 'Choose', topSet: 'top set', unrecorded: 'Not recorded' };
   const weight = (value: number | string) => options.unit === 'lb' && Number(value) !== 0 ? metricDisplay(String(value), POUNDS_PER_KG) : String(Number(value));
   const ordered = [...sets].sort((a, b) => a.set_number - b.set_number);
   const indices = [...new Set([...ordered.map((_, index) => index), ...logs.map(log => log.set_index)])].sort((a, b) => a - b);
   if (!indices.length) return [{ setsReps: '—', load: labels.unrecorded, effort: `${(options.effortKinds?.[0] ?? 'rpe').toUpperCase()} —`, effortChanged: false, repsChanged: false, short: false, loadChanged: false, intensityOnly: false, loadParts: [{ text: labels.unrecorded, changed: false }] }];
+  const onlyBodyweight = indices.length === ordered.length &&
+    ordered.every(set => set.set_type !== 'warmup' && effectiveLoadMode(set) === 'bodyweight');
   // Keep the legacy compression for plans without an in-exercise top-set reference.
   const segmented =
     ordered.some((set) => set.top_set_drop_kg != null || set.ref_row_key != null) ||
@@ -67,8 +81,7 @@ export function summarizeExercise(sets: readonly PlanSet[], logs: readonly Exerc
     const section = segmented ? JSON.stringify({ ...p, topSetDropKg: p.topSetDropKg != null }) : '';
     let reps = `${p.reps}${set?.set_type === 'amrap' ? '+' : p.repsMax == null ? '' : `–${p.repsMax}`}`;
     let effort = p.intensity?.kind === 'pct' && !hasCoachWeight(p) ? '' : targetIntensityText(p);
-    let load = p.loadMode === 'bodyweight' ? `${labels.bodyweight}${Number(set.target_weight) > 0 ? `+${weight(set.target_weight!)}` : ''}`
-      : p.loadMode === 'free_weight' && p.weightKg == null ? labels.freeWeight
+    let load = p.loadMode === 'free_weight' && p.weightKg == null ? labels.freeWeight
       : p.weightRange ? `${weight(p.weightRange.low)}–${weight(p.weightRange.high)}` : p.weightKg == null ? '' : weight(p.weightKg);
     let intensityOnly = !load || (p.loadMode === 'free_weight' && p.weightKg == null);
     const pendingCalculation =
@@ -90,15 +103,22 @@ export function summarizeExercise(sets: readonly PlanSet[], logs: readonly Exerc
     const differences = actual && set ? prescriptionDifferences(actual, set) : null;
     const short = Boolean(actual && set && actual.reps < p.reps);
     const repsChanged = differences?.reps != null;
-    const loadChanged = differences?.weight != null || differences?.effort != null;
+    const bodyweight = p.loadMode === 'bodyweight' && set.set_type !== 'warmup';
+    const weightChanged = !bodyweight && differences?.weight != null;
+    const loadChanged = weightChanged || differences?.effort != null;
     if (actual) {
       reps = short ? `${actual.reps}/${p.reps}` : String(actual.reps);
       if (!pendingCalculation) {
         load = actual.weight_kg == null ? '—' : weight(actual.weight_kg);
         intensityOnly = false;
       }
-      if (p.loadMode === 'bodyweight' && actual.weight_kg != null) load = `${labels.bodyweight}${Number(actual.weight_kg) > 0 ? `+${weight(actual.weight_kg)}` : ''}`;
       effort = actual.actual_rir != null ? `RIR ${actual.actual_rir}` : actual.rpe == null ? '' : `RPE ${Number(actual.rpe)}`;
+    }
+    if (bodyweight || (p.loadMode === 'bodyweight' && (!actual || actual.weight_kg != null))) {
+      const kg = Number(actual ? actual.weight_kg : p.weightKg);
+      const added = kg > 0 ? weight(kg) : '0';
+      load = onlyBodyweight ? added : bodyweightLoad(labels.bodyweight, [added]);
+      intensityOnly = false;
     }
     if (!effort) effort = `${emptyEffortKind(set, options.effortKinds?.[index]).toUpperCase()} —`;
     const align = Boolean(options.alignRangeSets && !actual && p.weightRange && p.intensity);
@@ -108,7 +128,7 @@ export function summarizeExercise(sets: readonly PlanSet[], logs: readonly Exerc
       last.align ||= align;
       last.loads.push(load || '—');
       last.intensityOnly &&= intensityOnly;
-      last.weightChanges.push(differences?.weight != null);
+      last.weightChanges.push(weightChanged);
       last.efforts.push(effort);
       last.effortChanges.push(differences?.effort != null);
       last.loadChanged ||= loadChanged;
@@ -120,7 +140,7 @@ export function summarizeExercise(sets: readonly PlanSet[], logs: readonly Exerc
         align,
         reps,
         loads: [load || '—'],
-        weightChanges: [differences?.weight != null],
+        weightChanges: [weightChanged],
         efforts: [effort],
         effortChanges: [differences?.effort != null],
         intensityOnly,
@@ -131,7 +151,9 @@ export function summarizeExercise(sets: readonly PlanSet[], logs: readonly Exerc
   }
   return groups.flatMap(group => {
     const varyingDrops = new Set(group.drops).size > 1;
-    const parts = varyingDrops
+    const parts = onlyBodyweight
+      ? [{ text: bodyweightLoad(labels.bodyweight, group.loads), changed: false }]
+      : varyingDrops
       ? group.loads.flatMap((load, i) => {
           const drop = group.drops[i];
           // When every load is unresolved, only the first one needs the top-set label.
