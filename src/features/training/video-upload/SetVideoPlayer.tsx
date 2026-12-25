@@ -72,7 +72,7 @@ export function SetVideoPlayer({ uri, videoId, refreshURL, badge, allowGalleryEx
     if (state.position >= state.duration) seek(0);
     dispatch({ type: 'toggle' });
   }
-  const track = <View accessible accessibilityRole="adjustable" accessibilityLabel={t('training.previewProgress')} accessibilityValue={{ min: 0, max: state.duration, now: state.position }}
+  const track = <View accessible={replay || undefined} accessibilityRole="adjustable" accessibilityLabel={t('training.previewProgress')} accessibilityValue={{ min: 0, max: state.duration, now: state.position }}
         accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
         onAccessibilityAction={event => seek(state.position + (event.nativeEvent.actionName === 'increment' ? 5 : -5))}
         onLayout={event => { trackWidth.current = event.nativeEvent.layout.width; }}
@@ -184,7 +184,7 @@ export function SetVideoPlayer({ uri, videoId, refreshURL, badge, allowGalleryEx
       </Pressable>}
     </View> : null}
     {state.expanded && badge && presentBadge(badge, 'playback') ? <SetPlaybackBadge replay={replay} key={replay ? 'training' : videoId ?? uri} info={badge} controlsHeight={controlsHeight} /> : null}
-    {ratesVisible && replay && <Pressable feedback="none" accessible={false} onPress={() => setRatesVisible(false)} style={StyleSheet.absoluteFill} />}
+    {ratesVisible && replay && <Pressable feedback="none" accessible={false} onPress={() => setRatesVisible(false)} style={[StyleSheet.absoluteFill, { top: insets.top + 58 }]} />}
     {ratesVisible ? <View style={replay ? { position: 'absolute', right: 14, top: insets.top + 66, borderRadius: 14, padding: 6, backgroundColor: '#12151CF0' } : { position: 'absolute', bottom: controlsHeight, right: spacing.minimumHitTarget + spacing.xs, padding: spacing.xs, borderRadius: radius.control, backgroundColor: colors.videoWorkbenchFill }}>
         {setPlaybackRates.map(rate => <Pressable key={rate} accessibilityRole="button" accessibilityState={{ selected: state.rate === rate }} accessibilityLabel={`${rate}×`}
           onPress={() => { dispatch({ type: 'rate', rate }); setRatesVisible(false); }}
@@ -212,7 +212,7 @@ export function SetVideoPlayer({ uri, videoId, refreshURL, badge, allowGalleryEx
   </View>;
 }
 
-const replayCircle = { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(12,15,22,.55)' } as const;
+const replayCircle = { borderWidth: 1, borderColor: 'rgba(255,255,255,.18)', width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(12,15,22,.55)' } as const;
 
 export function ReplayHeader({ onClose, children }: { onClose?: () => void; children?: ReactNode }) {
   const insets = useSafeAreaInsets();

@@ -51,7 +51,7 @@ export function GalleryExportButton({ uri, videoId, badge, getBadge, refreshURL,
     style={{ minWidth: spacing.minimumHitTarget, minHeight: spacing.minimumHitTarget, justifyContent: 'center', alignItems: 'center' }}>
     {/* Same dark backing as the other player chrome, so the icon reads on bright footage. */}
     <View style={replay ? { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center',
-      backgroundColor: 'rgba(12,15,22,0.55)' } : { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center',
+      backgroundColor: 'rgba(12,15,22,0.55)', borderWidth: 1, borderColor: 'rgba(255,255,255,.18)' } : { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center',
       backgroundColor: 'rgba(0,0,0,0.35)', borderColor: 'rgba(255,255,255,0.18)', borderWidth: 1 }}>
       {saving ? <ActivityIndicator size="small" color="white" /> :
         <MaterialCommunityIcons name="download-outline" size={20} color="white" />}

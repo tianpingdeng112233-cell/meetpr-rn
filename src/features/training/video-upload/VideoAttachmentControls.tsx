@@ -11,11 +11,13 @@ import type { SetLogUpsertRequest } from '@/api/domains/sets';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { CameraRecorder } from './CameraRecorder';
 import { VideoTrimView } from './VideoTrimView';
+import { create } from 'zustand';
+import type { ReplayAction } from './replay-bar';
 import { TrainingReplay } from './TrainingReplay';
 import { VideoPlayback } from './VideoPlayback';
 import { useOverlayHost } from '../OverlayHost';
 import { useCameraAvailability } from './use-camera-availability';
-import type { SelectedVideo } from './model';
+import type { SelectedVideo, VideoUploadRecord } from './model';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { t } from '@/i18n';
@@ -27,7 +29,20 @@ import { useColors, radius, spacing, font, fontMetrics } from '@/design';
 import { requestVideoUploadConsent } from './consent';
 import { videoUploadManager } from './manager';
 import { deleteLocalVideo, pickTrainingVideo, VideoNativeError, type VideoSource } from './native';
-import { holdReplayAttachment, preserveVideoAttachment, selectVideoUpload, useVideoUploadStore } from './store';
+import { holdReplayAttachment, isReplaying, preserveVideoAttachment, selectVideoUpload, useVideoUploadStore } from './store';
+
+// A replay may be dismissed while a native copy, retry or delete is still pending.
+const useReplayWork = create<Partial<Record<string, ReplayAction>>>(() => ({}));
+async function runReplayAction(key: string, action: ReplayAction, work: () => Promise<void>) {
+  if (useReplayWork.getState()[key]) return;
+  useReplayWork.setState({ [key]: action });
+  try { await work(); }
+  finally {
+    const next = { ...useReplayWork.getState() };
+    delete next[key];
+    useReplayWork.setState(next, true);
+  }
+}
 
 const cameraLabels = {
   empty: 'student.videoAttachmentV3Controls.copy001',
@@ -39,6 +54,7 @@ const cameraLabels = {
 type Props = {
   onReplay?: () => void;
   closeReplay?: () => void;
+  canWriteReplay?: () => boolean;
   onActivityChange?: (stableSetId: string, active: boolean) => void;
   compact?: boolean;
   context?: StudentContext;
@@ -82,7 +98,7 @@ function promptConsent(input: {
 }
 
 export function VideoAttachmentControls({
-  onReplay, closeReplay, onActivityChange, compact: cameraOnly = false,
+  onReplay, closeReplay, canWriteReplay, onActivityChange, compact: cameraOnly = false,
   context, editable, ensureSetLog, stableSetId, studentId, initialCamera,
   inputReady = true, buildLogRequest, badge,
 }: Props) {
@@ -97,6 +113,8 @@ export function VideoAttachmentControls({
   const empty = record.status === 'none';
   const [localReplay, setLocalReplay] = useState(false);
   const detailVisible = Boolean(closeReplay) || localReplay;
+  const replayKey = studentId + ':' + stableSetId;
+  const working = useReplayWork(state => detailVisible ? state[replayKey] : undefined);
   useLayoutEffect(() => {
     if (detailVisible) return holdReplayAttachment(studentId, stableSetId);
   }, [detailVisible, studentId, stableSetId]);
@@ -117,11 +135,12 @@ export function VideoAttachmentControls({
     }
   }, [cameraOnly, editable]);
   if (cameraOnly && !editable && videoToTrim) setVideoToTrim(null);
-  const canFinishSelection = () => mounted.current && (!cameraOnly || mayWrite.current);
+  const canFinishSelection = () => mounted.current && (!cameraOnly || (mayWrite.current && (canWriteReplay?.() ?? true)));
   const { retry, recovery } = useVideoDeliveryRetry(studentId, {
     ensureSetLog, buildLogRequest: inputReady ? buildLogRequest : undefined,
     canReplace: cameraOnly ? canFinishSelection : undefined,
     disabled: cameraOnly && !editable,
+    onRetryError: detailVisible ? error => { if (isReplaying(studentId, stableSetId)) showActionError(error); } : undefined,
   });
   useLayoutEffect(() => {
     mounted.current = true;
@@ -130,7 +149,7 @@ export function VideoAttachmentControls({
   const [isPreparing, setIsPreparing] = useState(false);
   const selecting = choosing || Boolean(videoToTrim) || isPreparing;
   // The delete may have started in an earlier replay of this set.
-  const replayEnded = detailVisible && empty && !selecting;
+  const replayEnded = detailVisible && empty && !selecting && working !== 'replace';
   if (localReplay && replayEnded) setLocalReplay(false);
   useLayoutEffect(() => {
     if (replayEnded) closeReplay?.();
@@ -230,12 +249,13 @@ export function VideoAttachmentControls({
     setIsPreparing(true);
     void offerUploadNotification(configureVideoUploadChannel).catch(() => {});
     const confirmed = delivery.current; delivery.current = null;
-    void videoUploadManager
+    const start = async () => videoUploadManager
       .attach(identity, photoSave ? { ...video, photoSave } : video, () => {
         waitingForInput.current = !logCallbacks.current.inputReady;
         return logCallbacks.current.ensureSetLog();
-      }, () => logCallbacks.current.inputReady ? logCallbacks.current.buildLogRequest() : undefined, confirmed)
-      .catch(showActionError)
+      }, () => logCallbacks.current.inputReady ? logCallbacks.current.buildLogRequest() : undefined, confirmed);
+    void (detailVisible ? runReplayAction(replayKey, 'replace', start) : start())
+      .catch(error => { if (!detailVisible || isReplaying(studentId, stableSetId)) showActionError(error); })
       .finally(() => setIsPreparing(false));
   };
   const waitingForInput = useRef(false);
@@ -255,12 +275,13 @@ export function VideoAttachmentControls({
       void choose('camera');
     }
   });
-  const remove = async () => {
+  const remove = async (confirmed?: VideoUploadRecord) => {
     setActionErrorMessage(null);
     try {
-      await videoUploadManager.remove(identity);
+      if (confirmed) await videoUploadManager.remove(identity, confirmed);
+      else await videoUploadManager.remove(identity);
     } catch (error) {
-      if (mounted.current) showActionError(error);
+      if (confirmed ? isReplaying(studentId, stableSetId) : mounted.current) showActionError(error);
     }
   };
   const localUri = record.localUri ?? record.source?.uri ?? null;
@@ -271,7 +292,7 @@ export function VideoAttachmentControls({
   const percentage = Math.round(record.progress * 100);
   const delivered = record.status === 'uploaded' && Boolean(record.setLogId && record.attachmentId);
   const transferring = record.status === 'uploading';
-  const cameraState = setVideoCameraState(record, delivered, detailVisible ? selecting : isPreparing);
+  const cameraState = setVideoCameraState(record, delivered, detailVisible ? selecting || working === 'replace' : isPreparing);
   const trim = videoToTrim ? <VideoTrimView context={context} onConfirm={confirm} onProcessingError={processingFailed} uri={videoToTrim.uri} onOutcome={outcome => {
       releaseOriginal.current?.(); releaseOriginal.current = null; releasePicker.current?.(); releasePicker.current = null; setVideoToTrim(null);
       if (outcome.type === 'saved' && !canFinishSelection()) deleteLocalVideo(outcome.video.uri);
@@ -291,14 +312,15 @@ export function VideoAttachmentControls({
         style={{ ...setCameraTarget, justifyContent: 'center', alignItems: 'center' }}>
         <SetVideoCamera compact state={cameraState} />
       </Pressable>}
-      {detailVisible && cameraState !== 'empty' && <TrainingReplay state={cameraState} progress={record.progress}
-        createdAt={record.createdAt} localUri={localUri} attachmentId={playbackId} badge={badge} editable={writable}
+      {detailVisible && cameraState !== 'empty' && <TrainingReplay state={cameraState} record={record} working={working}
+        localUri={localUri} attachmentId={playbackId} badge={badge} editable={writable}
         busy={selecting || Boolean(recovery)} onClose={closeReplay ?? (() => setLocalReplay(false))}
-        onAction={action => {
-          if (action === 'delete') return remove();
+        onAction={(action, confirmed) => runReplayAction(replayKey, action, async () => {
+          if (!canFinishSelection()) return;
+          if (action === 'delete') return confirmed && remove(confirmed);
           if (action === 'replace') return choose('library');
           return retry([{ stableSetId, badge: badge ?? undefined }]);
-        }} />}
+        })} />}
       {writable && recovery}
       {trim}
       {overlay.isFallback ? fallbackNode : null}

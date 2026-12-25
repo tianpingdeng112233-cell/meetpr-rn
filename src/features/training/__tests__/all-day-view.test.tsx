@@ -16,7 +16,7 @@ import contract from '../__fixtures__/107-contract-provisional.json';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
 
-import type { PlanDetail, PlanSet } from '@/api/domains/plans';
+import { planKeys, type PlanDetail, type PlanSet } from '@/api/domains/plans';
 import { authenticatedRequest, useSessionStore } from '@/api/session';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { LinearGradient } from 'react-native-svg';
@@ -4234,11 +4234,71 @@ async function mountForReplay() {
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
 }
 
-test('136 reopened replay closes when the first delete finally removes the record', async () => {
-  const { next } = serveFinishDays();
+function serveBoundReplay() {
+  const days = serveFinishDays();
   const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
   jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => path === '/bind-requests/mine'
     ? { bind_request: { status: 'accepted', coach_id: 'coach' } } as never : request(path, options));
+  return days;
+}
+
+test.each(['set', 'exercise', 'index'])('136R2 refreshed %s makes missing-file recovery read-only', async change => {
+  const { day } = serveBoundReplay();
+  await mountForReplay();
+  await expandFirst();
+  const id = sheetRows()[0].stableSetId;
+  await act(async () => useVideoUploadStore.setState({ records: { [studentId + ':' + id]: {
+    ...EMPTY_VIDEO_UPLOAD, status: 'failed',
+  } } }));
+  await press('Not uploaded');
+  await pressControl('replay-retry');
+  expect(copy()).toContain(t('student.videoDelivery.missingTitle'));
+  const exercise = day.exercises[0];
+  const first = exercise.sets[0];
+  const other = { ...first, id: '70000000-0000-4000-8000-000000000009' };
+  const edited = change === 'exercise' ? { ...exercise, exercise_id: '50000000-0000-4000-8000-000000000009' }
+    : { ...exercise, sets: change === 'set' ? [other] : [other, { ...first, set_number: first.set_number + 1 }] };
+  await act(async () => {
+    client.setQueryData(planKeys.detail(plan.id), { ...servedPlan, days: [{ ...day, exercises: [edited] }] });
+    await new Promise(resolve => setTimeout(resolve, 15));
+  });
+  expect(renderer.root.findAllByType(VideoPlayback)).toHaveLength(1);
+  expect(copy()).not.toContain(t('student.videoDelivery.missingTitle'));
+  for (const action of ['replace', 'retry', 'delete']) expect(renderer.root.findAllByProps({ testID: 'replay-' + action })).toHaveLength(0);
+  expect(jest.mocked(authenticatedRequest).mock.calls.some(([path]) => path === '/sets/log')).toBe(false);
+});
+
+test('136R2 reopened replay shares pending delete and receives its failure', async () => {
+  serveBoundReplay();
+  let fail!: () => void;
+  const remove = jest.spyOn(uploadsRepository, 'remove').mockImplementationOnce(() => new Promise<void>((_, reject) => {
+    fail = () => reject(new Error('offline'));
+  }));
+  jest.spyOn(uploadsRepository, 'url').mockResolvedValue({ url: 'https://video.test/clip.mp4', expires_in: 900 });
+  await mountForReplay();
+  await expandFirst();
+  const id = sheetRows()[0].stableSetId;
+  await act(async () => useVideoUploadStore.setState({ records: { [studentId + ':' + id]: {
+    ...EMPTY_VIDEO_UPLOAD, status: 'uploaded', setLogId: 'log', attachmentId: 'clip',
+  } } }));
+  await press('Delivered to coach');
+  await press('Delete');
+  await pressControl('replay-confirm-delete');
+  await press(t('chat.closePlayback'));
+  await press('Delivered to coach');
+  try {
+    for (const action of ['replace', 'delete']) expect(control('replay-' + action).props.disabled).toBe(true);
+    await pressControl('replay-delete');
+    expect(renderer.root.findAllByProps({ testID: 'replay-confirm-delete' })).toHaveLength(0);
+  } finally { await act(async () => { fail(); }); }
+  expect(remove).toHaveBeenCalledTimes(1);
+  expect(Alert.alert).toHaveBeenCalledWith('', t('student.videoAttachmentViewModel.copy001'), expect.anything());
+  expect(control('replay-delete').props.disabled).toBe(false);
+  expect(renderer.root.findAllByType(VideoPlayback)).toHaveLength(1);
+});
+
+test('136 reopened replay closes when the first delete finally removes the record', async () => {
+  const { next } = serveBoundReplay();
   let finish!: () => void;
   const remove = jest.spyOn(uploadsRepository, 'remove').mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
   jest.spyOn(uploadsRepository, 'url').mockResolvedValue({ url: 'https://video.test/clip.mp4', expires_in: 900 });

@@ -12,7 +12,7 @@ export type RetryVideo = { stableSetId: string; badge?: VideoBadgeInfo };
 
 /** Shared by editable sets and read-only history; identity stays with the failed set. */
 export function useVideoDeliveryRetry(studentId: string, callbacks?: {
-  canReplace?: () => boolean; disabled?: boolean;
+  canReplace?: () => boolean; disabled?: boolean; onRetryError?: (error: unknown) => void;
   ensureSetLog: () => Promise<string>; buildLogRequest?: () => SetLogUpsertRequest;
 }) {
   const colors = useColors();
@@ -37,7 +37,10 @@ export function useVideoDeliveryRetry(studentId: string, callbacks?: {
         setMissing(current => current.some(row => row.stableSetId === video.stableSetId)
           ? current : [...current, video]);
       }
-    })).catch(() => setError(t('student.videoAttachmentViewModel.copy001')));
+    })).catch(error => {
+      if (callbacks?.onRetryError) callbacks.onRetryError(error);
+      else setError(t('student.videoAttachmentViewModel.copy001'));
+    });
   };
   const close = () => { if (!busy) { setMissing([]); setError(null); } };
   const badge = selected?.badge;

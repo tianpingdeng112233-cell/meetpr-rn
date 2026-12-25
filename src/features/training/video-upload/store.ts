@@ -100,14 +100,18 @@ const remoteRequests = new Map<string, symbol>();
 const attachmentEdits = new Map<string, Map<symbol, SetLogUpsertRequest | undefined>>();
 
 // Viewing does not count as a pending edit for the workout completion gate.
-const replaying = new Set<string>();
+const replaying = new Map<string, VideoAttachmentSet | null>();
+export function isReplaying(studentId: string, stableSetId: string) {
+  return replaying.has(uploadKey(studentId, stableSetId));
+}
+
 export function holdReplayAttachment(studentId: string, stableSetId: string) {
   const key = uploadKey(studentId, stableSetId);
-  replaying.add(key);
-  remoteRequests.delete(key);
+  replaying.set(key, null);
   return () => {
+    const skipped = replaying.get(key);
     replaying.delete(key);
-    remoteRequests.delete(key);
+    if (skipped) void hydrateRemoteVideoAttachments(studentId, [skipped]);
   };
 }
 
@@ -226,6 +230,7 @@ export const useVideoUploadStore = create<VideoUploadStore>((set, get) => ({
   dispatch: (studentId, stableSetId, event) => {
     const key = uploadKey(studentId, stableSetId);
     remoteRequests.delete(key);
+    if (replaying.has(key) && (event.type === 'remove' || event.type === 'attach')) replaying.set(key, null);
     const current = get().records[key] ?? EMPTY_VIDEO_UPLOAD;
     const next = videoUploadReducer(current, event);
     if (event.type === 'remove') deliveryEvent(current,'removed');
@@ -287,7 +292,12 @@ export async function hydrateRemoteVideoAttachments(
     for (const { stableSetId, setLogId } of sets) {
       const key = uploadKey(studentId, stableSetId);
       // Local mutations and newer refreshes win over an in-flight response.
-      if (remoteRequests.get(key) !== request || replaying.has(key) || attachmentEdits.has(key)) continue;
+      if (remoteRequests.get(key) !== request) continue;
+      if (replaying.has(key)) {
+        replaying.set(key, { stableSetId, setLogId });
+        continue;
+      }
+      if (attachmentEdits.has(key)) continue;
       const remote = bySetLog.get(setLogId) ?? [];
       const current = records[key];
       if (current) {

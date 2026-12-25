@@ -893,3 +893,28 @@ test('startup skips a broken upload, preserves its only copy, and accepts a new 
     expect(mockFiles.get(oldFile)).toBe(321);
   } finally { dispose(); }
 });
+
+test('136R2 a queued deletion of A cannot stop or remove its replacement B', async () => {
+  const original = { ...EMPTY_VIDEO_UPLOAD, status: 'uploaded' as const, createdAt: 1, attachmentId: 'old', setLogId: 'log' };
+  useVideoUploadStore.setState({ hydrated: true, records: { 'student:set': original } });
+  let release!: () => void;
+  mockCopyWait = new Promise(resolve => { release = resolve; });
+  const attaching = videoUploadManager.attach(id, source, async () => 'log');
+  const deletion = videoUploadManager.remove(id, original);
+  release();
+  const [, result] = await Promise.allSettled([attaching, deletion]);
+  expect(result.status).toBe('rejected');
+  const current = useVideoUploadStore.getState().records['student:set'];
+  expect(current.status).toBe('uploaded');
+  expect(mockFiles.get(current.localUri!)).toBe(350000);
+});
+
+test('136R2 a stale delete cannot remove a different attachment with the same timestamp', async () => {
+  const original = { ...EMPTY_VIDEO_UPLOAD, status: 'uploaded' as const, createdAt: 1, attachmentId: 'old', setLogId: 'log' };
+  const replacement = { ...original, attachmentId: 'new' };
+  useVideoUploadStore.setState({ hydrated: true, records: { 'student:set': replacement } });
+  jest.mocked(uploadsRepository.remove).mockClear();
+  await expect(videoUploadManager.remove(id, original)).rejects.toThrow();
+  expect(uploadsRepository.remove).not.toHaveBeenCalled();
+  expect(useVideoUploadStore.getState().records['student:set']).toBe(replacement);
+});

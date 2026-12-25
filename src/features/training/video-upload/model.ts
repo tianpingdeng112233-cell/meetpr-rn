@@ -101,6 +101,11 @@ export type VideoUploadEvent =
   | { type: 'retry'; logRequest?: SetLogUpsertRequest }
   | { type: 'remove' };
 
+export function sameVideo(a: VideoUploadRecord, b: VideoUploadRecord | undefined): boolean {
+  return !!b && a.createdAt === b.createdAt && a.attachmentId === b.attachmentId &&
+    (a.localUri ?? a.source?.uri) === (b.localUri ?? b.source?.uri);
+}
+
 export const EMPTY_VIDEO_UPLOAD: VideoUploadRecord = Object.freeze({
   logRequest: null,
   createdAt: 0,

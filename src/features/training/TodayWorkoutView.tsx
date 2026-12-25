@@ -92,6 +92,18 @@ import { trackTrainingTabVisit } from './training-analytics';
 
 const EMPTY_E1RM_BY_EXERCISE: Record<string, number | null> = {};
 
+function replaySetMatches(plan: PlanDetail | undefined, row: WorkoutSetDraft) {
+  const day = plan?.days.find(item => item.id === row.exercise.plan_day_id);
+  if (!day) return false;
+  // Student-added exercises have no prescription. Extra sets occupy slots after it.
+  if (row.kind === 'added') return true;
+  const exercise = day.exercises.find(item => item.id === row.exercise.id);
+  if (!exercise || exercise.exercise_id !== row.exercise.exercise_id) return false;
+  if (row.kind === 'extra') return row.setIndex >= exercise.sets.length;
+  const slot = [...exercise.sets].sort((a, b) => a.set_number - b.set_number)[row.setIndex];
+  return slot?.id === row.stableSetId && slot.set_number === row.planSet.set_number;
+}
+
 function useWorkoutHistory(day: PlanDay | null, logs: readonly SetLog[] | undefined, studentId: string, today: string) {
   const efforts = useMemo(() => historicalEffortChoices(logs ?? [], studentId, today), [logs, studentId, today]);
   const weights = useMemo(() => day && indexAccessoryWeights(day, logs ?? [], studentId, today), [day, logs, studentId, today]);
@@ -950,6 +962,8 @@ export function TodayWorkoutView() {
       const latestPlan = queryClient.getQueryData<PlanDetail>(
         planKeys.detail(plan?.id ?? ''),
       );
+      if (replay && input.stableSetId === replay.row.stableSetId && latestPlan && !replaySetMatches(latestPlan, replay.row))
+        throw new Error('Selected day is no longer current');
       if (
         !editable ||
         (latestPlan &&
@@ -1353,6 +1367,11 @@ export function TodayWorkoutView() {
     return setSyncQueue.waitForSet(row.stableSetId);
   };
   const replayRow = replay && (liveDrafts.find(row => row.stableSetId === replay.row.stableSetId && row.sourceLog) ?? replay.row);
+  const canWriteReplay = () => {
+    if (!replay || refreshedPlan?.id !== replay.plan.id) return false;
+    const latest = queryClient.getQueryData<PlanDetail>(planKeys.detail(replay.plan.id)) ?? refreshedPlan;
+    return replaySetMatches(latest, replay.row) && canWriteTrainingDay(latest, replay.dayId, clockNow);
+  };
   const startupBlocked = useContext(StartupOverlayContext);
   const bond = binding.data?.bind_request;
   const safeForIntro = !replay && !startupBlocked && !(bond && restBusy) && !saving && !filling && !completion.isPending &&
@@ -1597,10 +1616,16 @@ export function TodayWorkoutView() {
       {replay && replayRow && <VideoAttachmentControls compact studentId={studentId} stableSetId={replayRow.stableSetId}
         context={rowContext(replayRow)}
         badge={allDayVideoBadge(replayRow, exerciseTitle(resolveExerciseMetadata(replayRow.exercise.exercise_id)))}
-        ensureSetLog={() => ensureSetLog(replayRow)} buildLogRequest={() => allDayLogRequest(replayRow)}
+        canWriteReplay={canWriteReplay}
+        ensureSetLog={async () => {
+          if (!canWriteReplay()) throw new Error('Selected day is no longer current');
+          return ensureSetLog(replayRow);
+        }} buildLogRequest={() => {
+          if (!canWriteReplay()) throw new Error('Selected day is no longer current');
+          return allDayLogRequest(replayRow);
+        }}
         closeReplay={() => setSelection(current => current === replay ? null : current)} onActivityChange={onReplayActivity}
-        editable={editable && selectedDayID === replay.dayId && !!refreshedPlan &&
-          canWriteTrainingDay(refreshedPlan, replay.dayId, clockNow) && (!binding.isSuccess || bond?.status === 'accepted')} />}
+        editable={editable && selectedDayID === replay.dayId && canWriteReplay() && (!binding.isSuccess || bond?.status === 'accepted')} />}
     </Screen>
   );
 }

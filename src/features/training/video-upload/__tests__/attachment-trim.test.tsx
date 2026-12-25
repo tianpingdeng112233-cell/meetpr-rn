@@ -910,3 +910,23 @@ test('136 losing write access during trim returns to the original without attach
   expect(renderer.root.findByType(Video).props.source.uri).toBe(original.localUri);
   expect(videoUploadManager.attach).not.toHaveBeenCalled();
 });
+
+test('136R2 replacement copying locks actions even after closing and reopening', async () => {
+  const original = { ...EMPTY_VIDEO_UPLOAD, status: 'uploaded' as const, attachmentId: 'old', setLogId: 'log',
+    localUri: 'file:///documents/existing.mp4', createdAt: 1 };
+  useVideoUploadStore.setState({ hydrated: true, records: { 'trim-student:trim-set': original } });
+  let finish!: () => void;
+  jest.mocked(videoUploadManager.attach).mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  const screen = (key: number) => <VideoAttachmentControls key={key} compact editable studentId="trim-student" stableSetId="trim-set"
+    closeReplay={() => {}} ensureSetLog={async () => 'log'} buildLogRequest={() => { throw new Error('unused'); }} />;
+  await act(async () => { renderer = create(screen(1)); });
+  await press('Replace');
+  const trim = renderer.root.findAllByType(Video).find(n => n.props.source.uri !== original.localUri)!;
+  await act(async () => trim.props.onLoad?.({ duration: 8 } as never));
+  await press(t('student.videoTrimView.copy003'));
+  await act(async () => renderer.update(screen(2)));
+  try {
+    expect(renderer.root.findByProps({ testID: 'replay-delete' }).props.disabled).toBe(true);
+  } finally { await act(async () => { finish(); }); }
+  expect(renderer.root.findByProps({ testID: 'replay-delete' }).props.disabled).toBe(false);
+});

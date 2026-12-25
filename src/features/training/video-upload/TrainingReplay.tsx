@@ -10,7 +10,9 @@ import { useReducedMotion } from '@/design/useReducedMotion';
 import { getLocale, t } from '@/i18n';
 import type { VideoBadgeInfo } from '@/features/video-player/types';
 import { holdLocalVideo } from './native';
-import { localVideoExists, VideoPlayback } from './VideoPlayback';
+import { sameVideo, type VideoUploadRecord } from './model';
+import { hasRetryVideo } from './manager';
+import { VideoPlayback } from './VideoPlayback';
 import { replayBar, type ReplayAction } from './replay-bar';
 
 const replayColors = { delivered: '#4ADE80', failed: '#FF8A7A', sending: '#FFFFFF', panel: '#12151C' };
@@ -22,46 +24,52 @@ const actionLabels = {
 
 type Props = {
   state: Parameters<typeof replayBar>[0];
-  progress: number;
+  record: VideoUploadRecord;
   editable: boolean;
   busy: boolean;
   badge?: VideoBadgeInfo | null;
   localUri: string | null;
   attachmentId: string | null;
-  createdAt: number;
+  working?: ReplayAction;
   onClose: () => void;
-  onAction: (action: ReplayAction) => Promise<void>;
+  onAction: (action: ReplayAction, confirmed?: VideoUploadRecord) => Promise<void>;
 };
 
-export function TrainingReplay({ state, progress, editable, busy, badge, localUri, attachmentId, createdAt, onClose, onAction }: Props) {
+export function TrainingReplay({ state, record, editable, busy, badge, localUri, attachmentId, working, onClose, onAction }: Props) {
   const reduced = useReducedMotion();
   const insets = useSafeAreaInsets();
   const { width, fontScale } = useWindowDimensions();
-  const [confirm, setConfirm] = useState(false);
-  if (!editable && confirm) setConfirm(false);
-  const [working, setWorking] = useState<ReplayAction | null>(null);
-  const locked = useRef(false);
-  const disabled = busy || working !== null;
-  const suspended = confirm || busy || working === 'delete' || (working === 'retry' && state === 'failed');
-  const bar = replayBar(state, progress, Boolean(localUri && localVideoExists(localUri)), editable, getLocale());
+  const [clip, setClip] = useState({ record, version: 0 });
+  const previous = clip.record;
+  if (!sameVideo(previous, record) || previous.status !== record.status) {
+    // Preparing, delivering and retiring a local copy leave the decoder running.
+    // A different clip can have the same creation timestamp.
+    const replaced = previous.createdAt !== record.createdAt ||
+      (record.source && record.source.uri !== previous.source?.uri) ||
+      (previous.localUri && record.localUri && previous.localUri !== record.localUri) ||
+      (previous.status === 'uploaded' && record.status === 'uploaded' && previous.attachmentId !== record.attachmentId);
+    setClip({ record, version: replaced ? clip.version + 1 : clip.version });
+  }
+  const [confirm, setConfirm] = useState<VideoUploadRecord | null>(null);
+  if (confirm && (!editable || !sameVideo(confirm, record))) setConfirm(null);
+  const disabled = busy || !!working;
+  const suspended = !!confirm || busy || working === 'delete' || (working === 'retry' && state === 'failed');
+  const bar = replayBar(state, record.progress, state === 'failed' && hasRetryVideo(record), editable, getLocale());
   const stacked = width / fontScale < (state === 'failed' ? 380 : 320);
   const color = replayColors[state];
   const hint = bar.hint ? t('training.replay.local') : '';
-  const cancel = () => setConfirm(false);
-  async function run(action: ReplayAction) {
-    if (!editable || disabled || locked.current) return;
-    locked.current = true;
-    setWorking(action);
+  const cancel = () => setConfirm(null);
+  function run(action: ReplayAction) {
+    if (!editable || disabled) return;
     cancel();
-    try { await onAction(action); }
-    finally { locked.current = false; setWorking(null); }
+    return onAction(action, confirm ?? undefined);
   }
   return <Modal visible presentationStyle="fullScreen" statusBarTranslucent navigationBarTranslucent
     animationType={reduced ? 'none' : 'slide'} onRequestClose={confirm ? cancel : onClose}>
     <ColorSchemeProvider scheme="dark">
       <StatusBar style="light" />
       <View style={{ flex: 1, backgroundColor: 'black' }}>
-        <ReplayVideo key={createdAt} localUri={localUri} attachmentId={attachmentId} badge={badge}
+        <ReplayVideo key={clip.version} localUri={localUri} attachmentId={attachmentId} badge={badge}
           onClose={onClose} suspended={suspended} />
         <View style={{ backgroundColor: replayColors.panel, borderTopColor: '#FFFFFF14', borderTopWidth: StyleSheet.hairlineWidth,
           paddingLeft: 18 + insets.left, paddingRight: 8 + insets.right, paddingTop: 12, paddingBottom: 16 + insets.bottom,
@@ -83,7 +91,7 @@ export function TrainingReplay({ state, progress, editable, busy, badge, localUr
               const label = t(actionLabels[action]);
               const ink = retry ? '#111827' : action === 'delete' ? replayColors.failed : '#E5E7EB';
               return <Pressable key={action} testID={`replay-${action}`} accessibilityRole="button" accessibilityLabel={label} disabled={disabled}
-                onPress={() => action === 'delete' ? setConfirm(true) : void run(action)}
+                onPress={() => action === 'delete' ? setConfirm(record) : void run(action)}
                 style={retry ? styles.retry : styles.action}>
                 <MaterialCommunityIcons name={retry ? 'refresh' : action === 'replace' ? 'image-outline' : 'trash-can-outline'} size={retry ? 19 : 23} color={ink} />
                 <Text style={{ ...font.body(retry ? 16 : 13, retry ? 'bold' : 'medium'), color: ink }}>{label}</Text>

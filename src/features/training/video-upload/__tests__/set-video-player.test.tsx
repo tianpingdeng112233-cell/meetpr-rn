@@ -421,6 +421,7 @@ test('a reopened replay joins its pending save even when the signed URL has chan
 });
 
 test('136 full-screen scrub restores play or pause, badge toggles and returning stays paused', async () => {
+  const alreadyMocked = jest.isMockFunction(AppState.addEventListener);
   const listener = jest.spyOn(AppState, 'addEventListener');
   try {
     await act(async () => { renderer = create(<SafeAreaInsetsContext.Provider value={{ top: 24, bottom: 24, left: 0, right: 0 }}>
@@ -454,5 +455,36 @@ test('136 full-screen scrub restores play or pause, badge toggles and returning 
     act(() => change('active'));
     expect(player.props.paused).toBe(true);
     expect(mockMounted).toHaveBeenCalledTimes(1);
-  } finally { listener.mockRestore(); }
+  } finally { if (!alreadyMocked) listener.mockRestore(); }
+});
+
+test.each(['inline', 'readOnly', 'training'])('136R2 %s progress focus stays scoped to training', async mode => {
+  await act(async () => { renderer = create(<SafeAreaInsetsContext.Provider value={{ top: 24, left: 0, bottom: 0, right: 0 }}>
+    <SetVideoPlayer uri="file:///sample.mp4" refreshURL={async () => ''} readOnly={mode === 'readOnly'}
+      trainingReplay={mode === 'training' ? { suspended: false } : undefined} />
+  </SafeAreaInsetsContext.Provider>); });
+  const track = renderer.root.findAllByType(View).find(node => node.props.accessibilityRole === 'adjustable')!;
+  expect(track.props.accessible).toBe(mode === 'training' ? true : undefined);
+});
+
+test('136R2 the rate menu backdrop starts below the close button', async () => {
+  const close = jest.fn();
+  await act(async () => { renderer = create(<SafeAreaInsetsContext.Provider value={{ top: 24, left: 0, bottom: 0, right: 0 }}>
+    <SetVideoPlayer uri="file:///sample.mp4" refreshURL={async () => ''} onClose={close} trainingReplay={{ suspended: false }} />
+  </SafeAreaInsetsContext.Provider>); });
+  press(t('training.previewSpeed'));
+  const backdrop = renderer.root.findAllByType(FeedbackPressable).find(node => node.props.accessible === false && node.props.feedback === 'none')!;
+  expect(StyleSheet.flatten(backdrop.props.style).top).toBeGreaterThanOrEqual(24 + 10 + 48);
+  press(t('chat.closePlayback'));
+  expect(close).toHaveBeenCalledTimes(1);
+});
+
+test('136R2 all three training header buttons have a one pixel outline', async () => {
+  await act(async () => { renderer = create(<SafeAreaInsetsContext.Provider value={{ top: 24, left: 0, bottom: 0, right: 0 }}>
+    <SetVideoPlayer uri="file:///sample.mp4" refreshURL={async () => ''} badge={{ rpe: 8 }} allowGalleryExport trainingReplay={{ suspended: false }} />
+  </SafeAreaInsetsContext.Provider>); });
+  const circles = renderer.root.findAllByType(View).map(node => StyleSheet.flatten(node.props.style))
+    .filter(style => style?.borderRadius === 24 && style.width === 48);
+  expect(circles).toHaveLength(3);
+  for (const circle of circles) expect(circle).toMatchObject({ borderWidth: 1, borderColor: 'rgba(255,255,255,.18)' });
 });

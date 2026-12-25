@@ -28,7 +28,8 @@ jest.mock('@react-native-community/netinfo', () =>
 jest.mock('expo-media-library', () => ({}));
 jest.mock('react-native-compressor', () => ({}));
 jest.mock('react-native-video', () => 'Video');
-jest.mock('expo-file-system', () => ({ File: class { exists = true; } }));
+let mockFileSize = 12;
+jest.mock('expo-file-system', () => ({ File: class { exists = true; size = mockFileSize; } }));
 jest.mock('react-native-safe-area-context', () =>
   jest.requireActual<{ default: unknown }>('react-native-safe-area-context/jest/mock').default);
 const mockPush = jest.fn();
@@ -62,6 +63,7 @@ const press = async (label: string) => {
 };
 const mount = async (editable = false) => { await act(async () => { renderer = create(<Screen editable={editable} />); }); };
 beforeEach(() => {
+  mockFileSize = 12;
   setLocaleOverride('en');
   jest.spyOn(videosRepository, 'list').mockResolvedValue({ videos: [remote()] });
   jest.spyOn(uploadsRepository, 'url').mockResolvedValue({ url: 'https://video.test/delivered.mp4', expires_in: 900 });
@@ -335,7 +337,7 @@ test('cached uploaded record survives restart for completed playback and the inl
 });
 
 test('the athlete can play and change speed while a manual retry is sending', async () => {
-  useVideoUploadStore.setState({ records: { 'student:one': { ...EMPTY_VIDEO_UPLOAD, status: 'failed', localUri: 'file:///local.mp4' } } });
+  useVideoUploadStore.setState({ records: { 'student:one': { ...EMPTY_VIDEO_UPLOAD, status: 'failed', localUri: 'file:///local.mp4', prepared: true, sizeBytes: 12 } } });
   jest.spyOn(videoUploadManager, 'needsReselection').mockReturnValue(false);
   let finish!: () => void;
   const retry = jest.spyOn(videoUploadManager, 'retry').mockImplementationOnce(async () => {
@@ -375,7 +377,7 @@ test('losing write access dismisses delete and Back closes the replay', async ()
 
 test('136 at 360dp and 1.3x English the status has its own row and all actions retain labels', async () => {
   jest.spyOn(Dimensions, 'get').mockReturnValue({ width: 360, height: 740, fontScale: 1.3, scale: 3 });
-  useVideoUploadStore.setState({ records: { 'student:one': { ...EMPTY_VIDEO_UPLOAD, status: 'failed', localUri: 'file:///local.mp4' } } });
+  useVideoUploadStore.setState({ records: { 'student:one': { ...EMPTY_VIDEO_UPLOAD, status: 'failed', localUri: 'file:///local.mp4', prepared: true, sizeBytes: 12 } } });
   await mount(true);
   await press('Not uploaded');
   const modal = renderer.root.findByType(Modal);
@@ -400,4 +402,63 @@ test('136 a pre-upgrade uploaded record keeps its write controls', async () => {
   act(() => player.props.onLoad?.({ duration: 12 } as never));
   expect(player.props.paused).toBe(true);
   expect(buttons().map(node => node.props.accessibilityLabel)).toEqual(expect.arrayContaining(['Replace', 'Delete']));
+});
+
+test('136R2 delete confirmation expires when the local clip changes', async () => {
+  const original = { ...EMPTY_VIDEO_UPLOAD, createdAt: 1, status: 'failed' as const, localUri: 'file:///a.mp4' };
+  useVideoUploadStore.setState({ records: { 'student:one': original } });
+  await mount(true);
+  await press('Not uploaded');
+  await press('Delete');
+  expect(renderer.root.findAllByType(Modal)).toHaveLength(2);
+  await act(async () => useVideoUploadStore.setState({ records: { 'student:one': { ...original, localUri: 'file:///b.mp4' } } }));
+  expect(renderer.root.findAllByType(Modal)).toHaveLength(1);
+  expect(renderer.root.findAllByProps({ testID: 'replay-confirm-delete' })).toHaveLength(0);
+  expect(renderer.root.findByType(Video).props.source.uri).toBe('file:///b.mp4');
+});
+
+test('136R2 replacing a delivered clip with the same timestamp changes the picture before another delete', async () => {
+  const original = { ...EMPTY_VIDEO_UPLOAD, createdAt: 1, status: 'uploaded' as const, attachmentId: 'a', setLogId: 'log' };
+  useVideoUploadStore.setState({ records: { 'student:one': original } });
+  jest.mocked(uploadsRepository.url).mockImplementation(async id => ({ url: 'https://video.test/' + id, expires_in: 900 }));
+  await mount(true);
+  await press('Delivered to coach');
+  await press('Delete');
+  expect(renderer.root.findByType(Video).props.source.uri).toBe('https://video.test/a');
+  await act(async () => useVideoUploadStore.setState({ records: { 'student:one': { ...original, attachmentId: 'b' } } }));
+  expect(renderer.root.findAllByType(Modal)).toHaveLength(1);
+  expect(renderer.root.findByType(Video).props.source.uri).toBe('https://video.test/b');
+});
+
+test.each([0, 7, 12])('136R2 failed clip hint checks a prepared file of %i bytes', async size => {
+  mockFileSize = size;
+  useVideoUploadStore.setState({ records: { 'student:one': { ...EMPTY_VIDEO_UPLOAD, status: 'failed',
+    localUri: 'file:///local.mp4', prepared: true, sizeBytes: 12 } } });
+  await mount(true);
+  await press('Not uploaded');
+  expect(renderer.root.findAllByType(Text).some(node => node.props.children === 'Still on this phone')).toBe(size === 12);
+});
+
+test('136R2 retry stays locked on reopen and a rejected request alerts the current replay', async () => {
+  useVideoUploadStore.setState({ records: { 'student:one': {
+    ...EMPTY_VIDEO_UPLOAD, status: 'failed', localUri: 'file:///local.mp4', prepared: true, sizeBytes: 12,
+  } } });
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  let fail!: () => void;
+  const retry = jest.spyOn(videoUploadManager, 'retry').mockImplementationOnce(() => new Promise<void>((_, reject) => {
+    fail = () => reject(new Error('offline'));
+  }));
+  const screen = (key: number) => <VideoAttachmentControls key={key} compact editable studentId="student" stableSetId="one"
+    closeReplay={() => {}} ensureSetLog={async () => 'log'} buildLogRequest={() => { throw new Error('unused'); }} />;
+  await act(async () => { renderer = create(screen(1)); });
+  await press('Retry');
+  await act(async () => renderer.update(screen(2)));
+  try {
+    for (const action of ['retry', 'replace', 'delete']) {
+      expect(renderer.root.findByProps({ testID: 'replay-' + action }).props.disabled).toBe(true);
+    }
+  } finally { await act(async () => { fail(); }); }
+  expect(retry).toHaveBeenCalledTimes(1);
+  expect(alert).toHaveBeenCalledWith('', t('student.videoAttachmentViewModel.copy001'), expect.anything());
+  expect(renderer.root.findByProps({ testID: 'replay-retry' }).props.disabled).toBe(false);
 });
