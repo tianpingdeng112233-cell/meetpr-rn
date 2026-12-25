@@ -101,9 +101,9 @@ export type VideoUploadEvent =
   | { type: 'retry'; logRequest?: SetLogUpsertRequest }
   | { type: 'remove' };
 
+/** Uploading rewrites the attachment and file fields. Only picking another video changes createdAt. */
 export function sameVideo(a: VideoUploadRecord, b: VideoUploadRecord | undefined): boolean {
-  return !!b && a.createdAt === b.createdAt && a.attachmentId === b.attachmentId &&
-    (a.localUri ?? a.source?.uri) === (b.localUri ?? b.source?.uri);
+  return a.createdAt === b?.createdAt;
 }
 
 export const EMPTY_VIDEO_UPLOAD: VideoUploadRecord = Object.freeze({
@@ -188,7 +188,7 @@ export function videoUploadReducer(
         status: 'pending',
         delivery: event.delivery,
         tierDecision: event.startLow ? 'requested' : undefined,
-        createdAt: Date.now(),
+        createdAt: Math.max(Date.now(), state.createdAt + 1),
         source: event.source,
         savedToPhotos: event.source.savedToPhotos ?? false,
         logRequest: event.logRequest ?? null,

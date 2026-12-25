@@ -153,6 +153,8 @@ export function SetVideoPlayer({ uri, videoId, refreshURL, badge, allowGalleryEx
       <PlayerIconButton name="refresh" label={t('student.videoAttachmentSection.copy002')} onPress={() => void retry()} />
     </View> : null}
     {state.expanded ? <>
+      {ratesVisible && replay && <Pressable feedback="none" accessible={false} onPress={() => setRatesVisible(false)}
+        style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top + 58 }} />}
       {replay && <ReplayHeader onClose={onClose}>
         {allowGalleryExport && badge && <GalleryExportButton replay uri={source} videoId={videoId} badge={badge} refreshURL={refreshURL} />}
         {speed}

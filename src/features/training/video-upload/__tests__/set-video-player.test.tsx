@@ -467,14 +467,22 @@ test.each(['inline', 'readOnly', 'training'])('136R2 %s progress focus stays sco
   expect(track.props.accessible).toBe(mode === 'training' ? true : undefined);
 });
 
-test('136R2 the rate menu backdrop starts below the close button', async () => {
+test('136R3 the rate menu closes from the title while the close button still closes the page', async () => {
   const close = jest.fn();
   await act(async () => { renderer = create(<SafeAreaInsetsContext.Provider value={{ top: 24, left: 0, bottom: 0, right: 0 }}>
     <SetVideoPlayer uri="file:///sample.mp4" refreshURL={async () => ''} onClose={close} trainingReplay={{ suspended: false }} />
   </SafeAreaInsetsContext.Provider>); });
   press(t('training.previewSpeed'));
-  const backdrop = renderer.root.findAllByType(FeedbackPressable).find(node => node.props.accessible === false && node.props.feedback === 'none')!;
-  expect(StyleSheet.flatten(backdrop.props.style).top).toBeGreaterThanOrEqual(24 + 10 + 48);
+  const buttons = renderer.root.findAllByType(FeedbackPressable);
+  const backdrops = buttons.filter(node => node.props.accessible === false && node.props.feedback === 'none');
+  expect(backdrops).toHaveLength(2);
+  const [behindHeader, below] = backdrops;
+  expect(buttons.indexOf(behindHeader)).toBeLessThan(buttons.findIndex(node => node.props.accessibilityLabel === t('chat.closePlayback')));
+  expect(StyleSheet.flatten(below.props.style).top).toBeGreaterThanOrEqual(24 + 10 + 48);
+  expect(StyleSheet.flatten(behindHeader.props.style).height).toBe(StyleSheet.flatten(below.props.style).top);
+  act(() => behindHeader.props.onPress());
+  expect(renderer.root.findAllByType(FeedbackPressable).filter(node => node.props.accessible === false)).toHaveLength(0);
+  press(t('training.previewSpeed'));
   press(t('chat.closePlayback'));
   expect(close).toHaveBeenCalledTimes(1);
 });

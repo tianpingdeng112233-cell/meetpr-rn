@@ -17,7 +17,7 @@ import { TrainingReplay } from './TrainingReplay';
 import { VideoPlayback } from './VideoPlayback';
 import { useOverlayHost } from '../OverlayHost';
 import { useCameraAvailability } from './use-camera-availability';
-import type { SelectedVideo, VideoUploadRecord } from './model';
+import { sameVideo, type SelectedVideo, type VideoUploadRecord } from './model';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { t } from '@/i18n';
@@ -29,19 +29,30 @@ import { useColors, radius, spacing, font, fontMetrics } from '@/design';
 import { requestVideoUploadConsent } from './consent';
 import { videoUploadManager } from './manager';
 import { deleteLocalVideo, pickTrainingVideo, VideoNativeError, type VideoSource } from './native';
-import { holdReplayAttachment, isReplaying, preserveVideoAttachment, selectVideoUpload, useVideoUploadStore } from './store';
+import { holdReplayAttachment, preserveVideoAttachment, selectVideoUpload, useVideoUploadStore } from './store';
 
 // A replay may be dismissed while a native copy, retry or delete is still pending.
 const useReplayWork = create<Partial<Record<string, ReplayAction>>>(() => ({}));
 async function runReplayAction(key: string, action: ReplayAction, work: () => Promise<void>) {
   if (useReplayWork.getState()[key]) return;
   useReplayWork.setState({ [key]: action });
-  try { await work(); }
-  finally {
+  let held = true;
+  const release = () => {
+    if (!held) return;
+    held = false;
     const next = { ...useReplayWork.getState() };
     delete next[key];
     useReplayWork.setState(next, true);
-  }
+  };
+  // Replace and retry settle only after the whole upload, which can wait for a network.
+  // Once the upload owns the video, the student can already replace or delete it.
+  const before = useVideoUploadStore.getState().records[key];
+  const unsubscribe = action === 'delete' ? undefined : useVideoUploadStore.subscribe(({ records }) => {
+    const now = records[key];
+    if (now && (action === 'replace' ? !before || !sameVideo(before, now) : now.status !== before?.status)) release();
+  });
+  try { await work(); }
+  finally { unsubscribe?.(); release(); }
 }
 
 const cameraLabels = {
@@ -140,7 +151,7 @@ export function VideoAttachmentControls({
     ensureSetLog, buildLogRequest: inputReady ? buildLogRequest : undefined,
     canReplace: cameraOnly ? canFinishSelection : undefined,
     disabled: cameraOnly && !editable,
-    onRetryError: detailVisible ? error => { if (isReplaying(studentId, stableSetId)) showActionError(error); } : undefined,
+    onRetryError: detailVisible ? error => showActionError(error) : undefined,
   });
   useLayoutEffect(() => {
     mounted.current = true;
@@ -255,7 +266,7 @@ export function VideoAttachmentControls({
         return logCallbacks.current.ensureSetLog();
       }, () => logCallbacks.current.inputReady ? logCallbacks.current.buildLogRequest() : undefined, confirmed);
     void (detailVisible ? runReplayAction(replayKey, 'replace', start) : start())
-      .catch(error => { if (!detailVisible || isReplaying(studentId, stableSetId)) showActionError(error); })
+      .catch(showActionError)
       .finally(() => setIsPreparing(false));
   };
   const waitingForInput = useRef(false);
@@ -281,7 +292,8 @@ export function VideoAttachmentControls({
       if (confirmed) await videoUploadManager.remove(identity, confirmed);
       else await videoUploadManager.remove(identity);
     } catch (error) {
-      if (confirmed ? isReplaying(studentId, stableSetId) : mounted.current) showActionError(error);
+      // The replay reports through a system alert, which still shows after it closes.
+      if (confirmed || mounted.current) showActionError(error);
     }
   };
   const localUri = record.localUri ?? record.source?.uri ?? null;

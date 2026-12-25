@@ -101,9 +101,6 @@ const attachmentEdits = new Map<string, Map<symbol, SetLogUpsertRequest | undefi
 
 // Viewing does not count as a pending edit for the workout completion gate.
 const replaying = new Map<string, VideoAttachmentSet | null>();
-export function isReplaying(studentId: string, stableSetId: string) {
-  return replaying.has(uploadKey(studentId, stableSetId));
-}
 
 export function holdReplayAttachment(studentId: string, stableSetId: string) {
   const key = uploadKey(studentId, stableSetId);

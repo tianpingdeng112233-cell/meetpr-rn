@@ -498,8 +498,9 @@ async function removeRecord(id: UploadIdentity, confirmed?: VideoUploadRecord): 
     await uploadsRepository.remove(record.attachmentId).catch((error) => {
       if (!(error instanceof ApiError && error.status === 404)) throw error;
     });
-  checkedRecord();
   removedVideoUris(record).forEach(deleteLocalVideo);
+  const current = recordFor(id);
+  if (current && !sameVideo(record, current)) return;
   pendingPhotoSaves.delete(keyFor(id));
   dispatch(id, { type: 'remove' });
   notify(id.studentId);

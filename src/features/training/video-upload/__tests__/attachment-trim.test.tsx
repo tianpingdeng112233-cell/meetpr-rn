@@ -925,8 +925,14 @@ test('136R2 replacement copying locks actions even after closing and reopening',
   await act(async () => trim.props.onLoad?.({ duration: 8 } as never));
   await press(t('student.videoTrimView.copy003'));
   await act(async () => renderer.update(screen(2)));
+  const remove = () => renderer.root.findByProps({ testID: 'replay-delete' });
   try {
-    expect(renderer.root.findByProps({ testID: 'replay-delete' }).props.disabled).toBe(true);
+    expect(remove().props.disabled).toBe(true);
+    // The upload itself can wait for a network. A wrong pick must stay removable meanwhile.
+    await act(async () => { useVideoUploadStore.getState().dispatch('trim-student', 'trim-set', { type: 'attach', source: {
+      uri: 'file:///documents/new.mp4', width: 1, height: 1, durationMs: 1000, mimeType: 'video/mp4', fileName: null, codec: null, rotationDegrees: 0,
+    } }); });
+    expect(remove().props.disabled).toBe(false);
   } finally { await act(async () => { finish(); }); }
-  expect(renderer.root.findByProps({ testID: 'replay-delete' }).props.disabled).toBe(false);
+  expect(remove().props.disabled).toBe(false);
 });

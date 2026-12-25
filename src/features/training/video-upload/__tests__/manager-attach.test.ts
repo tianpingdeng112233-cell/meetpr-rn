@@ -909,12 +909,43 @@ test('136R2 a queued deletion of A cannot stop or remove its replacement B', asy
   expect(mockFiles.get(current.localUri!)).toBe(350000);
 });
 
-test('136R2 a stale delete cannot remove a different attachment with the same timestamp', async () => {
-  const original = { ...EMPTY_VIDEO_UPLOAD, status: 'uploaded' as const, createdAt: 1, attachmentId: 'old', setLogId: 'log' };
-  const replacement = { ...original, attachmentId: 'new' };
-  useVideoUploadStore.setState({ hydrated: true, records: { 'student:set': replacement } });
-  jest.mocked(uploadsRepository.remove).mockClear();
-  await expect(videoUploadManager.remove(id, original)).rejects.toThrow();
-  expect(uploadsRepository.remove).not.toHaveBeenCalled();
-  expect(useVideoUploadStore.getState().records['student:set']).toBe(replacement);
+test('136R3 a stale delete cannot remove a replacement picked in the same millisecond', async () => {
+  const now = jest.spyOn(Date, 'now').mockReturnValue(1000);
+  try {
+    await videoUploadManager.attach(id, source, async () => 'log');
+    const original = useVideoUploadStore.getState().records['student:set'];
+    mockFiles.set('file:///second.mp4', 350000);
+    await videoUploadManager.attach(id, { ...source, uri: 'file:///second.mp4' }, async () => 'log');
+    const replacement = useVideoUploadStore.getState().records['student:set'];
+    jest.mocked(uploadsRepository.remove).mockClear();
+    await expect(videoUploadManager.remove(id, original)).rejects.toThrow();
+    expect(uploadsRepository.remove).not.toHaveBeenCalled();
+    expect(useVideoUploadStore.getState().records['student:set']).toBe(replacement);
+  } finally { now.mockRestore(); }
+});
+
+test('136R3 deleting while the server opens the upload still removes the video', async () => {
+  let open!: () => void;
+  const session = { attachment_id: 'late', upload_id: 'upload', part_urls: [{ part_number: 1, url: 'https://part.test/1' }] };
+  const started = new Promise<void>(resolve => {
+    jest.mocked(uploadsRepository.initiate).mockImplementationOnce(() => { resolve(); return new Promise(done => { open = () => done(session); }); });
+  });
+  const attaching = videoUploadManager.attach(id, source, async () => 'log');
+  await started;
+  const deletion = videoUploadManager.remove(id, useVideoUploadStore.getState().records['student:set']);
+  // The session is still saved after the cancel, so the record gains an attachment id.
+  open();
+  await Promise.all([attaching, deletion]);
+  expect(useVideoUploadStore.getState().records['student:set']).toBeUndefined();
+});
+
+test('136R3 retiring the local copy during a confirmed delete does not bring the video back', async () => {
+  await videoUploadManager.attach(id, source, async () => 'log');
+  const delivered = useVideoUploadStore.getState().records['student:set'];
+  expect(delivered.status).toBe('uploaded');
+  jest.mocked(uploadsRepository.remove).mockImplementationOnce(async () => {
+    useVideoUploadStore.getState().dispatch('student', 'set', { type: 'localCleared' });
+  });
+  await videoUploadManager.remove(id, delivered);
+  expect(useVideoUploadStore.getState().records['student:set']).toBeUndefined();
 });

@@ -39,17 +39,6 @@ export function TrainingReplay({ state, record, editable, busy, badge, localUri,
   const reduced = useReducedMotion();
   const insets = useSafeAreaInsets();
   const { width, fontScale } = useWindowDimensions();
-  const [clip, setClip] = useState({ record, version: 0 });
-  const previous = clip.record;
-  if (!sameVideo(previous, record) || previous.status !== record.status) {
-    // Preparing, delivering and retiring a local copy leave the decoder running.
-    // A different clip can have the same creation timestamp.
-    const replaced = previous.createdAt !== record.createdAt ||
-      (record.source && record.source.uri !== previous.source?.uri) ||
-      (previous.localUri && record.localUri && previous.localUri !== record.localUri) ||
-      (previous.status === 'uploaded' && record.status === 'uploaded' && previous.attachmentId !== record.attachmentId);
-    setClip({ record, version: replaced ? clip.version + 1 : clip.version });
-  }
   const [confirm, setConfirm] = useState<VideoUploadRecord | null>(null);
   if (confirm && (!editable || !sameVideo(confirm, record))) setConfirm(null);
   const disabled = busy || !!working;
@@ -69,7 +58,7 @@ export function TrainingReplay({ state, record, editable, busy, badge, localUri,
     <ColorSchemeProvider scheme="dark">
       <StatusBar style="light" />
       <View style={{ flex: 1, backgroundColor: 'black' }}>
-        <ReplayVideo key={clip.version} localUri={localUri} attachmentId={attachmentId} badge={badge}
+        <ReplayVideo key={record.createdAt} localUri={localUri} attachmentId={attachmentId} badge={badge}
           onClose={onClose} suspended={suspended} />
         <View style={{ backgroundColor: replayColors.panel, borderTopColor: '#FFFFFF14', borderTopWidth: StyleSheet.hairlineWidth,
           paddingLeft: 18 + insets.left, paddingRight: 8 + insets.right, paddingTop: 12, paddingBottom: 16 + insets.bottom,

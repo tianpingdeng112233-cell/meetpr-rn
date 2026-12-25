@@ -411,13 +411,13 @@ test('136R2 delete confirmation expires when the local clip changes', async () =
   await press('Not uploaded');
   await press('Delete');
   expect(renderer.root.findAllByType(Modal)).toHaveLength(2);
-  await act(async () => useVideoUploadStore.setState({ records: { 'student:one': { ...original, localUri: 'file:///b.mp4' } } }));
+  await act(async () => useVideoUploadStore.setState({ records: { 'student:one': { ...original, createdAt: 2, localUri: 'file:///b.mp4' } } }));
   expect(renderer.root.findAllByType(Modal)).toHaveLength(1);
   expect(renderer.root.findAllByProps({ testID: 'replay-confirm-delete' })).toHaveLength(0);
   expect(renderer.root.findByType(Video).props.source.uri).toBe('file:///b.mp4');
 });
 
-test('136R2 replacing a delivered clip with the same timestamp changes the picture before another delete', async () => {
+test('136R2 replacing a delivered clip changes the picture before another delete', async () => {
   const original = { ...EMPTY_VIDEO_UPLOAD, createdAt: 1, status: 'uploaded' as const, attachmentId: 'a', setLogId: 'log' };
   useVideoUploadStore.setState({ records: { 'student:one': original } });
   jest.mocked(uploadsRepository.url).mockImplementation(async id => ({ url: 'https://video.test/' + id, expires_in: 900 }));
@@ -425,7 +425,7 @@ test('136R2 replacing a delivered clip with the same timestamp changes the pictu
   await press('Delivered to coach');
   await press('Delete');
   expect(renderer.root.findByType(Video).props.source.uri).toBe('https://video.test/a');
-  await act(async () => useVideoUploadStore.setState({ records: { 'student:one': { ...original, attachmentId: 'b' } } }));
+  await act(async () => useVideoUploadStore.setState({ records: { 'student:one': { ...original, createdAt: 2, attachmentId: 'b' } } }));
   expect(renderer.root.findAllByType(Modal)).toHaveLength(1);
   expect(renderer.root.findByType(Video).props.source.uri).toBe('https://video.test/b');
 });
