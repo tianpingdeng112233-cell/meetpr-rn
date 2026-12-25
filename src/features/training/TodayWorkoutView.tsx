@@ -42,7 +42,7 @@ import { ActivityIndicator, Alert, AppState, RefreshControl, ScrollView, StyleSh
 import { isAccessoryExercise } from './accessory-quick-log';
 import { effortFields, type EffortKind } from './actual-effort';
 import { rangeIntensities } from '@/domain/e1rm/suggested-weight-range';
-import { allDayLogRequest, allDayWeightRanges, buildAllDaySheet, completionWrites, holdCompletionBody, indexRangeHistory, prescribedWarmups, rangeLogSnapshot } from './all-day-sheet';
+import { allDayLogRequest, allDayWeightRanges, buildAllDaySheet, completionWrites, holdCompletionBody, indexRangeHistory, isUnrecordedExtra, nextUnfinishedExercise, prescribedWarmups, rangeLogSnapshot } from './all-day-sheet';
 import type { AddedSetSwipeOffer } from './AddedSetSwipeRow';
 import { AllDayBody, useAllDayEditor } from './AllDayBody';
 import { completionError } from './completion-errors';
@@ -109,7 +109,8 @@ export function TodayWorkoutView() {
   const accessoryPad = useRef<{ row: View; top: number } | null>(null);
   const workoutContent = useRef<View>(null!);
   const userScrolling = useRef(false);
-  const completedRowToReveal = useRef<string | null>(null);
+  const afterScroll = useRef<(() => void) | null>(null);
+  const exerciseTitles = useRef(new Map<string, View>());
   const [completionDockHeight, setCompletionDockHeight] = useState(spacing.completionControlHeight + spacing.md * 2 + StyleSheet.hairlineWidth);
   const revealAccessoryRow = useCallback(() => {
     const target = accessoryPad.current;
@@ -134,7 +135,6 @@ export function TodayWorkoutView() {
   const onAccessoryPadLayout = useCallback((row: View | null, panel: { top: number; height: number } | null) => {
     accessoryPad.current = row && panel ? { row, top: panel.top } : null;
     if (row && panel) {
-      completedRowToReveal.current = null;
       // The native scroll range changes when the keypad takes its place below the list.
       requestAnimationFrame(revealAccessoryRow);
     }
@@ -330,14 +330,56 @@ export function TodayWorkoutView() {
     : null;
   const editable = Boolean(plan && planDay && canWriteTrainingDay({ ...plan, days: orderedDays }, planDay.id, clockNow));
   const reviewKey = `${studentId}:${selectedDayID}`;
+  const [advance, setAdvance] = useState<{
+    key: string; id: string; stage: 'saving' | 'waiting' | 'ready'; taps: readonly number[];
+  }>();
+  const lastTap = useRef(0);
+  useEffect(() => {
+    if (advance?.stage !== 'waiting') return;
+    const timer = setTimeout(() => {
+      setAdvance(current => current === advance ? { ...current, stage: 'ready' } : current);
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [advance]);
   const [swipeOffer, setSwipeOffer] = useState<AddedSetSwipeOffer | null>(null);
 
-  // Undefined means the current visit is still loading. Null is an explicit collapse.
-  const [expansion, setExpansion] = useState<{ key: string; id?: string | null; provisional?: boolean }>({ key: reviewKey });
-  if (expansion.key !== reviewKey) setExpansion({ key: reviewKey });
-  const expand = (id: string | null) => setExpansion(current => current.key === reviewKey ? { key: reviewKey, id } : current);
-  const reminder = useFinishReminder(studentId);
   const reduced = useReducedMotion();
+  // Undefined means the current visit is still loading. Null is an explicit collapse.
+  const [expansion, setExpansion] = useState<{ key: string; id?: string | null; provisional?: boolean; reveal?: { inset: number; animated: boolean } }>({ key: reviewKey });
+  if (expansion.key !== reviewKey) setExpansion({ key: reviewKey });
+  const expand = (id: string | null, reveal = false) => setExpansion(current => current.key === reviewKey
+    ? { key: reviewKey, id, reveal: reveal ? { inset: completionDockHeight, animated: !reduced } : undefined } : current);
+  useEffect(() => {
+    if (!expansion.reveal || !expansion.id) return;
+    const { inset, animated } = expansion.reveal;
+    const title = exerciseTitles.current.get(expansion.id);
+    const scroll = workoutScroll.current;
+    const content = workoutContent.current;
+    const viewport = scroll?.getNativeScrollRef?.();
+    if (!scroll || !content || !viewport || !title) return;
+    let active = true;
+    // Measure after both blocks have laid out. The fixed completion dock covers the bottom of the scroll view.
+    let frame: number;
+    const reveal = () => {
+      if (!active) return;
+      if (userScrolling.current) { afterScroll.current = schedule; return; }
+      title.measureInWindow((_x, y, _width, height) => {
+        if (!active || !height) return;
+        viewport.measureInWindow((_left, top, _w, h) => {
+          if (!active || (y >= top && y + height <= top + h - inset)) return;
+          title.measureLayout(content, (_x, contentY) => {
+            if (!active) return;
+            if (userScrolling.current) afterScroll.current = schedule;
+            else scroll.scrollTo({ y: Math.max(0, contentY - spacing.base), animated });
+          });
+        });
+      });
+    };
+    const schedule = () => { frame = requestAnimationFrame(reveal); };
+    schedule();
+    return () => { active = false; afterScroll.current = null; cancelAnimationFrame(frame); };
+  }, [expansion]);
+  const reminder = useFinishReminder(studentId);
   const [confirmDay, setConfirmDay] = useState<string>();
   const [fillingDay, setFillingDay] = useState<string>();
   const submitting = useRef(false);
@@ -700,6 +742,13 @@ export function TodayWorkoutView() {
     });
   },[trainingVisible,foreground,phase]);
   useEffect(() => { measureNoteEntries(); },[measureNoteEntries]);
+  const onScrollEnd = () => {
+    userScrolling.current = false;
+    const resume = afterScroll.current;
+    afterScroll.current = null;
+    resume?.();
+    measureNoteEntries();
+  };
   const state: TrainingLoadState =
     (!hasShownWorkoutForStudent && waitingForRanges) || (syncReadyOwner !== studentId) || (!savedWorkout.ready && !plansQuery.data) ||
     (!selectedPlan && plansQuery.isLoading) ||
@@ -797,6 +846,7 @@ export function TodayWorkoutView() {
   const requestFinish = (confirmed = false, skip = false) => {
     if (!planDay || submitting.current || dayLocked || completion.isPending || undoCompletion.isPending ||
       syncCompletionState === 'syncing' || syncCompletionState === 'reward') return;
+    setAdvance(undefined);
     if (!confirmed && syncCompletionState !== 'failed' && reminder.enabled && progress.done < progress.total) {
       setConfirmDay(reviewKey);
       return;
@@ -954,6 +1004,7 @@ export function TodayWorkoutView() {
         });
         const nextStatus = setResultStatus(request);
         if (!input.attachmentOnly && hasNewSetResult(draft.status, nextStatus)) planNotice.trained();
+        const rowsNow = accessoryDraftsRef.current;
         const nextDrafts = currentDrafts.map((candidate) =>
           candidate.stableSetId === draft.stableSetId
             ? ({
@@ -1007,6 +1058,8 @@ export function TodayWorkoutView() {
           hasPendingPrescribedSets = rows.some(needsSetResult);
           if (rows.length && !hasPendingPrescribedSets && useSessionStore.getState().user?.id === studentId) {
             setRequestedDayID(planDay.id);
+            setAdvance(undefined);
+            if (needsSetResult(draft)) expand(null);
             setRestCompletionSignal(value => value + 1);
             if (!reduced && progress.total) setFillingDay(reviewKey);
             void completionCoordinator.begin(planDay.id, false, videoContext, undefined, true)
@@ -1053,7 +1106,11 @@ export function TodayWorkoutView() {
           }
 
         }
-        return { id: response.id, hasPendingPrescribedSets };
+        // Several taps can share one render, so look at the other sets as they were when this one was saved.
+        // An added set still to be done keeps the exercise open.
+        const finishedExercise = needsSetResult(draft) && !rowsNow.some(row => row.exercise.id === draft.exercise.id &&
+          row.stableSetId !== draft.stableSetId && (needsSetResult(row) || isUnrecordedExtra(row)));
+        return { id: response.id, hasPendingPrescribedSets, finishedExercise };
       } catch (error) {
         if (!input.attachmentOnly && !input.quickLogDate) Alert.alert(t('student.setEntrySheet.copy010'), saveErrorCopy(error), [
           { text: t('student.restTimerExplanationView.copy005') },
@@ -1121,17 +1178,59 @@ export function TodayWorkoutView() {
       setExpansion({ key: reviewKey, id: current ? current.exercise.id : null, provisional: !freshRows });
     }
   }
+  // Resolve the destination on the latest sheet, after the last write and any intervening refresh.
+  if (advance) {
+    if (advance.key !== reviewKey || !trainingVisible || !foreground || !editable || trainingModalVisible ||
+        editor.editing || noteRow || pickerVisible || confirming || dayLocked || syncCompletionState === 'syncing' || planDay?.completed_at) {
+      setAdvance(undefined);
+    } else if (advance.stage === 'ready') {
+      setAdvance(undefined);
+      if (sheet.exercises.some(block => block.exercise.id === advance.id && block.node === 'complete')) {
+        expand(nextUnfinishedExercise(sheet.exercises, advance.id), true);
+      }
+    }
+  }
+  // Opening another exercise takes over from a whole-exercise check that is still saving.
+  const supersedeCheck = () => { exerciseCheckVersions.current[reviewKey] = (exerciseCheckVersions.current[reviewKey] ?? 0) + 1; };
+  const startSingleResult = (row: WorkoutSetDraft) => {
+    if (row.status === 'failed') setAdvance(current => current?.id === row.exercise.id ? undefined : current);
+    if (row.kind || planDay?.completed_at || !needsSetResult(row)) return;
+    const id = row.exercise.id;
+    const tap = ++lastTap.current;
+    setAdvance(current => ({ key: reviewKey, id, stage: 'saving',
+      taps: current?.key === reviewKey && current.id === id && current.stage === 'saving' ? [...current.taps, tap] : [tap] }));
+    // A save that outlives a cancelled advance is not listed in the next one, so it cannot end it.
+    return (finished: boolean) => setAdvance(current => {
+      if (current?.stage !== 'saving' || !current.taps.includes(tap)) return current;
+      if (finished) return { ...current, stage: 'waiting' };
+      return current.taps.length > 1 ? { ...current, taps: current.taps.filter(item => item !== tap) } : undefined;
+    });
+  };
   const toggleExercise = async (id: string) => {
+    setAdvance(undefined);
     const version = (exerciseCheckVersions.current[reviewKey] ?? 0) + 1;
     exerciseCheckVersions.current[reviewKey] = version;
     const checkKey = `${reviewKey}:${id}`;
     exerciseCheckOperations.current[checkKey] = version;
+    const block = sheet.exercises.find(item => item.exercise.id === id);
+    if (!block) return;
+    const prescribed = block.rows.some(row => !row.kind);
+    const clearCheck = () => setCheckedExercises(current => {
+      const checks = { ...current[reviewKey] };
+      delete checks[id];
+      return { ...current, [reviewKey]: checks };
+    });
     const check = (value: boolean) => setCheckedExercises(current => ({
       ...current, [reviewKey]: { ...current[reviewKey], [id]: value },
     }));
-    if (sheet.exercises.find(block => block.exercise.id === id)?.node === 'complete') {
-      check(false);
-      expand(id);
+    if (block.node === 'complete') {
+      if (prescribed && !checkedExercises[reviewKey]?.[id] && !block.rows.some(isUnrecordedExtra)) {
+        expand(block.collapsed ? id : null);
+      } else {
+        // Unchecking lets the next check record an added set. It also undoes an exercise without prescriptions.
+        check(false);
+        expand(id);
+      }
       return;
     }
     check(true);
@@ -1143,14 +1242,17 @@ export function TodayWorkoutView() {
         await saveRow(row, request);
         if (row.status === 'pending') affected.push(row);
       }
-      if (exerciseCheckOperations.current[checkKey] === version) Vibration.vibrate(15);
+      if (exerciseCheckOperations.current[checkKey] === version) {
+        if (prescribed) clearCheck();
+        Vibration.vibrate(15);
+      }
       if (exerciseCheckVersions.current[reviewKey] !== version) return;
-      const index = sheet.exercises.findIndex(block => block.exercise.id === id);
-      const following = index < 0 ? null : sheet.exercises[index + 1]?.exercise.id ?? null;
-      expand(following);
+      if (planDay && !planDay.completed_at && completionGate.intent(planDay.id)) expand(null);
+      // Keep an advance the athlete has since started on another exercise.
+      else setAdvance(current => current?.key === reviewKey && current.id !== id ? current : { key: reviewKey, id, stage: 'ready', taps: [] });
     }
     catch {
-      if (exerciseCheckOperations.current[checkKey] === version) check(false);
+      if (exerciseCheckOperations.current[checkKey] === version) clearCheck();
     } finally { recordExercise(affected); }
   };
   const requestRemoval = (rows: readonly WorkoutSetDraft[], wholeExercise: boolean) => {
@@ -1262,10 +1364,10 @@ export function TodayWorkoutView() {
         </Pressable> : null}
       </View>
       <View style={{ flex: 1 }} onTouchEnd={() => editor.pad.current?.dismiss()}><ScrollView key={`${studentId}:${plan?.id}:${selectedDayID}`} scrollEnabled={!dragLocked} refreshControl={<RefreshControl enabled={!dragLocked} refreshing={refreshing} onRefresh={() => void refreshToday()} tintColor={colors.gold500} />} ref={workoutScroll} innerViewRef={workoutContent}
-        onScrollBeginDrag={() => { setSwipeOffer(null); userScrolling.current = true; completedRowToReveal.current = null; }}
-        onScrollEndDrag={() => { userScrolling.current = false; measureNoteEntries(); }}
-        onMomentumScrollBegin={() => { userScrolling.current = true; completedRowToReveal.current = null; }}
-        onMomentumScrollEnd={() => { userScrolling.current = false; measureNoteEntries(); }}
+        onScrollBeginDrag={() => { setSwipeOffer(null); userScrolling.current = true; }}
+        onScrollEndDrag={onScrollEnd}
+        onMomentumScrollBegin={() => { userScrolling.current = true; }}
+        onMomentumScrollEnd={onScrollEnd}
         onContentSizeChange={revealAccessoryRow}
         onLayout={revealAccessoryRow}
         contentContainerStyle={[styles.content, { paddingBottom: editor.editing ? spacing.lg : contentBottomPadding }]}>
@@ -1320,7 +1422,7 @@ export function TodayWorkoutView() {
         {showEmpty && emptyState ? <StudentEmptyState state={emptyState} coachName={coachName} hasCoach={binding.data?.bind_request?.status === 'accepted'} /> : null}
         {state.kind === 'loaded' && !showEmpty ? (
           <>
-            <AllDayBody swipeOffer={swipeOffer} onVideoActivity={onVideoActivity} key={startKey} sheet={sheet} editable={editable} studentId={studentId} unit={workoutProfile?.unit_preference === 'lb' ? 'lb' : 'kg'}
+            <AllDayBody keepNoteOpen={advance?.id} swipeOffer={swipeOffer} onVideoActivity={onVideoActivity} key={startKey} sheet={sheet} editable={editable} studentId={studentId} unit={workoutProfile?.unit_preference === 'lb' ? 'lb' : 'kg'}
               title={planDay && (upcoming || planDay.id !== cursor?.id) && recommendedDate(plan!, planDay) !== today ? (planDay.coach_date ? weekDateLabel(recommendedDate(plan!, planDay)) : dayCode(planDay, orderedDays)) : t('training.allDay.today')}
               exerciseName={id => exerciseTitle(resolveExerciseMetadata(id))}
               allowsRIR={id => isAccessoryExercise(resolveExerciseMetadata(id)?.exerciseType)}
@@ -1331,7 +1433,11 @@ export function TodayWorkoutView() {
                 if (expansion.provisional) expand(expansion.id ?? null);
                 const recordSingle = trainingActions.prepareResult('single');
                 const request = { ...allDayLogRequest(row), completed: row.status === 'pending', failed: row.status === 'complete' };
-                void saveRow(row, request).then(({ hasPendingPrescribedSets }) => {
+                const settle = startSingleResult(row);
+                void saveRow(row, request).then(result => {
+                  const { hasPendingPrescribedSets } = result;
+                  // The last set of the day opens the reward instead.
+                  settle?.(hasPendingPrescribedSets && 'finishedExercise' in result && result.finishedExercise === true);
                   recordSingle([row]);
                   if (useSessionStore.getState().user?.id !== studentId) return;
                   if (request.completed) {
@@ -1354,10 +1460,14 @@ export function TodayWorkoutView() {
                       });
                     }
                   }
-                }).catch(() => undefined);
+                }).catch(() => settle?.(false));
               }}
-              onExpand={id => { setSwipeOffer(null); expand(sheet.exercises.find(block => block.exercise.id === id)?.collapsed ? id : null); }}
+              onExpand={id => { supersedeCheck(); setAdvance(undefined); setSwipeOffer(null); expand(sheet.exercises.find(block => block.exercise.id === id)?.collapsed ? id : null); }}
               onToggle={id => { setSwipeOffer(null); void toggleExercise(id); }}
+              titleRef={(id, view) => {
+                if (view) exerciseTitles.current.set(id, view);
+                else exerciseTitles.current.delete(id);
+              }}
               noteEntry={(row,entry) => {
                 if (entry) noteEntries.current.set(row.exercise.id,{row,entry});
                 else noteEntries.current.delete(row.exercise.id);

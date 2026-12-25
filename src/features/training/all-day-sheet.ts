@@ -190,6 +190,10 @@ export function allDayWeightRanges(
   return ranges;
 }
 
+/** An added set with content that has not been recorded yet. */
+export const isUnrecordedExtra = (row: WorkoutSetDraft) => row.kind === 'extra' && row.status === 'pending' &&
+  Boolean(row.weightText.trim() || row.repsText.trim() || row.rpeText.trim());
+
 export function buildAllDaySheet(planDay: PlanDay, logs: readonly SetLog[], suggestions: readonly AllDayWeightSuggestion[],
   options: ReferenceDisplay & RangeDisplay & { accessoryHistory?: AccessoryWeightHistory; effortPreferences?: Readonly<Record<string, EffortKind>>; drafts?: readonly WorkoutSetDraft[]; exerciseChecks?: Readonly<Record<string, boolean>>; expandedExerciseId?: string | null } = {}): AllDaySheet {
   const drafts = options.drafts ?? [...synthesizeDrafts(planDay, logs), ...studentAddedDrafts(planDay.id, logs)];
@@ -225,7 +229,11 @@ export function buildAllDaySheet(planDay: PlanDay, logs: readonly SetLog[], sugg
   return { ranges: options.ranges, pendingRanges: options.pendingRanges, waitingForRanges: options.waitingForRanges, exercises: exercises.map((exercise, index) => {
     const exerciseRows = rows.filter(row => row.exercise.id === exercise.id).sort((a, b) => Number(b.kind === 'warmup') - Number(a.kind === 'warmup') || a.setIndex - b.setIndex);
     const prescribed = exerciseRows.filter(row => !row.kind);
-    const complete = Boolean(planDay.completed_at) || (options.exerciseChecks?.[exercise.id] ?? (prescribed.length > 0 && prescribed.every(row => !needsSetResult(row))));
+    // The sets decide. A positive check is only a preview while a whole exercise is being saved. A negative one
+    // counts while an added set waits to be recorded, and can no longer keep 4/4 exercises unfinished.
+    const checked = options.exerciseChecks?.[exercise.id];
+    const complete = Boolean(planDay.completed_at) || checked === true || (prescribed.length > 0 &&
+      prescribed.every(row => !needsSetResult(row)) && !(checked === false && exerciseRows.some(isUnrecordedExtra)));
     const node = complete ? 'complete' : hasCurrent ? 'pending' : 'current';
     if (!complete) hasCurrent = true;
     return { exercise, rows: exerciseRows, collapsed: exercise.id !== expandedId,
@@ -262,4 +270,11 @@ export function holdCompletionBody(rows: readonly WorkoutSetDraft[]): Completion
       ...(rpe != null ? { rpe } : {}) }];
   });
   return { fill_remaining: true, ...(fill.length ? { fill } : {}) };
+}
+
+export function nextUnfinishedExercise(blocks: readonly AllDayExercise[], id: string): string | null {
+  const index = blocks.findIndex(block => block.exercise.id === id);
+  if (index < 0) return null;
+  const unfinished = (block: AllDayExercise) => block.node !== 'complete';
+  return (blocks.slice(index + 1).find(unfinished) ?? blocks.slice(0, index).find(unfinished))?.exercise.id ?? null;
 }
