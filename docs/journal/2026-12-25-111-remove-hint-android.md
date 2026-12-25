@@ -11,3 +11,5 @@
 按圆盘到圆环和实测文字矩形的距离避让，保存失败时另留错误文字高度。两侧都放不下则隐藏提醒。长按、齿轮、已看记录和 guide 沿用原流程。
 先红后绿。定向 Jest（rest-timer、rest-timer-session、quick-log-entry，--watchman=false --runInBand）33/33 通过，npx tsc --noEmit、改动 TSX 的 ESLint、npm run i18n:zh-Hant -- --check 通过。
 按卡未跑全量测试、构建或模拟器。窗口测量和点击由 Jest 模拟，深浅色实机对位、触摸与 TalkBack 待验。
+
+收货（12-25，模拟器演示包，JS 换进 CN29 同壳）：首次亮环与提醒、点亮着的圆环收起且不开始计时、长按重开无提醒、360×640dp 设置盘上移不压圆环，均亲眼看过；上一轮已看过打勾自动计时。CI 全绿。未验：真机、TalkBack、深色、线上老账号升级第一屏（已看记录与休息设置的兼容只有测试覆盖）。
