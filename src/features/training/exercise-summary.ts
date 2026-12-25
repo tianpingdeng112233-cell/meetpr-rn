@@ -21,6 +21,15 @@ export type ExerciseSummaryOptions = {
 };
 type Suggestion = { plan_set_id: string; weight_kg: string };
 
+/** Extra sets inherit only the last prescribed working set's load display. */
+export function extraSetsUseBodyweight(sets: readonly PlanSet[]) {
+  let last: PlanSet | undefined;
+  for (const set of sets) {
+    if (set.set_type !== 'warmup' && (!last || set.set_number > last.set_number)) last = set;
+  }
+  return last != null && effectiveLoadMode(last) === 'bodyweight';
+}
+
 function compress(values: string[], changed: boolean[]): SummaryPart[] {
   const runs: { text: string; count: number; changed: boolean }[] = [];
   values.forEach((text, index) => {
@@ -53,7 +62,8 @@ export function summarizeExercise(sets: readonly PlanSet[], logs: readonly Exerc
   const ordered = [...sets].sort((a, b) => a.set_number - b.set_number);
   const indices = [...new Set([...ordered.map((_, index) => index), ...logs.map(log => log.set_index)])].sort((a, b) => a - b);
   if (!indices.length) return [{ setsReps: '—', load: labels.unrecorded, effort: `${(options.effortKinds?.[0] ?? 'rpe').toUpperCase()} —`, effortChanged: false, repsChanged: false, short: false, loadChanged: false, intensityOnly: false, loadParts: [{ text: labels.unrecorded, changed: false }] }];
-  const onlyBodyweight = indices.length === ordered.length &&
+  const bodyweightExtras = extraSetsUseBodyweight(ordered);
+  const onlyBodyweight = ordered.length > 0 &&
     ordered.every(set => set.set_type !== 'warmup' && effectiveLoadMode(set) === 'bodyweight');
   // Keep the legacy compression for plans without an in-exercise top-set reference.
   const segmented =
@@ -103,7 +113,7 @@ export function summarizeExercise(sets: readonly PlanSet[], logs: readonly Exerc
     const differences = actual && set ? prescriptionDifferences(actual, set) : null;
     const short = Boolean(actual && set && actual.reps < p.reps);
     const repsChanged = differences?.reps != null;
-    const bodyweight = p.loadMode === 'bodyweight' && set.set_type !== 'warmup';
+    const bodyweight = set ? p.loadMode === 'bodyweight' && set.set_type !== 'warmup' : bodyweightExtras;
     const weightChanged = !bodyweight && differences?.weight != null;
     const loadChanged = weightChanged || differences?.effort != null;
     if (actual) {

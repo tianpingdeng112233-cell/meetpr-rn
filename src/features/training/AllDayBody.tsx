@@ -23,7 +23,7 @@ import type { WorkoutSetDraft } from './model';
 import { VideoAttachmentControls } from './video-upload/VideoAttachmentControls';
 import { CompletedSetVideo, CompletedVideoGroup, CompletedVideoReplayProvider } from './video-upload/CompletedVideoReplay';
 import { allDayLogRequest } from './all-day-sheet';
-import { summarizeExercise, wrapSummaryLoad, type ExerciseSummaryActual } from './exercise-summary';
+import { extraSetsUseBodyweight, summarizeExercise, wrapSummaryLoad, type ExerciseSummaryActual } from './exercise-summary';
 import { workoutCoachNotes } from './coach-notes';
 import { metricDisplay, metricStored, POUNDS_PER_KG } from '@/domain/measurement';
 
@@ -32,7 +32,8 @@ const singleLine = { numberOfLines: 1, adjustsFontSizeToFit: true };
 const leadingCell = { ...cell, width: spacing.xxl, alignItems: 'center' } as const;
 
 function isBodyweightRow(row: WorkoutSetDraft) {
-  return row.kind !== 'warmup' && row.planSet.set_type !== 'warmup' && effectiveLoadMode(row.planSet) === 'bodyweight';
+  if (row.kind === 'extra') return extraSetsUseBodyweight(row.exercise.sets);
+  return !row.kind && row.planSet.set_type !== 'warmup' && effectiveLoadMode(row.planSet) === 'bodyweight';
 }
 
 function displayWeight(text: string, unit: 'kg' | 'lb') {
@@ -341,13 +342,12 @@ export function AllDayBody({ swipeOffer, onVideoActivity, sheet, editable, stude
                       accessibilityActions={removable ? [{ name: 'remove', label: t('student.added.removeSet') }] : []}
                       onAccessibilityAction={event => { if (removable && event.nativeEvent.actionName === 'remove') onRemoveSet(row); }}
                       onPress={() => edit(row)} style={{ ...cell, flex: 1 }}>
-                      {bodyweight ? <View importantForAccessibility="no-hide-descendants" style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      {bodyweight ? <View importantForAccessibility="no-hide-descendants" style={{ flexDirection: 'row', alignItems: added ? 'baseline' : 'center', gap: 6 }}>
                         <Text {...singleLine} maxFontSizeMultiplier={1.2} testID={`all-day-weight-${row.stableSetId}`}
                           style={{ ...font.body(15, 'semibold'), color: colors.textPrimary }}>{t('loadTypes.bodyweightShort')}</Text>
-                        {added ? <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 3, flexShrink: 1 }}>
-                          <Text {...singleLine} style={{ ...font.body(14, 'semibold'), flexShrink: 1, color: colors.textPrimary }}>{`+${added}`}</Text>
-                          <Text {...singleLine} maxFontSizeMultiplier={1.2} style={{ ...font.body(12), color: colors.textMuted }}>{unit}</Text>
-                        </View> : editable && row.status === 'pending' ? <View style={{ height: 28, borderRadius: 14, borderWidth: 1,
+                        {added ? <Text {...singleLine} maxFontSizeMultiplier={1.2} style={{ ...font.body(14, 'semibold'), flexShrink: 1, color: colors.textPrimary }}>
+                          {`+${added}`}<Text style={{ ...font.body(12), color: colors.textMuted }}>{` ${unit}`}</Text>
+                        </Text> : editable && row.status === 'pending' ? <View style={{ height: 28, borderRadius: 14, borderWidth: 1,
                           borderColor: colors.gold500, paddingHorizontal: 8, flexShrink: 1, justifyContent: 'center' }}>
                           <Text {...singleLine} maxFontSizeMultiplier={1.2} style={{ ...font.body(13, 'semibold'), color: colors.goldText }}>{`＋ ${unit}`}</Text>
                         </View> : null}
