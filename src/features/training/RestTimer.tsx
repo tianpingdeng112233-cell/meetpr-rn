@@ -23,7 +23,7 @@ import {
 } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import AsyncStorage from "@/demo/storage";
-import { font, useColors, useTheme } from "@/design";
+import { font, useColors } from "@/design";
 import { t } from "@/i18n";
 import { RestTimerSettingsScreen } from "@/features/settings/RestTimerSettingsScreen";
 import {
@@ -141,7 +141,6 @@ export function RestTimer({
   );
   const canPresent = available && appActive;
   const colors = useColors();
-  const { scheme } = useTheme();
   const window = useWindowDimensions();
   const [area, setArea] = useState({
     width: window.width,
@@ -153,15 +152,12 @@ export function RestTimer({
   const [introduction, setIntroduction] = useState<RestRingIntroduction | null>(
     null,
   );
-  const [hint, setHint] = useState(false);
   const [settings, setSettings] = useState<"first" | "manual" | null>(null);
   const [visitVisible, setVisitVisible] = useState(canPresent);
   if (visitVisible !== canPresent) {
     setVisitVisible(canPresent);
-    if (canPresent) {
-      const pending = introduction?.snapshot();
-      if (settings !== "manual") setSettings(pending?.settings ? "first" : null);
-      setHint(pending?.hint ?? false);
+    if (canPresent && settings !== "manual") {
+      setSettings(introduction?.snapshot().settings ? "first" : null);
     }
   }
   const [expanded, setExpanded] = useState(false);
@@ -264,7 +260,6 @@ export function RestTimer({
         session.setAlerts(saved);
         setIntroduction(intro);
         setSettings(intro.snapshot().settings ? "first" : null);
-        setHint(intro.snapshot().hint);
         try {
           const savedPosition = rawPosition ? JSON.parse(rawPosition) : null;
           if (
@@ -329,7 +324,6 @@ export function RestTimer({
       }
       pendingCheck.current = null;
       const fields = timerContext(target);
-      setHint(false);
       session.start(
         resolveRestSeconds({ ...target, preference }),
         target.exerciseName,
@@ -356,7 +350,6 @@ export function RestTimer({
   );
   const openSettings = () => {
     studentAction("timer", { ...context, stage: "open" });
-    setHint(false);
     setExpanded(false);
     setSettings("manual");
   };
@@ -372,7 +365,6 @@ export function RestTimer({
       setLoadAttempt((attempt) => attempt + 1);
       return;
     }
-    setHint(false);
     session.tick();
     const state = session.snapshot();
     if (state.phase === "running") { studentAction("timer", { ...context, stage: "open" }); setExpanded(true); }
@@ -394,7 +386,6 @@ export function RestTimer({
     await introduction?.retryPendingWrite();
     setPreference(next);
     session.setAlerts(next);
-    setHint(introduction?.snapshot().hint ?? false);
     setSettings(null);
   };
   const duration = resolveRestSeconds({
@@ -410,14 +401,9 @@ export function RestTimer({
         0,
         Math.min(1, snapshot.remaining / Math.max(1, snapshot.total)),
       );
-  const ringLeft = drag?.x ?? x;
-  const hintOnRight = ringLeft + RING / 2 < area.width / 2;
-  const hintText = scheme === "light" ? colors.holdTrack : colors.textPrimary;
   const settingsVisible = canPresent && !!preference && settings === "first";
   const busy = running || settingsVisible || settings === "manual";
   useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
-  const hintVisible =
-    canPresent && !!preference && hint && !settings && !running && !done;
   useEffect(() => {
     if (!canPresent || !introduction) return;
     return () => {
@@ -442,61 +428,6 @@ export function RestTimer({
             height: RING,
           }}
         >
-          {hintVisible ? (
-            // Anchored to the ring's inner edge with an 8pt gap; follows drags and flips sides at the midline.
-            <View
-              testID="rest-ring-hint"
-              onLayout={() => {
-                if (introduction?.snapshot().hint) {
-                  void introduction.markHintShown().catch(() => {});
-                }
-              }}
-              pointerEvents="none"
-              style={{
-                position: "absolute",
-                [hintOnRight ? "left" : "right"]: RING + 8,
-                top: 0,
-                height: RING,
-                justifyContent: "center",
-                alignItems: hintOnRight ? "flex-start" : "flex-end",
-                width: area.width - (EDGE * 2 + RING + 8),
-              }}
-            >
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 6,
-                  padding: 10,
-                  borderRadius: 10,
-                  backgroundColor:
-                    scheme === "light"
-                      ? colors.gold200
-                      : colors.surfaceElevated,
-                  borderWidth: scheme === "light" ? 1 : 0,
-                  borderColor: colors.gold500,
-                }}
-              >
-                {hintOnRight ? (
-                  <MaterialCommunityIcons
-                    name="arrow-left"
-                    size={14}
-                    color={hintText}
-                  />
-                ) : null}
-                <Text style={{ ...font.body(12), color: hintText }}>
-                  {t("training.restRing.hint")}
-                </Text>
-                {hintOnRight ? null : (
-                  <MaterialCommunityIcons
-                    name="arrow-right"
-                    size={14}
-                    color={hintText}
-                  />
-                )}
-              </View>
-            </View>
-          ) : null}
           <Animated.View style={{ transform: [{ scale }] }}>
             <Pressable
               testID="rest-ring"
