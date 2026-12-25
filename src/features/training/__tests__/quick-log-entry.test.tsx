@@ -4,10 +4,13 @@ import type { SetLog } from '@/api/domains/sets';
 import { authenticatedRequest, useSessionStore } from '@/api/session';
 import { RestRingIntroduction } from '../rest-timer-session';
 import { TodayWorkoutView } from '@/features/training/TodayWorkoutView';
+import { QuickLogSheet } from '../QuickLogSheet';
+import { makeQuickLogPlan } from '../quick-log';
+import { synthesizeDrafts } from '../drafts';
 import { setLocaleOverride, t } from '@/i18n';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { Alert, Modal } from 'react-native';
+import { Alert, Modal, Text } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
 jest.mock('expo-media-library', () => ({}));
@@ -101,6 +104,21 @@ afterEach(async () => {
   setLocaleOverride(null);
   jest.restoreAllMocks();
   await AsyncStorage.clear();
+});
+
+test('138 quick log keeps the tempo under the exercise name even when the group is skipped', async () => {
+  const exercise = { ...plan.days[0].exercises[0], tempo_label: '3-1-0', tempo_text: 'Lower 3s, Pause 1s, Stand' };
+  const day = { ...plan.days[0], exercises: [exercise] };
+  const initialPlan = makeQuickLogPlan({ plan, day, drafts: synthesizeDrafts(day, []), logs: [] });
+  await act(async () => {
+    renderer = create(<QuickLogSheet initialPlan={initialPlan} dayCode="W1D1" subtitle="Week 1" exerciseName={() => 'Squat'}
+      onSubmit={async () => ({ kind: 'completed' })} onClose={() => {}} />);
+  });
+  const text = () => renderer.root.findAllByType(Text).map(n => [n.props.children].flat().join('')).join('');
+  expect(text()).toContain('Squat3-1-0Lower 3\u2060s, Pause 1\u2060s, Stand');
+  await act(async () => renderer.root.findAll(node => node.props.accessibilityRole === 'checkbox' && node.props.onPress)[0].props.onPress());
+  expect(text()).toContain('Squat3-1-0Lower 3\u2060s, Pause 1\u2060s, Stand');
+  expect(renderer.root.findAllByProps({ accessibilityLabel: 'Squat. 0 / 1 logged. Tempo, Lower 3s, Pause 1s, Stand' }).length).toBeGreaterThan(0);
 });
 
 test('107 retired training entry points are unreachable and only the first unfinished exercise starts expanded', async () => {

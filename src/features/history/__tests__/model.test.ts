@@ -1,6 +1,8 @@
 import { describe, expect, test } from '@jest/globals';
 
 import type { PlanDetail, SetLog } from '@/api/domains';
+import { setLocaleOverride } from '@/i18n';
+import { buildCalendar } from '../calendar/calendar-model';
 import type { E1RMSample, LiftFamily } from '@/domain/e1rm';
 
 import {
@@ -111,6 +113,37 @@ describe('growth summary statistics', () => {
 });
 
 describe('plan-relative week buckets', () => {
+  test.each(['zh', 'en', 'zh-Hant'] as const)('138 weekly history and calendar show one tempo line before notes (%s)', locale => {
+    setLocaleOverride(locale);
+    try {
+      const prefix = { zh: '节奏', en: 'Tempo', 'zh-Hant': '節奏' }[locale];
+      const sentence = '离地到膝盖3秒，锁定，下降，落地停1秒';
+      const cases = [
+        [null, null, null],
+        ['3-0-0-1', sentence, prefix + ' 3-0-0-1' + (locale === 'en' ? ': ' : '：') + sentence],
+        ['3-1-0', null, prefix + ' 3-1-0'],
+        ['2', '触胸暂停2秒', '触胸暂停2秒'],
+        ['10', null, prefix + (locale === 'en' ? ' 10s' : ' 10 秒')],
+        ['0', null, prefix + ' 0'],
+      ];
+      const exercises = cases.map(([tempo_label, tempo_text, hint], index) => ({
+        id: String(index), plan_day_id: 'day', exercise_id: 'squat', is_main_lift: true, sort_order: index,
+        tempo_label, tempo_text, notes: 'stay tight',
+        sets: [makeSet({ coach_note: 'brace' }), makeSet({ set_number: 2, coach_note: index === 1 ? hint : null })],
+      }));
+      const plans = [makePlan([makeDay('day', { exercises })])];
+      const expected = cases.map(([, , hint]) => hint ? [hint, 'stay tight', 'brace'] : ['stay tight', 'brace']);
+      const weeks = buildHistoryWeeks(plans, [], new Map(), '2026-09-07');
+      const calendar = buildCalendar({ plans, logs: [], exerciseNames: new Map() }, '2026-09-07');
+      expect({
+        history: weeks.flatMap(w => w.days).flatMap(d => d.exercises).map(e => e.notes),
+        calendar: calendar.sessions[0].exercises.map(e => e.notes),
+      }).toEqual({ history: expected, calendar: expected });
+    } finally {
+      setLocaleOverride(null);
+    }
+  });
+
   test('a set backfilled on another date remains visible on that actual day', () => {
     const plan = makePlan([makeDay('day', { exercises: [{ id: 'plan-exercise', plan_day_id: 'day', exercise_id: 'squat', is_main_lift: true, sort_order: 0, notes: null, sets: [makeSet()] }] })]);
     const recorded = log('backfill', '2026-09-09', 'squat');

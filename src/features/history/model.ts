@@ -9,6 +9,7 @@ import {
   type E1RMHistoryPoint,
 } from '@/domain/e1rm';
 import { coachNoteWithoutDropHint } from '@/domain/plan/prescription';
+import { historyTempoLine } from '@/domain/plan/presentation';
 import { scheduledDate } from '@/domain/plan/sequence';
 import {
   formatKg,
@@ -226,6 +227,7 @@ export function historyWeekNumber(startDate: string, dateText: string): number {
 
 function notesForExercise(exercise: PlanDetail['days'][number]['exercises'][number]) {
   const values = [
+    historyTempoLine(exercise),
     exercise.notes,
     ...exercise.sets.map(coachNoteWithoutDropHint),
   ].filter((value): value is string => Boolean(value?.trim()));

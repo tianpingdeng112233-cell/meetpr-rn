@@ -47,6 +47,7 @@ export const palette = {
   noteBadge: { light: '#5C3610', dark: '#7A4E1A' },
   noteBadgeText: { light: '#FFFFFF', dark: '#FFF4E0' },
   coachNoteBase: { light: '#E6E9EF', dark: '#212126' },
+  tempoBadge: { light: '#E2E5EA', dark: '#2A2A2F' },
   setCameraBackground: { light: '#EEF0F3', dark: '#26262A' },
   setCameraIcon: { light: '#374151', dark: '#D6D6DA' },
   holdTrack: { light: '#17120A', dark: '#17120A' },

@@ -2179,6 +2179,8 @@
   "training.finish.confirm": "全部完成",
   "training.finish.undo": "復原",
   "training.allDay.coach": "教練",
+  "training.tempo": "節奏",
+  "training.tempo.seconds": "{0} 秒",
   "weekDates.localError": "無法在本機儲存更改",
   "weekDates.adjusted": "已調整",
   "weekDates.told": "✓ 已告訴{0}",

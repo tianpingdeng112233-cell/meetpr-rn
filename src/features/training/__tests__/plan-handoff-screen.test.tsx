@@ -359,18 +359,26 @@ test('121 a background handoff never shows the retired preview dock', async () =
 
 // A finished cycle must not be held by background state left on the phone (Android CN16, first real handoff).
 const finishedPlan = (): PlanDetail => ({ ...plan, days: plan.days.map(day => ({ ...day, completed_at: '2026-09-01T12:00:00Z' })) });
-const slowHandoff = () => {
+const deferHandoff = () => {
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
   const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
   jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
-    if (path.endsWith('/plan-handoff')) await new Promise(resolve => setTimeout(resolve, 60));
+    if (path.endsWith('/plan-handoff')) await pending;
     return original(path, options);
   });
+  return release;
 };
 const finishedColdStart = async () => {
   servedPlan = finishedPlan(); currentPlanID = upcoming.id;
   await saveWorkoutSnapshot(studentId, servedPlan, []);
 };
-const enterAfterSlowHandoff = async () => { await mount(); await enterTraining(); await settle(); await settle(); await settle(); };
+const enterFinishedCycle = async (releaseHandoff?: () => void) => {
+  await mount();
+  await enterTraining();
+  if (releaseHandoff) await act(async () => releaseHandoff());
+  await settle(); await settle(); await settle();
+};
 test('110 a finished cycle hands off on cold start despite a rejected set left in the outbox', async () => {
   await finishedColdStart();
   const day = plan.days[0]; const exercise = day.exercises[0];
@@ -380,13 +388,14 @@ test('110 a finished cycle hands off on cold start despite a rejected set left i
     log: { id: 'local:rejected', student_id: studentId, plan_day_id: null, plan_exercise_id: exercise.id, exercise_id: exercise.exercise_id,
       set_index: 0, weight_kg: '80', reps: 5, rpe: null, completed: true, failed: false, logged_date: '2026-09-01', logged_at: '2026-09-01T12:00:00Z' },
     id: 1, remove: false, status: 'failed', attempts: 1, retryAt: 0 }] }));
-  await enterAfterSlowHandoff();
+  await enterFinishedCycle();
   expect(copy()).toContain('Next block · 4 weeks');
 });
 test('110 a finished cycle hands off on cold start despite a stale waiting video from an earlier day', async () => {
-  await finishedColdStart(); slowHandoff();
+  await finishedColdStart();
+  const releaseHandoff = deferHandoff();
   useVideoUploadStore.setState({ records: { [`${studentId}:stale`]: { ...EMPTY_VIDEO_UPLOAD, status: 'waiting', createdAt: 1 } } });
-  await enterAfterSlowHandoff();
+  await enterFinishedCycle(releaseHandoff);
   expect(copy()).toContain('Next block · 4 weeks');
 });
 test('110 a finished cycle hands off on cold start while the completion gate still holds a day the server already settled', async () => {
@@ -395,20 +404,22 @@ test('110 a finished cycle hands off on cold start while the completion gate sti
   await AsyncStorage.setItem('training.videoUploads.v1', JSON.stringify({ version: 1, records: { [`${studentId}:gate-set`]: { ...EMPTY_VIDEO_UPLOAD, status: 'failed', createdAt: 1, setLogId } } }));
   await AsyncStorage.setItem(`training.completion-gate.v1.${studentId}`, JSON.stringify({ [plan.days[0].id]: { completed: false, released: true,
     video: { sets: [{ stableSetId: 'gate-set', setLogId }], exerciseIds: [], heldAt: Date.now() - 3_600_000, timedOut: true } } }));
-  await enterAfterSlowHandoff();
+  await enterFinishedCycle();
   expect(copy()).toContain('Next block · 4 weeks');
 });
 test('110 a finished cycle still holds while a video upload is in flight', async () => {
-  await finishedColdStart(); slowHandoff();
+  await finishedColdStart();
+  const releaseHandoff = deferHandoff();
   useVideoUploadStore.setState({ records: { [`${studentId}:live`]: { ...EMPTY_VIDEO_UPLOAD, status: 'uploading', createdAt: Date.now() } } });
-  await enterAfterSlowHandoff();
+  await enterFinishedCycle(releaseHandoff);
   expect(copy()).toContain('Strength · 4 weeks');
 });
 test('110 skipping leftover state on a finished cycle reports which state it was', async () => {
-  await finishedColdStart(); slowHandoff();
+  await finishedColdStart();
+  const releaseHandoff = deferHandoff();
   useVideoUploadStore.setState({ records: { [`${studentId}:stale`]: { ...EMPTY_VIDEO_UPLOAD, status: 'waiting', createdAt: 1 } } });
   const tracked = jest.mocked(track);
-  await enterAfterSlowHandoff();
+  await enterFinishedCycle(releaseHandoff);
   expect(copy()).toContain('Next block · 4 weeks');
   expect(tracked).toHaveBeenCalledWith(AnalyticsEvent.ClientError, { domain: 'persistence', code: 'handoff.settled_skip.upload_waiting', screen: 'today_workout' });
 });
@@ -506,9 +517,19 @@ test('121 a past training day with a partial record opens the next plan; its fir
   expect(jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path.endsWith('/complete'))).toHaveLength(0);
 });
 
+function expectedLegacyPlan(input: PlanDetail) {
+  return {
+    ...input,
+    days: input.days.map(day => ({
+      ...day,
+      exercises: day.exercises.map(exercise => ({ ...exercise, tempo: null, tempo_label: null, tempo_text: null })),
+    })),
+  };
+}
+
 test('130 offline snapshots read CN27 plans and preserve reference fields despite an unknown lift', async () => {
   await saveWorkoutSnapshot(studentId, plan);
-  expect((await readWorkoutSnapshot(studentId))?.plan).toEqual(plan);
+  expect((await readWorkoutSnapshot(studentId))?.plan).toEqual(expectedLegacyPlan(plan));
 
   const day = plan.days[0];
   const exercise = day.exercises[0];
@@ -530,15 +551,15 @@ test('130 offline snapshots read CN27 plans and preserve reference fields despit
 
 test('CN28 snapshot keeps old days and coach dates and the new snapshot keeps the date window', async () => {
   await saveWorkoutSnapshot(studentId, plan);
-  expect((await readWorkoutSnapshot(studentId))?.plan).toEqual(plan);
+  expect((await readWorkoutSnapshot(studentId))?.plan).toEqual(expectedLegacyPlan(plan));
   const adjusted = { ...plan, week_date_options: [{ week_number: 1, dates: ['2026-09-01', '2026-09-02'] }],
     days: [{ ...plan.days[0], coach_date: '2026-09-01', shifted_to_date: '2026-09-02' }] };
   await saveWorkoutSnapshot(studentId, adjusted);
   const upgraded = { ...plan, days: adjusted.days };
-  expect((await readWorkoutSnapshot(studentId))?.plan).toEqual(upgraded);
+  expect((await readWorkoutSnapshot(studentId))?.plan).toEqual(expectedLegacyPlan(upgraded));
   const current = { ...upgraded, date_window: { from: '2026-08-31', to: null } };
   await saveWorkoutSnapshot(studentId, current);
-  expect((await readWorkoutSnapshot(studentId))?.plan).toEqual(current);
+  expect((await readWorkoutSnapshot(studentId))?.plan).toEqual(expectedLegacyPlan(current));
 });
 
 test('132 active plan shows the introduction, accepts an accessible move and undoes it locally', async () => {

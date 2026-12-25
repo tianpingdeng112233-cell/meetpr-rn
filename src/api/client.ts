@@ -154,7 +154,7 @@ export async function apiRequest<T = unknown>(
   const headers: Record<string, string> = {
     accept: 'application/json',
     'X-MeetPR-Locale': getLocaleHeader(),
-    'X-MeetPR-Caps': 'set-weight-nullable',
+    'X-MeetPR-Caps': 'set-weight-nullable,tempo',
   };
 
   if (/^\/(?:plans|students\/[^/]+\/(?:plans|plan-handoff))(?:[/?]|$)/.test(path)) {

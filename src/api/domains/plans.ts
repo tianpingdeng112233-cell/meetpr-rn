@@ -76,6 +76,13 @@ export const PlanSetSchema = z.object({
   created_at: TimestampSchema,
 });
 
+// Older snapshots omit these fields. A bad field must not invalidate the workout.
+const tempoText = z.string().nullable().default(null).catch(null).optional();
+const tempoPhases = z.array(z.object({
+  seconds: z.number().int(),
+  phase: z.string().nullable(),
+})).nullable().default(null).catch(null).optional();
+
 export const PlanExerciseSchema = z.object({
   id: UuidSchema,
   row_key: UuidSchema.nullish(),
@@ -84,6 +91,9 @@ export const PlanExerciseSchema = z.object({
   is_main_lift: z.boolean(),
   sort_order: z.number().int(),
   notes: z.string().nullable(),
+  tempo: tempoPhases,
+  tempo_label: tempoText,
+  tempo_text: tempoText,
   sets: z.array(PlanSetSchema),
 });
 
