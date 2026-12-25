@@ -20,6 +20,7 @@ import {
   Vibration,
   View,
   useWindowDimensions,
+  type LayoutRectangle,
 } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import AsyncStorage from "@/demo/storage";
@@ -402,6 +403,13 @@ export function RestTimer({
         Math.min(1, snapshot.remaining / Math.max(1, snapshot.total)),
       );
   const settingsVisible = canPresent && !!preference && settings === "first";
+  const ringAnchor = useRef<View>(null);
+  const [firstRing, setFirstRing] = useState<LayoutRectangle | null>(null);
+  const measureRing = () => {
+    ringAnchor.current?.measureInWindow((x, y, width, height) => {
+      setFirstRing(width && height ? { x, y, width, height } : null);
+    });
+  };
   const busy = running || settingsVisible || settings === "manual";
   useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
   useEffect(() => {
@@ -415,11 +423,19 @@ export function RestTimer({
     <View
       pointerEvents="box-none"
       style={StyleSheet.absoluteFill}
-      onLayout={(event) => setArea(event.nativeEvent.layout)}
+      onLayout={(event) => {
+        setArea(event.nativeEvent.layout);
+        if (settingsVisible) measureRing();
+      }}
     >
       {preference || loadError ? (
         <View
           {...pan.panHandlers}
+          ref={ringAnchor}
+          testID="rest-ring-anchor"
+          onLayout={settingsVisible ? measureRing : undefined}
+          pointerEvents={settingsVisible ? "none" : "auto"}
+          importantForAccessibility={settingsVisible ? "no-hide-descendants" : "auto"}
           style={{
             position: "absolute",
             left: drag?.x ?? x,
@@ -644,8 +660,10 @@ export function RestTimer({
       {(settingsVisible || settings === "manual") && preference ? (
         <RestTimerSettingsScreen
           initial={preference}
+          firstRing={settingsVisible ? firstRing : undefined}
           onSave={save}
           onShow={() => {
+            if (settingsVisible) measureRing();
             if (settingsVisible && introduction?.snapshot().settings) {
               studentAction("timer", { ...context, stage: "guide" });
               void introduction.markSettingsShown().catch(() => {});
