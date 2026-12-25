@@ -10,8 +10,6 @@ export type SyncClock = { now(): number; setTimeout(callback: () => void, delay:
 export const systemClock: SyncClock = { now: () => Date.now(), setTimeout: (fn, delay) => setTimeout(fn, delay), clearTimeout: timer => clearTimeout(timer) };
 export type SetWrite = {
   stableSetId: string; dayId: string; exerciseId: string; loggedDate: string; request: SetLogUpsertRequest;
-  // Local only. A retry can outlive the visit when this prescription was still open.
-  catchUp?: true;
 };
 export type PendingSet = Omit<SetWrite, 'request'> & {
   id: number; request?: SetLogUpsertRequest; log: SetLog; remove: boolean;

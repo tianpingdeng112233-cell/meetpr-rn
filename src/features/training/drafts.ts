@@ -28,8 +28,13 @@ export function synthesizeDrafts(
           const clearedAfterFill = planSet.filled_by && latest && planDay.completed_at &&
             Date.parse(latest.logged_at) > Date.parse(planDay.completed_at) &&
             latest.logged_date === (planDay.actual_completion_date ?? gymDayToday(new Date(planDay.completed_at)));
-          const log = planSet.filled_by && !latest?.completed && !latest?.failed && !latest?.filled_by && !clearedAfterFill
-            ? undefined : latest;
+          let log: SetLog | undefined = latest;
+          if (planSet.filled_by && latest && !latest.completed && !latest.failed && !latest.filled_by && !clearedAfterFill) {
+            // Mark all done used the athlete's edits. Silent completion used the prescription.
+            log = planSet.filled_by === 'hold'
+              ? { ...latest, completed: true, assumed: true, filled_by: 'hold' }
+              : undefined;
+          }
           const prescription = planSetPrescription(planSet);
           return {
             stableSetId: planSet.id,
