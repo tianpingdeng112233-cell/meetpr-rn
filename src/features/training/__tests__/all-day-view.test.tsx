@@ -4471,3 +4471,31 @@ test('136R4 a first clip still goes to the set it was filmed for after another s
   expect(body().props.sheet.exercises.at(-1).rows[0].sourceLog.id).toBe('91000000-0000-4000-8000-000000000011');
   await expect(ensureSetLog(filmed)).resolves.toBe('91000000-0000-4000-8000-000000000010');
 });
+
+test.each(['receipt', 'server list'])('136R5 a clip copied across the sync finds its failed set in the %s without saving it again', async source => {
+  const { day } = serveBoundReplay();
+  const exercise = day.exercises[0];
+  const failed = { id: 'local:pending', student_id: studentId, plan_day_id: day.id, plan_exercise_id: exercise.id, exercise_id: exercise.exercise_id, set_index: 0,
+    weight_kg: '90', reps: 5, rpe: '7', adhoc: false, completed: false, failed: true, assumed: false, logged_date: gymDayToday(), logged_at: new Date().toISOString() };
+  const saved = { ...failed, id: '91000000-0000-4000-8000-000000000010' };
+  let logs = [failed];
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) =>
+    path.includes('/sets?') ? { logs } as never : request(path, options));
+  await mountForReplay();
+  const body = () => renderer.root.findByType(AllDayBody);
+  // The replay closed during the copy, so its callback still holds the unsynced row.
+  const { ensureSetLog } = body().props;
+  const row = body().props.sheet.exercises[0].rows[0];
+  expect(row.sourceLog.id).toBe('local:pending');
+  if (source === 'server list') {
+    logs = [saved];
+    await act(async () => { await client.invalidateQueries({ queryKey: ['set-logs'] }); await new Promise(resolve => setTimeout(resolve, 60)); });
+  } else {
+    const queue = accountSetSync(studentId).queue;
+    const snapshot = queue.snapshot();
+    jest.spyOn(queue, 'snapshot').mockReturnValue({ ...snapshot, confirmed: { [row.stableSetId]: { stableSetId: row.stableSetId, remove: false, log: saved } as never } });
+  }
+  await expect(ensureSetLog(row)).resolves.toBe(saved.id);
+  expect(logBodies()).toEqual([]);
+});

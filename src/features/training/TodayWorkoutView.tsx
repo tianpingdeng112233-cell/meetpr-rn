@@ -1369,6 +1369,13 @@ export function TodayWorkoutView() {
   const ensureSetLog = async (row: WorkoutSetDraft, logId = savedLogId(row)) => {
     if (setSyncQueue.pending().some(entry => entry.stableSetId === row.stableSetId)) return setSyncQueue.waitForSet(row.stableSetId);
     if (logId) return logId;
+    if (row.sourceLog) {
+      // Its save was acknowledged while the clip was copied. Saving again would turn a failed set into a completed one.
+      const receipt = setSyncQueue.snapshot().confirmed[row.stableSetId];
+      const synced = receipt && !receipt.remove ? receipt.log.id
+        : savedLogId(accessoryDraftsRef.current.find(item => item.stableSetId === row.stableSetId));
+      if (synced) return synced;
+    }
     await saveRow(row);
     return setSyncQueue.waitForSet(row.stableSetId);
   };
