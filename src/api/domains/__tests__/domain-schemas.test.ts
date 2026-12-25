@@ -64,6 +64,23 @@ const planSummary = {
 };
 
 describe('plans snake_case schemas', () => {
+  test('138 keeps tempo fields independent and accepts old or malformed exercises in one plan', () => {
+    const tempo = [{ seconds: 3, phase: '控制下降' }, { seconds: 1, phase: null }, { seconds: 0, phase: '站起' }];
+    const fields = { tempo, tempo_label: '3-1-0', tempo_text: '控制下降3秒，站起' };
+    const empty = { tempo: null, tempo_label: null, tempo_text: null };
+    const exercises = [fields, {}, empty, { ...fields, tempo: [...tempo, { seconds: 1.5, phase: null }] },
+      { ...fields, tempo: 'unknown' }, { tempo, tempo_label: 3, tempo_text: {} }].map((data, index) => ({
+      id: PLAN_EXERCISE_ID, plan_day_id: DAY_ID, exercise_id: EXERCISE_ID,
+      is_main_lift: true, sort_order: index, notes: 'keep', sets: [], ...data,
+    }));
+    const detail = PlanDetailSchema.parse({ ...planSummary, days: [{
+      id: DAY_ID, plan_id: PLAN_ID, day_of_week: 1, week_number: 1, sort_order: 0, shifted_to_date: null, exercises,
+    }] });
+    expect(detail.days[0].exercises).toMatchObject([
+      fields, empty, empty, { ...fields, tempo: null, notes: 'keep' }, { ...fields, tempo: null }, { ...empty, tempo },
+    ]);
+  });
+
   test('parses list, detail, and the documented empty state', () => {
     expect(PlansResponseSchema.parse({ plans: [] })).toEqual({ plans: [] });
     expect(PlansResponseSchema.parse({ plans: [planSummary] }).plans[0].coach_id).toBe(

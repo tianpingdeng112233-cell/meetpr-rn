@@ -506,9 +506,19 @@ test('121 a past training day with a partial record opens the next plan; its fir
   expect(jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path.endsWith('/complete'))).toHaveLength(0);
 });
 
+function expectedLegacyPlan(input: PlanDetail) {
+  return {
+    ...input,
+    days: input.days.map(day => ({
+      ...day,
+      exercises: day.exercises.map(exercise => ({ ...exercise, tempo: null, tempo_label: null, tempo_text: null })),
+    })),
+  };
+}
+
 test('130 offline snapshots read CN27 plans and preserve reference fields despite an unknown lift', async () => {
   await saveWorkoutSnapshot(studentId, plan);
-  expect((await readWorkoutSnapshot(studentId))?.plan).toEqual(plan);
+  expect((await readWorkoutSnapshot(studentId))?.plan).toEqual(expectedLegacyPlan(plan));
 
   const day = plan.days[0];
   const exercise = day.exercises[0];
@@ -530,15 +540,15 @@ test('130 offline snapshots read CN27 plans and preserve reference fields despit
 
 test('CN28 snapshot keeps old days and coach dates and the new snapshot keeps the date window', async () => {
   await saveWorkoutSnapshot(studentId, plan);
-  expect((await readWorkoutSnapshot(studentId))?.plan).toEqual(plan);
+  expect((await readWorkoutSnapshot(studentId))?.plan).toEqual(expectedLegacyPlan(plan));
   const adjusted = { ...plan, week_date_options: [{ week_number: 1, dates: ['2026-09-01', '2026-09-02'] }],
     days: [{ ...plan.days[0], coach_date: '2026-09-01', shifted_to_date: '2026-09-02' }] };
   await saveWorkoutSnapshot(studentId, adjusted);
   const upgraded = { ...plan, days: adjusted.days };
-  expect((await readWorkoutSnapshot(studentId))?.plan).toEqual(upgraded);
+  expect((await readWorkoutSnapshot(studentId))?.plan).toEqual(expectedLegacyPlan(upgraded));
   const current = { ...upgraded, date_window: { from: '2026-08-31', to: null } };
   await saveWorkoutSnapshot(studentId, current);
-  expect((await readWorkoutSnapshot(studentId))?.plan).toEqual(current);
+  expect((await readWorkoutSnapshot(studentId))?.plan).toEqual(expectedLegacyPlan(current));
 });
 
 test('132 active plan shows the introduction, accepts an accessible move and undoes it locally', async () => {

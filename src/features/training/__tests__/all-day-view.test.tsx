@@ -42,7 +42,7 @@ import { StudentExercisePicker } from '../StudentExercisePicker';
 import { FinishWorkoutButton } from '../FinishWorkoutButton';
 import { DayCompletionBanner, WorkoutCompletionFlowView } from '../CompletionControls';
 import { VideoAttachmentControls } from '../video-upload/VideoAttachmentControls';
-import { readWorkoutSnapshot, saveWorkoutSnapshot } from '../set-sync/workout-snapshot';
+import { readWorkoutSnapshot, saveWorkoutSnapshot, updateSnapshotPlan } from '../set-sync/workout-snapshot';
 import { accountSetSync } from '../set-sync/runtime';
 import { SetSyncQueue } from '../set-sync/queue';
 import * as e1rmLive from '../e1rm-live';
@@ -1051,6 +1051,196 @@ test.each(['expanded', 'collapsed'])('107-2 %s exercises show every line of the 
   // Opening a finished exercise again keeps the plain look.
   if (!control(`all-day-exercise-${exercise.id}`).props.accessibilityState.expanded) await pressControl(`all-day-exercise-${exercise.id}`);
   expect(StyleSheet.flatten(block().props.style).backgroundColor).toBeUndefined();
+});
+
+const squatTempo = {
+  tempo: [{ seconds: 3, phase: '控制下降' }, { seconds: 1, phase: '底部暂停' }, { seconds: 0, phase: '站起' }],
+  tempo_label: '3-1-0', tempo_text: '控制下降3秒，底部暂停1秒，站起',
+};
+const tempoRow = (id: string) => renderer.root.findAllByType(View).find(node => node.props.testID === 'all-day-tempo-' + id);
+const tempoCopy = (id: string) => tempoRow(id)?.findAllByType(Text).map(node => node.props.children);
+const squatDisplay = '控制下降3\u2060秒，底部暂停1\u2060秒，站起';
+
+async function rewriteTempoSnapshot(log: ReturnType<typeof recordedSet>) {
+  await updateSnapshotPlan(studentId, plan.id, saved => ({ ...saved, days: saved.days.map(day => ({ ...day, coach_date: '2026-09-07' })) }));
+  const saved = await readWorkoutSnapshot(studentId);
+  expect(saved?.logs).toEqual([{ ...log, is_warmup: false, plan_day_id: null }]);
+  expect(saved?.plan.days[0].coach_date).toBe('2026-09-07');
+  return saved?.plan.days[0].exercises;
+}
+
+function expectRecordedProgress(log: ReturnType<typeof recordedSet>, otherId: string) {
+  const id = log.plan_exercise_id;
+  expect(sheetRows()[0]).toMatchObject({ sourceLog: log, status: 'complete' });
+  expect(control('all-day-check-' + id).props.accessibilityState.checked).toBe(true);
+  expect(control('all-day-check-' + otherId).props.accessibilityState.checked).toBe(false);
+  expect(control('all-day-exercise-' + id).props.accessibilityLabel).toContain('1 of 1');
+  expect(exerciseFill(id).height).toBe('100%');
+  expect(control('finish-workout').props.accessibilityLabel).toContain('1 of 2 sets done');
+}
+
+test('138 an offline legacy note appears once until fresh fields replace its first line', async () => {
+  const { first, second } = serveTwoExercises();
+  const day = plan.days[0], log = recordedSet(first);
+  const notes = '底部别弹';
+  const legacy = '节奏 3-1-0：控制下降3秒，底部暂停1秒，站起\n底部别弹';
+  await saveWorkoutSnapshot(studentId, { ...plan, days: [{ ...day, exercises: [{ ...first, notes: legacy }, second] }] }, [log]);
+  expect((await rewriteTempoSnapshot(log))?.[0]).toMatchObject({
+    notes: legacy, tempo: null, tempo_label: null, tempo_text: null,
+  });
+  servedPlan = { ...plan, days: [{ ...day, exercises: [{ ...first, ...squatTempo, notes }, second] }] };
+  let refresh!: () => void;
+  const pending = new Promise<void>(resolve => { refresh = resolve; });
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path === '/plans/' + plan.id || path.includes('/sets?')) await pending;
+    if (path.includes('/sets?')) return { logs: [log] } as never;
+    return request(path, options);
+  });
+  await mount();
+  expectRecordedProgress(log, second.id);
+  expect(copy().filter(text => text.includes('3-1-0'))).toEqual([legacy]);
+  expect(tempoRow(first.id)).toBeUndefined();
+  await act(async () => { refresh(); await new Promise(resolve => setTimeout(resolve, 40)); });
+  expectRecordedProgress(log, second.id);
+  expect(tempoCopy(first.id)?.join('')).toBe('3-1-0' + squatDisplay);
+  expect(copy().filter(text => text.includes(notes) || text.includes('3-1-0'))).toEqual(['3-1-0', notes]);
+});
+
+test('138 mixed offline exercises survive a snapshot update and a repeated name keeps its own tempo', async () => {
+  const { first, second } = serveTwoExercises();
+  const log = recordedSet(first);
+  const bad = { ...first, id: '50000000-0000-4000-8000-000000000002', sort_order: 2, sets: [],
+    tempo: [{ seconds: 'bad' }], tempo_label: '2', tempo_text: '触胸暂停2秒' };
+  const snapshot = { ...plan, days: [{ ...plan.days[0], exercises: [first, { ...second, ...squatTempo }, bad] }] };
+  await AsyncStorage.setItem('training.workout-snapshot.v1.' + studentId, JSON.stringify({ plan: snapshot, logs: [log] }));
+  expect(await rewriteTempoSnapshot(log)).toMatchObject([{ tempo_label: null }, squatTempo, { tempo: null, tempo_label: '2' }]);
+  jest.mocked(authenticatedRequest).mockImplementation(() => new Promise<never>(() => {}));
+  await mount();
+  expectRecordedProgress(log, second.id);
+  expect(tempoRow(first.id)).toBeUndefined();
+  expect(renderer.root.findAllByProps({ testID: 'all-day-name-' + second.id })).toHaveLength(0);
+  expect(tempoCopy(second.id)?.join('')).toBe('3-1-0' + squatDisplay);
+  expect(tempoCopy(bad.id)).toEqual(['触胸暂停2\u2060秒']);
+});
+
+test('138 title reads name and progress, then tempo, then the folded note and keeps finished colors', async () => {
+  setLocaleOverride('zh');
+  const { first } = serveTwoExercises();
+  servedPlan.days[0].exercises[0] = { ...first, ...squatTempo, notes: '底部别弹' };
+  await mount();
+  const header = 'all-day-exercise-' + first.id;
+  const ink = resolveColors('light');
+  const checkLook = (open: boolean) => {
+    const [badge, ...words] = tempoRow(first.id)!.findAllByType(Text);
+    expect(badge.props.style).toMatchObject({ color: open ? ink.textPrimary : ink.textSecondary, fontSize: 13, fontVariant: ['tabular-nums'] });
+    expect(words.map(word => word.props.children).join('')).toBe(squatDisplay);
+    for (const word of words) expect(word.props.style).toMatchObject({ color: open ? ink.textPrimary : ink.textMuted, fontSize: 13 });
+  };
+  checkLook(true);
+  const name = renderer.root.findAllByProps({ testID: 'all-day-name-' + first.id })[0].props.children[0];
+  const spoken = name + '，已完成 0 组，共 1 组. 节奏，控制下降3秒，底部暂停1秒，站起';
+  expect(control(header).props.accessibilityLabel).toBe(spoken);
+  await pressControl(header);
+  checkLook(false);
+  expect(control(header).props.accessibilityLabel).toBe(spoken + '. 教练备注：底部别弹');
+  expect(control(header).findAllByType(Text).map(node => node.props.children).join(''))
+    .toMatch(/0\/1.*3-1-0控制下降3\u2060秒，底部暂停1\u2060秒，站起教练底部别弹1×5/);
+  await pressControl('all-day-check-' + first.id);
+  await expandExercise(first.id);
+  expect(control(header).props.accessibilityLabel).toContain('已完成 1 组');
+  checkLook(false);
+});
+
+test.each<[Locale, string, string | null, string, string]>([
+  ['en', '10', '膝下暂停10秒', '膝下暂停10\u2060秒', 'Tempo, 膝下暂停10秒'],
+  ['zh', '2', null, '2 \u2060秒', '节奏 2'],
+  ['en', '2', null, '2\u2060s', 'Tempo 2'],
+  ['zh', '0', null, '0', '节奏 0'],
+  ['en', '0', null, '0', 'Tempo 0'],
+  ['zh', '3-1-0', null, '3-1-0', '节奏 3 1 0'],
+  ['en', '5-0-0', null, '5-0-0', 'Tempo 5 0 0'],
+])('138 %s tempo %s with %s fits in the badge alone', async (locale, tempo_label, tempo_text, badge, spoken) => {
+  setLocaleOverride(locale);
+  const { first } = serveTwoExercises();
+  servedPlan.days[0].exercises[0] = { ...first, tempo_label, tempo_text };
+  await mount();
+  for (const expanded of [true, false]) {
+    const header = 'all-day-exercise-' + first.id;
+    expect(control(header).props.accessibilityState.expanded).toBe(expanded);
+    expect(tempoCopy(first.id)).toEqual([badge]);
+    expect(control(header).props.accessibilityLabel.endsWith('. ' + spoken)).toBe(true);
+    if (expanded) await pressControl(header);
+  }
+});
+
+test.each(['manual', 'backfill'] as const)('138 %s day wraps long instructions after commas and clears any catch-up check', async source => {
+  const { first } = serveTwoExercises();
+  const phrases = ['离地到膝盖3秒，', '膝下暂停1秒，', '快速锁定，', '控制下降3秒，', '落地停1秒'];
+  servedPlan.days[0].exercises[0] = { ...first, tempo_label: '3-1-0-3-1', tempo_text: phrases.join('') };
+  const old = pastWorkout(source);
+  await mount();
+  await act(async () => renderer.root.findByType(TrainingWeekStrip).props.onSelect(old.id));
+  expect(renderer.root.findByType(AllDayBody).props.editable).toBe(false);
+  await expandFirst();
+  for (const expanded of [true, false]) {
+    const header = renderer.root.findAllByType(FeedbackPressable).find(n => n.props.testID === 'all-day-exercise-' + first.id)!;
+    expect(header.props.accessibilityState.expanded).toBe(expanded);
+    const title = header.findByProps({ testID: 'all-day-title-' + first.id }).props.style;
+    const row = tempoRow(first.id)!;
+    const check = renderer.root.findAllByType(FeedbackPressable).find(n => n.props.testID === 'all-day-check-' + first.id);
+    expect(Boolean(check)).toBe(source === 'manual');
+    if (check) {
+      expect(title.paddingRight).toBe(check.props.style.width);
+      expect(header.props.style.paddingVertical + title.minHeight + header.props.style.gap + row.props.style.marginTop)
+        .toBeGreaterThanOrEqual(check.props.style.height);
+    } else {
+      expect(title.paddingRight).toBe(0);
+      expect(title.minHeight).toBeUndefined();
+    }
+    expect(tempoCopy(first.id)).toEqual(['3-1-0-3-1', '离地到膝盖3\u2060秒，', '膝下暂停1\u2060秒，', '快速锁定，', '控制下降3\u2060秒，', '落地停1\u2060秒']);
+    expect(row.findAllByType(Text).every(node => node.props.numberOfLines == null)).toBe(true);
+    expect(row.findAllByType(View).some(node => node.props.style?.flexWrap === 'wrap' && node.props.style?.flex === 1)).toBe(true);
+    if (expanded) await pressControl('all-day-exercise-' + first.id);
+  }
+});
+
+const longPhase = '保持背部紧张缓慢控制杠铃沿着小腿向下移动直到触地';
+test.each([
+  {
+    tempo_label: '3-1-0', tempo_text: 'Controlled descent 3s, Pause at the bottom 1s, Stand up',
+    display: ['3-1-0', 'Controlled descent 3\u2060s, ', 'Pause at the bottom 1\u2060s, ', 'Stand up'],
+  },
+  {
+    tempo_label: '3-1', tempo_text: '收紧, 再下降3秒，停顿1秒',
+    tempo: [{ seconds: 3, phase: '收紧, 再下降' }, { seconds: 1, phase: '停顿' }],
+    display: ['3-1', '收紧, ', '再下降3\u2060秒，', '停顿1\u2060秒'],
+  },
+  {
+    tempo_label: '10', tempo_text: longPhase + '10秒',
+    tempo: [{ seconds: 10, phase: longPhase }], display: [longPhase + '10\u2060秒'],
+  },
+])('138 keeps all text and joins seconds only on screen for $tempo_text', async ({ display, ...fields }) => {
+  const { first } = serveTwoExercises();
+  servedPlan.days[0].exercises[0] = { ...first, ...fields };
+  await mount();
+  expect(tempoCopy(first.id)).toEqual(display);
+  expect(tempoRow(first.id)!.findAllByType(Text).every(node => node.props.numberOfLines == null)).toBe(true);
+  const spoken = control('all-day-exercise-' + first.id).props.accessibilityLabel;
+  expect(spoken).toContain('Tempo, ' + fields.tempo_text);
+  expect(spoken).not.toContain('\u2060');
+});
+
+test('138 without tempo the expanded title has no extra node or style', async () => {
+  await mount();
+  const id = plan.days[0].exercises[0].id;
+  const header = control('all-day-exercise-' + id);
+  const title = header.findByProps({ testID: 'all-day-title-' + id });
+  expect(title.props.style).toEqual({ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 8, paddingRight: 48 });
+  expect(header.props.children.filter(Boolean)).toHaveLength(1);
+  await pressControl('all-day-exercise-' + id);
+  expect(tempoRow(id)).toBeUndefined();
+  expect(control('all-day-exercise-' + id).props.accessibilityLabel).not.toContain('Tempo');
 });
 
 test('134 a folded coach note starts below the check so tapping it cannot finish the exercise', async () => {

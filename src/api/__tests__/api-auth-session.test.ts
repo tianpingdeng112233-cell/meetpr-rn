@@ -211,7 +211,7 @@ describe('auth wire format', () => {
     });
     expect(requestHeaders(init)).toEqual({
       accept: 'application/json',
-      'X-MeetPR-Caps': 'set-weight-nullable', 'X-MeetPR-Locale': 'en',
+      'X-MeetPR-Caps': 'set-weight-nullable,tempo', 'X-MeetPR-Locale': 'en',
       'content-type': 'application/json',
     });
   });
@@ -241,7 +241,7 @@ describe('auth wire format', () => {
     });
     expect(requestHeaders(init)).toEqual({
       accept: 'application/json',
-      'X-MeetPR-Caps': 'set-weight-nullable', 'X-MeetPR-Locale': 'en',
+      'X-MeetPR-Caps': 'set-weight-nullable,tempo', 'X-MeetPR-Locale': 'en',
       'content-type': 'application/json',
     });
   });
@@ -262,7 +262,7 @@ describe('auth wire format', () => {
     expect(requestBody(init)).toEqual({ refresh_token: 'refresh-old' });
     expect(requestHeaders(init)).toEqual({
       accept: 'application/json',
-      'X-MeetPR-Caps': 'set-weight-nullable', 'X-MeetPR-Locale': 'en',
+      'X-MeetPR-Caps': 'set-weight-nullable,tempo', 'X-MeetPR-Locale': 'en',
       'content-type': 'application/json',
     });
   });
@@ -280,7 +280,7 @@ describe('auth wire format', () => {
     expect(requestBody(init)).toEqual({ snake_case: true });
     expect(requestHeaders(init)).toEqual({
       accept: 'application/json',
-      'X-MeetPR-Caps': 'set-weight-nullable', 'X-MeetPR-Locale': 'en',
+      'X-MeetPR-Caps': 'set-weight-nullable,tempo', 'X-MeetPR-Locale': 'en',
       'content-type': 'application/json',
       authorization: 'Bearer access-token',
     });

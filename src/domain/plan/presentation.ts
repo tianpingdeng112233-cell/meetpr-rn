@@ -1,6 +1,26 @@
-import type { PlanDay } from '@/api/domains/plans';
+import type { PlanDay, PlanExercise } from '@/api/domains/plans';
 import type { LiftFamily } from '@/domain/e1rm';
 import { getLocale, t } from '@/i18n';
+
+export function tempoParts(exercise?: PlanExercise) {
+  const label = exercise?.tempo_label;
+  if (!label) return null;
+  const multiple = label.includes('-');
+  const text = exercise.tempo_text;
+  const value = multiple ? label : text || (label === '0' ? label : t('training.tempo.seconds', [label]));
+  return { label, multiple, text, value };
+}
+
+export function historyTempoLine(exercise?: PlanExercise) {
+  const tempo = tempoParts(exercise);
+  if (!tempo) return null;
+  const { multiple, text, value } = tempo;
+  if (!multiple && text) return text;
+  const prefix = t('training.tempo');
+  const separator = getLocale() === 'en' ? ': ' : '：';
+  return `${prefix} ${value}${text ? separator + text : ''}`;
+}
+
 export type DayExerciseInfo = { name: string; rawFamily: LiftFamily | null };
 export function dayName(
   day: PlanDay,

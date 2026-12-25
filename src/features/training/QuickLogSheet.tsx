@@ -14,6 +14,7 @@ import { localDateText } from '@/domain/plan/workout-date-policy';
 import { getLocale, t } from '@/i18n';
 import { training22 as copy } from './build22-strings';
 import { FinishWorkoutButton } from './FinishWorkoutButton';
+import { TempoRow, trainingTempo } from './TempoRow';
 import { localNoon, type QuickLogOutcome, type QuickLogPlan, type QuickLogRow } from './quick-log';
 
 type QuickLogField = Exclude<NumberPadField, 'rir'>;
@@ -83,12 +84,17 @@ export function QuickLogSheet({ initialPlan, dayCode, subtitle, exerciseName, on
         {groups.map((group, ordinal) => {
           const count = group.rows.filter(row => row.included).length;
           const visible = count > 0 || expanded[group.id];
+          const exercise = group.rows[0].draft.exercise;
+          const name = exerciseName(exercise.exercise_id);
+          const tempo = trainingTempo(exercise);
+          const progress = copy.count(count, group.rows.filter(row => !row.readOnly).length);
           const headerKind = group.rows.find(row => !row.draft.sourceLog)?.draft.effortKind ?? group.rows[0].draft.effortKind ?? 'rpe';
           return <Card key={group.id} style={{ padding: 14, gap: 8 }}>
-            <Pressable accessibilityRole="button" accessibilityLabel={exerciseName(group.rows[0].draft.exercise.exercise_id)} onPress={() => setExpanded(previous => ({ ...previous, [group.id]: !previous[group.id] }))} style={{ minHeight: 48, justifyContent: 'center', gap: 4 }}>
-              <Text style={{ ...font.body(15, 'bold'), color: colors.textPrimary }}>{ordinal + 1} · {exerciseName(group.rows[0].draft.exercise.exercise_id)}</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel={tempo ? `${name}. ${progress}. ${tempo.spoken}` : name} onPress={() => setExpanded(previous => ({ ...previous, [group.id]: !previous[group.id] }))} style={{ minHeight: 48, justifyContent: 'center', gap: 4 }}>
+              <Text style={{ ...font.body(15, 'bold'), color: colors.textPrimary }}>{ordinal + 1} · {name}</Text>
+              {tempo ? <TempoRow tempo={tempo} open={visible} /> : null}
               {group.rows.some(row => ['free_weight', 'bodyweight'].includes(modeFor(row) ?? '')) ? <LoadTypeSummary sets={group.rows.filter(row => !row.readOnly).map(row => row.draft.planSet)} /> : <Text style={{ ...font.mono(11), color: colors.textSecondary }}>{prescriptionSummary(group.rows.filter(row => !row.readOnly).map(row => ({ prescription: decodePrescription(row.draft.planSet) })))}</Text>}
-              <Text style={{ ...font.mono(11), color: colors.textMuted }}>{copy.count(count, group.rows.filter(row => !row.readOnly).length)}{count === 0 ? ` · ${copy.skipped}` : ''}</Text>
+              <Text style={{ ...font.mono(11), color: colors.textMuted }}>{progress}{count === 0 ? ` · ${copy.skipped}` : ''}</Text>
             </Pressable>
             {visible ? <>
               {group.rows.some(row => modeFor(row) === 'bodyweight') ? <Text style={{ ...font.body(12), color: colors.textSecondary }}>{t('loadTypes.extraWeight', ['kg'])}</Text> : null}

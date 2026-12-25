@@ -12,6 +12,7 @@ import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import { NumberPad, type NumberPadHandle } from '@/design/NumberPad';
 import { accessoryValue, settledAccessoryText, type NumberPadField } from '@/design/number-pad';
 import { t } from '@/i18n';
+import { TempoRow, trainingTempo } from './TempoRow';
 import { useReducedMotion } from '@/design/useReducedMotion';
 import { exerciseBarRatio, needsSetResult, setProgress } from './exercise-progress';
 import type { PlanExercise } from '@/api/domains/plans';
@@ -191,17 +192,18 @@ export function AllDayBody({ titleRef, keepNoteOpen, swipeOffer, onVideoActivity
       const current = block.node === 'current';
       const progress = setProgress(block.rows);
       const showCount = !block.exercise.id.startsWith('added:');
+      const tempo = trainingTempo(block.exercise);
+      const highlighted = expanded && (!done || keepNoteOpen === block.exercise.id);
       // Athletes missed notes hidden inside a collapsed exercise.
       const notes = workoutCoachNotes(null, block.exercise.notes).exerciseNote;
       const note = (look: 'folded' | 'open' | 'done') => notes
         ? <CoachNote testID={`all-day-note-${block.exercise.id}`} note={notes} look={look} /> : null;
       const title = showCount ? t('training.finish.progress', [name, progress.done, progress.total]) : name;
-      const label = notes && !expanded ? `${title}. ${t('training.allDay.coachNote', [notes])}` : title;
       const canCheck = completed ? hasOpenSets && block.rows.some(row => needsSetResult(row) && canEditRow(row)) : editable;
       const showCheck = editable || Boolean(hasOpenSets && (done || canCheck));
       const checkInset = showCheck ? CHECK_SIZE : 0;
-      // Header padding, gap and note margin add 17, so the note starts below the check and cannot finish the exercise.
-      const clearsCheck = showCheck && notes && !expanded ? { minHeight: CHECK_SIZE - 17, alignContent: 'center' as const } : null;
+      // Header padding, gap and the first tempo/note margin add 17. Clear the whole check target.
+      const clearsCheck = showCheck && (tempo || (notes && !expanded)) ? { minHeight: CHECK_SIZE - 17, alignContent: 'center' as const } : null;
       const workingRows = block.rows.filter(row => row.kind !== 'warmup');
       const warmups = block.rows.filter(row => row.kind === 'warmup');
       const summary = summarizeExercise(block.exercise.sets,
@@ -210,6 +212,7 @@ export function AllDayBody({ titleRef, keepNoteOpen, swipeOffer, onVideoActivity
         { unit, alignRangeSets: true, effortKinds: Object.fromEntries(workingRows.map(row => [row.setIndex, row.effortKind ?? 'rpe'])), labels: { bodyweight: t('loadTypes.bodyweight'), freeWeight: t('training.allDay.freeWeight'), topSet: t('training.allDay.topSet'), unrecorded: t('training.allDay.unrecorded') } });
       const spokenLoads = !expanded && summary.some(segment => segment.load.includes(t('loadTypes.bodyweight')))
         ? summary.map(segment => segment.load).join(', ') : '';
+      const label = [title, tempo?.spoken, notes && !expanded && t('training.allDay.coachNote', [notes]), spokenLoads].filter(Boolean).join('. ');
       const toggleExpanded = () => {
         const switchingWithHints = editing && (sheet.ranges?.has(editing.row.stableSetId) ||
           block.rows.some(row => sheet.ranges?.has(row.stableSetId)));
@@ -222,7 +225,7 @@ export function AllDayBody({ titleRef, keepNoteOpen, swipeOffer, onVideoActivity
         <View style={{ flex: 1 }}>
           <View>
             <Pressable onTouchEnd={event => event.stopPropagation()} testID={`all-day-exercise-${block.exercise.id}`}
-              accessibilityRole="button" accessibilityLabel={spokenLoads ? `${label}. ${spokenLoads}` : label} accessibilityState={{ expanded }} onPress={toggleExpanded}
+              accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ expanded }} onPress={toggleExpanded}
               style={{ minHeight: 48, justifyContent: 'center', gap: 5, paddingVertical: 8 }}>
               <View ref={view => titleRef?.(block.exercise.id, view)} testID={`all-day-title-${block.exercise.id}`} style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 8, paddingRight: checkInset, ...clearsCheck }}>
                 {!block.repeatName && <Text testID={`all-day-name-${block.exercise.id}`}
@@ -232,6 +235,7 @@ export function AllDayBody({ titleRef, keepNoteOpen, swipeOffer, onVideoActivity
                   <MaterialCommunityIcons name={expanded ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} />
                 </View>
               </View>
+              {tempo ? <TempoRow tempo={tempo} open={highlighted} /> : null}
               {!expanded && note('folded')}
               {!expanded && <View style={{ gap: 4, paddingRight: checkInset }}>
                 {summary.map((segment, index) => <View key={index} testID={`all-day-summary-${block.exercise.id}-${index}`} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 4 }}>
@@ -258,7 +262,7 @@ export function AllDayBody({ titleRef, keepNoteOpen, swipeOffer, onVideoActivity
             </Pressable>}
           </View>
           {expanded ? <>
-            {note(done && keepNoteOpen !== block.exercise.id ? 'done' : 'open')}
+            {note(highlighted ? 'open' : 'done')}
             {editable && block.rows[0]?.kind === 'added' ? <Pressable style={{ minHeight: 48, justifyContent: 'center' }} onPress={() => onRemoveExercise(block.exercise)}><Text style={{ color: colors.danger }}>{t('student.added.remove')}</Text></Pressable> : null}
             {editable && !block.exercise.id.startsWith('added:') ? <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
               <Pressable accessibilityRole="button" accessibilityLabel={t(warmups.length >= 5 ? 'training.warmup.limit' : 'training.warmup.add')} disabled={warmups.length >= 5}
