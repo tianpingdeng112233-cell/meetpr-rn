@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 export function useFinishReminder(studentId: string) {
   const client = useQueryClient();
-  const key = `meetpr.finish-reminder.v1.${studentId}`;
+  const key = `meetpr.finish-reminder.v2.${studentId}`;
   const queryKey = [key];
   const preference = useQuery({
     queryKey, enabled: Boolean(studentId),

@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, expect, test, jest } from '@jest/globals';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { StyleSheet, Text, TextInput } from 'react-native';
-import { setLocaleOverride, t } from '@/i18n';
+import { Dimensions, StyleSheet, Text, TextInput } from 'react-native';
+import { setLocaleOverride, t, type Locale } from '@/i18n';
 import { colors } from '@/design/tokens';
 import { day, set } from '@/domain/plan/test-fixtures';
 import { synthesizeDrafts } from '../drafts';
 import { workoutCompletionPresentation } from '../completion-presentation';
-import { WorkoutCompletionFlowView } from '../CompletionControls';
+import { FinishConfirmation, WorkoutCompletionFlowView } from '../CompletionControls';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -22,6 +22,21 @@ const copy = () => renderer.root.findAllByType(Text).map(node => [node.props.chi
 const press = async (label: string) => { await act(async () => { await renderer.root.findAll(node => node.props.accessibilityRole === 'button' && node.props.accessibilityLabel === label)[0].props.onPress(); }); };
 beforeEach(() => setLocaleOverride('en'));
 afterEach(() => { act(() => renderer?.unmount()); jest.useRealTimers(); setLocaleOverride(null); });
+
+test.each<[Locale, number, number, string, string, string, string]>([
+  ['en', 400, 1, 'Always mark all done', 'Mark all done', 'Do later', 'Keep training'],
+  ['zh', 390, 1, '以后都默认全部完成', '继续训练', '以后补', '全部完成'],
+  ['zh-Hant', 320, 1, '以後都預設全部完成', '全部完成', '以後補', '繼續訓練'],
+  ['zh', 390, 1.6, '以后都默认全部完成', '全部完成', '以后补', '继续训练'],
+])('135 partial confirmation in %s at width %i and scale %f preserves every action', async (locale, width, fontScale, skip, ...actions) => {
+  setLocaleOverride(locale);
+  const window = jest.spyOn(Dimensions, 'get').mockReturnValue({ width, fontScale, scale: 2, height: 720 });
+  try {
+    await act(async () => { renderer = create(<FinishConfirmation progress={{ done: 7, total: 14 }} cancel={jest.fn()} later={jest.fn()} confirm={jest.fn()} />); });
+    expect(copy().filter(value => /\p{L}/u.test(value))).toEqual([t('training.finish.remaining', [7]), skip, ...actions]);
+    expect(renderer.root.findAllByType(Text).every(node => !node.props.numberOfLines)).toBe(true);
+  } finally { window.mockRestore(); }
+});
 
 test('celebration opens review and review finishes the same full-screen flow', async () => {
   const onFinish = jest.fn(async () => {});

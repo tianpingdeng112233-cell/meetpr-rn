@@ -126,14 +126,14 @@ test('completed-day banner opens review directly and reflection survives reopeni
   servedPlan = { ...plan, days: plan.days.map(day => ({ ...day, completed_at: '2026-09-01T12:00:00Z' })) };
   useStudentTabsStore.setState({ trainingHandoff: { plan: servedPlan, dayID: servedPlan.days[0].id, existingLogs: [] } });
   await mount();
-  await press(t('student.dayCompletionBanner.copy003', [1]));
+  await press(t('training.finish.past', [1]) + ', ' + t('student.dayCompletionBanner.copy002'));
   expect(copy()).toContain(t('student.sessionSummaryView.copy003'));
   expect(copy()).not.toContain(t('student.workoutCompletionFlowView.copy001'));
   await act(async () => { renderer.root.findAllByType(TextInput)[0].props.onChangeText('Steady pace'); });
   expect((await readReview(studentId, plan.days[0].id))?.reflection.goal).toBe('Steady pace');
   await press(t('student.sessionSummaryView.copy002'));
   expect(mockNavigate).not.toHaveBeenCalled();
-  await press(t('student.dayCompletionBanner.copy003', [1]));
+  await press(t('training.finish.past', [1]) + ', ' + t('student.dayCompletionBanner.copy002'));
   expect(renderer.root.findAllByType(TextInput)[0].props.value).toBe('Steady pace');
 });
 
@@ -393,7 +393,7 @@ test('134 review is only shown on the visible surface, both entrances record ope
   await press(t('student.workoutCompletionFlowView.copy002'));
   await press(t('student.sessionSummaryView.copy002'));
   expect(events).toEqual([entry('reward', 'shown'), entry('reward', 'open'), entry('dock', 'shown')]);
-  await press(t('student.dayCompletionBanner.copy003', [1]));
+  await press(t('training.finish.past', [1]) + ', ' + t('student.dayCompletionBanner.copy002'));
   await press(t('student.sessionSummaryView.copy002'));
   expect(events).toEqual([entry('reward', 'shown'), entry('reward', 'open'), entry('dock', 'shown'), entry('dock', 'open')]);
 });

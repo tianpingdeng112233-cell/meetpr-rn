@@ -6,8 +6,8 @@ import { FinishWorkoutButton } from '../FinishWorkoutButton';
 import type { SetProgress } from '../exercise-progress';
 import type { SetCompletionState } from './completion';
 
-export function SetSyncCompletionControl({ state, disabled, onComplete, progress, finishing }: {
-  state: SetCompletionState; disabled?: boolean; onComplete: () => void; progress?: SetProgress; finishing?: boolean;
+export function SetSyncCompletionControl({ state, disabled, onComplete, progress, finishing, keepProgress }: {
+  state: SetCompletionState; disabled?: boolean; onComplete: () => void; progress?: SetProgress; finishing?: boolean; keepProgress?: boolean;
 }) {
   const colors = useColors();
   if (state === 'failed') return <View style={{ gap: spacing.sm }}>
@@ -19,6 +19,6 @@ export function SetSyncCompletionControl({ state, disabled, onComplete, progress
     <AppButton label={t('student.setSync.retry')} onPress={onComplete} style={{ minHeight: spacing.completionControlHeight }} />
   </View>;
   const syncing = state === 'syncing';
-  return <FinishWorkoutButton disabled={disabled || state === 'reward'} progress={progress} finishing={finishing || syncing}
+  return <FinishWorkoutButton disabled={disabled || state === 'reward'} progress={progress} finishing={finishing || (syncing && !keepProgress)}
     syncing={syncing} label={syncing ? t('student.setSync.syncing') : undefined} onComplete={onComplete} />;
 }

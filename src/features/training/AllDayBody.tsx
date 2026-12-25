@@ -13,7 +13,7 @@ import { NumberPad, type NumberPadHandle } from '@/design/NumberPad';
 import { accessoryValue, settledAccessoryText, type NumberPadField } from '@/design/number-pad';
 import { t } from '@/i18n';
 import { useReducedMotion } from '@/design/useReducedMotion';
-import { exerciseBarRatio, setProgress } from './exercise-progress';
+import { exerciseBarRatio, needsSetResult, setProgress } from './exercise-progress';
 import type { PlanExercise } from '@/api/domains/plans';
 import { decodePrescription, effectiveLoadMode, prescriptionNote, targetIntensityText, type Prescription } from '@/domain/plan/prescription';
 import { rowContext, type TrainingActions } from './training-actions';
@@ -144,7 +144,7 @@ export function allDayVideoBadge(row: WorkoutSetDraft, exerciseName: string) {
   };
 }
 
-export function AllDayBody({ titleRef, keepNoteOpen, swipeOffer, onVideoActivity, onReplay, sheet, editable, studentId, title, exerciseName, allowsRIR, onSave, onResult, onToggle, onExpand, onNote, noteEntry, measureNoteEntries, onAddWarmup, onAddSet, onRemoveSet, onAddExercise, onRemoveExercise, ensureSetLog, editor, onEffortChoice, unit = 'kg' }: {
+export function AllDayBody({ titleRef, keepNoteOpen, swipeOffer, onVideoActivity, onReplay, sheet, editable, completed, hasOpenSets, canEditRow = () => editable, studentId, title, exerciseName, allowsRIR, onSave, onResult, onToggle, onExpand, onNote, noteEntry, measureNoteEntries, onAddWarmup, onAddSet, onRemoveSet, onAddExercise, onRemoveExercise, ensureSetLog, editor, onEffortChoice, unit = 'kg' }: {
   titleRef?: (id: string, view: View | null) => void;
   keepNoteOpen?: string;
   swipeOffer?: AddedSetSwipeOffer | null;
@@ -152,7 +152,7 @@ export function AllDayBody({ titleRef, keepNoteOpen, swipeOffer, onVideoActivity
   onVideoActivity?: (stableSetId: string, active: boolean) => void;
   onEffortChoice?: (row: WorkoutSetDraft) => void;
   unit?: 'kg' | 'lb'; onExpand: (id: string) => void;
-  sheet: AllDaySheet; editable: boolean; studentId: string; title: string;
+  sheet: AllDaySheet; editable: boolean; completed?: boolean; hasOpenSets?: boolean; canEditRow?: (row: WorkoutSetDraft) => boolean; studentId: string; title: string;
   exerciseName: (id: string) => string; allowsRIR: (id: string) => boolean;
   onResult: (row: WorkoutSetDraft) => void;
   onSave: (row: WorkoutSetDraft) => void; onToggle: (id: string) => void; onNote?: (row: WorkoutSetDraft) => void;
@@ -197,9 +197,11 @@ export function AllDayBody({ titleRef, keepNoteOpen, swipeOffer, onVideoActivity
         ? <CoachNote testID={`all-day-note-${block.exercise.id}`} note={notes} look={look} /> : null;
       const title = showCount ? t('training.finish.progress', [name, progress.done, progress.total]) : name;
       const label = notes && !expanded ? `${title}. ${t('training.allDay.coachNote', [notes])}` : title;
-      const checkInset = editable ? CHECK_SIZE : 0;
+      const canCheck = completed ? hasOpenSets && block.rows.some(row => needsSetResult(row) && canEditRow(row)) : editable;
+      const showCheck = editable || Boolean(hasOpenSets && (done || canCheck));
+      const checkInset = showCheck ? CHECK_SIZE : 0;
       // Header padding, gap and note margin add 17, so the note starts below the check and cannot finish the exercise.
-      const clearsCheck = editable && notes && !expanded ? { minHeight: CHECK_SIZE - 17, alignContent: 'center' as const } : null;
+      const clearsCheck = showCheck && notes && !expanded ? { minHeight: CHECK_SIZE - 17, alignContent: 'center' as const } : null;
       const workingRows = block.rows.filter(row => row.kind !== 'warmup');
       const warmups = block.rows.filter(row => row.kind === 'warmup');
       const summary = summarizeExercise(block.exercise.sets,
@@ -216,7 +218,7 @@ export function AllDayBody({ titleRef, keepNoteOpen, swipeOffer, onVideoActivity
       };
       const content = <View key={block.exercise.id} style={{ flexDirection: 'row', gap: 13 }}>
         <ExerciseBar exerciseId={block.exercise.id} current={current} done={done}
-          ratio={exerciseBarRatio(progress, done, editable)} />
+          ratio={exerciseBarRatio(progress, done, showCheck)} />
         <View style={{ flex: 1 }}>
           <View>
             <Pressable onTouchEnd={event => event.stopPropagation()} testID={`all-day-exercise-${block.exercise.id}`}
@@ -245,7 +247,7 @@ export function AllDayBody({ titleRef, keepNoteOpen, swipeOffer, onVideoActivity
                 </View>)}
               </View>}
             </Pressable>
-            {editable && <Pressable testID={`all-day-check-${block.exercise.id}`} accessibilityRole="checkbox"
+            {showCheck && <Pressable disabled={!canCheck && !done} testID={`all-day-check-${block.exercise.id}`} accessibilityRole="checkbox"
               accessibilityLabel={t(done ? 'training.allDay.expand' : 'training.allDay.completeExercise')} accessibilityState={{ checked: done }}
               onPress={() => { pad.current?.dismiss(); onToggle(block.exercise.id); }}
               style={{ position: 'absolute', right: 0, top: 0, width: CHECK_SIZE, height: CHECK_SIZE, alignItems: 'center', justifyContent: 'center' }}>
@@ -271,11 +273,12 @@ export function AllDayBody({ titleRef, keepNoteOpen, swipeOffer, onVideoActivity
                 if (sheet.waitingForRanges && sheet.pendingRanges?.has(row.stableSetId)) return null;
                 const warmup = row.kind === 'warmup';
                 const ordinal = (warmup ? warmups : workingRows).findIndex(item => item.stableSetId === row.stableSetId) + 1;
-                const active = editing?.row.stableSetId === row.stableSetId;
+                const writable = canEditRow(row);
+                const active = writable && editing?.row.stableSetId === row.stableSetId;
                 const studentRow = row.kind === 'extra' || warmup || (row.kind === 'added' && row.setIndex > 0);
                 const removable = editable && !active && studentRow;
                 const display = active ? editing.row : row;
-                const range = editable && row.status === 'pending' && block.exercise.id !== fallbackExercise ? sheet.ranges?.get(row.stableSetId) : undefined;
+                const range = writable && row.status === 'pending' && block.exercise.id !== fallbackExercise ? sheet.ranges?.get(row.stableSetId) : undefined;
                 const badge = allDayVideoBadge(display, name);
                 const historyPrefill = Boolean(display.weightPrefilledFromHistory && !row.sourceLog);
                 const prescription = decodePrescription(row.planSet);
@@ -284,7 +287,7 @@ export function AllDayBody({ titleRef, keepNoteOpen, swipeOffer, onVideoActivity
                 const weightInput = active ? editing.weightInput ?? (bodyweight ? added : displayWeight(display.weightText, unit)) : '';
                 const weightLabel = bodyweight
                   ? added ? t(unit === 'kg' ? 'loadTypes.bodyweightKg' : 'loadTypes.bodyweightLb', [added])
-                    : t(editable ? 'loadTypes.addWeight' : 'loadTypes.bodyweight')
+                    : t(writable ? 'loadTypes.addWeight' : 'loadTypes.bodyweight')
                   : t(warmup ? 'training.warmup.set' : 'training.allDay.editSet', [ordinal]);
                 const effortTarget = bodyweight && row.status === 'pending' && !display.rpeText ? targetIntensityText(prescription) : '';
                 let waitingLoad = null;
@@ -309,7 +312,7 @@ export function AllDayBody({ titleRef, keepNoteOpen, swipeOffer, onVideoActivity
                 const resultColor = row.status === 'complete' ? colors.success : row.status === 'failed' ? colors.danger : undefined;
                 const rowContent = <View onTouchEnd={event => event.stopPropagation()} testID={`all-day-row-${row.stableSetId}`} key={row.stableSetId} ref={view => { if (view) rowViews.current.set(row.stableSetId, view); else rowViews.current.delete(row.stableSetId); }} style={{ backgroundColor: active ? colors.goldSoft : short ? colors.dangerSoft : colors.surfaceCard }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 54 }}>
-                  {!row.kind ? <Pressable accessibilityRole="button" disabled={!editable} testID={`all-day-result-${row.stableSetId}`}
+                  {!row.kind ? <Pressable accessibilityRole="button" disabled={!writable} testID={`all-day-result-${row.stableSetId}`}
                     accessibilityLabel={t(row.status === 'complete' ? 'training.result.markFailed' : row.status === 'failed' ? 'training.result.clear' : 'training.result.complete', [ordinal])}
                     onPress={() => { pad.current?.dismiss(); onResult(display); }}
                     style={leadingCell}>
@@ -345,7 +348,7 @@ export function AllDayBody({ titleRef, keepNoteOpen, swipeOffer, onVideoActivity
                     </View>)}
                     {percentage}
                   </View> : <>
-                    <Pressable disabled={!editable} accessibilityRole="button" accessibilityLabel={weightLabel}
+                    <Pressable disabled={!writable} accessibilityRole="button" accessibilityLabel={weightLabel}
                       accessibilityActions={removable ? [{ name: 'remove', label: t('student.added.removeSet') }] : []}
                       onAccessibilityAction={event => { if (removable && event.nativeEvent.actionName === 'remove') onRemoveSet(row); }}
                       onPress={() => edit(row)} style={{ ...cell, flex: 1 }}>
@@ -354,7 +357,7 @@ export function AllDayBody({ titleRef, keepNoteOpen, swipeOffer, onVideoActivity
                           style={{ ...font.body(15, 'semibold'), color: colors.textPrimary }}>{t('loadTypes.bodyweightShort')}</Text>
                         {added ? <Text {...singleLine} maxFontSizeMultiplier={1.2} style={{ ...font.body(14, 'semibold'), flexShrink: 1, color: colors.textPrimary }}>
                           {`+${added}`}<Text style={{ ...font.body(12), color: colors.textMuted }}>{` ${unit}`}</Text>
-                        </Text> : editable && row.status === 'pending' ? <View style={{ height: 28, borderRadius: 14, borderWidth: 1,
+                        </Text> : writable && row.status === 'pending' ? <View style={{ height: 28, borderRadius: 14, borderWidth: 1,
                           borderColor: colors.gold500, paddingHorizontal: 8, flexShrink: 1, justifyContent: 'center' }}>
                           <Text {...singleLine} maxFontSizeMultiplier={1.2} style={{ ...font.body(13, 'semibold'), color: colors.goldText }}>{`＋ ${unit}`}</Text>
                         </View> : null}
@@ -365,17 +368,17 @@ export function AllDayBody({ titleRef, keepNoteOpen, swipeOffer, onVideoActivity
                       {!extendedHint && display.dropHint && <Text {...singleLine} style={{ ...font.body(10), color: colors.goldText }}>{display.dropHint}</Text>}
                       {!target && weightChanged && differences?.weight !== '—' ? <Text {...singleLine} style={{ ...font.body(10), color: colors.textMuted }}>{t('training.allDay.original', [unit === 'lb' ? differences!.weight!.replace(/\d+(?:\.\d+)?/g, value => displayWeight(value, unit)) : differences!.weight!])}</Text> : null}
                     </Pressable>
-                    <Pressable testID={`all-day-edit-reps-${row.stableSetId}`} disabled={!editable} accessibilityRole="button" accessibilityLabel={t('student.accessory.pad.reps')} onPress={() => edit(row, 'reps')} style={{ ...cell, width: spacing.point52 }}>
+                    <Pressable testID={`all-day-edit-reps-${row.stableSetId}`} disabled={!writable} accessibilityRole="button" accessibilityLabel={t('student.accessory.pad.reps')} onPress={() => edit(row, 'reps')} style={{ ...cell, width: spacing.point52 }}>
                       <Text {...singleLine} style={{ ...font.mono(15, 'semibold'), color: short ? colors.danger : differences?.reps ? colors.goldText : colors.textPrimary }}>× {short ? `${display.repsText}/${prescription.reps}` : display.repsText || '—'}</Text>
                       {differences?.reps && !short ? <Text {...singleLine} style={{ ...font.body(10), color: colors.textMuted }}>{t('training.allDay.original', [differences.reps])}</Text> : null}
                     </Pressable>
-                    <Pressable testID={`all-day-edit-effort-${row.stableSetId}`} disabled={!editable} accessibilityRole="button" accessibilityLabel={effortTarget || (display.effortKind ?? 'rpe').toUpperCase()} onPress={() => edit(row, display.effortKind ?? 'rpe')} style={{ ...cell, width: spacing.xxxl }}>
+                    <Pressable testID={`all-day-edit-effort-${row.stableSetId}`} disabled={!writable} accessibilityRole="button" accessibilityLabel={effortTarget || (display.effortKind ?? 'rpe').toUpperCase()} onPress={() => edit(row, display.effortKind ?? 'rpe')} style={{ ...cell, width: spacing.xxxl }}>
                       <Text {...singleLine} style={{ ...font.mono(13), color: !effortTarget && differences?.effort ? colors.goldText : colors.textSecondary }}>{effortTarget || `${display.effortKind === 'rir' ? 'RIR' : 'RPE'} ${display.rpeText || '—'}`}</Text>
                       {!target && !effortTarget && differences?.effort && differences.effort !== '—' ? <Text {...singleLine} style={{ ...font.body(10), color: colors.textMuted }}>{t('training.allDay.original', [differences.effort])}</Text> : null}
                       {percentage}
                     </Pressable>
                   </>}
-                  {warmup ? <View style={{ width: spacing.point56 }} /> : editable ? <VideoAttachmentControls onReplay={onReplay ? () => onReplay(display) : undefined} context={rowContext(display)} onActivityChange={onVideoActivity} compact studentId={studentId} stableSetId={row.stableSetId} editable
+                  {warmup ? <View style={{ width: spacing.point56 }} /> : writable ? <VideoAttachmentControls onReplay={onReplay ? () => onReplay(display) : undefined} context={rowContext(display)} onActivityChange={onVideoActivity} compact studentId={studentId} stableSetId={row.stableSetId} editable
                     badge={badge}
                     buildLogRequest={() => allDayLogRequest(display)} ensureSetLog={() => ensureSetLog(display)} /> : <CompletedSetVideo compact setLogId={row.sourceLog?.id ?? null} stableSetId={row.stableSetId}
                     badge={badge} />}
@@ -412,11 +415,11 @@ export function AllDayBody({ titleRef, keepNoteOpen, swipeOffer, onVideoActivity
 
 
 export function useAllDayEditor(onSave: (row: WorkoutSetDraft) => void, exerciseName: (id: string) => string,
-  onPadLayout: (row: View | null, panel: { top: number; height: number } | null) => void, scopeKey: string, unit: 'kg' | 'lb' = 'kg', onEffortChoice?: (row: WorkoutSetDraft) => void, rows: readonly WorkoutSetDraft[] = [], onAddSet?: (exercise: PlanExercise, warmup: boolean) => WorkoutSetDraft | null, actions?: TrainingActions, ranges?: AllDaySheet['ranges']) {
+  onPadLayout: (row: View | null, panel: { top: number; height: number } | null) => void, scopeKey: string, unit: 'kg' | 'lb' = 'kg', onEffortChoice?: (row: WorkoutSetDraft) => void, rows: readonly WorkoutSetDraft[] = [], onAddSet?: (exercise: PlanExercise, warmup: boolean) => WorkoutSetDraft | null, actions?: TrainingActions, ranges?: AllDaySheet['ranges'], canEditRow?: (row: WorkoutSetDraft) => boolean) {
   const [editing, setEditing] = useState<{ row: WorkoutSetDraft; field: NumberPadField; weightInput?: string } | null>(null);
   const [feedback, setFeedback] = useState('');
   const [previousScope, setPreviousScope] = useState(scopeKey);
-  if (previousScope !== scopeKey) {
+  if (previousScope !== scopeKey || (editing && canEditRow && rows.some(row => row.stableSetId === editing.row.stableSetId && !canEditRow(row)))) {
     setPreviousScope(scopeKey);
     setEditing(null);
   }
@@ -489,7 +492,8 @@ export function useAllDayEditor(onSave: (row: WorkoutSetDraft) => void, exercise
     const key = current.field === 'weight' ? 'weightText' : current.field === 'reps' ? 'repsText' : 'rpeText';
     if ((current.field === 'weight' || current.field === 'reps') && !current.row[key].trim()) return;
     const source = settle()!;
-    const targets = peers.filter(row => direction === 'up' ? row.setIndex < source.setIndex : row.setIndex > source.setIndex);
+    const targets = peers.filter(row => (!canEditRow || canEditRow(row)) &&
+      (direction === 'up' ? row.setIndex < source.setIndex : row.setIndex > source.setIndex));
     actions?.fill(source, targets, current.field, direction);
     for (const target of targets) {
       const row = { ...target, [key]: source[key],
@@ -504,7 +508,7 @@ export function useAllDayEditor(onSave: (row: WorkoutSetDraft) => void, exercise
   const panel = editing ? <NumberPad ref={pad} key={`${editing.row.stableSetId}:${editing.field}`} layout="allDay" unit={unit} mode="accessory" field={editing.field} minimumWeight={0}
       initialValue={editing.field === 'weight' ? editing.weightInput ?? displayWeight(editing.row.weightText, unit) : editing.field === 'reps' ? editing.row.repsText : editing.row.rpeText}
       contextText={t(editing.row.kind === 'warmup' ? 'training.warmup.context' : 'student.accessory.pad.context', [exerciseName(editing.row.exercise.exercise_id), ordinal || editing.row.setIndex + 1, editing.field === 'weight' ? weightTitle(editing.row, unit) : editing.field === 'reps' ? t('student.accessory.pad.reps') : editing.field.toUpperCase()]) + (feedback ? ` · ${feedback}` : '')}
-      onFill={fill} onAddSet={add} addSetDisabled={editing.row.kind === 'warmup' ? peers.length >= 5 : peers.filter(row => row.kind).length >= 10}
+      onFill={fill} onAddSet={add} addSetDisabled={!onAddSet || (editing.row.kind === 'warmup' ? peers.length >= 5 : peers.filter(row => row.kind).length >= 10)}
       effortKind={editing.row.effortKind} onEffort={() => edit(input.current!.row, input.current!.row.effortKind ?? 'rpe')}
       onPanelLayout={(top, height) => onPadLayout(rowViews.current.get(editing.row.stableSetId) ?? null, { top, height })}
       onChangeText={change} onCancel={close} onDismiss={close} onCommit={close} commitTitle={t('training.allDay.done')} /> : null;

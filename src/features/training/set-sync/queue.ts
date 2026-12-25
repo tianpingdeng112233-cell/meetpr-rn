@@ -8,7 +8,9 @@ import { sameSet } from './overlay';
 export type SyncStorage = { getItem(key: string): Promise<string | null>; setItem(key: string, value: string): Promise<void> };
 export type SyncClock = { now(): number; setTimeout(callback: () => void, delay: number): ReturnType<typeof setTimeout>; clearTimeout(timer: ReturnType<typeof setTimeout>): void };
 export const systemClock: SyncClock = { now: () => Date.now(), setTimeout: (fn, delay) => setTimeout(fn, delay), clearTimeout: timer => clearTimeout(timer) };
-export type SetWrite = { stableSetId: string; dayId: string; exerciseId: string; loggedDate: string; request: SetLogUpsertRequest };
+export type SetWrite = {
+  stableSetId: string; dayId: string; exerciseId: string; loggedDate: string; request: SetLogUpsertRequest;
+};
 export type PendingSet = Omit<SetWrite, 'request'> & {
   id: number; request?: SetLogUpsertRequest; log: SetLog; remove: boolean;
   awaitingCorrection?: true;
