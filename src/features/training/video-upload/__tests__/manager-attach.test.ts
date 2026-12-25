@@ -917,11 +917,19 @@ test('136R3 a stale delete cannot remove a replacement picked in the same millis
     mockFiles.set('file:///second.mp4', 350000);
     await videoUploadManager.attach(id, { ...source, uri: 'file:///second.mp4' }, async () => 'log');
     const replacement = useVideoUploadStore.getState().records['student:set'];
+    expect(replacement.createdAt).not.toBe(original.createdAt);
     jest.mocked(uploadsRepository.remove).mockClear();
     await expect(videoUploadManager.remove(id, original)).rejects.toThrow();
     expect(uploadsRepository.remove).not.toHaveBeenCalled();
     expect(useVideoUploadStore.getState().records['student:set']).toBe(replacement);
   } finally { now.mockRestore(); }
+});
+
+test('136R3 a replacement keeps its real time after the phone clock was ahead', async () => {
+  const tomorrow = Date.now() + 86400000;
+  useVideoUploadStore.setState({ hydrated: true, records: { 'student:set': { ...EMPTY_VIDEO_UPLOAD, status: 'uploaded', createdAt: tomorrow, attachmentId: 'old', setLogId: 'log' } } });
+  await videoUploadManager.attach(id, source, async () => 'log');
+  expect(useVideoUploadStore.getState().records['student:set'].createdAt).toBeLessThan(tomorrow);
 });
 
 test('136R3 deleting while the server opens the upload still removes the video', async () => {

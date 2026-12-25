@@ -148,7 +148,7 @@ export function VideoAttachmentControls({
   if (cameraOnly && !editable && videoToTrim) setVideoToTrim(null);
   const canFinishSelection = () => mounted.current && (!cameraOnly || (mayWrite.current && (canWriteReplay?.() ?? true)));
   const { retry, recovery } = useVideoDeliveryRetry(studentId, {
-    ensureSetLog, buildLogRequest: inputReady ? buildLogRequest : undefined,
+    ensureSetLog: () => logCallbacks.current.ensureSetLog(), buildLogRequest: inputReady ? buildLogRequest : undefined,
     canReplace: cameraOnly ? canFinishSelection : undefined,
     disabled: cameraOnly && !editable,
     onRetryError: detailVisible ? error => showActionError(error) : undefined,

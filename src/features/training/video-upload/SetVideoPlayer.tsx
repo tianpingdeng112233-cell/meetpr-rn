@@ -17,8 +17,11 @@ import { timeText } from '@/features/video-player/time';
 import { useSetVideoPlayerHost } from './SetVideoPlayerHost';
 import { initialSetPlayback, setPlaybackRates, setPlaybackReducer } from './set-playback';
 
+/** barTouches counts touches on the bar outside the player, which close the speed menu. */
+export type TrainingReplayControl = { suspended: boolean; barTouches?: number };
+
 /** The host keeps the native surface mounted across inline/full-screen layout changes. */
-export function SetVideoPlayer({ uri, videoId, refreshURL, badge, allowGalleryExport = false, readOnly = false, trainingReplay, onClose, onReviewShown, onReview }: { uri: string; videoId?: string; refreshURL: () => Promise<string>; badge?: VideoBadgeInfo | null; allowGalleryExport?: boolean; readOnly?: boolean; trainingReplay?: { suspended: boolean }; onClose?: () => void; onReviewShown?: () => void; onReview?: () => void }) {
+export function SetVideoPlayer({ uri, videoId, refreshURL, badge, allowGalleryExport = false, readOnly = false, trainingReplay, onClose, onReviewShown, onReview }: { uri: string; videoId?: string; refreshURL: () => Promise<string>; badge?: VideoBadgeInfo | null; allowGalleryExport?: boolean; readOnly?: boolean; trainingReplay?: TrainingReplayControl; onClose?: () => void; onReviewShown?: () => void; onReview?: () => void }) {
   const availableHost = useSetVideoPlayerHost();
   const replay = Boolean(trainingReplay);
   const host = readOnly || replay ? null : availableHost;
@@ -35,6 +38,11 @@ export function SetVideoPlayer({ uri, videoId, refreshURL, badge, allowGalleryEx
   const [controlsHeight, setControlsHeight] = useState(spacing.minimumHitTarget as number);
   const [inlineControlsHeight, setInlineControlsHeight] = useState(spacing.minimumHitTarget as number);
   const [ratesVisible, setRatesVisible] = useState(false);
+  const [barTouches, setBarTouches] = useState(trainingReplay?.barTouches);
+  if (barTouches !== trainingReplay?.barTouches) {
+    setBarTouches(trainingReplay?.barTouches);
+    setRatesVisible(false);
+  }
   const [renewedSource, setRenewedSource] = useState<{ forURI: string; url: string } | null>(null);
   const source = renewedSource?.forURI === uri ? renewedSource.url : uri;
   const videoSource = useMemo(() => ({ uri: source }), [source]);
@@ -156,7 +164,9 @@ export function SetVideoPlayer({ uri, videoId, refreshURL, badge, allowGalleryEx
       {ratesVisible && replay && <Pressable feedback="none" accessible={false} onPress={() => setRatesVisible(false)}
         style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top + 58 }} />}
       {replay && <ReplayHeader onClose={onClose}>
-        {allowGalleryExport && badge && <GalleryExportButton replay uri={source} videoId={videoId} badge={badge} refreshURL={refreshURL} />}
+        {allowGalleryExport && badge && <View onTouchStart={() => setRatesVisible(false)}>
+          <GalleryExportButton replay uri={source} videoId={videoId} badge={badge} refreshURL={refreshURL} />
+        </View>}
         {speed}
       </ReplayHeader>}
       {readOnly ? <>

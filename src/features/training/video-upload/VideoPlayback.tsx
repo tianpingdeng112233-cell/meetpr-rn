@@ -7,14 +7,14 @@ import { t } from '@/i18n';
 import { uploadsRepository } from '@/api/domains/uploads';
 import { FeedbackVideoPlayer } from '@/features/video-player/FeedbackVideoPlayer';
 import type { VideoBadgeInfo } from '@/features/video-player/types';
-import { ReplayHeader, SetVideoPlayer } from './SetVideoPlayer';
+import { ReplayHeader, SetVideoPlayer, type TrainingReplayControl } from './SetVideoPlayer';
 import { selectPlaybackSource } from './local-retention';
 
 type PlaybackProps = {
   allowGalleryExport?: boolean;
   inline?: boolean;
   readOnly?: boolean;
-  trainingReplay?: { suspended: boolean };
+  trainingReplay?: TrainingReplayControl;
   onReviewShown?: () => void; onReview?: () => void;
   badge?: VideoBadgeInfo | null;
   localUri: string | null;

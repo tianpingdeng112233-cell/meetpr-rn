@@ -182,18 +182,20 @@ export function videoUploadReducer(
         sizeBytes: null,
         prepared: false,
       };
-    case 'attach':
+    case 'attach': {
+      const now = Date.now();
       return {
         ...EMPTY_VIDEO_UPLOAD,
         status: 'pending',
         delivery: event.delivery,
         tierDecision: event.startLow ? 'requested' : undefined,
-        createdAt: Math.max(Date.now(), state.createdAt + 1),
+        createdAt: now === state.createdAt ? now + 1 : now,
         source: event.source,
         savedToPhotos: event.source.savedToPhotos ?? false,
         logRequest: event.logRequest ?? null,
         attachmentId: event.previousAttachmentId ?? null,
       };
+    }
     case 'setLogReady':
       return { ...state, setLogId: event.setLogId };
     case 'prepared':

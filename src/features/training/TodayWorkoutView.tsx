@@ -92,10 +92,7 @@ import { trackTrainingTabVisit } from './training-analytics';
 
 const EMPTY_E1RM_BY_EXERCISE: Record<string, number | null> = {};
 
-/** A set removed and added again elsewhere takes the same slot, but it is another set. */
-function isSameLog(a: SetLog | null | undefined, b: SetLog | null | undefined) {
-  return !a || !b || isLocalSetId(a.id) || isLocalSetId(b.id) || a.id === b.id;
-}
+const savedLogId = (row: WorkoutSetDraft | undefined) => row?.sourceLog && !isLocalSetId(row.sourceLog.id) ? row.sourceLog.id : undefined;
 
 function replaySetMatches(plan: PlanDetail | undefined, row: WorkoutSetDraft) {
   const day = plan?.days.find(item => item.id === row.exercise.plan_day_id);
@@ -226,7 +223,8 @@ export function TodayWorkoutView() {
   const [saving, setSaving] = useState(false);
   const [restBusy, setRestBusy] = useState(false);
   // The row can disappear on a receipt or auto-collapse. Own the replay above the day list.
-  const [selection, setSelection] = useState<{ row: WorkoutSetDraft; plan: PlanDetail; dayId: string } | null>(null);
+  // logId pins the saved set. Another device can delete it and reuse its slot for a different set.
+  const [selection, setSelection] = useState<{ row: WorkoutSetDraft; plan: PlanDetail; dayId: string; logId?: string } | null>(null);
   const replay = selection?.plan.trainee_id === studentId ? selection : null;
   if (selection && !replay) setSelection(null);
   const videoInteractions = useRef(new Set<string>());
@@ -357,7 +355,7 @@ export function TodayWorkoutView() {
   }, [dates, plan?.id]);
   const planDay = weekStrip.selectedDay;
   const selectedDayID = planDay?.id ?? null;
-  if (completionFlow && selectedDayID && completionFlow.dayId !== selectedDayID) setCompletionFlow(null);
+  if (completionFlow && completionFlow.dayId !== selectedDayID) setCompletionFlow(null);
   const dayState = planDay
     ? workoutDayState(orderedDays, planDay, clockNow)
     : null;
@@ -1367,8 +1365,9 @@ export function TodayWorkoutView() {
     if (dayID) selectDay(dayID);
     setCalendarMonday(monday);
   };
-  const ensureSetLog = async (row: WorkoutSetDraft) => {
+  const ensureSetLog = async (row: WorkoutSetDraft, logId?: string) => {
     if (setSyncQueue.pending().some(entry => entry.stableSetId === row.stableSetId)) return setSyncQueue.waitForSet(row.stableSetId);
+    if (logId) return logId;
     const saved = accessoryDraftsRef.current.find(item => item.stableSetId === row.stableSetId)?.sourceLog ?? row.sourceLog;
     if (saved && !isLocalSetId(saved.id)) return saved.id;
     await saveRow(row);
@@ -1376,14 +1375,15 @@ export function TodayWorkoutView() {
   };
   const latestReplayPlan = () => replay && refreshedPlan?.id === replay.plan.id
     ? queryClient.getQueryData<PlanDetail>(planKeys.detail(replay.plan.id)) ?? refreshedPlan : undefined;
-  const isReplaySetCurrent = (drafts: readonly WorkoutSetDraft[]) => !!replay && replaySetMatches(latestReplayPlan(), replay.row) &&
-    isSameLog(replay.row.sourceLog, drafts.find(row => row.stableSetId === replay.row.stableSetId)?.sourceLog);
+  const liveReplayRow = replay ? liveDrafts.find(row => row.stableSetId === replay.row.stableSetId && row.sourceLog) : undefined;
+  const replaySetCurrent = !!replay && replaySetMatches(latestReplayPlan(), replay.row) &&
+    (!replay.logId || (!!liveReplayRow && (savedLogId(liveReplayRow) ?? replay.logId) === replay.logId));
+  if (replay && replaySetCurrent && !replay.logId && savedLogId(liveReplayRow)) setSelection({ ...replay, logId: savedLogId(liveReplayRow) });
   // The frozen plan can match a new log to the old set. Its numbers belong to another video.
-  const replayRow = replay && ((isReplaySetCurrent(liveDrafts) &&
-    liveDrafts.find(row => row.stableSetId === replay.row.stableSetId && row.sourceLog)) || replay.row);
-  const canWriteReplay = (drafts: readonly WorkoutSetDraft[]) => {
+  const replayRow = replay && ((replaySetCurrent && liveReplayRow) || replay.row);
+  const canWriteReplay = () => {
     const latest = latestReplayPlan();
-    return !!replay && !!latest && isReplaySetCurrent(drafts) && canWriteTrainingDay(latest, replay.dayId, clockNow);
+    return !!replay && !!latest && replaySetCurrent && replaySetMatches(latest, replay.row) && canWriteTrainingDay(latest, replay.dayId, clockNow);
   };
   const startupBlocked = useContext(StartupOverlayContext);
   const bond = binding.data?.bind_request;
@@ -1476,7 +1476,7 @@ export function TodayWorkoutView() {
         {state.kind === 'loaded' && !showEmpty ? (
           <>
             <AllDayBody onReplay={row => {
-              if (plan && planDay) setSelection({ row, plan, dayId: planDay.id });
+              if (plan && planDay) setSelection({ row, plan, dayId: planDay.id, logId: savedLogId(row) });
             }} keepNoteOpen={advance?.id} swipeOffer={swipeOffer} onVideoActivity={onVideoActivity} key={startKey} sheet={sheet} editable={editable} studentId={studentId} unit={workoutProfile?.unit_preference === 'lb' ? 'lb' : 'kg'}
               title={planDay && (upcoming || planDay.id !== cursor?.id) && recommendedDate(plan!, planDay) !== today ? (planDay.coach_date ? weekDateLabel(recommendedDate(plan!, planDay)) : dayCode(planDay, orderedDays)) : t('training.allDay.today')}
               exerciseName={id => exerciseTitle(resolveExerciseMetadata(id))}
@@ -1629,16 +1629,16 @@ export function TodayWorkoutView() {
       {replay && replayRow && <VideoAttachmentControls compact studentId={studentId} stableSetId={replayRow.stableSetId}
         context={rowContext(replayRow)}
         badge={allDayVideoBadge(replayRow, exerciseTitle(resolveExerciseMetadata(replayRow.exercise.exercise_id)))}
-        canWriteReplay={() => canWriteReplay(accessoryDraftsRef.current)}
+        canWriteReplay={canWriteReplay}
         ensureSetLog={async () => {
-          if (!canWriteReplay(accessoryDraftsRef.current)) throw new Error('Selected day is no longer current');
-          return ensureSetLog(replayRow);
+          if (!canWriteReplay()) throw new Error('Selected day is no longer current');
+          return ensureSetLog(replayRow, replay.logId);
         }} buildLogRequest={() => {
-          if (!canWriteReplay(accessoryDraftsRef.current)) throw new Error('Selected day is no longer current');
+          if (!canWriteReplay()) throw new Error('Selected day is no longer current');
           return allDayLogRequest(replayRow);
         }}
-        closeReplay={() => setSelection(current => current === replay ? null : current)} onActivityChange={onReplayActivity}
-        editable={editable && selectedDayID === replay.dayId && canWriteReplay(liveDrafts) && (!binding.isSuccess || bond?.status === 'accepted')} />}
+        closeReplay={() => setSelection(current => current?.row === replay.row ? null : current)} onActivityChange={onReplayActivity}
+        editable={editable && selectedDayID === replay.dayId && canWriteReplay() && (!binding.isSuccess || bond?.status === 'accepted')} />}
     </Screen>
   );
 }

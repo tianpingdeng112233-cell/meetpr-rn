@@ -487,6 +487,22 @@ test('136R3 the rate menu closes from the title while the close button still clo
   expect(close).toHaveBeenCalledTimes(1);
 });
 
+test('136R3 touching the save button or the bar below the video closes the rate menu', async () => {
+  const screen = (barTouches: number) => <SafeAreaInsetsContext.Provider value={{ top: 24, left: 0, bottom: 0, right: 0 }}>
+    <SetVideoPlayer uri="file:///sample.mp4" refreshURL={async () => ''} badge={{ rpe: 8 }} allowGalleryExport trainingReplay={{ suspended: false, barTouches }} />
+  </SafeAreaInsetsContext.Provider>;
+  const open = () => renderer.root.findAllByType(FeedbackPressable).some(node => node.props.accessibilityLabel === '0.5×');
+  await act(async () => { renderer = create(screen(0)); });
+  press(t('training.previewSpeed'));
+  expect(open()).toBe(true);
+  act(() => renderer.root.findAllByType(View).find(node => node.props.onTouchStart)!.props.onTouchStart());
+  expect(open()).toBe(false);
+  press(t('training.previewSpeed'));
+  expect(open()).toBe(true);
+  await act(async () => renderer.update(screen(1)));
+  expect(open()).toBe(false);
+});
+
 test('136R2 all three training header buttons have a one pixel outline', async () => {
   await act(async () => { renderer = create(<SafeAreaInsetsContext.Provider value={{ top: 24, left: 0, bottom: 0, right: 0 }}>
     <SetVideoPlayer uri="file:///sample.mp4" refreshURL={async () => ''} badge={{ rpe: 8 }} allowGalleryExport trainingReplay={{ suspended: false }} />

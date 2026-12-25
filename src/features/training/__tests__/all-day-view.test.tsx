@@ -4384,7 +4384,7 @@ test('136 the pending reward waits for the replay window before mounting', async
   expect(renderer.root.findByType(WorkoutCompletionFlowView).props.dayId).toBe(day.id);
 });
 
-test('136R3 a reward earned before the replay never lands on another day', async () => {
+test.each(['another day', 'nothing'])('136R3 a reward earned before the replay is dropped when the plan leaves %s', async left => {
   jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(false);
   const { next } = serveFinishDays();
   await mountForReplay();
@@ -4397,20 +4397,35 @@ test('136R3 a reward earned before the replay never lands on another day', async
   await press(t('student.videoAttachmentV3Controls.copy006'));
   const replay = renderer.root.findByType(VideoPlayback);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 550)); });
-  servedPlan = { ...servedPlan, days: [next] };
+  servedPlan = { ...servedPlan, days: left === 'nothing' ? [] : [next] };
   await act(async () => { client.setQueryData(planKeys.detail(plan.id), servedPlan); await new Promise(resolve => setTimeout(resolve, 15)); });
   await act(async () => replay.props.onClose());
+  expect(renderer.root.findAllByType(WorkoutCompletionFlowView)).toHaveLength(0);
+  // A reward nobody can see must not keep the page locked.
+  if (left === 'nothing') {
+    jest.mocked(authenticatedRequest).mockClear();
+    const { refreshControl } = renderer.root.findAllByType(ScrollView).find(node => node.props.refreshControl)!.props;
+    await act(async () => { refreshControl.props.onRefresh(); await new Promise(resolve => setTimeout(resolve, 15)); });
+    expect(authenticatedRequest).toHaveBeenCalled();
+  }
+  servedPlan = { ...servedPlan, days: [next] };
+  await act(async () => { client.setQueryData(planKeys.detail(plan.id), servedPlan); await new Promise(resolve => setTimeout(resolve, 15)); });
   expect(renderer.root.findByType(TrainingWeekStrip).props.strip.selectedDay.id).toBe(next.id);
   expect(renderer.root.findAllByType(WorkoutCompletionFlowView)).toHaveLength(0);
+  await press('Complete set 1');
+  expect(logBodies()).toContainEqual(expect.objectContaining({ plan_exercise_id: next.exercises[0].id }));
 });
 
-test.each(['added', 'prescribed'])('136R3 another %s set in the same slot keeps the replay on its own set', async kind => {
+test.each([['added', 'replaced'], ['added', 'synced then replaced'], ['added', 'deleted'], ['prescribed', 'replaced']])(
+  '136R3 the replay of an %s set stays read-only on its own numbers once the set is %s', async (kind, change) => {
   const { day } = serveBoundReplay();
   const exercise = day.exercises[0];
   const log = (id: string, weight: string) => ({ id, student_id: studentId, plan_day_id: day.id, set_index: 0, weight_kg: weight, reps: 5, rpe: '7',
     plan_exercise_id: kind === 'added' ? null : exercise.id, exercise_id: kind === 'added' ? '60000000-0000-4000-8000-000000000009' : exercise.exercise_id,
     adhoc: kind === 'added', completed: true, failed: false, assumed: false, logged_date: gymDayToday(), logged_at: new Date().toISOString() });
-  let logs = [log('91000000-0000-4000-8000-000000000010', '90')];
+  const refresh = async () => { await act(async () => { await Promise.all(['set-logs', 'plans'].map(key => client.invalidateQueries({ queryKey: [key] }))); await new Promise(resolve => setTimeout(resolve, 60)); }); };
+  const saved = '91000000-0000-4000-8000-000000000010';
+  let logs = [log(change.startsWith('synced') ? 'local:pending' : saved, '90')];
   const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
   jest.mocked(authenticatedRequest).mockImplementation(async (path, options) =>
     path.includes('/sets?') ? { logs } as never : request(path, options));
@@ -4424,10 +4439,15 @@ test.each(['added', 'prescribed'])('136R3 another %s set in the same slot keeps 
   await act(async () => body.props.onReplay(block.rows[0]));
   expect(renderer.root.findByType(VideoPlayback).props.badge.weightKg).toBe(90);
   expect(renderer.root.findAllByProps({ testID: 'replay-replace' })).not.toHaveLength(0);
-  logs = [log('91000000-0000-4000-8000-000000000011', '70')];
+  if (change.startsWith('synced')) {
+    logs = [log(saved, '90')];
+    await refresh();
+    expect(renderer.root.findAllByProps({ testID: 'replay-replace' })).not.toHaveLength(0);
+  }
+  logs = change === 'deleted' ? [] : [log('91000000-0000-4000-8000-000000000011', '70')];
   if (kind === 'prescribed') servedPlan = { ...servedPlan, days: servedPlan.days.map(item => item.id !== day.id ? item
     : { ...item, exercises: [{ ...exercise, sets: [{ ...exercise.sets[0], id: '70000000-0000-4000-8000-000000000009' }] }] }) };
-  await act(async () => { await client.invalidateQueries(); await new Promise(resolve => setTimeout(resolve, 60)); });
+  await refresh();
   expect(renderer.root.findByType(VideoPlayback).props.badge.weightKg).toBe(90);
   for (const action of ['replace', 'retry', 'delete']) expect(renderer.root.findAllByProps({ testID: 'replay-' + action })).toHaveLength(0);
 });
