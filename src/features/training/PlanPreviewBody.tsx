@@ -2,7 +2,7 @@ import { Text, View } from 'react-native';
 import type { PlanDay } from '@/api/domains/plans';
 import { font, spacing, useColors } from '@/design';
 import { t } from '@/i18n';
-import { summarizeExercise } from './exercise-summary';
+import { summarizeExercise, wrapSummaryLoad } from './exercise-summary';
 
 /** Prescription-only surface: no editor, draft, camera or record callbacks. */
 export function PlanPreviewBody({ day, title, exerciseName, unit }: {
@@ -18,7 +18,7 @@ export function PlanPreviewBody({ day, title, exerciseName, unit }: {
       {summarizeExercise(exercise.sets, [], [], { unit, alignRangeSets: true, labels: { bodyweight: t('loadTypes.bodyweight'), freeWeight: t('training.allDay.freeWeight'), topSet: t('training.allDay.topSet'), unrecorded: t('training.allDay.unrecorded') } }).map((segment, index) =>
         <View key={index} style={{ flexDirection: 'row', gap: spacing.sm }}>
           <Text style={{ ...font.body(13), color: colors.textSecondary, flex: 1 }}>{segment.setsReps}</Text>
-          <Text style={{ ...font.body(13), color: colors.textSecondary, flex: 2 }}>{segment.loadParts.map(part => part.text).join('')}</Text>
+          <Text accessibilityLabel={segment.load} style={{ ...font.body(13), color: colors.textSecondary, flex: 2 }}>{wrapSummaryLoad(segment.load)}</Text>
           <Text style={{ ...font.body(13), color: colors.textSecondary, flex: 1 }}>{segment.effort}</Text>
         </View>)}
     </View>)}

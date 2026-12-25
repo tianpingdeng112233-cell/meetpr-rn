@@ -208,7 +208,7 @@ export function buildAllDaySheet(planDay: PlanDay, logs: readonly SetLog[], sugg
     if (row.sourceLog || row.kind) return row;
     const prescription = decodePrescription(row.planSet);
     const effort = prescription.intensity;
-    const targetOnly = prescription.loadMode === 'weight_range' || row.planSet.load_mode === 'bodyweight' ||
+    const targetOnly = prescription.loadMode === 'weight_range' || prescription.loadMode === 'bodyweight' ||
       (effort?.kind === 'rpeRange' && (options.ranges?.has(row.stableSetId) || options.pendingRanges?.has(row.stableSetId)));
     const suggestion = !hasCoachWeight(prescription) && (effort?.kind === 'rpe' || effort?.kind === 'rpeRange')
       ? suggestions.find(item => item.plan_set_id === row.planSet.id) : undefined;
