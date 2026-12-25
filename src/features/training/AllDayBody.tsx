@@ -13,7 +13,7 @@ import { NumberPad, type NumberPadHandle } from '@/design/NumberPad';
 import { accessoryValue, settledAccessoryText, type NumberPadField } from '@/design/number-pad';
 import { t } from '@/i18n';
 import { useReducedMotion } from '@/design/useReducedMotion';
-import { exerciseBarRatio, setProgress } from './exercise-progress';
+import { exerciseBarRatio, needsSetResult, setProgress } from './exercise-progress';
 import type { PlanExercise } from '@/api/domains/plans';
 import { decodePrescription, effectiveLoadMode, prescriptionNote, targetIntensityText, type Prescription } from '@/domain/plan/prescription';
 import { rowContext, type TrainingActions } from './training-actions';
@@ -187,8 +187,8 @@ export function AllDayBody({ titleRef, keepNoteOpen, swipeOffer, onVideoActivity
         ? <CoachNote testID={`all-day-note-${block.exercise.id}`} note={notes} look={look} /> : null;
       const title = showCount ? t('training.finish.progress', [name, progress.done, progress.total]) : name;
       const label = notes && !expanded ? `${title}. ${t('training.allDay.coachNote', [notes])}` : title;
-      const showCheck = editable || Boolean(hasOpenSets);
-      const canCheck = completed ? hasOpenSets && progress.done < progress.total : editable;
+      const canCheck = completed ? hasOpenSets && block.rows.some(row => needsSetResult(row) && canEditRow(row)) : editable;
+      const showCheck = editable || Boolean(hasOpenSets && (done || canCheck));
       const checkInset = showCheck ? CHECK_SIZE : 0;
       // Header padding, gap and note margin add 17, so the note starts below the check and cannot finish the exercise.
       const clearsCheck = showCheck && notes && !expanded ? { minHeight: CHECK_SIZE - 17, alignContent: 'center' as const } : null;

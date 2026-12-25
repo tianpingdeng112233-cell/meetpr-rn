@@ -5,6 +5,7 @@ import type { WorkoutSetDraft } from './model';
 import { accessoryLogRequest, type AccessoryRow } from './accessory-quick-log';
 import type { SetLogInput } from './set-log-input';
 import { decodePrescription } from '@/domain/plan/prescription';
+import { gymDayToday } from '@/domain/plan/workout-date-policy';
 import { planSetPrescription } from './policy';
 
 export function synthesizeDrafts(
@@ -17,11 +18,18 @@ export function synthesizeDrafts(
       [...exercise.sets]
         .sort((a, b) => a.set_number - b.set_number)
         .map((planSet, setIndex) => {
-          const log = logs.filter(
+          const latest = logs.filter(
             (candidate) =>
               candidate.plan_exercise_id === exercise.id &&
               candidate.set_index === setIndex,
           ).sort((a, b) => Number(a.assumed && !a.filled_by) - Number(b.assumed && !b.filled_by) || new Date(b.logged_at).getTime() - new Date(a.logged_at).getTime())[0];
+          // The plan can refresh before the logs. An old edit cannot reopen a system fill.
+          // A later clear on the completion day, including an offline one, is a real edit.
+          const clearedAfterFill = planSet.filled_by && latest && planDay.completed_at &&
+            Date.parse(latest.logged_at) > Date.parse(planDay.completed_at) &&
+            latest.logged_date === (planDay.actual_completion_date ?? gymDayToday(new Date(planDay.completed_at)));
+          const log = planSet.filled_by && !latest?.completed && !latest?.failed && !latest?.filled_by && !clearedAfterFill
+            ? undefined : latest;
           const prescription = planSetPrescription(planSet);
           return {
             stableSetId: planSet.id,

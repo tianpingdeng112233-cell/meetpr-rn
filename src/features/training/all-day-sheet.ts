@@ -274,9 +274,9 @@ export function holdCompletionBody(rows: readonly WorkoutSetDraft[]): Completion
   return { fill_remaining: true, ...(fill.length ? { fill } : {}) };
 }
 
-export function nextUnfinishedExercise(blocks: readonly AllDayExercise[], id: string): string | null {
+export function nextUnfinishedExercise(blocks: readonly AllDayExercise[], id: string, completedDay = false): string | null {
   const index = blocks.findIndex(block => block.exercise.id === id);
   if (index < 0) return null;
-  const unfinished = (block: AllDayExercise) => block.node !== 'complete';
+  const unfinished = (block: AllDayExercise) => completedDay ? block.rows.some(needsSetResult) : block.node !== 'complete';
   return (blocks.slice(index + 1).find(unfinished) ?? blocks.slice(0, index).find(unfinished))?.exercise.id ?? null;
 }

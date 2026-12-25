@@ -585,8 +585,23 @@ export function TodayWorkoutView() {
       accessory: isAccessoryExercise(metadata?.exerciseType),
     };
   };
+  const activeDay = useRef(reviewKey);
   const accessoryDraftsRef = useRef(liveDrafts);
-  useEffect(() => { accessoryDraftsRef.current = liveDrafts; }, [liveDrafts]);
+  useEffect(() => {
+    activeDay.current = reviewKey;
+    accessoryDraftsRef.current = liveDrafts;
+  }, [reviewKey, liveDrafts]);
+  const rowsForWrite = () => {
+    if (!planDay?.completed_at || activeDay.current === reviewKey) return accessoryDraftsRef.current;
+    // A catch-up check can outlive the visit. Refresh its original slots from the
+    // cache and outbox without replacing the selected day's rows or losing prefill.
+    const latest = queryClient.getQueryData<PlanDetail>(planKeys.detail(plan!.id));
+    const day = latest ? latest.days.find(item => item.id === planDay.id) : planDay;
+    if (!day?.completed_at && !completionGate.intent(planDay.id)) return [];
+    const cached = queryClient.getQueryData<{ logs: SetLog[] }>(setKeys.range(studentId, range));
+    return synthesizeDrafts(day ?? planDay, overlaySetLogs(cached?.logs ?? availableLogs, setSyncQueue.snapshot()))
+      .map(row => row.sourceLog || row.planSet.filled_by ? row : liveDrafts.find(item => item.stableSetId === row.stableSetId) ?? row);
+  };
   // Drafts are rebuilt each render; only changes to log identities need a fetch.
   const videoSetKey = JSON.stringify(
     liveDrafts.flatMap((draft) =>
@@ -864,7 +879,30 @@ export function TodayWorkoutView() {
   }) : [];
   const waitingForNetwork = Boolean(selectedDayID && completionGate.awaitingNetwork(selectedDayID));
   const waitingForVideos = Boolean(selectedDayID && completionGate.videoIntent(selectedDayID)) || waitingForNetwork;
-  const retryQueuedSets = gateIntent?.released && syncSnapshot.pending.some(entry => entry.dayId === selectedDayID && entry.status === 'failed');
+  const pendingDaySets = syncSnapshot.pending.filter(entry => entry.dayId === selectedDayID);
+  const catchUpWrites = pendingDaySets.filter(entry => entry.catchUp);
+  // After the completion day all writable rows are catch-ups, including edits
+  // made after the original result has already left the outbox.
+  const canRetryCatchUp = !!planDay?.completed_at && (!editable || catchUpWrites.length > 0);
+  const retryQueuedSets = (gateIntent?.released || canRetryCatchUp) && pendingDaySets.some(entry => entry.status === 'failed');
+  const pendingCatchUp = useRef<string | null>(null);
+  const caughtUp = !!planDay?.completed_at && progress.total > 0 && progress.done === progress.total;
+  useEffect(() => {
+    if (!pendingCatchUp.current) return;
+    if (pendingCatchUp.current !== reviewKey || !caughtUp) {
+      pendingCatchUp.current = null;
+    } else if (!pendingDaySets.length) {
+      // Local progress is optimistic. Confirm the catch-up only after the server accepts it.
+      pendingCatchUp.current = null;
+      dates.state.setState({ receipt: t('training.finish.caughtUp') });
+    }
+  });
+  const retryDaySets = () => {
+    if (!selectedDayID) return;
+    // A failed catch-up can outlive this visit to the day.
+    if (caughtUp && catchUpWrites.some(entry => entry.log.completed || entry.log.failed)) pendingCatchUp.current = reviewKey;
+    void setSyncQueue.sendNow(selectedDayID, true);
+  };
   const completionCoordinator = useMemo(() => new SetCompletionCoordinator(setSyncQueue, completionGate, {
     reward: () => setCompletionPhase('celebration'),
     prepareVideos: hydrateVideoUploads,
@@ -901,7 +939,6 @@ export function TodayWorkoutView() {
     }
     const retry = syncCompletionState === 'failed';
     const mode = (retry ? completionGate.retryMode(planDay.id) : gateIntent?.mode) ?? choice ?? 'all';
-    if (mode === 'later' && !retry && !progress.done) return;
     setConfirmDay(undefined);
     submitting.current = true;
     lockRows(true);
@@ -934,7 +971,8 @@ export function TodayWorkoutView() {
         }
         const body = await saveQueue.current.enqueue(async () => {
           const rows = currentRows();
-          if (mode === 'later') return undefined;
+          // Retry may follow a queued clear of the only result. Recheck after that write.
+          if (mode === 'later') return setProgress(rows).done ? undefined : null;
           for (const row of rows.filter(item => item.kind === 'warmup' && !item.weightText.trim())) {
             if (row.sourceLog) await setSyncQueue.remove({ stableSetId: row.stableSetId, dayId: planDay.id, log: row.sourceLog });
             await setSyncQueue.discardDraft(row.stableSetId);
@@ -942,6 +980,12 @@ export function TodayWorkoutView() {
           }
           return completionGate.intent(planDay.id)?.body ?? holdCompletionBody(rows);
         });
+        if (body === null) {
+          await completionGate.forget(planDay.id);
+          completionCoordinator.reset();
+          setConfirmDay(reviewKey);
+          return;
+        }
         setHeldDay(body ? { owner: studentId, dayId: planDay.id, startedAt: new Date().toISOString(), body,
           fillSetIds: videoContext.sets.map(set => set.stableSetId) } : null);
         if (mode === 'later') expand(null);
@@ -982,7 +1026,7 @@ export function TodayWorkoutView() {
     originalWeightText?: string;
   }) => {
     const operation = async () => {
-      const currentDrafts = input.accessory ? accessoryDraftsRef.current : liveDrafts;
+      const currentDrafts = input.accessory ? rowsForWrite() : liveDrafts;
       const draft = currentDrafts.find(
         (candidate) => candidate.stableSetId === input.stableSetId,
       );
@@ -1002,11 +1046,10 @@ export function TodayWorkoutView() {
         );
         throw new Error('Selected day is no longer writable');
       }
-      const pastDay = !canWriteTrainingDay(displayedPlan, dayId, now) ||
-        (latestPlan && !canWriteTrainingDay(latestPlan, dayId, now));
+      const finished = planDay?.completed_at || latestPlan?.days.find(day => day.id === dayId)?.completed_at || completionGate.intent(dayId);
       const completed = input.completed ?? true;
       // A saved edit without a result may still carry the original training date.
-      const logDate = pastDay && (completed || input.failed) && !input.quickLogDate ? gymDayText(now)
+      const logDate = finished && needsSetResult(draft) && (completed || input.failed) && !input.quickLogDate ? gymDayText(now)
         : (!input.quickLogDate && draft.sourceLog && !isLocalSetId(draft.sourceLog.id)
         ? draft.sourceLog.logged_date
         : draft.kind === 'added'
@@ -1055,14 +1098,17 @@ export function TodayWorkoutView() {
             usesLiveWeight(draft.planSet) ? 'latest' : 'first',
           );
         }
+        const catchUp = finished && (needsSetResult(draft) || setSyncQueue.pending(dayId)
+          .some(entry => entry.stableSetId === draft.stableSetId && entry.catchUp));
         const response = input.quickLogDate ? await upsert.mutateAsync(request) : await setSyncQueue.enqueue({
           stableSetId: draft.stableSetId, dayId: draft.exercise.plan_day_id, exerciseId: draft.exercise.exercise_id, loggedDate: logDate,
+          ...(catchUp ? { catchUp: true } : {}),
           request: { ...request, logged_date: logDate },
         });
         const nextStatus = setResultStatus(request);
         if (!input.attachmentOnly && hasNewSetResult(draft.status, nextStatus)) planNotice.trained();
-        const rowsNow = accessoryDraftsRef.current;
-        const nextDrafts = currentDrafts.map((candidate) =>
+        const rowsNow = planDay?.completed_at && activeDay.current !== reviewKey ? currentDrafts : accessoryDraftsRef.current;
+        const nextDrafts = (finished ? rowsNow : currentDrafts).map((candidate) =>
           candidate.stableSetId === draft.stableSetId
             ? ({
                 ...candidate,
@@ -1094,7 +1140,7 @@ export function TodayWorkoutView() {
               } satisfies WorkoutSetDraft)
             : draft.kind === 'added' && candidate.exercise.id === draft.exercise.id ? { ...candidate, loggedDate: logDate } : candidate,
         );
-        accessoryDraftsRef.current = nextDrafts;
+        if (!planDay?.completed_at || activeDay.current === reviewKey) accessoryDraftsRef.current = nextDrafts;
         const updatedDraft = nextDrafts.find(
           (candidate) => candidate.stableSetId === draft.stableSetId,
         );
@@ -1110,14 +1156,10 @@ export function TodayWorkoutView() {
           await removeRecordedE1RM(draft, `local:${draft.stableSetId}`);
         }
         let hasPendingPrescribedSets = false;
-        if (!input.quickLogDate && planDay && (completed || input.failed)) {
-          const finished = planDay.completed_at || latestPlan?.days.find(day => day.id === dayId)?.completed_at || completionGate.intent(dayId);
-          const rows = finished ? nextDrafts : synthesizeDrafts(planDay, overlaySetLogs(serverLogs ?? [], setSyncQueue.snapshot()));
+        if (!finished && !input.quickLogDate && planDay && (completed || input.failed)) {
+          const rows = synthesizeDrafts(planDay, overlaySetLogs(serverLogs ?? [], setSyncQueue.snapshot()));
           hasPendingPrescribedSets = rows.some(needsSetResult);
-          if (finished && needsSetResult(draft) && !hasPendingPrescribedSets) {
-            setRestCompletionSignal(value => value + 1);
-            dates.state.setState({ receipt: t('training.finish.caughtUp') });
-          } else if (!finished && rows.some(row => !row.kind) && !hasPendingPrescribedSets && useSessionStore.getState().user?.id === studentId) {
+          if (rows.some(row => !row.kind) && !hasPendingPrescribedSets && useSessionStore.getState().user?.id === studentId) {
             setRequestedDayID(planDay.id);
             setAdvance(undefined);
             if (needsSetResult(draft)) expand(null);
@@ -1167,10 +1209,19 @@ export function TodayWorkoutView() {
           }
 
         }
+        // A refresh can change the other prescriptions or their results during storage or e1RM work.
+        const settledRows = finished ? accessoryDraftsRef.current : rowsNow;
+        if (finished && activeDay.current === reviewKey && !input.quickLogDate && (completed || input.failed)) {
+          hasPendingPrescribedSets = settledRows.some(needsSetResult);
+          if (needsSetResult(draft) && !hasPendingPrescribedSets) {
+            setRestCompletionSignal(value => value + 1);
+            pendingCatchUp.current = reviewKey;
+          }
+        }
         // Several taps can share one render, so look at the other sets as they were when this one was saved.
-        // An added set still to be done keeps the exercise open.
-        const finishedExercise = needsSetResult(draft) && !rowsNow.some(row => row.exercise.id === draft.exercise.id &&
-          row.stableSetId !== draft.stableSetId && (needsSetResult(row) || isUnrecordedExtra(row)));
+        // A copied extra keeps the exercise open only while the athlete can still record it.
+        const finishedExercise = needsSetResult(draft) && !settledRows.some(row => row.exercise.id === draft.exercise.id &&
+          row.stableSetId !== draft.stableSetId && (needsSetResult(row) || (editable && isUnrecordedExtra(row))));
         return { id: response.id, hasPendingPrescribedSets, finishedExercise };
       } catch (error) {
         if (!input.attachmentOnly && !input.quickLogDate) Alert.alert(t('student.setEntrySheet.copy010'), saveErrorCopy(error), [
@@ -1249,7 +1300,7 @@ export function TodayWorkoutView() {
     } else if (advance.stage === 'ready') {
       setAdvance(undefined);
       if (sheet.exercises.some(block => block.exercise.id === advance.id && block.node === 'complete')) {
-        expand(nextUnfinishedExercise(sheet.exercises, advance.id), true);
+        expand(nextUnfinishedExercise(sheet.exercises, advance.id, !!planDay?.completed_at), true);
       }
     }
   }
@@ -1305,7 +1356,9 @@ export function TodayWorkoutView() {
     try {
       for (const setId of ids) {
         const write = await saveQueue.current.enqueue(async () => {
-          const row = accessoryDraftsRef.current.find(item => item.stableSetId === setId);
+          const row = rowsForWrite().find(item => item.stableSetId === setId);
+          if (planDay?.completed_at && (!row || row.exercise.id !== id ||
+            (!needsSetResult(row) && (row.planSet.filled_by || row.sourceLog?.filled_by)))) throw new Error('Set unavailable');
           // A row can still read as done just after its own write failed, so write it again with the latest numbers.
           return row && canEditRow(row) && row.status !== 'failed' ? completionWrites([row], id)[0] : undefined;
         });
@@ -1315,6 +1368,7 @@ export function TodayWorkoutView() {
       }
       if (exerciseCheckOperations.current[checkKey] === version) {
         if (prescribed) clearCheck();
+        if (planDay?.completed_at && activeDay.current !== reviewKey) return;
         Vibration.vibrate(15);
       }
       if (exerciseCheckVersions.current[reviewKey] !== version) return;
@@ -1514,7 +1568,7 @@ export function TodayWorkoutView() {
                   if (request.completed) {
                     setLastCompletedSetId(row.planSet.id);
                     Vibration.vibrate(15);
-                    if ((!planDay?.completed_at || !editable) && hasPendingPrescribedSets && !row.kind && row.planSet.set_type !== 'warmup') {
+                    if (hasPendingPrescribedSets && needsSetResult(row) && row.planSet.set_type !== 'warmup') {
                       restTimer.current?.startForSet(restTarget(row.exercise, row.planSet.id), row.stableSetId);
                     }
                   } else {
@@ -1578,7 +1632,7 @@ export function TodayWorkoutView() {
         style={{ position: 'absolute', left: 0, right: 0, bottom: 0,
           paddingVertical: spacing.md, paddingHorizontal: spacing.base, borderTopWidth: StyleSheet.hairlineWidth,
           borderTopColor: colors.borderDefault, backgroundColor: colors.bgBase }}>
-        {retryQueuedSets && selectedDayID ? <SetSyncCompletionControl state="failed" onComplete={() => void setSyncQueue.sendNow(selectedDayID, true)} />
+        {retryQueuedSets && selectedDayID ? <SetSyncCompletionControl state="failed" onComplete={retryDaySets} />
           : dayState?.kind === 'completed' && !waitingForVideos && !filling ? <View testID="training.completedDay">
           <DayCompletionBanner progress={hasOpenSets ? progress : undefined} past={!editable}
             count={completedDrafts.length} dayId={selectedDayID ?? undefined}
