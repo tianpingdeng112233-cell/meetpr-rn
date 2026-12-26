@@ -58,6 +58,9 @@ import { useReducedMotion } from '@/design/useReducedMotion';
 import { useFinishReminder } from '@/features/settings/finish-reminder';
 import { needsSetResult, setProgress } from './exercise-progress';
 import { TrainingWeekStrip } from './TrainingWeekStrip';
+import { WarmupEntry } from './WarmupEntry';
+import { usePreTrainingWarmup } from './use-pre-training-warmup';
+import { warmupOutboxFor } from './warmup-outbox';
 import { completionVideoSummary } from './video-upload/completion-delivery';
 import { hydrateRemoteVideoAttachments, hydrateVideoUploads, useVideoUploadStore, type VideoAttachmentSet } from './video-upload/store';
 import { VideoAttachmentControls } from './video-upload/VideoAttachmentControls';
@@ -242,14 +245,15 @@ export function TodayWorkoutView() {
   if (selection && !replay) setSelection(null);
   const videoInteractions = useRef(new Set<string>());
   const weightEditing = useRef(false);
-  const [trainingModalVisible, setTrainingModalVisible] = useState(false);
+  const [otherModalVisible, setOtherModalVisible] = useState(false);
+  const [openWarmup, setOpenWarmup] = useState<string>();
   const onWeightEditing = useCallback((active: boolean) => {
     weightEditing.current = active;
-    setTrainingModalVisible(active || videoInteractions.current.size > 0);
+    setOtherModalVisible(active || videoInteractions.current.size > 0);
   }, []);
   const onVideoActivity = useCallback((id: string, active: boolean) => {
     if (active) videoInteractions.current.add(id); else videoInteractions.current.delete(id);
-    setTrainingModalVisible(weightEditing.current || videoInteractions.current.size > 0);
+    setOtherModalVisible(weightEditing.current || videoInteractions.current.size > 0);
   }, []);
   const onReplayActivity = useCallback((id: string, active: boolean) => onVideoActivity('replay:' + id, active), [onVideoActivity]);
   const jumpToken = useStudentTabsStore((state) => state.trainingJumpToken);
@@ -310,6 +314,7 @@ export function TodayWorkoutView() {
     setBrowsing(null);
   }
   const planQuery = usePlan(selectedPlan?.id ?? '');
+  const warmupOutbox = warmupOutboxFor(studentId, queryClient);
   const savedPlan = savedWorkout.snapshot?.plan.id === selectedPlan?.id ? savedWorkout.snapshot : null;
   const dates = weekDatesFor(studentId, queryClient);
   const [dragLocked, setDragLocked] = useState(false);
@@ -338,10 +343,10 @@ export function TodayWorkoutView() {
       void setSyncQueue.reconcileServerLogs(logsForPlan(detail, logsQuery.data.logs)).catch(() => {});
     } else if (catalogQuery.data && profileQuery.isSuccess) {
       // Until the snapshot is durable, receipts may be the only offline copy of these sets.
-      void saveWorkoutSnapshot(studentId, detail, logsQuery.data.logs, catalogQuery.data.exercises, profileQuery.data)
+      void saveWorkoutSnapshot(studentId, warmupOutbox.forSnapshot(detail), logsQuery.data.logs, catalogQuery.data.exercises, profileQuery.data)
         .then(saved => saved && setSyncQueue.reconcileServerLogs(saved)).catch(() => {});
     }
-  }, [studentId, planQuery.data, logsQuery.data, plansQuery.data, catalogQuery.data, profileQuery.data, profileQuery.isSuccess, setSyncQueue]);
+  }, [studentId, planQuery.data, logsQuery.data, plansQuery.data, catalogQuery.data, profileQuery.data, profileQuery.isSuccess, setSyncQueue, warmupOutbox]);
   const logs = useMemo(
     () => overlaySetLogs(serverLogs ?? [], syncSnapshot),
     [serverLogs, syncSnapshot],
@@ -368,6 +373,11 @@ export function TodayWorkoutView() {
   }, [dates, plan?.id]);
   const planDay = weekStrip.selectedDay;
   const selectedDayID = planDay?.id ?? null;
+  // A training handoff can pin exercise edits, but warmups follow each fresh detail.
+  const warmup = usePreTrainingWarmup(warmupOutbox, studentId, planQuery.data ?? plan, selectedDayID, resolveExerciseMetadata);
+  const warmupKey = warmup ? `${studentId}:${selectedDayID}` : undefined;
+  if (openWarmup && openWarmup !== warmupKey) setOpenWarmup(undefined);
+  const trainingModalVisible = otherModalVisible || !!openWarmup;
   if (completionFlow && completionFlow.dayId !== selectedDayID) setCompletionFlow(null);
   const dayState = planDay
     ? workoutDayState(orderedDays, planDay, clockNow)
@@ -435,7 +445,7 @@ export function TodayWorkoutView() {
   const rowsLocked = useRef(false);
   const lockRows = (locked: boolean) => { rowsLocked.current = locked; setPreparingFinish(locked); };
   const filling = fillingDay === reviewKey && !reduced;
-  const dayLocked = !!replay || preparingFinish || filling || !!completionPhase;
+  const dayLocked = !!openWarmup || !!replay || preparingFinish || filling || !!completionPhase;
   const keepCompletionDay = useRef(false);
   useEffect(() => { keepCompletionDay.current = dayLocked; }, [dayLocked]);
   if (fillingDay && !filling) setFillingDay(undefined);
@@ -1606,7 +1616,10 @@ export function TodayWorkoutView() {
         {showEmpty && emptyState ? <StudentEmptyState state={emptyState} coachName={coachName} hasCoach={binding.data?.bind_request?.status === 'accepted'} /> : null}
         {state.kind === 'loaded' && !showEmpty ? (
           <>
-            <AllDayBody onReplay={row => {
+            <AllDayBody warmupEntry={warmup && <WarmupEntry key={warmupKey} {...warmup}
+              open={openWarmup === warmupKey} onClose={() => setOpenWarmup(undefined)}
+              onOpen={() => { editor.close(); setOpenWarmup(warmupKey); }} />}
+            onReplay={row => {
               if (plan && planDay) setSelection({ row, plan, dayId: planDay.id, logId: savedLogId(row) });
             }} keepNoteOpen={advance?.id} swipeOffer={swipeOffer} onVideoActivity={onVideoActivity} key={startKey} sheet={sheet} editable={editable} completed={!!planDay?.completed_at} hasOpenSets={hasOpenSets && canTrain} canEditRow={canEditRow} studentId={studentId} unit={workoutProfile?.unit_preference === 'lb' ? 'lb' : 'kg'}
               title={planDay && (upcoming || planDay.id !== cursor?.id) && recommendedDate(plan!, planDay) !== today ? (planDay.coach_date ? weekDateLabel(recommendedDate(plan!, planDay)) : dayCode(planDay, orderedDays)) : t('training.allDay.today')}

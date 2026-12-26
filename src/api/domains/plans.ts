@@ -97,7 +97,24 @@ export const PlanExerciseSchema = z.object({
   sets: z.array(PlanSetSchema),
 });
 
+const warmupItem = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('heading'), text: z.string().min(1) }),
+  z.object({
+    kind: z.literal('exercise'), exercise_id: z.string().min(1), name: z.string().min(1),
+    name_en: z.string().nullish(), volume: z.string().nullish(), note: z.string().nullish(),
+  }),
+]);
+const warmupTemplate = z.object({
+  name: z.string(),
+  items: z.array(warmupItem.nullable().catch(null)).transform(items => items.filter(item => item !== null)),
+});
+const warmupContents = z.record(z.string(), warmupTemplate.nullable().catch(null));
+const dayWarmup = z.object({
+  keys: z.array(z.string()), done_at: TimestampSchema.nullable().catch(null),
+});
+
 export const PlanDaySchema = z.object({
+  warmup: dayWarmup.nullish().catch(null),
   id: UuidSchema,
   plan_id: UuidSchema,
   day_of_week: z.number().int().min(1).max(7),
@@ -118,6 +135,7 @@ export const PlanDaySchema = z.object({
 const DateWindowSchema = z.object({ from: DateTextSchema, to: DateTextSchema.nullable() });
 
 export const PlanDetailSchema = PlanSummarySchema.extend({
+  warmup_contents: warmupContents.nullish().catch(null),
   date_window: DateWindowSchema.optional(),
   actual_completion_date_enabled: z.boolean().optional(),
   days: z.array(PlanDaySchema),
@@ -200,9 +218,9 @@ async function list(studentId: string, options?: { includeAll?: boolean }): Prom
   });
 }
 
-async function detail(planId: string): Promise<PlanDetail> {
+async function detail(planId: string, signal?: AbortSignal): Promise<PlanDetail> {
   const id = UuidSchema.parse(planId);
-  return authenticatedRequest(`/plans/${id}`, { schema: PlanDetailSchema });
+  return authenticatedRequest(`/plans/${id}`, { schema: PlanDetailSchema, signal });
 }
 
 export type CompletionFill = {
@@ -227,6 +245,18 @@ async function completeDay(dayId: string, signal?: AbortSignal, options?: Comple
     signal,
   });
   return completion;
+}
+
+const WarmupReceiptSchema = z.object({
+  warmup: dayWarmup.extend({ done_at: TimestampSchema }),
+  warmup_contents: warmupContents,
+});
+export type WarmupReceipt = z.infer<typeof WarmupReceiptSchema>;
+
+function completeWarmup(dayId: string, signal?: AbortSignal): Promise<WarmupReceipt> {
+  return authenticatedRequest(`/plans/days/${UuidSchema.parse(dayId)}/warmup/complete`, {
+    method: 'POST', schema: WarmupReceiptSchema, signal,
+  });
 }
 
 async function undoDayCompletion(dayId: string): Promise<void> {
@@ -258,7 +288,7 @@ async function updateTrainingDates(planId: string, changes: WeekDateChange[]) {
 }
 
 export const plansRepository = {
-  updateTrainingDates, detail, list, handoff, completeDay, undoDayCompletion,
+  updateTrainingDates, detail, list, handoff, completeDay, completeWarmup, undoDayCompletion,
   seenIntros: () => authenticatedRequest('/me/intros', { schema: z.object({ seen: z.array(z.string()) }) }),
   acknowledgeWeekDates: () => authenticatedRequest('/me/intros/student_week_dates', { method: 'PUT' }),
 };

@@ -2,7 +2,7 @@ import { hasLiveWeight } from './suggestion-gating';
 import { allowsHistoricalWeight } from './accessory-history-weight';
 import { EffortHelpButton } from './EffortHelpButton';
 import { prescriptionDifferences } from '@/domain/plan/prescription-result';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Animated, BackHandler, Easing, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { AddedSetSwipeRow, type AddedSetSwipeOffer } from './AddedSetSwipeRow';
@@ -145,7 +145,8 @@ export function allDayVideoBadge(row: WorkoutSetDraft, exerciseName: string) {
   };
 }
 
-export function AllDayBody({ titleRef, keepNoteOpen, swipeOffer, onVideoActivity, onReplay, sheet, editable, completed, hasOpenSets, canEditRow = () => editable, studentId, title, exerciseName, allowsRIR, onSave, onResult, onToggle, onExpand, onNote, noteEntry, measureNoteEntries, onAddWarmup, onAddSet, onRemoveSet, onAddExercise, onRemoveExercise, ensureSetLog, editor, onEffortChoice, unit = 'kg' }: {
+export function AllDayBody({ warmupEntry, titleRef, keepNoteOpen, swipeOffer, onVideoActivity, onReplay, sheet, editable, completed, hasOpenSets, canEditRow = () => editable, studentId, title, exerciseName, allowsRIR, onSave, onResult, onToggle, onExpand, onNote, noteEntry, measureNoteEntries, onAddWarmup, onAddSet, onRemoveSet, onAddExercise, onRemoveExercise, ensureSetLog, editor, onEffortChoice, unit = 'kg' }: {
+  warmupEntry?: ReactNode;
   titleRef?: (id: string, view: View | null) => void;
   keepNoteOpen?: string;
   swipeOffer?: AddedSetSwipeOffer | null;
@@ -180,10 +181,10 @@ export function AllDayBody({ titleRef, keepNoteOpen, swipeOffer, onVideoActivity
   }
   const count = sheet.exercises.reduce((n, block) => n + block.rows.filter(row => row.kind !== 'warmup').length, 0);
   const body = <>
-    <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
+    {warmupEntry ?? <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
       <Text style={{ ...font.body(15, 'semibold'), color: colors.textPrimary }}>{t('training.allDay.summary', [title, sheet.exercises.length])}</Text>
       {!editable && <Text style={{ ...font.body(12), color: colors.textMuted, flexShrink: 1 }}>{t('training.allDay.setCount', [count])}</Text>}
-    </View>
+    </View>}
     <View testID="all-day-exercises" style={{ gap: 22 }}>
     {sheet.exercises.map(block => {
       const name = exerciseName(block.exercise.exercise_id);

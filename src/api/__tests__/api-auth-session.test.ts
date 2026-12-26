@@ -191,6 +191,15 @@ test('normalizes a phone number to the +86 wire format only when needed', () => 
 });
 
 describe('auth wire format', () => {
+  test('139 advertises warmup on plans, set writes and both completions', async () => {
+    for (const path of ['/plans/p', '/sets/log', '/plans/days/d/complete', '/plans/days/d/warmup/complete']) {
+      jest.mocked(fetch).mockResolvedValueOnce(mockResponse(200, {}));
+      await apiRequest(path, { method: path === '/plans/p' ? 'GET' : 'POST' });
+      expect(requestHeaders(jest.mocked(fetch).mock.calls.at(-1)?.[1])['X-MeetPR-Caps'])
+        .toBe('set-weight-nullable,tempo,warmup');
+    }
+  });
+
   test('login sends a normalized phone and JSON headers', async () => {
     jest.mocked(fetch).mockResolvedValueOnce(
       mockResponse(200, {
@@ -211,7 +220,7 @@ describe('auth wire format', () => {
     });
     expect(requestHeaders(init)).toEqual({
       accept: 'application/json',
-      'X-MeetPR-Caps': 'set-weight-nullable,tempo', 'X-MeetPR-Locale': 'en',
+      'X-MeetPR-Caps': 'set-weight-nullable,tempo,warmup', 'X-MeetPR-Locale': 'en',
       'content-type': 'application/json',
     });
   });
@@ -241,7 +250,7 @@ describe('auth wire format', () => {
     });
     expect(requestHeaders(init)).toEqual({
       accept: 'application/json',
-      'X-MeetPR-Caps': 'set-weight-nullable,tempo', 'X-MeetPR-Locale': 'en',
+      'X-MeetPR-Caps': 'set-weight-nullable,tempo,warmup', 'X-MeetPR-Locale': 'en',
       'content-type': 'application/json',
     });
   });
@@ -262,7 +271,7 @@ describe('auth wire format', () => {
     expect(requestBody(init)).toEqual({ refresh_token: 'refresh-old' });
     expect(requestHeaders(init)).toEqual({
       accept: 'application/json',
-      'X-MeetPR-Caps': 'set-weight-nullable,tempo', 'X-MeetPR-Locale': 'en',
+      'X-MeetPR-Caps': 'set-weight-nullable,tempo,warmup', 'X-MeetPR-Locale': 'en',
       'content-type': 'application/json',
     });
   });
@@ -280,7 +289,7 @@ describe('auth wire format', () => {
     expect(requestBody(init)).toEqual({ snake_case: true });
     expect(requestHeaders(init)).toEqual({
       accept: 'application/json',
-      'X-MeetPR-Caps': 'set-weight-nullable,tempo', 'X-MeetPR-Locale': 'en',
+      'X-MeetPR-Caps': 'set-weight-nullable,tempo,warmup', 'X-MeetPR-Locale': 'en',
       'content-type': 'application/json',
       authorization: 'Bearer access-token',
     });

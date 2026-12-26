@@ -1,4 +1,12 @@
 {
+"training.preWarmup.title": {"en":"Warm-up","zh":"热身"},
+"training.preWarmup.count": {"en":"{0} items","zh":"{0} 项"},
+"training.preWarmup.count.one": {"en":"{0} item","zh":"{0} 项"},
+"training.preWarmup.entry": {"en":"{0}, {1}","zh":"{0}，{1}"},
+"training.preWarmup.completedEntry": {"en":"{0}, {1}, completed","zh":"{0}，{1}，已完成"},
+"training.preWarmup.intro": {"en":"Warming up is part of training. Do it well and your working sets will feel stronger.","zh":"热身也是训练的一部分，热身做到位，\n正式组才能更好地发上力"},
+"training.preWarmup.finish": {"en":"Finish warm-up","zh":"热身完成"},
+"training.preWarmup.done": {"en":"Warm-up done","zh":"热身已完成"},
 "demo.finish.squat": {"en":"Competition Squat","zh":"竞技深蹲"},
 "demo.finish.bench": {"en":"Competition Bench Press","zh":"竞技卧推"},
 "demo.finish.pause": {"en":"Paused Bench Press","zh":"暂停卧推"},
