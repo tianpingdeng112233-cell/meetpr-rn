@@ -659,7 +659,7 @@ test('132 dragging Tuesday 22 to Monday 28 selects the held workout on Wednesday
   expect(copy()).toContain('W2');
   act(() => renderer.root.findByProps({ testID: 'week-calendar' }).props.onLayout({ nativeEvent: { layout: { width: 292, height: 70 } } }));
   const start = cell('2026-12-22');
-  const touch = (pageX: number) => ({ nativeEvent: { pageX, pageY: 200, locationX: 20, locationY: 46 } });
+  const touch = (pageX: number) => ({ nativeEvent: { pageX, pageY: 200, timestamp: Date.now(), locationX: 20, locationY: 46 } });
   jest.useFakeTimers();
   act(() => start.props.onResponderGrant(touch(106)));
   act(() => start.props.onResponderMove(touch(360)));
@@ -698,7 +698,7 @@ test('132 a continuous drag in the workout stays on the original selection until
   const calendar = renderer.root.findByProps({ testID: 'week-calendar' });
   act(() => calendar.props.onLayout({ nativeEvent: { layout: { width: 292, height: 70 } } }));
   const start = renderer.root.findByProps({ testID: 'week-cell-2026-09-06' });
-  const touch = (x: number) => ({ nativeEvent: { pageX: x, pageY: 200, locationX: 20, locationY: 46 } });
+  const touch = (x: number) => ({ nativeEvent: { pageX: x, pageY: 200, timestamp: Date.now(), locationX: 20, locationY: 46 } });
   jest.useFakeTimers();
   act(() => start.props.onResponderGrant(touch(316)));
   act(() => start.props.onResponderMove(touch(360)));
