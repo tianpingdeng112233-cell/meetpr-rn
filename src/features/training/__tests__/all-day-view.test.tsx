@@ -22,6 +22,7 @@ import { authenticatedRequest, useSessionStore } from '@/api/session';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { LinearGradient } from 'react-native-svg';
 import { resolveColors } from '@/design';
+import { ColorSchemeProvider } from '@/design/theme';
 import { FeedbackPressable } from '@/design/FeedbackPressable';
 import { NumberPad } from '@/design/NumberPad';
 import { ExerciseNoteSheet } from '@/features/chat/ExerciseNoteSheet';
@@ -32,7 +33,7 @@ import { setLocaleOverride, t, type Locale } from '@/i18n';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFocusEffect } from 'expo-router';
 import { Profiler } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Alert, AppState, Text, TextInput, Modal, ScrollView, StyleSheet, Vibration, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, AppState, Dimensions, Text, TextInput, Modal, ScrollView, StyleSheet, Vibration, View } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { MeetWeightStrip } from '../MeetWeightStrip';
 import { TrainingWeekStrip } from '../TrainingWeekStrip';
@@ -5859,4 +5860,255 @@ test.each(['receipt', 'server list'])('136R5 a clip copied across the sync finds
   }
   await expect(ensureSetLog(row)).resolves.toBe(saved.id);
   expect(logBodies()).toEqual([]);
+});
+
+const warmupPlan = (name = '90/90 呼吸'): PlanDetail => {
+  const day = plan.days[0];
+  const lift = day.exercises[0];
+  const sets = Array.from({ length: 14 }, (_, index) => ({
+    ...lift.sets[0], id: lift.sets[0].id.slice(0, -2) + String(index).padStart(2, '0'), set_number: index + 1,
+  }));
+  return {
+    ...plan,
+    days: [{ ...day, exercises: [{ ...lift, sets }], warmup: { keys: ['a'], done_at: null } }],
+    warmup_contents: { a: { name: '通用热身', items: [
+      { kind: 'heading', text: '呼吸与腹内压' },
+      { kind: 'exercise', exercise_id: 'missing', name, volume: '5 次呼吸' },
+    ] } },
+  };
+};
+const warmupPath = '/plans/days/' + plan.days[0].id + '/warmup/complete';
+const warmupModal = () => renderer.root.findAllByType(Modal).find(modal => modal.props.testID === 'pre-training-warmup');
+
+test('139 finishing offline turns the entry green without changing 0/14, rest or set sync', async () => {
+  setLocaleOverride('zh');
+  servedPlan = warmupPlan();
+  failCompletion = true;
+  await mount();
+  expectIdle();
+  expect(copy()).toContain('0/14');
+  expect(copy()).not.toContain(t('training.allDay.summary', [t('training.allDay.today'), 1]));
+  await press('热身，1 项');
+  expect(warmupModal()?.props.visible).toBe(true);
+  expect(copy()).toContain('热身也是训练的一部分，热身做到位，\n正式组才能更好地发上力');
+  expect(warmupModal()!.findAllByProps({ accessibilityRole: 'header' }).map(node => node.props.children)).toContain('呼吸与腹内压');
+  expect(warmupModal()!.findAllByProps({ accessible: true, accessibilityLabel: '1，90/90 呼吸，5 次呼吸' }).length).toBeGreaterThan(0);
+  expect(warmupModal()!.findByType(FinishWorkoutButton).props.progress).toBeUndefined();
+  await press('热身完成');
+  expect(warmupModal()).toBeUndefined();
+  expect(copy()).toContain('0/14');
+  expectIdle();
+  expect(accountSetSync(studentId).queue.pending()).toHaveLength(0);
+  expect(accountSetSync(studentId).gate.pendingDays()).toHaveLength(0);
+  expect(renderer.root.findAllByType(WorkoutCompletionFlowView)).toHaveLength(0);
+  expect(jest.mocked(authenticatedRequest).mock.calls.map(([path]) => path)
+    .filter(path => path.endsWith('/complete') || path === '/sets/log')).toEqual([warmupPath]);
+  expect(Alert.alert).not.toHaveBeenCalled();
+  await press('热身，1 项，已完成');
+  expect(copy()).toContain('热身已完成');
+  expect(warmupModal()!.findAllByType(FinishWorkoutButton)).toHaveLength(0);
+  act(() => warmupModal()!.props.onRequestClose());
+  expect(warmupModal()).toBeUndefined();
+});
+
+test('139 offline restart keeps green through a stale plan and retries on refresh, foreground and reconnect', async () => {
+  servedPlan = warmupPlan();
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  let attempts = 0;
+  let offline = true;
+  const receipt = { warmup: { keys: ['a'], done_at: plan.created_at }, warmup_contents: servedPlan.warmup_contents };
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path !== warmupPath) return original(path, options);
+    attempts++;
+    if (offline) throw new Error('offline');
+    return receipt as never;
+  });
+  await mount();
+  await press('Warm-up, 1 item');
+  await press('Finish warm-up');
+  expect(attempts).toBe(1);
+  const cached = await readWorkoutSnapshot(studentId);
+  expect(cached?.plan.warmup_contents).toEqual(servedPlan.warmup_contents);
+  act(() => renderer.unmount());
+  client.clear();
+  client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  const network = jest.mocked(NetInfo.addEventListener).mockClear();
+  const listeners = jest.spyOn(AppState, 'addEventListener');
+  await mount();
+  const expectGreen = () => expect(control('pre-warmup-entry').props.accessibilityLabel).toBe('Warm-up, 1 item, completed');
+  expectGreen();
+  const afterRestart = attempts;
+  expect(afterRestart).toBeGreaterThan(1);
+  await act(async () => { await client.refetchQueries({ queryKey: planKeys.detail(plan.id) }); });
+  expectGreen();
+  expect(attempts).toBeGreaterThan(afterRestart);
+  const afterRefresh = attempts;
+  await act(async () => { listeners.mock.calls.filter(([event]) => event === 'change').forEach(([, fn]) => fn('active')); });
+  expect(attempts).toBeGreaterThan(afterRefresh);
+  const beforeConnect = attempts;
+  const connect = async (online: boolean) => act(async () => {
+    network.mock.calls.forEach(([fn]) => fn({ type: online ? 'wifi' : 'none', isConnected: online,
+      isInternetReachable: online, details: null } as Parameters<typeof fn>[0]));
+  });
+  await connect(false);
+  offline = false;
+  await connect(true);
+  await connect(true);
+  expect(attempts).toBe(beforeConnect + 1);
+  expectGreen();
+  // A GET started before the POST can arrive late, with the original null done_at.
+  await act(async () => {
+    await client.refetchQueries({ queryKey: planKeys.detail(plan.id) });
+    await new Promise(resolve => setTimeout(resolve, 25));
+  });
+  expect((await readWorkoutSnapshot(studentId))?.plan.days[0].warmup).toEqual(receipt.warmup);
+  act(() => renderer.unmount());
+  client.clear();
+  client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  jest.mocked(authenticatedRequest).mockRejectedValue(new Error('offline'));
+  await mount();
+  expectGreen();
+  expect(attempts).toBe(beforeConnect + 1);
+});
+
+test('139 unchanged updated_at refreshes upcoming content, preserves frozen days and follows rebuilt IDs', async () => {
+  const { day, next } = serveFinishDays();
+  const done = { ...day, completed_at: plan.created_at, completion_source: 'manual' as const,
+    warmup: { keys: ['frozen'], done_at: plan.created_at } };
+  const planned = { ...next, warmup: { keys: ['a'], done_at: null } };
+  const frozen = warmupPlan('Stored name').warmup_contents!.a;
+  servedPlan = { ...plan, days: [done, planned], warmup_contents: { frozen, ...warmupPlan('First name').warmup_contents } };
+  const select = async (id: string) => act(async () => { renderer.root.findByType(TrainingWeekStrip).props.onSelect(id); });
+  await mount();
+  await press('Warm-up, 1 item');
+  expect(copy()).toContain('First name');
+  await press('Back');
+  await select(day.id);
+  await press('Warm-up, 1 item, completed');
+  expect(copy()).toContain('Stored name');
+  await press('Back');
+  const newID = '40000000-0000-4000-8000-000000000009';
+  const rebuilt = { ...done, id: newID, exercises: done.exercises.map(exercise => ({ ...exercise, plan_day_id: newID })) };
+  servedPlan = { ...servedPlan, days: [rebuilt, planned], warmup_contents: { frozen, ...warmupPlan('New name').warmup_contents } };
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: planKeys.detail(plan.id) });
+    await new Promise(resolve => setTimeout(resolve, 20));
+  });
+  await select(newID);
+  await press('Warm-up, 1 item, completed');
+  expect(copy()).toContain('Warm-up done');
+  expect(copy()).toContain('Stored name');
+  await press('Back');
+  await select(planned.id);
+  await press('Warm-up, 1 item');
+  expect(copy()).toContain('New name');
+  expect(copy()).not.toContain('First name');
+  expect((await readWorkoutSnapshot(studentId))?.plan.days[0].warmup?.done_at).toBe(plan.created_at);
+});
+
+test('139 legacy cache and pre-098 history keep the summary, pending set and manual warm-up action', async () => {
+  const { day, next } = serveFinishDays();
+  const history = { ...day, completed_at: plan.created_at, completion_source: 'manual' as const };
+  const legacy = { ...plan, days: [history, next] };
+  await saveWorkoutSnapshot(studentId, legacy);
+  const lift = next.exercises[0];
+  const pending = { id: 1, dayId: next.id, exerciseId: lift.exercise_id, stableSetId: lift.sets[0].id,
+    loggedDate: gymDayToday(), status: 'pending', attempts: 1, retryAt: Date.now() + 60_000,
+    request: { plan_exercise_id: lift.id, set_index: 0, weight_kg: '82.50', reps: 5, completed: false, failed: false },
+    log: { id: 'local:' + lift.sets[0].id, student_id: studentId, exercise_id: lift.exercise_id, plan_day_id: next.id,
+      plan_exercise_id: lift.id, set_index: 0, weight_kg: '82.50', reps: 5, completed: false, failed: false,
+      logged_at: new Date().toISOString(), logged_date: gymDayToday() } };
+  await AsyncStorage.setItem('training.set-sync.v1.' + studentId, JSON.stringify({ pending: [pending], confirmed: {} }));
+  servedPlan = legacy;
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path === '/sets/log') throw new Error('offline');
+    return original(path, options);
+  });
+  await mount();
+  expect(copy()).toContain(t('training.allDay.summary', [t('training.allDay.today'), 1]));
+  expect(copy()).toContain('＋ Add warm-up set');
+  expect(renderer.root.findAllByProps({ testID: 'pre-warmup-entry' })).toHaveLength(0);
+  expect(accountSetSync(studentId).queue.pending()[0]).toMatchObject({ stableSetId: pending.stableSetId, request: pending.request });
+  servedPlan = { ...legacy, days: [{ ...history, warmup: null }, next], warmup_contents: warmupPlan().warmup_contents };
+  await act(async () => { await client.refetchQueries({ queryKey: planKeys.detail(plan.id) }); });
+  await act(async () => { renderer.root.findByType(TrainingWeekStrip).props.onSelect(day.id); });
+  expect(renderer.root.findAllByProps({ testID: 'pre-warmup-entry' })).toHaveLength(0);
+  expect(jest.mocked(authenticatedRequest).mock.calls.some(([path]) => path.includes('/warmup/'))).toBe(false);
+});
+
+test.each<['light' | 'dark', Locale, string, string, string, string, string]>([
+  ['light', 'zh', '热身，20 项', '，已完成', '热身完成', '热身已完成', '热身也是训练的一部分，热身做到位，\n正式组才能更好地发上力'],
+  ['dark', 'zh-Hant', '熱身，20 項', '，已完成', '熱身完成', '熱身已完成', '熱身也是訓練的一部分，熱身做到位，\n正式組才能更好地發上力'],
+  ['dark', 'en', 'Warm-up, 20 items', ', completed', 'Finish warm-up', 'Warm-up done', 'Warming up is part of training. Do it well and your working sets will feel stronger.'],
+])('139 %s %s at 360dp and large type keeps 20 full cards scrollable above a separate dock', async (scheme, locale, label, completed, action, done, intro) => {
+  setLocaleOverride(locale);
+  jest.spyOn(Dimensions, 'get').mockReturnValue({ width: 360, height: 720, fontScale: 2, scale: 3 });
+  jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
+  const template = '名'.repeat(60);
+  const heading = '标'.repeat(40);
+  const note = '慢'.repeat(120);
+  const exercise = { kind: 'exercise' as const, name: '呼吸', exercise_id: 'catalog' };
+  servedPlan = { ...warmupPlan(), warmup_contents: { a: { name: template, items: [
+    { ...exercise, exercise_id: 'gone', name: '原名' },
+    { kind: 'heading', text: heading }, ...Array.from({ length: 18 }, () => exercise),
+    { ...exercise, volume: '8 次', note },
+  ] } } };
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path === '/exercises') return { exercises: [{ id: 'catalog', name: '呼吸', name_en: 'Breathing' }] } as never;
+    if (path === warmupPath) return { warmup: { keys: ['a'], done_at: plan.created_at }, warmup_contents: servedPlan.warmup_contents } as never;
+    return original(path, options);
+  });
+  await act(async () => {
+    renderer = create(<QueryClientProvider client={client}><ColorSchemeProvider scheme={scheme}><TodayWorkoutView /></ColorSchemeProvider></QueryClientProvider>);
+  });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 40)); });
+  expect(control('pre-warmup-entry').props.accessibilityRole).toBe('button');
+  await press(label);
+  const page = warmupModal()!;
+  expect(page.props.animationType).toBe('none');
+  const scroll = page.findByType(ScrollView);
+  expect(scroll.findAllByType(FinishWorkoutButton)).toHaveLength(0);
+  expect(page.findByType(FinishWorkoutButton).props.label).toBe(action);
+  expect(copy()).toEqual(expect.arrayContaining([intro, template, heading, '原名', '8 次 · ' + note]));
+  expect(scroll.findAllByType(Text).every(node => node.props.numberOfLines == null)).toBe(true);
+  const cards = scroll.findAllByType(View).filter(node => node.props.accessible && node.props.accessibilityLabel);
+  expect(cards).toHaveLength(20);
+  expect(cards[19].props.accessibilityLabel).toBe((locale === 'en' ? '20, Breathing, ' : '20，呼吸，') + '8 次 · ' + note);
+  expect(cards[19].props.onPress).toBeUndefined();
+  expect(StyleSheet.flatten(cards[19].props.style).backgroundColor).toBe(resolveColors(scheme).surfaceCard);
+  await press(action);
+  await press(label + completed);
+  expect(copy()).toContain(done);
+  expect(warmupModal()!.findAllByType(FinishWorkoutButton)).toHaveLength(0);
+});
+
+test('139 a rest placeholder with no exercises keeps the original header', async () => {
+  servedPlan = warmupPlan();
+  servedPlan.days[0].exercises = [];
+  await mount();
+  expect(renderer.root.findAllByProps({ testID: 'pre-warmup-entry' })).toHaveLength(0);
+  expect(copy()).toContain(t('training.allDay.summary', [t('training.allDay.today'), 0]));
+});
+
+test('139 foreground retries a transient first read of pending warmups', async () => {
+  servedPlan = warmupPlan();
+  const key = 'training.pre-warmup.v1.' + studentId;
+  await AsyncStorage.setItem(key, JSON.stringify([servedPlan.days[0]]));
+  const read = jest.mocked(AsyncStorage.getItem).getMockImplementation()!;
+  let failed = false;
+  jest.mocked(AsyncStorage.getItem).mockImplementation(async name => {
+    if (name === key && !failed) { failed = true; throw new Error('storage busy'); }
+    return read(name);
+  });
+  const listeners = jest.spyOn(AppState, 'addEventListener');
+  failCompletion = true;
+  try {
+    await mount();
+    expect(failed).toBe(true);
+    await act(async () => { listeners.mock.calls.filter(([event]) => event === 'change').forEach(([, fn]) => fn('active')); });
+    expect(control('pre-warmup-entry').props.accessibilityLabel).toBe('Warm-up, 1 item, completed');
+    expect(jest.mocked(authenticatedRequest).mock.calls.some(([path]) => path === warmupPath)).toBe(true);
+  } finally { jest.mocked(AsyncStorage.getItem).mockImplementation(read); }
 });

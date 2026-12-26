@@ -11,6 +11,7 @@ import { mondayOf } from '@/domain/plan/week-strip';
 import { recommendedDate } from '@/domain/plan/sequence';
 import { getLocale, t } from '@/i18n';
 import { canonicalBody } from '@/features/chat/set-ref';
+import warmups from './warmups.json';
 
 export const demoId = (number: number) => `de000000-0000-4000-8000-${number.toString(16).padStart(12, '0')}`;
 export function offsetDate(date: string, days: number): string {
@@ -215,6 +216,23 @@ export function buildDemoSeed(today: string) {
     last_message: { id: last.id, seq: last.seq, kind: last.kind, preview: last.body, preview_kind: 'text', created_at: last.created_at, sender_id: last.sender_id },
     last_message_at: last.created_at, unread_count: 1, my_last_read: { message_id: messages[3].id, seq: 4 }, other_last_read: { message_id: messages[3].id, seq: 4 } };
   if (weekDates) plan.date_window = { from: cutoff, to: plan.end_date };
+  // The saved names are the coach's verbatim sample copy, independent of the picker catalog.
+  const ids = new Map<string, string>();
+  plan.warmup_contents = Object.fromEntries(Object.entries(warmups).map(([key, template]) => [key, {
+    name: template.name,
+    items: template.items.map(([name, volume, note]) => {
+      if (!volume) return { kind: 'heading' as const, text: name };
+      const exercise_id = ids.get(name) ?? id();
+      ids.set(name, exercise_id);
+      return { kind: 'exercise' as const, name, exercise_id, volume, note: note ?? null };
+    }),
+  }]));
+  const index = finishLater === 'silent' ? 2 : plan.days.indexOf(current);
+  for (const [i, day] of plan.days.entries()) {
+    if (i < index - 1 || i > index + 1) continue;
+    const squat = day.exercises.some(row => row.is_main_lift && row.exercise_id === exercises[0].id);
+    day.warmup = { keys: ['general', squat ? 'squat' : 'bench'], done_at: i < index ? day.completed_at ?? timestamp : null };
+  }
   return { user, coach, profile, grant, exercises, plan, upcoming, logs, binding, feedback, conversation, messages, bodyWeights, notice, finishLater };
 }
 

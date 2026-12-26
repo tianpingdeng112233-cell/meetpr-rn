@@ -53,10 +53,12 @@ export const KNOWN_BACKEND_ERROR_CODES = [
   'VALIDATION_FAILED',
   'PLAN_NOT_FOUND',
   'PLAN_NOT_ACTIVE',
+  'PLAN_DAY_REST',
   'NOT_PLAN_STUDENT',
   'UNDO_WINDOW_PASSED',
   'NOT_LATEST_COMPLETION',
   'NO_COMPLETION_TO_UNDO',
+  'WARMUP_NOT_AVAILABLE',
   'SETS_PLAN_EXERCISE_NOT_PUBLISHED',
   'SETS_PLAN_DAY_NOT_PUBLISHED',
   'SETS_ADHOC_DAY_CONFLICT',
@@ -154,7 +156,7 @@ export async function apiRequest<T = unknown>(
   const headers: Record<string, string> = {
     accept: 'application/json',
     'X-MeetPR-Locale': getLocaleHeader(),
-    'X-MeetPR-Caps': 'set-weight-nullable,tempo',
+    'X-MeetPR-Caps': 'set-weight-nullable,tempo,warmup',
   };
 
   if (/^\/(?:plans|students\/[^/]+\/(?:plans|plan-handoff))(?:[/?]|$)/.test(path)) {

@@ -20,6 +20,7 @@ import { videosRepository } from '@/api/domains/videos';
 import { bodyWeightsRepository } from '@/api/domains/body-weights';
 import { localDay } from '@/domain/coach/detail-week';
 import { offsetDate } from '../seed';
+import { preTrainingWarmup } from '@/features/training/pre-training-warmup';
 import { cursorDay, recommendedDate } from '@/domain/plan/sequence';
 import { memoryStorage } from '../memory-storage';
 import { resetDemoBackend } from '../backend';
@@ -45,6 +46,34 @@ beforeEach(() => {
 afterEach(() => {
   global.fetch = originalFetch;
   if (originalFlag === undefined) delete process.env.EXPO_PUBLIC_DEMO_MODE; else process.env.EXPO_PUBLIC_DEMO_MODE = originalFlag;
+});
+
+test.each<[string, number]>([['default', 20], ['zero', 13]])('139 demo %s has both templates, a done day, an empty day and idempotent completion', async (scene, count) => {
+  const old = process.env.EXPO_PUBLIC_DEMO_FINISH_LATER;
+  try {
+    if (scene === 'zero') process.env.EXPO_PUBLIC_DEMO_FINISH_LATER = scene;
+    else delete process.env.EXPO_PUBLIC_DEMO_FINISH_LATER;
+    resetDemoBackend();
+    await useSessionStore.getState().bootstrap();
+    const student = useSessionStore.getState().user!.id;
+    const plan = await plansRepository.detail((await plansRepository.list(student)).plans[0].id);
+    const index = plan.days.findIndex(day => !day.completed_at);
+    const today = plan.days[index];
+    const empty = plan.days.find(day => !day.warmup)!;
+    expect(today.warmup?.keys).toHaveLength(2);
+    expect(preTrainingWarmup(plan, today)).toMatchObject({ count, done: false });
+    expect(preTrainingWarmup(plan, plan.days[index - 1])?.done).toBe(true);
+    await expect(plansRepository.completeWarmup(empty.id)).rejects.toMatchObject({ status: 409, code: 'WARMUP_NOT_AVAILABLE' });
+    const receipt = await plansRepository.completeWarmup(today.id);
+    expect(receipt.warmup.done_at).toBeTruthy();
+    expect(await plansRepository.completeWarmup(today.id)).toEqual(receipt);
+    const refreshed = await plansRepository.detail(plan.id);
+    expect(refreshed.days[index]).toEqual({ ...today, warmup: receipt.warmup });
+    expect(global.fetch).not.toHaveBeenCalled();
+  } finally {
+    if (old === undefined) delete process.env.EXPO_PUBLIC_DEMO_FINISH_LATER;
+    else process.env.EXPO_PUBLIC_DEMO_FINISH_LATER = old;
+  }
 });
 
 test('S1: existing student readers validate demo DTOs without fetch; unknown routes retain ApiError 404', async () => {

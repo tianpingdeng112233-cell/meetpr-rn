@@ -64,6 +64,21 @@ const planSummary = {
 };
 
 describe('plans snake_case schemas', () => {
+  test('139 decodes warmup keys and snapshots, ignoring unknown kinds and legacy or broken fields', () => {
+    const exercise = { kind: 'exercise', exercise_id: EXERCISE_ID, name: '死虫', name_en: 'Dead bug', volume: '4次', note: null };
+    const heading = { kind: 'heading', text: '呼吸' };
+    const day = { id: DAY_ID, plan_id: PLAN_ID, day_of_week: 1, week_number: 1, sort_order: 0, shifted_to_date: null, exercises: [] };
+    const warmup = { keys: ['missing', 'a'], done_at: NOW };
+    const detail = PlanDetailSchema.parse({ ...planSummary, warmup_contents: {
+      a: { name: '通用', items: [heading, { kind: 'new' }, {}, null, exercise] }, bad: {},
+    }, days: [{ ...day, warmup }, day, { ...day, warmup: null }, { ...day, warmup: { keys: 1 } }] });
+    expect(detail.days.map(item => item.warmup ?? null)).toEqual([warmup, null, null, null]);
+    expect(detail.warmup_contents?.a).toEqual({ name: '通用', items: [heading, exercise] });
+    for (const warmup_contents of [null, undefined, []]) {
+      expect(PlanDetailSchema.parse({ ...planSummary, days: [day], warmup_contents }).days[0].warmup).toBeFalsy();
+    }
+  });
+
   test('138 keeps tempo fields independent and accepts old or malformed exercises in one plan', () => {
     const tempo = [{ seconds: 3, phase: '控制下降' }, { seconds: 1, phase: null }, { seconds: 0, phase: '站起' }];
     const fields = { tempo, tempo_label: '3-1-0', tempo_text: '控制下降3秒，站起' };

@@ -216,6 +216,17 @@ export async function demoResponse(path: string, options: ApiRequestOptions<unkn
       }
       payload = { id: row.id, logged_at: row.logged_at };
     }
+  } else if (method === 'POST' && /^\/plans\/days\/[^/]+\/warmup\/complete$/.test(route)) {
+    const dayId = route.split('/')[3];
+    const plan = plans.find(plan => plan.days.some(day => day.id === dayId));
+    const day = plan?.days.find(day => day.id === dayId);
+    if (!day) { status = 404; payload = { error: 'PLAN_NOT_FOUND' }; }
+    else if (!day.warmup) { status = 409; payload = { error: 'WARMUP_NOT_AVAILABLE' }; }
+    else {
+      day.warmup.done_at ??= now;
+      payload = { warmup: day.warmup, warmup_contents: Object.fromEntries(
+        day.warmup.keys.map(key => [key, plan?.warmup_contents?.[key]])) };
+    }
   } else if (['POST', 'DELETE'].includes(method) && /^\/plans\/days\/[^/]+\/complete$/.test(route)) {
     const day = plans.flatMap(plan => plan.days).find(day => day.id === route.split('/')[3]);
     if (!day) { status = 404; payload = { error: 'PLAN_NOT_FOUND' }; }

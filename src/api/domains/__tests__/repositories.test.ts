@@ -44,6 +44,24 @@ afterEach(() => {
 });
 
 describe('domain repositories through authenticatedRequest', () => {
+  test('139 posts only warmup completion and preserves the frozen receipt and unavailable code', async () => {
+    const receipt = { warmup: { keys: ['a'], done_at: NOW }, warmup_contents: { a: { name: 'A', items: [] } } };
+    jest.mocked(fetch).mockResolvedValueOnce(mockResponse(200, receipt))
+      .mockResolvedValueOnce(mockResponse(409, { error: 'WARMUP_NOT_AVAILABLE' }));
+    await expect(plansRepository.completeWarmup(SET_ID)).resolves.toEqual(receipt);
+    const [url, init] = jest.mocked(fetch).mock.calls[0];
+    expect(String(url)).toContain(`/plans/days/${SET_ID}/warmup/complete`);
+    expect(init?.method).toBe('POST');
+    expect(init?.body).toBeUndefined();
+    await expect(plansRepository.completeWarmup(SET_ID)).rejects.toMatchObject({ status: 409, code: 'WARMUP_NOT_AVAILABLE' });
+  });
+
+  test.each<[number, string]>([[403, 'NOT_PLAN_STUDENT'], [409, 'PLAN_NOT_ACTIVE'], [409, 'PLAN_DAY_REST']])(
+    '139 warmup completion preserves HTTP %i %s', async (status, code) => {
+      jest.mocked(fetch).mockResolvedValueOnce(mockResponse(status, { error: code }));
+      await expect(plansRepository.completeWarmup(SET_ID)).rejects.toMatchObject({ status, code });
+    });
+
   test('completes a day and undoes through the completion endpoint', async () => {
     jest.mocked(fetch).mockResolvedValueOnce(mockResponse(200, { id: BATCH_ID, plan_day_id: SET_ID, student_id: STUDENT_ID, source: 'manual', completed_at: NOW }));
     await expect(plansRepository.completeDay(SET_ID)).resolves.toMatchObject({ plan_day_id: SET_ID, completed_at: NOW });
