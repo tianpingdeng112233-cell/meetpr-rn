@@ -154,7 +154,6 @@ export function TrainingWeekStrip({ plan, strip, remainingByDay, onSelect, onPag
     {!readOnly && arrow(-1)}
     <View testID="week-calendar" style={styles.calendar} onLayout={event => {
       setRowWidth(event.nativeEvent.layout.width);
-      drag.setHeight(event.nativeEvent.layout.height);
     }}>
       <View style={styles.days}>{page.map((cell, index) => renderCell(cell, index))}</View>
       {extraDays.some(days => days.length) && <View style={[styles.days, away && { opacity: 0 }]}
