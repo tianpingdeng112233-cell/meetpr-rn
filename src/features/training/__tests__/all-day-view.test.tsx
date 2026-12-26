@@ -1,6 +1,7 @@
 import { readReview, trainingE1RMRepository } from '../storage';
 import { useStudentTabsStore } from '@/features/student-tabs';
-import { writeEffortChoice } from '../effort-preferences';
+import { registerStudentTelemetry } from '@/analytics/student-action';
+import { readEffortChoices, writeEffortChoice } from '../effort-preferences';
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import { resetDemoBackend, demoResponse } from '@/demo/backend';
 import { buildDemoSeed, offsetDate } from '@/demo/seed';
@@ -133,8 +134,18 @@ beforeEach(() => {
   });
 });
 
-const mount = async () => {
+const waitForWorkout = async (ready: () => boolean) => {
+  const deadline = Date.now() + 2000;
+  while (!ready()) {
+    if (Date.now() >= deadline) throw new Error('Workout did not reach expected state');
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  }
+};
+const renderWorkout = async () => {
   await act(async () => { renderer = create(<QueryClientProvider client={client}><TodayWorkoutView /></QueryClientProvider>); });
+};
+const mount = async () => {
+  await renderWorkout();
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
 };
 const expandExercise = async (id: string) => {
@@ -259,7 +270,8 @@ const mountRestSets = async (type: string, rests: (number | null | Partial<PlanS
   });
   await writeRestPreference(studentId, { main: 210, accessory: 90, vibration: true, sound: true });
   await AsyncStorage.setItem(`meetpr.rest-ring.intro.v1.${studentId}`, JSON.stringify({ settingsSeen: true }));
-  await mount();
+  await renderWorkout();
+  await waitForWorkout(() => renderer.root.findAllByProps({ testID: 'all-day-exercise-' + exercise.id }).length > 0);
   await expandFirst();
   expectIdle();
   return sets.map(set => () => pressControl(`all-day-result-${set.id}`));
@@ -860,7 +872,8 @@ test('lb summary, expanded rows and keypad use the same unit while saved weights
   await expandFirst();
   await press('Edit set 1');
   expect(renderer.root.findByType(NumberPad).props.initialValue).toBe('176.4');
-  expect(renderer.root.findByType(NumberPad).props.contextText).toContain('lb');
+  expect(copy()).toContain('Weight lb');
+  expect(renderer.root.findByType(NumberPad).props.contextText).toBe(' · Set 1');
   await act(async () => renderer.root.findByType(NumberPad).props.onChangeText('220.5'));
   expect(jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path === '/sets/log').at(-1)?.[1]?.body)
     .toMatchObject({ weight_kg: '100' });
@@ -1678,15 +1691,189 @@ test.each<[string, string]>([['reps', '13'], ['rpe', '9']])('109 saving only %s 
 const pressPad = async (label: string) => {
   await act(async () => renderer.root.findByType(NumberPad).findAllByType(FeedbackPressable).find(node => node.props.accessibilityLabel === label)!.props.onPress());
 };
+test('112 revision: the weight pad keeps its input and focus through a quick RPE edit', async () => {
+  await mountRestSets('main_lift', [90, 90]);
+  await press('Edit set 1');
+  const pad = renderer.root.findByType(NumberPad);
+  await pressPad('1'); await pressPad('2');
+  const presets = pad.findAllByType(FeedbackPressable).filter(node => node.props.testID?.startsWith('effort-preset-'));
+  expect(presets.map(node => node.props.accessibilityLabel)).toEqual(
+    ['RPE 6', 'RPE 6.5', 'RPE 7', 'RPE 7.5', 'RPE 8', 'RPE 8.5', 'RPE 9', 'RPE 9.5', 'RPE 10']);
+  expect(pad.findAllByType(Text).map(node => node.props.children).filter(value => typeof value === 'string').slice(0, 3)).toEqual(['RPE', 'Lift', ' · Set 1']);
+  await pressPad('RPE 8');
+  expect(renderer.root.findByType(NumberPad)).toBe(pad);
+  expect(pad.props.field).toBe('weight');
+  expect(presets[4].props.accessibilityState.selected).toBe(true);
+  await pressPad('0');
+  await pressPad('Hide keyboard');
+  expect(sheetRows()[0]).toMatchObject({ weightText: '120', rpeText: '8' });
+  expect(sheetRows()[1].rpeText).toBe('');
+});
+
+test('112 revision: a RIR pick while entering reps saves and tracks effort separately', async () => {
+  const edits: unknown[] = [];
+  registerStudentTelemetry({ scope: () => studentId, emit: event => {
+    if (event.action === 'field_edit') edits.push(event.field);
+  } });
+  try {
+    await mountRestSets('accessory', [{ load_mode: 'rir', intensity_mode: 'rpe', rir_target: 2, target_value: '2' }, 90]);
+    const row = sheetRows()[0];
+    await pressControl('all-day-edit-reps-' + row.stableSetId);
+    const pad = renderer.root.findByType(NumberPad);
+    await pressPad('1'); await pressPad('RIR 0');
+    expect(renderer.root.findByType(NumberPad)).toBe(pad);
+    expect(pad.props.field).toBe('reps');
+    expect(logBodies().at(-1)).toMatchObject({ reps: 1, actual_rir: 0, rpe: null });
+    expect(await readEffortChoices(studentId, [row.exercise.exercise_id])).toEqual({ [row.exercise.exercise_id]: 'rir' });
+    expect(edits).toEqual(['rir']);
+    await pressPad('2'); await pressPad('Hide keyboard');
+    expect(edits).toEqual(['rir', 'reps']);
+    expect(logBodies().at(-1)).toMatchObject({ reps: 12, actual_rir: 0, rpe: null });
+  } finally {
+    registerStudentTelemetry({ scope: () => undefined, emit: () => {} });
+  }
+});
+
+test('112 revision: two Done taps settle and check once, like the leading circle', async () => {
+  await mountRestSets('main_lift', [90, 90]);
+  const events = recordHaptics();
+  await press('Edit set 1');
+  await pressPad('1'); await pressPad('2'); await pressPad('RPE 8'); await pressPad('0');
+  const done = renderer.root.findByType(NumberPad).findAllByType(FeedbackPressable)
+    .find(node => node.props.accessibilityLabel === 'Done')!.props.onPress;
+  await act(async () => { done(); done(); });
+  expect(renderer.root.findAllByType(NumberPad)).toHaveLength(0);
+  await waitForWorkout(() => sheetRows()[0].status === 'complete' && ring()?.props.accessibilityLabel === t('training.restRing.expand'));
+  expectRest('1:30');
+  expect(events).toEqual([[15]]);
+  expect(logBodies().filter(body => body.completed || body.failed)).toEqual([
+    expect.objectContaining({ weight_kg: '120', rpe: '8', completed: true, failed: false }),
+  ]);
+});
+
+test('112 revision: picks preserve first-key replacement and fill only the focused field', async () => {
+  await mountRestSets('main_lift', [90, 90]);
+  await press('Edit set 1');
+  await pressPad('RPE 8'); await pressPad('RPE 8');
+  await pressPad('1');
+  expect(sheetRows()[0]).toMatchObject({ weightText: '1', rpeText: '8' });
+  await pressPad('Fill down');
+  expect(sheetRows()[1]).toMatchObject({ weightText: '1', rpeText: '' });
+  expect(copy()).toContain(' · Set 1 · Filled weight in 1 set below');
+  await pressPad('RPE 7');
+  expect(copy()).not.toContain(' · Set 1 · Filled weight in 1 set below');
+  await press('rpe');
+  await pressPad('Fill down');
+  expect(sheetRows().map(row => row.rpeText)).toEqual(['7', '7']);
+  await pressPad('RPE 8.5');
+  await pressPad('5'); await pressPad('Decimal point'); await pressPad('5');
+  await pressPad('Hide keyboard');
+  expect(sheetRows()[0]).toMatchObject({ weightText: '1', rpeText: '5.5' });
+});
+
+test.each(['Done', 'circle'])('112 revision: %s uses the last legal reps with a new effort', async action => {
+  await mountRestSets('main_lift', [90, 90]);
+  const id = sheetRows()[0].stableSetId;
+  await pressControl('all-day-edit-reps-' + id);
+  for (const key of ['1', '0', '0', 'RPE 9']) await pressPad(key);
+  expect(renderer.root.findByType(NumberPad).props.initialValue).toBe('100');
+  expect(logBodies().at(-1)).toMatchObject({ reps: 10, rpe: '9', completed: false });
+  if (action === 'circle') await pressControl('all-day-result-' + id);
+  else await pressPad('Done');
+  expect(renderer.root.findAllByType(NumberPad)).toHaveLength(0);
+  expect(logBodies().at(-1)).toMatchObject({ reps: 10, rpe: '9', completed: true });
+  expect(Alert.alert).not.toHaveBeenCalled();
+});
+
+test.each(['complete', 'failed', 'warmup', 'extra'])('112 revision: Done only dismisses a %s set', async kind => {
+  const [check] = await mountRestSets('main_lift', [90, 90]);
+  if (kind === 'complete' || kind === 'failed') {
+    await check();
+    if (kind === 'failed') await check();
+    expect(sheetRows()[0].status).toBe(kind);
+    await press('Edit set 1');
+  } else {
+    await press(kind === 'warmup' ? 'Add warm-up set' : '＋ Add set');
+    expect(sheetRows().some(row => row.kind === kind)).toBe(true);
+  }
+  await pressPad('4');
+  const before = logBodies();
+  const events = recordHaptics();
+  await pressPad('Done');
+  expect(renderer.root.findAllByType(NumberPad)).toHaveLength(0);
+  expect(logBodies()).toEqual(before);
+  expect(events).toEqual([]);
+  const edited = sheetRows().find(row => row.weightText === '4');
+  if (kind === 'complete' || kind === 'failed') expect(edited?.status).toBe(kind);
+  else expect(edited?.kind).toBe(kind);
+});
+
+test.each([false, true])('112 revision: Done respects a late circle result (quick pick: %s)', async pick => {
+  await mountRestSets('main_lift', [90, 90]);
+  const events = recordHaptics();
+  const id = sheetRows()[0].stableSetId;
+  await act(async () => {
+    control('all-day-result-' + id).props.onPress();
+    control('all-day-edit-reps-' + id).props.onPress();
+  });
+  await waitForWorkout(() => sheetRows()[0].status === 'complete' && events.length === 1);
+  if (pick) {
+    await pressPad('RPE 8');
+    expect(logBodies().at(-1)).toMatchObject({ completed: true, failed: false, rpe: '8' });
+  }
+  const before = logBodies();
+  await pressPad('Done');
+  expect(renderer.root.findAllByType(NumberPad)).toHaveLength(0);
+  expect(events).toEqual([[15]]);
+  expect(logBodies()).toEqual(before);
+});
+
+test('112 revision: offline Done starts rest locally and delivers the settled row on reconnect', async () => {
+  const network = jest.mocked(NetInfo.addEventListener).mockClear();
+  await mountRestSets('main_lift', [90, 90]);
+  const connect = (online: boolean) => act(async () => {
+    network.mock.calls.forEach(([listener]) => listener({
+      type: online ? 'wifi' : 'none', isConnected: online, isInternetReachable: online, details: null,
+    } as Parameters<typeof listener>[0]));
+  });
+  await connect(false);
+  await press('Edit set 1');
+  for (const key of ['9', 'RPE 7.5', '5', 'Done']) await pressPad(key);
+  expectRest('1:30');
+  expect(sheetRows()[0].status).toBe('complete');
+  expect(logBodies()).toEqual([]);
+  await connect(true);
+  await waitForWorkout(() => logBodies().some(body => body.completed));
+  expect(logBodies().at(-1)).toMatchObject({ weight_kg: '95', rpe: '7.5', completed: true, failed: false });
+});
+
+test.each<[Locale, string, string]>([
+  ['zh', ' · 第 1 组', '完成'], ['zh-Hant', ' · 第 1 組', '完成'], ['en', ' · Set 1', 'Done'],
+])('112 revision: %s switches the header and presets with the effort mode', async (locale, suffix, done) => {
+  setLocaleOverride(locale);
+  await mountRestSets('accessory', [90, 90]);
+  await press(t('training.allDay.editSet', [1]));
+  const header = renderer.root.findAllByType(FeedbackPressable).find(node =>
+    !node.props.accessibilityRole && node.findAllByType(Text).some(text => text.props.children === 'RPE'))!;
+  await act(async () => header.props.onPress());
+  const pad = renderer.root.findByType(NumberPad);
+  const labels = pad.findAllByType(Text).map(node => node.props.children);
+  expect(labels).toEqual(expect.arrayContaining(['RIR', suffix, '✓ ' + done]));
+  expect(pad.findAllByType(FeedbackPressable).filter(node => node.props.testID?.startsWith('effort-preset-'))).toHaveLength(6);
+  await pressPad('RIR 0'); await pressPad('6'); await pressPad(done);
+  expect(logBodies().at(-1)).toMatchObject({ actual_rir: 6, rpe: null, completed: true });
+});
+
 test('112 all-day keypad has four function keys, effort presets and floating dismissal', async () => {
   await mount(); await expandFirst(); await press('Edit set 1');
-  const buttons = () => renderer.root.findAll(node => node.props.onPress && node.props.accessibilityRole === 'button');
-  for (const label of ['Add set', 'Fill up', 'Fill down', 'RPE', 'Hide keyboard']) {
+  const buttons = () => renderer.root.findByType(NumberPad).findAllByType(FeedbackPressable);
+  for (const label of ['Add set', 'Fill up', 'Fill down', 'Done', 'Hide keyboard']) {
     expect(buttons().some(node => node.props.accessibilityLabel === label)).toBe(true);
   }
   expect(copy().some(text => text.startsWith('Next ·'))).toBe(false);
-  expect(copy()).not.toContain('Done');
-  await pressPad('RPE');
+  expect(copy()).toContain('✓ Done');
+  expect(buttons().some(node => node.props.accessibilityLabel === 'RPE')).toBe(false);
+  await press('rpe');
   expect(renderer.root.findByType(NumberPad).props.field).toBe('rpe');
   expect(renderer.root.findAllByType(FeedbackPressable).filter(node => node.props.testID?.startsWith('effort-preset-'))).toHaveLength(9);
   await act(async () => renderer.root.findAll(node => node.props.testID === 'effort-preset-8.5' && node.props.onPress)[0].props.onPress());
@@ -1700,7 +1887,7 @@ test('112 switching cells settles invalid input to the last valid value without 
   await press('1'); await press('3'); await press('0');
   await press('reps');
   await press('1'); await press('0'); await press('0');
-  await pressPad('RPE');
+  await press('rpe');
   const row = renderer.root.findByType(AllDayBody).props.editor.editing.row;
   expect(row).toMatchObject({ weightText: '130', repsText: '10' });
   await press('8'); await press('Decimal point'); await press('5');
@@ -1916,7 +2103,7 @@ test('112 fill down/up updates only the selected field of working peers includin
   expect(renderer.root.findByType(NumberPad).props.contextText).toContain('Filled weight in 2 sets below');
   await press('Fill up');
   expect(sheetRows().map(row => row.weightText)).toEqual(['20', '130', '130', '130', '130']);
-  await pressPad('RPE');
+  await press('rpe');
   expect(renderer.root.findByType(NumberPad).props.contextText).not.toContain('Filled');
 });
 
@@ -1953,7 +2140,7 @@ test('112 RIR offers six presets and clearing effort fills only warm-up peers', 
     ? { id: `90000000-0000-4000-8000-00000000000${(options?.body as {set_index:number}).set_index}`, logged_at: new Date().toISOString() } as never : original(path, options));
   await mount(); await expandFirst(); await press('Add warm-up set');
   await press('2'); await press('0'); await press('Add set');
-  await pressPad('RIR');
+  await press('rir');
   const presets = renderer.root.findAllByType(FeedbackPressable).filter(node => node.props.testID?.startsWith('effort-preset-'));
   expect(presets.map(node => node.props.accessibilityLabel)).toEqual(['RIR 0', 'RIR 1', 'RIR 2', 'RIR 3', 'RIR 4', 'RIR 5']);
   await press('RIR 3');
@@ -2038,7 +2225,7 @@ test('112 repair 1: finish today completes edited working sets and excludes warm
   await press('Add warm-up set'); await press('6'); await press('0');
   await press('Add set'); await press('1'); await press('0'); await press('0'); await press('Hide keyboard');
   await press('Edit set 2'); await press('1'); await press('4'); await press('0');
-  await press('Fill down'); await pressPad('RPE'); await press('RPE 8.5');
+  await press('Fill down'); await press('rpe'); await press('RPE 8.5');
   await press('Edit set 1');
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
   await act(async () => renderer.unmount());
@@ -2055,7 +2242,7 @@ test('112 repair 1: finish today completes edited working sets and excludes warm
   await act(async () => renderer.unmount()); await mount();
   const pullup = renderer.root.findByType(AllDayBody).props.sheet.exercises.at(-1).exercise;
   await act(async () => renderer.root.findAll(node => node.props.testID === `all-day-exercise-${pullup.id}` && node.props.onPress)[0].props.onPress());
-  await press('Edit set 1'); await pressPad('RIR'); await press('Hide keyboard');
+  await press('Edit set 1'); await press('rir'); await press('Hide keyboard');
   await press('Add warm-up set'); await press('Hide keyboard');
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
   await tapFinish();
@@ -2401,7 +2588,7 @@ test('133 four hints appear without a keyboard, only the tapped field edits, and
 
 const benchInterval = { load_mode: 'rpe_range', target_rpe: null, rpe_low: '7', rpe_high: '8' } as const;
 const logBodies = () => jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path === '/sets/log')
-  .map(([, options]) => options?.body);
+  .map(([, options]) => options?.body as import('@/api/domains/sets').SetLogUpsertRequest);
 
 test.each<[Locale, string, string]>([
   ['zh', '按 RPE 7–8 推荐', '推荐重量 110 到 117.5 公斤'],
@@ -4779,11 +4966,19 @@ test('137 bodyweight targets are secondary text only, including legacy projectio
   }
 });
 
+// Spec 112 (Dec 26): the unit stays on the field, only the name and set follow RPE/RIR.
+const expectBenchWeightEditor = (ordinal: string, title: string) => {
+  const padText = renderer.root.findByType(NumberPad).findAllByType(Text).map(node => node.props.children);
+  expect(padText).toEqual(expect.arrayContaining(['Bench', ` · ${ordinal}`]));
+  expect(padText).not.toContain(title);
+  expect(copy()).toContain(title);
+};
+
 test.each<[Locale, string, string, string, string, string]>([
   ['zh', 'kg', '自重', '自重，加负重', '额外负重 kg', '第 1 组'],
   ['zh-Hant', 'lb', '自重', '自重，加負重', '額外負重 lb', '第 1 組'],
   ['en', 'lb', 'BW', 'Bodyweight, add weight', 'Extra weight lb', 'Set 1'],
-])('137 %s zero load opens with a muted placeholder and the same title above the pad', async (locale, unit, placeholder, label, title, ordinal) => {
+])('137 %s zero load opens with a muted placeholder and the unit on the weight field', async (locale, unit, placeholder, label, title, ordinal) => {
   setLocaleOverride(locale);
   serveBench([bodyweightSet], { unit_preference: unit });
   serveBenchLogs([{ completed: false, weight_kg: '0', reps: 10, rpe: null }]);
@@ -4791,8 +4986,7 @@ test.each<[Locale, string, string, string, string, string]>([
   await expandFirst();
   expect(copy()).toContain(`＋ ${unit}`);
   await press(label);
-  expect(copy()).toContain(title);
-  expect(copy()).toContain(`Bench · ${ordinal} · ${title}`);
+  expectBenchWeightEditor(ordinal, title);
   const field = renderer.root.findAllByType(FeedbackPressable).find(button => button.props.accessibilityLabel === 'weight')!;
   expect(field.findByType(Text).props.children).toBe(placeholder);
   expect(StyleSheet.flatten(field.findByType(Text).props.style).color).toBe(resolveColors('light').textMuted);
@@ -4854,8 +5048,7 @@ test('137 R1 adding a bodyweight set copies the preceding load and reps but no c
   await mount();
   await expandFirst();
   await press(`＋ ${t('student.added.addSet')}`);
-  expect(copy()).toContain('Bench · 第 3 组 · 额外负重 kg');
-  expect(copy()).toContain('额外负重 kg');
+  expectBenchWeightEditor('第 3 组', '额外负重 kg');
   const field = renderer.root.findAllByType(FeedbackPressable).find(button => button.props.accessibilityLabel === 'weight')!;
   expect(field.findByType(Text).props.children).toBe('10');
   await pressPad('收起键盘');
@@ -4882,7 +5075,7 @@ test('137 R1 a restored extra follows the last legacy bodyweight set, edits with
   const labels = () => row().findAllByType(FeedbackPressable).map(button => button.props.accessibilityLabel);
   expect(labels()).toContain('Bodyweight plus 55 kilograms');
   await press('Bodyweight plus 55 kilograms');
-  expect(copy()).toContain('Bench · Set 2 · Extra weight kg');
+  expectBenchWeightEditor('Set 2', 'Extra weight kg');
   await pressPad('1');
   await pressPad('0');
   await pressPad('Hide keyboard');
@@ -4905,7 +5098,7 @@ test('137 R1 keypad add uses bodyweight for extras only when the last prescripti
   await expandFirst();
   await press('Bodyweight, add weight');
   await pressPad('Add set');
-  expect(copy()).toContain('Bench · Set 3 · Weight kg');
+  expectBenchWeightEditor('Set 3', 'Weight kg');
   expect(renderer.root.findByType(NumberPad).props.initialValue).toBe('80');
   await pressPad('Hide keyboard');
   await press('Edit set 3');
@@ -4918,7 +5111,7 @@ test('137 R1 keypad add on a bodyweight exercise copies the load in lb and leave
   await expandFirst();
   await press('Bodyweight plus 22 pounds');
   await pressPad('Add set');
-  expect(copy()).toContain('Bench · Set 2 · Extra weight lb');
+  expectBenchWeightEditor('Set 2', 'Extra weight lb');
   expect(renderer.root.findByType(NumberPad).props.initialValue).toBe('22');
   await pressPad('Hide keyboard');
   await act(async () => renderer.root.findByType(AllDayBody).props.onAddExercise());

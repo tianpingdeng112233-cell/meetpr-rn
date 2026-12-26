@@ -10,12 +10,6 @@ import { useColors } from './theme';
 import { font, radius, spacing } from './tokens';
 
 type NumberPadProps = {
-  layout?: 'allDay' | 'bodyWeight';
-  onAddSet?: () => void;
-  addSetDisabled?: boolean;
-  onFill?: (direction: 'up' | 'down') => void;
-  onEffort?: () => void;
-  effortKind?: 'rpe' | 'rir';
   header?: (text: string) => ReactNode;
   disabled?: boolean;
   field: NumberPadField;
@@ -33,10 +27,24 @@ type NumberPadProps = {
   onChangeText?: (text: string) => void;
   onDismiss?: (value: number | undefined) => void;
 } & ({
+  layout: 'allDay';
+  mode: 'accessory';
+  onNext?: never;
+  onCommit: () => void;
+  onAddSet: () => void;
+  addSetDisabled: boolean;
+  onFill: (direction: 'up' | 'down') => void;
+  onPickEffort: (text: string) => void;
+  effortText: string;
+  exerciseName: string;
+  effortKind: 'rpe' | 'rir';
+} | {
+  layout?: 'bodyWeight';
   mode?: 'main';
   onNext?: (value: number) => void;
   onCommit: (value: number) => void;
 } | {
+  layout?: 'bodyWeight';
   mode: 'accessory';
   onNext?: (value: number | null) => void;
   onCommit: (value: number | null) => void;
@@ -85,12 +93,21 @@ export const NumberPad = forwardRef<NumberPadHandle, NumberPadProps>(function Nu
     else onCommit(snapped(Number(text), field, minimumWeight));
   };
   if (props.layout === 'allDay') {
-    const effort = field === 'rpe' || field === 'rir';
+    const effortKind = props.effortKind.toUpperCase();
+    const pick = (value: number) => {
+      if (field === 'rpe' || field === 'rir') {
+        setText(String(value));
+        setPristine(true);
+        props.onChangeText?.(String(value));
+      } else {
+        props.onPickEffort(String(value));
+      }
+    };
     const enter = (next: string) => { setText(next); setPristine(false); props.onChangeText?.(next); };
-    const functionKey = (label: string, onPress: (() => void) | undefined, subtitle?: string, selected = false, disabled = false) =>
-      <Pressable key={label} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected, disabled }} disabled={disabled} onPress={onPress}
-        style={{ height: 52, borderRadius: radius.control, backgroundColor: selected ? colors.goldSoft : colors.surfaceRaised, borderWidth: selected ? 1 : 0, borderColor: colors.gold500, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.4 : 1 }}>
-        <Text style={{ ...font.body(12, 'semibold'), color: selected ? colors.goldText : colors.textPrimary }}>{subtitle ? t('training.pad.fill') : label}</Text>
+    const functionKey = (label: string, onPress: () => void, subtitle?: string, disabled = false) =>
+      <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
+        style={{ height: 52, borderRadius: radius.control, backgroundColor: colors.surfaceRaised, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.4 : 1 }}>
+        <Text style={{ ...font.body(12, 'semibold'), color: colors.textPrimary }}>{subtitle ? t('training.pad.fill') : label}</Text>
         {subtitle ? <Text style={{ ...font.body(10), color: colors.textSecondary }}>{subtitle}</Text> : null}
       </Pressable>;
     return <View pointerEvents="box-none">
@@ -103,21 +120,31 @@ export const NumberPad = forwardRef<NumberPadHandle, NumberPadProps>(function Nu
       </View>
       <View ref={panel} onLayout={onPanelLayout ? () => panel.current?.measureInWindow((_x, top, _width, height) => onPanelLayout(top, height)) : undefined}
         style={{ padding: 16, paddingBottom: 22, gap: 12, backgroundColor: colors.surfaceCard, borderTopLeftRadius: radius.modal, borderTopRightRadius: radius.modal }}>
-        <Text style={{ ...font.body(12), color: colors.textSecondary }}>{contextText}</Text>
-        {effort ? <View style={{ flexDirection: 'row', gap: 3 }}>
-          {(field === 'rir' ? [0, 1, 2, 3, 4, 5] : [6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10]).map(value => <Pressable key={value} testID={`effort-preset-${value}`} accessibilityRole="button" accessibilityLabel={`${field.toUpperCase()} ${value}`}
-            accessibilityState={{ selected: text !== '' && Number(text) === value }} onPress={() => enter(String(value))}
-            style={{ flex: 1, height: 44, borderRadius: radius.control, backgroundColor: text !== '' && Number(text) === value ? colors.gold500 : colors.surfaceKey, alignItems: 'center', justifyContent: 'center' }}>
-            <Text style={{ ...font.mono(12), color: text !== '' && Number(text) === value ? colors.inkOnGold : colors.textPrimary }}>{value}</Text>
-          </Pressable>)}
-        </View> : null}
+        <View style={{ flexDirection: 'row', alignItems: 'baseline' }}>
+          <Text style={{ ...font.body(14, 'semibold'), color: colors.textPrimary, marginRight: 'auto', paddingRight: 16 }}>{effortKind}</Text>
+          <Text numberOfLines={1} ellipsizeMode="tail" style={{ ...font.body(12), color: colors.textSecondary, flexShrink: 1 }}>{props.exerciseName}</Text>
+          <Text numberOfLines={1} style={{ ...font.body(12), color: colors.textSecondary, flexShrink: 0 }}>{contextText}</Text>
+        </View>
+        <View style={{ flexDirection: 'row', gap: 3 }}>
+          {(props.effortKind === 'rir' ? [0, 1, 2, 3, 4, 5] : [6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10]).map(value => {
+            const selected = !!props.effortText && Number(props.effortText) === value;
+            return <Pressable key={value} testID={`effort-preset-${value}`} accessibilityRole="button" accessibilityLabel={`${effortKind} ${value}`}
+              accessibilityState={{ selected }} onPress={() => pick(value)}
+              style={{ flex: 1, height: 44, borderRadius: radius.control, backgroundColor: selected ? colors.gold500 : colors.surfaceKey, alignItems: 'center', justifyContent: 'center' }}>
+              <Text style={{ ...font.mono(12), color: selected ? colors.inkOnGold : colors.textPrimary }}>{value}</Text>
+            </Pressable>;
+          })}
+        </View>
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <NumberPadDigits field={field} text={text} pristine={pristine} enter={enter} />
           <View style={{ flex: 1, gap: 8 }}>
-            {functionKey(t('training.pad.addSet'), props.onAddSet, undefined, false, props.addSetDisabled)}
-            {functionKey(t('training.pad.fillUp'), () => props.onFill?.('up'), t('training.pad.up'))}
-            {functionKey(t('training.pad.fillDown'), () => props.onFill?.('down'), t('training.pad.down'))}
-            {functionKey((props.effortKind ?? 'rpe').toUpperCase(), props.onEffort, undefined, effort)}
+            {functionKey(t('training.pad.addSet'), props.onAddSet, undefined, props.addSetDisabled)}
+            {functionKey(t('training.pad.fillUp'), () => props.onFill('up'), t('training.pad.up'))}
+            {functionKey(t('training.pad.fillDown'), () => props.onFill('down'), t('training.pad.down'))}
+            <Pressable accessibilityRole="button" accessibilityLabel={commitTitle} onPress={props.onCommit}
+              style={{ height: 52, borderRadius: radius.control, backgroundColor: colors.success, alignItems: 'center', justifyContent: 'center' }}>
+              <Text style={{ ...font.body(14, 'semibold'), color: colors.inkOnCTAFill }}>{`✓ ${commitTitle}`}</Text>
+            </Pressable>
           </View>
         </View>
       </View>
