@@ -1309,7 +1309,56 @@ export function TodayWorkoutView() {
       () => undefined,
     );
   };
-  const editor = useAllDayEditor(saveEditedRow, id => exerciseTitle(resolveExerciseMetadata(id)), onAccessoryPadLayout, `${reviewKey}:${trainingVisible}:${editable}:${today}:${workoutProfile?.unit_preference}`, workoutProfile?.unit_preference === 'lb' ? 'lb' : 'kg', rememberEffort, liveDrafts, editable ? addSet : undefined, trainingActions, ranges, canEditRow);
+  const startSingleResult = (row: WorkoutSetDraft) => {
+    if (row.status === 'failed') setAdvance(current => current?.id === row.exercise.id ? undefined : current);
+    if (row.kind || !needsSetResult(row)) return;
+    const id = row.exercise.id;
+    const tap = ++lastTap.current;
+    setAdvance(current => ({ key: reviewKey, id, stage: 'saving',
+      taps: current?.key === reviewKey && current.id === id && current.stage === 'saving' ? [...current.taps, tap] : [tap] }));
+    // A save that outlives a cancelled advance is not listed in the next one, so it cannot end it.
+    return (finished: boolean) => setAdvance(current => {
+      if (current?.stage !== 'saving' || !current.taps.includes(tap)) return current;
+      if (finished) return { ...current, stage: 'waiting' };
+      return current.taps.length > 1 ? { ...current, taps: current.taps.filter(item => item !== tap) } : undefined;
+    });
+  };
+  const onResult = (row: WorkoutSetDraft) => {
+    if (expansion.provisional) expand(expansion.id ?? null);
+    const recordSingle = trainingActions.prepareResult('single');
+    const request = { ...allDayLogRequest(row), completed: row.status === 'pending', failed: row.status === 'complete' };
+    const settle = startSingleResult(row);
+    void saveRow(row, request).then(result => {
+      const { hasPendingPrescribedSets } = result;
+      // The last set of the day opens the reward instead.
+      settle?.((hasPendingPrescribedSets || !!planDay?.completed_at) && 'finishedExercise' in result && result.finishedExercise === true);
+      recordSingle([row]);
+      if (useSessionStore.getState().user?.id !== studentId) return;
+      if (request.completed) {
+        setLastCompletedSetId(row.planSet.id);
+        Vibration.vibrate(15);
+        if (hasPendingPrescribedSets && needsSetResult(row) && row.planSet.set_type !== 'warmup') {
+          restTimer.current?.startForSet(restTarget(row.exercise, row.planSet.id), row.stableSetId);
+        }
+      } else {
+        setLastCompletedSetId((id) => (id === row.planSet.id ? null : id));
+        if (request.failed) Vibration.vibrate([0, 20, 25, 20]);
+        else {
+          restTimer.current?.clearSet(row.stableSetId);
+          // A previous exercise check must not mask a newly cleared set.
+          setCheckedExercises(current => {
+            if (!current[reviewKey]?.[row.exercise.id]) return current;
+            const checks = { ...current[reviewKey] };
+            delete checks[row.exercise.id];
+            return { ...current, [reviewKey]: checks };
+          });
+        }
+      }
+    }).catch(() => settle?.(false));
+  };
+  const editor = useAllDayEditor(saveEditedRow, id => exerciseTitle(resolveExerciseMetadata(id)), onAccessoryPadLayout,
+    `${reviewKey}:${trainingVisible}:${editable}:${today}:${workoutProfile?.unit_preference}`, unit, rememberEffort,
+    liveDrafts, editable ? addSet : undefined, trainingActions, ranges, canEditRow, onResult);
   // A snapshot can open a row immediately. Reconsider it only on the first fresh load.
   const freshRows = planQuery.isFetchedAfterMount && planQuery.isSuccess && logsQuery.isFetchedAfterMount && logsQuery.isSuccess;
   if (trainingVisible && state.kind === 'loaded' && expansion.key === reviewKey) {
@@ -1335,20 +1384,6 @@ export function TodayWorkoutView() {
   }
   // Opening another exercise takes over from a whole-exercise check that is still saving.
   const supersedeCheck = () => { exerciseCheckVersions.current[reviewKey] = (exerciseCheckVersions.current[reviewKey] ?? 0) + 1; };
-  const startSingleResult = (row: WorkoutSetDraft) => {
-    if (row.status === 'failed') setAdvance(current => current?.id === row.exercise.id ? undefined : current);
-    if (row.kind || !needsSetResult(row)) return;
-    const id = row.exercise.id;
-    const tap = ++lastTap.current;
-    setAdvance(current => ({ key: reviewKey, id, stage: 'saving',
-      taps: current?.key === reviewKey && current.id === id && current.stage === 'saving' ? [...current.taps, tap] : [tap] }));
-    // A save that outlives a cancelled advance is not listed in the next one, so it cannot end it.
-    return (finished: boolean) => setAdvance(current => {
-      if (current?.stage !== 'saving' || !current.taps.includes(tap)) return current;
-      if (finished) return { ...current, stage: 'waiting' };
-      return current.taps.length > 1 ? { ...current, taps: current.taps.filter(item => item !== tap) } : undefined;
-    });
-  };
   const toggleExercise = async (id: string) => {
     setAdvance(undefined);
     const version = (exerciseCheckVersions.current[reviewKey] ?? 0) + 1;
@@ -1615,39 +1650,7 @@ export function TodayWorkoutView() {
               editor={editor}
               onEffortChoice={rememberEffort}
               onSave={saveEditedRow}
-              onResult={row => {
-                if (expansion.provisional) expand(expansion.id ?? null);
-                const recordSingle = trainingActions.prepareResult('single');
-                const request = { ...allDayLogRequest(row), completed: row.status === 'pending', failed: row.status === 'complete' };
-                const settle = startSingleResult(row);
-                void saveRow(row, request).then(result => {
-                  const { hasPendingPrescribedSets } = result;
-                  // The last set of the day opens the reward instead.
-                  settle?.((hasPendingPrescribedSets || !!planDay?.completed_at) && 'finishedExercise' in result && result.finishedExercise === true);
-                  recordSingle([row]);
-                  if (useSessionStore.getState().user?.id !== studentId) return;
-                  if (request.completed) {
-                    setLastCompletedSetId(row.planSet.id);
-                    Vibration.vibrate(15);
-                    if (hasPendingPrescribedSets && needsSetResult(row) && row.planSet.set_type !== 'warmup') {
-                      restTimer.current?.startForSet(restTarget(row.exercise, row.planSet.id), row.stableSetId);
-                    }
-                  } else {
-                    setLastCompletedSetId((id) => (id === row.planSet.id ? null : id));
-                    if (request.failed) Vibration.vibrate([0, 20, 25, 20]);
-                    else {
-                      restTimer.current?.clearSet(row.stableSetId);
-                      // A previous exercise check must not mask a newly cleared set.
-                      setCheckedExercises(current => {
-                        if (!current[reviewKey]?.[row.exercise.id]) return current;
-                        const checks = { ...current[reviewKey] };
-                        delete checks[row.exercise.id];
-                        return { ...current, [reviewKey]: checks };
-                      });
-                    }
-                  }
-                }).catch(() => settle?.(false));
-              }}
+              onResult={onResult}
               onExpand={id => { supersedeCheck(); setAdvance(undefined); setSwipeOffer(null); expand(sheet.exercises.find(block => block.exercise.id === id)?.collapsed ? id : null); }}
               onToggle={id => { setSwipeOffer(null); void toggleExercise(id); }}
               titleRef={(id, view) => {

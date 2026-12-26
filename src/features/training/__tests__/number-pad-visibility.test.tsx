@@ -75,7 +75,11 @@ beforeEach(() => {
 
 const mount = async () => {
   await act(async () => { renderer = create(<QueryClientProvider client={client}><TodayWorkoutView /></QueryClientProvider>); });
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+  const deadline = Date.now() + 2000;
+  while (!renderer.root.findAll(node => node.props.testID?.startsWith('all-day-exercise-')).length) {
+    if (Date.now() >= deadline) throw new Error('Exercise cards did not load');
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  }
 };
 afterEach(async () => {
   act(() => renderer?.unmount());
@@ -127,9 +131,15 @@ test.each(['accessory', 'main_lift'].flatMap(kind => [0, 2, 5].map(position => (
     expect(renderer.root.findAllByType(TextInput).filter(node => node.props.editable !== false)).toHaveLength(0);
     const scroll = renderer.root.findAllByType(ScrollView)[0];
     const nativeScroll = scroll.find(node => typeof node.instance?.getNativeScrollRef === 'function').instance.getNativeScrollRef();
-    let viewportHeight = 680;
+    // Exercise the 360-wide layout as well as the original wider viewport.
+    const narrow = position === 2;
+    const width = narrow ? 360 : 400;
+    const screenHeight = narrow ? 780 : 800;
+    const panelHeight = narrow ? 368 : 300;
+    const rowHeight = narrow ? 78 : 52;
+    let viewportHeight = screenHeight - 120;
     jest.spyOn(nativeScroll, 'measureInWindow').mockImplementation((...args: unknown[]) => {
-      (args[0] as (x: number, y: number, width: number, height: number) => void)(0, 120, 400, viewportHeight);
+      (args[0] as (x: number, y: number, width: number, height: number) => void)(0, 120, width, viewportHeight);
     });
     const rows = renderer.root.findAllByType(View).filter(node => node.props.testID?.startsWith('all-day-row-'));
     expect(rows.length).toBeGreaterThan(0);
@@ -142,24 +152,33 @@ test.each(['accessory', 'main_lift'].flatMap(kind => [0, 2, 5].map(position => (
     });
     for (const row of rows) {
       jest.spyOn(row.instance, 'measureLayout').mockImplementation((...args: unknown[]) => {
-        (args[1] as (x: number, y: number, width: number, height: number) => void)(0, contentY, 400, 52);
+        (args[1] as (x: number, y: number, width: number, height: number) => void)(0, contentY, width, rowHeight);
       });
       jest.spyOn(row.instance, 'measureInWindow').mockImplementation((...args: unknown[]) => {
-        (args[0] as (x: number, y: number, width: number, height: number) => void)(0, 120 + contentY - offset, 400, 52);
+        (args[0] as (x: number, y: number, width: number, height: number) => void)(0, 120 + contentY - offset, width, rowHeight);
       });
     }
     await act(async () => renderer.root.findAll(node => node.props.accessibilityLabel === 'Edit set 1' && node.props.onPress)[0].props.onPress());
     const pad = () => renderer.root.findByType(NumberPad);
     // The dismiss control occupies the strip between the scroll view and the number keys.
-    viewportHeight = 336;
-    await act(async () => pad().props.onPanelLayout(500, 300));
-    await act(async () => scroll.props.onContentSizeChange(400, contentY + 120 + padding()));
-    expect(120 + contentY + 52 - offset).toBeLessThanOrEqual(120 + viewportHeight - spacing.lg);
+    const panelTop = screenHeight - panelHeight;
+    viewportHeight = panelTop - 44 - 120;
+    expect(pad().findAllByProps({ testID: 'effort-preset-8' }).length).toBeGreaterThan(0);
+    await act(async () => pad().props.onPanelLayout(panelTop, panelHeight));
+    await act(async () => scroll.props.onContentSizeChange(width, contentY + 120 + padding()));
+    expect(120 + contentY + rowHeight - offset).toBeLessThanOrEqual(120 + viewportHeight - spacing.lg);
     expect(120 + contentY - offset).toBeGreaterThanOrEqual(120);
     await act(async () => renderer.root.findAll(node => node.props.accessibilityLabel === 'reps' && node.props.onPress)[0].props.onPress());
     expect(pad().props.field).toBe('reps');
-    await act(async () => pad().props.onPanelLayout(500, 300));
-    expect(120 + contentY + 52 - offset).toBeLessThanOrEqual(120 + viewportHeight - spacing.lg);
+    await act(async () => pad().props.onPanelLayout(panelTop, panelHeight));
+    expect(120 + contentY + rowHeight - offset).toBeLessThanOrEqual(120 + viewportHeight - spacing.lg);
+    if (narrow) {
+      await act(async () => renderer.root.findAll(node => node.props.accessibilityLabel === 'rpe' && node.props.onPress)[0].props.onPress());
+      expect(pad().props.field).toBe('rpe');
+      await act(async () => pad().props.onPanelLayout(panelTop, panelHeight));
+      expect(120 + contentY - offset).toBeGreaterThanOrEqual(120);
+      expect(120 + contentY + rowHeight - offset).toBeLessThanOrEqual(panelTop - 44 - spacing.lg);
+    }
     scrollTo.mockClear();
     await act(async () => pad().props.onCancel());
     expect(padding()).toBe(originalPadding);

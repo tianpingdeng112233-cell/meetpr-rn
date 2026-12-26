@@ -2388,7 +2388,6 @@
   "training.warmup.add": "加熱身組",
   "training.warmup.limit": "熱身組最多 5 組",
   "training.warmup.set": "熱身第 {0} 組",
-  "training.warmup.context": "{0} · 熱身第 {1} 組 · {2}",
   "training.warmup.marker": "熱",
   "training.pad.addSet": "加一組",
   "training.pad.fill": "一鍵改",
