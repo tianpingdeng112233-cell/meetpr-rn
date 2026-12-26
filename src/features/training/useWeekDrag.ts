@@ -9,7 +9,7 @@ type Touch = {
   index: number; startX: number; startY: number; localX: number; localY: number; rowTop: number;
   source: TrainingCalendarCell; targets?: TrainingDateTargets; page: string;
   blocked?: boolean; unlock?: () => void;
-  lifted: boolean; moved: boolean; side?: Side; turned?: Side;
+  liftedAt?: number; moved: boolean; side?: Side; turned?: Side;
 };
 export const TURN_MS = 450;
 export const ARROW_WIDTH = 44;
@@ -39,7 +39,6 @@ export function useWeekDrag(width: number, step: number, onSelect: (id: string) 
     }))).start(() => setShaking(undefined));
   };
   const gesture = useRef<Touch | null>(null);
-  const height = useRef(70);
   const [position] = useState(() => new Animated.ValueXY());
   const [floating, setFloating] = useState<TrainingCalendarCell>();
   const [drag, setDrag] = useState<Touch>();
@@ -73,8 +72,8 @@ export function useWeekDrag(width: number, step: number, onSelect: (id: string) 
     if (Math.hypot(dx, dy) > 6) touch.moved = true;
     if (touch.moved) clearTimeout(holdTimer.current);
     if (!touch.targets || !touch.moved) return;
-    if (!touch.lifted) {
-      touch.lifted = true;
+    if (touch.liftedAt === undefined) {
+      touch.liftedAt = event.nativeEvent.timestamp;
       Vibration.vibrate(15);
       setFloating(touch.source);
       setDrag({ ...touch });
@@ -82,13 +81,12 @@ export function useWeekDrag(width: number, step: number, onSelect: (id: string) 
     const stripWidth = width + ARROW_WIDTH * 2;
     const x = ARROW_WIDTH + touch.index * step + touch.localX + dx;
     const y = touch.rowTop + touch.localY + dy;
-    const near = x >= 0 && x <= stripWidth && y > -70 && y < height.current + 70;
-    const side = !near ? undefined : x < EDGE ? -1 : x >= stripWidth - EDGE ? 1 : undefined;
+    const side = x < EDGE ? -1 : x >= stripWidth - EDGE ? 1 : undefined;
     const center = Math.max(EDGE / 2, Math.min(stripWidth - EDGE / 2, x));
     position.setValue({ x: center - ARROW_WIDTH - 23, y: Math.max(-26, Math.min(20, y - 68)) });
     arm(touch, side);
     const index = Math.floor((x - EDGE) * 7 / (stripWidth - 2 * EDGE));
-    const target = near && !side ? offsetDate(touch.page, index) : undefined;
+    const target = !side ? offsetDate(touch.page, index) : undefined;
     const date = target && touch.targets.moves.has(target) ? target : undefined;
     touch.blocked = target ? touch.targets.blockedByNextPlan.has(target)
       : side === 1 && !touch.turned && !canTurn(touch, side) &&
@@ -110,12 +108,14 @@ export function useWeekDrag(width: number, step: number, onSelect: (id: string) 
     setDrag(undefined);
     const { source } = touch;
     if (event && source.kind === 'training' && !touch.moved) onSelect(source.day.id);
-    if (source.kind !== 'training' || !touch.lifted) return;
-    if (date && onMove) {
+    if (source.kind !== 'training' || touch.liftedAt === undefined) return;
+    const quickVertical = event && event.nativeEvent.timestamp - touch.liftedAt < 300 &&
+      Math.abs(event.nativeEvent.pageY - touch.startY) > Math.abs(event.nativeEvent.pageX - touch.startX);
+    if (!quickVertical && date && onMove) {
       setFloating(undefined);
       onMove(source.day.id, date);
     } else {
-      if (event && touch.blocked) showToast(t('weekDates.nextPlan'), 'notice');
+      if (event && !quickVertical && touch.blocked) showToast(t('weekDates.nextPlan'), 'notice');
       Animated.timing(position, { toValue: { x: (touch.index + 0.5) * step - 24,
         y: touch.rowTop ? touch.rowTop : 20 }, duration: 180, useNativeDriver: true })
         .start(({ finished }) => { if (finished) setFloating(undefined); });
@@ -130,7 +130,7 @@ export function useWeekDrag(width: number, step: number, onSelect: (id: string) 
         position.stopAnimation();
         setFloating(undefined);
         gesture.current = { index, rowTop, startX: e.pageX, startY: e.pageY, localX: e.locationX, localY: e.locationY,
-          source: cell, targets, page: mondayOf(cell.date), lifted: false, moved: false };
+          source: cell, targets, page: mondayOf(cell.date), moved: false };
         if (targets) {
           gesture.current.unlock = () => onLock?.(false);
           onLock?.(true);
@@ -146,9 +146,8 @@ export function useWeekDrag(width: number, step: number, onSelect: (id: string) 
       onResponderRelease: finish,
     };
   }
-  const setHeight = (value: number) => { height.current = value; };
   return {
-    shake, shaking, handlers, active: drag, floating, position, over, setHeight,
+    shake, shaking, handlers, active: drag, floating, position, over,
     hot: (side: Side) => !!drag && canTurn(drag, side),
     charging: (side: Side) => drag?.side === side && !drag.turned && canTurn(drag, side),
   };
