@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>练前热身 · 学员端稿</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112,900&family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<style>
+:root{color-scheme:light}
+.app{--bg:#F5F6F8;--card:#fff;--txt:#111827;--sec:#4B5563;--mut:#5C6371;--line:#E5E7EB;--ghost:#D1D5DB;--g5:#D97706;--gt:#9A4A06;--day:#FEF3C7;--dayt:#7A4E0E;--act:#F2E4D7;--ok:#15803D;--okbg:#DDEBE3;--okln:#A5CBB3;--okin:#fff;--veil:rgba(0,0,0,.42);--b1:#FEF3C7;--b1t:#7A4E0E;--b1l:#F2D68F;--b2:#111827;--b2t:#fff}
+.app.dark{--bg:#0A0A0C;--card:#141416;--txt:#EDEDED;--sec:#C8C8CC;--mut:#8A8A90;--line:#262629;--ghost:#3E3E44;--g5:#F5A623;--gt:#F5A623;--day:#EDEDED;--dayt:#0A0A0C;--act:#2A2013;--ok:#5E9E78;--okbg:#16241B;--okln:#2F4A39;--okin:#FFFFFF;--veil:rgba(0,0,0,.62);--b1:#2A2013;--b1t:#FFD98A;--b1l:#5A4522;--b2:#FFB800;--b2t:#141414}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:#DADDE2;color:#111827;font:14px/1.4 "IBM Plex Sans","PingFang SC",-apple-system,sans-serif;display:flex;flex-direction:column;-webkit-font-smoothing:antialiased;overflow:hidden}
+button,select{font:inherit;color:inherit}button{border:0;background:none;padding:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button:focus-visible,select:focus-visible{outline:2px solid #2563EB;outline-offset:2px}
+.bar{flex:none;display:flex;gap:8px;align-items:center;justify-content:center;padding:calc(8px + env(safe-area-inset-top)) 10px 8px;background:#fff;border-bottom:1px solid #D1D5DB}
+.bar select,.bar button{height:44px;border:1px solid #D1D5DB;border-radius:10px;background:#fff;padding:0 7px;font-size:16px}.bar select:nth-child(2){flex:none}
+.bar select:first-child{flex:0 1 230px}.bar button{flex:none;font-size:14px;font-weight:600}
+.app{position:relative;flex:1;min-height:0;width:100%;max-width:430px;margin:0 auto;background:var(--bg);color:var(--txt);display:flex;flex-direction:column;overflow:hidden}
+@media(min-width:700px) and (min-height:800px){.app{flex:0 0 auto;height:min(844px,calc(100vh - 100px));width:390px;margin:20px auto;border-radius:40px;box-shadow:0 0 0 8px #16181d}}
+.hd{padding:20px 20px 0;flex:none}.hd div{display:flex;align-items:center;gap:9px}
+h1{margin:0;font:900 32px/1.1 Archivo,sans-serif;font-stretch:112%;letter-spacing:-.5px}
+.pill{border-radius:99px;background:rgba(217,119,6,.14);color:var(--gt);font-size:12px;font-weight:600;padding:4px 10px}
+.hd p{margin:4px 0 0;font-size:13px;color:var(--sec)}
+.strip{display:flex;padding-top:16px;flex:none}.strip>button{width:36px;font-size:24px;padding-top:18px}.strip>button:disabled{color:var(--ghost)}
+.days{flex:1;display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.d{display:flex;flex-direction:column;align-items:center;gap:9px;font-size:11px;color:var(--mut);padding-bottom:6px;cursor:default}
+.c{position:relative;width:33px;height:33px;border-radius:50%;display:grid;place-items:center;font:500 14px "IBM Plex Mono",Menlo,monospace;color:var(--mut)}
+.tr{cursor:pointer}.tr .c{background:var(--day);color:var(--dayt);font-weight:600}
+.sel{color:var(--gt);font-weight:700}.sel .c{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--g5)}
+.tk{position:absolute;right:-3px;bottom:-3px;width:16px;height:16px;border-radius:50%;background:var(--ok);display:grid;place-items:center;color:var(--okin)}
+h2{margin:0;padding:18px 20px 10px;font-size:16px;font-weight:600;flex:none}
+.dock{flex:none;padding:11px 18px;border-top:1px solid var(--line)}
+.big{width:100%;height:52px;border-radius:99px;font-size:16px;font-weight:600}.big:active{transform:scale(.97)}
+.acc{background:var(--b2);color:var(--b2t);height:50px}
+.done{height:52px;border-radius:99px;background:var(--okbg);display:flex;align-items:center;overflow:hidden}
+.done button{height:52px}.done button:first-child{flex:1;display:flex;align-items:center;gap:9px;padding:0 10px 0 16px;white-space:nowrap}
+.done b{font-size:15px;font-weight:600;flex:1;text-align:left}.done small{font-size:13px;color:var(--sec)}
+.done i{width:1px;height:22px;background:var(--okln)}.done button:last-child{padding:0 20px 0 16px;font-weight:600}
+.dot{width:20px;height:20px;border-radius:50%;background:var(--ok);color:var(--okin);display:grid;place-items:center;flex:none}
+.tab{flex:none;height:calc(64px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(4,1fr);padding-top:9px;text-align:center;font-size:11px;color:var(--mut)}
+.tab svg{display:block;margin:0 auto 2px}.tab div:first-child{color:var(--gt);font-weight:600}
+svg{fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round}
+.veil{position:absolute;inset:0;background:var(--veil);display:grid;place-items:center;padding:0 28px;z-index:5;animation:f .18s}
+.pop{position:relative;width:100%;max-width:340px;background:var(--card);border-radius:24px;padding:24px 20px 20px;display:flex;flex-direction:column;gap:18px;animation:p .22s ease-out}
+.pop h3{margin:0;font-size:19px;font-weight:600;line-height:1.3;padding-right:34px}.pop p{margin:5px 0 0;font-size:14px;color:var(--sec)}.pop p.n{margin:0;line-height:1.5}
+.x{position:absolute;right:6px;top:6px;width:44px;height:44px;display:grid;place-items:center;color:var(--mut)}
+.ws{background:var(--bg);border-radius:16px;padding:14px 10px 15px 16px;display:grid;gap:16px}
+.w{display:grid;grid-template-columns:40px repeat(4,minmax(0,1fr));align-items:end}.w>b{font:900 17px/33px Archivo,sans-serif;font-stretch:112%}
+.w .d{padding:0;gap:6px;cursor:default}
+.toast{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(156px + env(safe-area-inset-bottom));height:36px;padding:0 16px;border-radius:99px;background:#111827;color:#fff;display:flex;align-items:center;gap:8px;font-size:13px;font-weight:500;white-space:nowrap;z-index:4;animation:f .18s}
+.dark .toast{background:#EDEDED;color:#141414}
+.two{display:grid;grid-template-columns:1fr 1.35fr;gap:10px}.two .big{height:50px}.no{border:1.5px solid var(--ghost)}
+.rem{display:flex;align-items:center;gap:10px;min-height:44px;margin:-8px 0 -6px;font-size:14px;color:var(--sec);text-align:left}.rem i{width:22px;height:22px;border-radius:7px;border:1.5px solid var(--mut);display:grid;place-items:center;flex:none}.rem[aria-checked=true] i{background:var(--b2);border-color:var(--b2);color:var(--b2t)}
+.rw{position:absolute;inset:0;z-index:6;background:radial-gradient(70% 35% at 50% 100%,rgba(217,119,6,.2),rgba(217,119,6,.06) 48%,transparent 72%),var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:32px 28px;text-align:center;animation:f .2s;overflow-y:auto}
+.rw>*{flex:none;animation:up .46s ease-out both}.med{filter:drop-shadow(0 0 22px rgba(217,119,6,.45));animation:st .4s ease-out both!important}
+.rw h3{margin:22px 0 0;font:700 26px/1.2 "IBM Plex Sans","PingFang SC",sans-serif;animation-delay:.14s}.rc{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:12px;color:var(--sec);animation-delay:.24s}.rc i{width:22px;height:22px;border-radius:50%;border:1px solid rgba(217,119,6,.4);background:var(--line);display:grid;place-items:center;font:700 10px/1 sans-serif;color:var(--gt)}
+.st{display:grid;grid-template-columns:1fr 1px 1fr;width:100%;max-width:300px;margin-top:30px;animation-delay:.34s}.st>i{background:var(--line)}.st b{font:900 34px/1.2 Archivo,sans-serif;font-stretch:112%;color:var(--gt)}.st u{text-decoration:none;font-size:15px;font-weight:600;color:#B8935A}.st small{display:block;margin-top:6px;font-size:11px;color:var(--mut)}
+.mt{margin:18px 0 0;font-size:12px;color:var(--mut);animation-delay:.6s}.rw .big{width:auto;height:48px;padding:0 24px;margin-top:34px;animation-delay:.82s}.fn{min-width:48px;height:48px;margin-top:8px;font-size:13px;color:var(--mut);animation-delay:.82s}
+.au{position:absolute;bottom:32px;font-size:12px;color:var(--mut)}
+@keyframes up{from{opacity:0;transform:translateY(18px)}}@keyframes st{from{opacity:0;transform:scale(1.8)}}
+@keyframes f{from{opacity:0}}@keyframes p{from{transform:scale(.95)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}.big:active{transform:none}}
+
+/* 训练列表重做 */
+.app{--base:#FBF8F1;--camb:#EEF0F3;--camt:#374151;--tipt:#1F2937;--tipb:#5C3610;--tipbt:#FFFFFF;--fill:linear-gradient(90deg,#FFE6B0,#FFD27C);--run:linear-gradient(180deg,#FFD066,#F7AE2B);--trk:#FDEFC4;--gl:#D97706;--gt2:#8A3F05;--bad:#C0343A;--box:#F5F6F8;--sh:0 1px 2px rgba(17,24,39,.05),0 4px 14px -8px rgba(17,24,39,.18)}
+.app.dark{--base:#17120A;--camb:#26262A;--camt:#D6D6DA;--tipt:#DADADD;--tipb:#7A4E1A;--tipbt:#FFF4E0;--fill:linear-gradient(90deg,#3F2D0F,#6A4A14);--run:linear-gradient(180deg,#FFD98A,#F5A623);--trk:#332813;--gl:#F5A623;--gt2:#FFD98A;--box:#0A0A0C;--sh:none}
+.exs{flex:1;overflow-y:auto;padding:2px 16px 96px;scrollbar-width:none}.exs::-webkit-scrollbar{display:none}
+.e{position:relative}.sb{background:var(--ghost);overflow:hidden}.sb i{position:absolute;left:0;right:0;top:0;background:var(--run);transition:height .35s ease-out}.R .sb i{border-radius:99px}.e.ok .sb i{background:var(--ok)}
+.R .e{padding:0 0 22px 17px}.R .sb{position:absolute;left:0;top:4px;bottom:20px;width:4px;border-radius:99px}.R .e.on .sb{background:var(--trk)}
+.eh{display:flex;align-items:flex-start}.en{flex:1;text-align:left;min-height:44px;padding:7px 0 4px}.en b{font-size:18px;font-weight:700;line-height:1.3}.en small{font:500 12px "IBM Plex Mono",Menlo,monospace;color:var(--mut);margin-left:8px}.on .en small{color:var(--gt)}.en svg{margin-left:6px;color:var(--mut);vertical-align:-2px}
+.en p{margin:5px 0 0;display:grid;grid-template-columns:56px 96px 1fr;font-size:13px}.en em,.row em{font-style:normal;color:var(--gt)}.ok .en b{color:var(--sec)}
+.ck{position:static;flex:none;width:48px;height:44px;display:grid;place-items:center}
+.ck span,.sc span{width:28px;height:28px;border-radius:50%;border:1.5px solid var(--sec);display:grid;place-items:center;color:#fff}.ok .ck span,.sc.s1 span{background:var(--ok);border-color:var(--ok)}.sc.s2 span{background:var(--bad);border-color:var(--bad)}
+.kc{white-space:nowrap}
+.nt{margin:4px 10px 4px 0;font-size:15px;line-height:1.6;color:var(--tipt)}.nt b{display:inline-block;margin-right:8px;padding:0 6px;border-radius:5px;background:var(--tipb);color:var(--tipbt);font-size:11px;font-weight:600;line-height:18px;vertical-align:1.5px}.ln{display:flex;justify-content:space-between;align-items:center}.ln button{min-height:44px;min-width:44px;font-size:13px;font-weight:600;color:var(--gt);display:flex;align-items:center;justify-content:flex-start}.ln button:last-child:not(:first-child){justify-content:center}
+.rows{border-radius:12px}.R .rows{background:var(--card);box-shadow:var(--sh)}
+.row{display:grid;grid-template-columns:48px 1fr 50px 62px 56px;align-items:center;min-height:54px;font-size:15px}.row+.row{border-top:1px solid var(--line)}.row b{font-weight:600}.row u{text-decoration:none;font-size:12px;color:var(--mut)}.row em{font-size:13px}
+.sc{width:48px;height:48px;display:grid;place-items:center}.sc span{font:600 13px "IBM Plex Mono",Menlo,monospace;color:var(--sec)}.sc.s1 span,.sc.s2 span{color:#fff}.cam{height:52px;display:grid;place-items:center;color:var(--camt)}.cam span{width:40px;height:40px;border-radius:50%;background:var(--camb);display:grid;place-items:center}.cam:active span{transform:scale(.92)}
+.row.bx3{min-height:72px}.f{display:block;margin-right:7px}.f small{display:block;font-size:11px;line-height:16px;color:var(--mut);white-space:nowrap}.f small.g{color:var(--gt);font-weight:600}.f span{display:flex;align-items:center;height:34px;border:1px solid var(--ghost);border-radius:9px;background:var(--box);padding:0 9px;font-size:15px;font-weight:600;white-space:nowrap}.f span.h{font-size:13px;font-weight:400;color:var(--mut)}
+.add{width:100%;min-height:48px;font-size:14px;color:var(--gt);font-weight:600}
+@property --p{syntax:"<percentage>";inherits:false;initial-value:0%}
+.go{position:relative;overflow:hidden;background:var(--base);color:var(--gt2);border:0;box-shadow:0 1px 2px rgba(17,24,39,.10),0 6px 14px -6px rgba(17,24,39,.20)}.dark .go{box-shadow:0 4px 14px -4px rgba(245,166,35,.3)}
+.go::after{content:"";position:absolute;inset:0;border-radius:99px;box-shadow:inset 0 0 0 1.5px var(--gl);pointer-events:none}
+.go>i{position:absolute;inset:0;background:var(--fill);--m:linear-gradient(90deg,#000 calc(var(--p) - 18px),rgba(0,0,0,.86) calc(var(--p) - 9px),rgba(0,0,0,.5) var(--p),rgba(0,0,0,.14) calc(var(--p) + 9px),transparent calc(var(--p) + 18px));-webkit-mask:var(--m);mask:var(--m);transition:--p .4s ease-out}.go>i[data-p="0"]{opacity:0}
+.go>span{position:relative;display:flex;align-items:center;justify-content:center;gap:8px;height:100%}.go small{position:absolute;right:18px;font:600 13px "IBM Plex Mono",Menlo,monospace}
+.ring{position:absolute;right:16px;bottom:calc(152px + env(safe-area-inset-bottom));width:62px;height:62px;border-radius:50%;background:var(--card);border:1.5px solid var(--g5);box-shadow:var(--sh);display:grid;place-content:center;justify-items:center;font:600 13px/1.2 "IBM Plex Mono",Menlo,monospace;z-index:3}.ring svg{color:var(--g5)}
+.dark .rows .row+.row{border-color:#222226}
+@media(max-width:380px){.row{grid-template-columns:44px 1fr 46px 56px 52px}.f{margin-right:5px}.f span{padding:0 7px}.f span.h{font-size:12px;padding:0 6px}}
+@media(prefers-reduced-motion:reduce){.sb i,.go>i{transition:none}}
+.three{display:grid;grid-template-columns:1fr .86fr 1.08fr;gap:8px}.three .big{height:50px;font-size:15px;white-space:nowrap}
+.lf{position:absolute;right:-6px;bottom:-5px;min-width:19px;height:19px;padding:0 4px;border-radius:99px;background:var(--card);border:1.5px solid var(--g5);color:var(--gt);display:grid;place-items:center;font:700 11px/1 "IBM Plex Mono",Menlo,monospace}
+.done.part{background:var(--card);box-shadow:inset 0 0 0 1.5px var(--line)}.done.part i{background:var(--line)}
+.pr{width:22px;height:22px;flex:none;transform:rotate(-90deg);color:var(--g5)}
+.sc:disabled,.ck:disabled{cursor:default}
+
+/* 练前热身：入口是动作列表上方一张通栏的热身卡，点开是自己的一页 */
+.app{--wb:#F9EFE6;--wl:#E0C9B5;--wt:#54290F;--wi:#BE8258;--wc:#944A1C;--wn:#F1DFD1;--wnt:#8A4A17;--db:#E9F3ED;--dl:#B5D5C1;--dt:#14532D;--dn:#D5E8DC;--dnt:#166534}
+.app.dark{--wb:#231A10;--wl:#4A3820;--wt:#FFE3BC;--wi:#F5A623;--wc:#F5A623;--wn:#3A2A14;--wnt:#FFD98A;--db:#14211A;--dl:#2F4A39;--dt:#BFE3CC;--dn:#1F3428;--dnt:#9BD0AF}
+.wpl{flex:none;display:flex;align-items:center;height:52px;margin:16px 16px 14px;padding:0 18px 0 19px;border-radius:99px;background:var(--wb);border:1px solid var(--wl);box-shadow:0 2px 5px rgba(74,38,15,.09);color:var(--wt);text-align:left;transition:transform .12s}
+.wpl:active{transform:scale(.985)}.wpl>*{flex:none}
+.wpl .ic{width:20px;height:20px;display:grid;place-items:center;color:var(--wi)}
+.wpl b{margin:0 9px;font-size:17px;font-weight:700}
+.wpl small{height:21px;padding:0 8px;border-radius:99px;background:var(--wn);color:var(--wnt);font-size:13px;font-weight:600;line-height:21px}
+.wpl .go2{margin-left:auto;color:var(--wc);display:grid}
+.wpl.ok{background:var(--db);border-color:var(--dl);box-shadow:none;color:var(--dt)}
+.wpl.ok .ic{border-radius:50%;background:var(--ok);color:var(--okin)}.wpl.ok small{background:var(--dn);color:var(--dnt)}.wpl.ok .go2{color:var(--ok)}
+.wpl.just{animation:wbg .45s ease-out}.wpl.just .ic{animation:wpop .42s cubic-bezier(.3,1.5,.5,1) both}.wpl.just .ic path{stroke-dasharray:22;animation:wdraw .3s .16s ease-out both}
+@keyframes wbg{from{background:var(--wb);border-color:var(--wl)}}@keyframes wpop{from{transform:scale(.3);opacity:0}}@keyframes wdraw{from{stroke-dashoffset:22}to{stroke-dashoffset:0}}
+.wp{position:absolute;inset:0;z-index:6;background:var(--bg);display:flex;flex-direction:column}.wp.in{animation:f .18s}
+.wph{flex:none;padding:8px 8px 0}.wph>button{width:44px;height:44px;display:grid;place-items:center}
+.wpb{flex:1;overflow-y:auto;padding:0 16px 24px;scrollbar-width:none}.wpb::-webkit-scrollbar{display:none}
+.wpb h1{padding:2px 4px 0}
+.wi{margin:9px 4px 0;font-size:15px;line-height:1.6;color:var(--sec);text-wrap:pretty}
+.wg{margin:24px 4px 9px;font-size:14px;font-weight:600;color:var(--sec)}
+.wc{display:flex;align-items:center;gap:14px;min-height:68px;padding:11px 16px 11px 14px;border-radius:14px;background:var(--card);box-shadow:var(--sh)}.wc+.wc{margin-top:8px}
+.wc>i{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:var(--wn);color:var(--wnt);font:600 13px "IBM Plex Mono",Menlo,monospace}
+.wc>div{flex:1}.wc b{display:block;font-size:17px;font-weight:600;line-height:1.35}.wc p{margin:3px 0 0;font-size:14px;line-height:1.45;color:var(--sec)}
+.wdn{justify-content:center;gap:9px}.wdn b{flex:none}
+</style></head><body>
+<div class="bar"><select id="scene" aria-label="场景"><option value="on">热身页</option><option value="done">热身做完</option><option value="none">这天没挂热身</option></select>
+<button id="dark" aria-pressed="false">深色</button><button id="re">重开</button></div>
+<main class="app R" id="app"></main>
+<script>
+{
+const $=i=>document.getElementById(i),app=$('app'),WD=['周一','周二','周三','周四','周五','周六','周日'];
+const svg=(p,s=20,w=1.8)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" stroke-width="${w}" aria-hidden="true">${p}</svg>`,tick=(s,w)=>svg('<path d="M5 12.5 10 17 19 7"/>',s,w);
+const X='<path d="M6 6l12 12M18 6 6 18"/>',CAM='<rect x="3" y="6.5" width="12.5" height="11" rx="2.5"/><path d="m15.5 11 5.5-3.2v8.4L15.5 13"/>',MSG='<path d="M4 5h16v12H9l-5 4zM8 9.5h8M8 13h5"/>';
+const day=n=>new Date(2026,11,21+n),num=n=>day(n).getDate(),wd=n=>WD[n%7];
+const week=(w,s,p)=>[0,2,3,5].map((o,i)=>({n:s+o,w,d:i+1,p}));
+const P=['冬季力量期',6],DAYS=[...week(4,0,P),...week(5,7,P)];
+const HALF=[[1,1,1,1],[1,1,1],[0,0,0,0],[0,0,0]];
+// today=今天那一节；fin=已完成的节；own=只记了一部分的节；last=最近完成的一节（只有它能撤销）
+const SC={now:{today:2,fin:[0],own:{2:HALF},last:0},later:{today:5,fin:[0,2,3],own:{2:HALF},last:3},silent:{today:3,fin:[0],own:{2:HALF},last:0},zero:{today:2,fin:[0],own:{},last:0}};
+// 组：[重量, 次数, RPE, 推荐区间]
+const rep=(n,...x)=>Array.from({length:n},()=>x);
+const EX=[[{n:'竞技深蹲',c:'下去别急，站起来再加速。',s:[['140',3,8],...rep(3,'126',5,7)],l:[['1×3','140','RPE 8'],['3×5','顶组 −10%','RPE 7']]},{n:'暂停卧推',s:rep(3,'82.5',5,7),l:[['3×5','82.5','RPE 7']]},{n:'罗马尼亚硬拉',s:rep(3,'110',8,7),l:[['3×8','110','RPE 7']]},{n:'绳索面拉',s:rep(3,'12.5',15,8),l:[['3×15','12.5','RPE 8']]}],
+[{n:'竞技卧推',c:'脚跟踩稳，杠铃在胸口停稳再推。',s:rep(4,'',3,8,'112.5–117.5'),l:[['4×3','—','RPE 8']]},{n:'暂停卧推',s:rep(3,'82.5',5,7),l:[['3×5','82.5','RPE 7']]},{n:'杠铃划船',s:rep(4,'70',8,8),l:[['4×8','70','RPE 8']]},{n:'绳索面拉',s:rep(3,'12.5',15,8),l:[['3×15','12.5','RPE 8']]}]];
+
+// 练前热身：这一天带上的热身模板，顺序由教练排。h 小标题；n 动作、d 容量、c 备注
+const Hh=h=>({h}),Wm=(n,d,c)=>({n,d,c});
+const TG={name:'通用热身',items:[Hh('呼吸与腹内压'),Wm('90/90 呼吸','5 次呼吸'),Wm('死虫','每侧 4–6 次','呼气时肋骨下沉，腰腹收紧'),Wm('鸟狗','每侧 4–6 次')]};
+const TS={name:'深蹲热身',items:[Hh('灵活度'),Wm('泡沫轴放松','简单松解','竖脊肌、单侧臀、股二头、阔筋膜张肌'),Wm('最伟大拉伸','2 组 × 10'),Wm('猫式伸展','2 组 × 10'),Wm('靠墙拉伸胸肌','1 组 × 10'),Wm('90/90 髋切换','2 组 × 10'),Wm('哑铃压脚踝','1 组 × 8'),Wm('大猩猩蹲','1 组 × 12'),Hh('激活'),Wm('弹力带绕肩','2 组 × 10'),Wm('宽距高位下拉','2 组 × 10'),Wm('死虫','2 组 × 15'),Wm('鸟狗','2 组 × 15'),Wm('弹力带螃蟹步','2 组 × 12'),Wm('单腿臀桥','2 组 × 12'),Wm('保加利亚分腿蹲','2 组 × 8','慢速'),Wm('哥本哈根侧平板支撑','2 组 × 10 秒'),Hh('杠上'),Wm('髋部飞机','1 组 × 10'),Wm('早安式','1 组 × 10','空杆')]};
+const TB={name:'卧推热身',items:[Hh('灵活度'),Wm('泡沫轴胸椎伸展','2 组 × 10'),Wm('猫式伸展','2 组 × 10'),Wm('弓箭步拉伸髂腰肌','2 组 × 10'),Hh('激活'),Wm('宽距高位下拉','2 组 × 10'),Wm('弹力带绕肩','2 组 × 10'),Wm('弹力带肩外旋','2 组 × 10'),Wm('招财猫','2 组 × 10'),Wm('弹力带推胸','2 组 × 10','胸前、背后各一轮'),Hh('起桥'),Wm('眼镜蛇式','2 组 × 30 秒'),Wm('桥式','2 组 × 30 秒')]};
+let V='on';
+const wuOf=n=>V=='none'?null:[TG,at(n).d%2?TS:TB];
+const wuN=w=>w.reduce((a,t)=>a+t.items.filter(x=>x.n).length,0);
+let s,timer,rest=null,look={dark:false},was={};
+const at=n=>DAYS.find(x=>x.n==n),cur=()=>at(s.sel),listOf=n=>EX[at(n).d%2?0:1],list=()=>listOf(s.sel);
+const ownOf=n=>s.own[n]||(s.own[n]=listOf(n).map(e=>e.s.map(()=>s.fin[n]?1:0))),own=()=>ownOf(s.sel);
+const cnt=n=>{const a=ownOf(n).flat();return [a.filter(Boolean).length,a.length]},total=()=>cnt(s.sel)[1],got=()=>cnt(s.sel)[0],left=()=>total()-got();
+const reps=()=>list().reduce((a,e,i)=>a+e.s.reduce((q,x,j)=>q+(own()[i][j]?x[1]:0),0),0);
+const un=i=>!!s.un[s.sel+'-'+i],past=()=>s.fin[s.sel]&&s.sel!=s.today;
+const focus=()=>{s.open=s.fin[s.sel]&&!(past()&&left())?-1:own().findIndex((a,i)=>a.includes(0)||un(i))};
+const stopRest=()=>{clearInterval(rest);rest=null;s.rest=180};
+const start=k=>{clearTimeout(timer);const c=SC[k];s={k,sel:c.today,today:c.today,page:0,last:c.last,cel:false,ask:false,rem:false,skip:'',toast:'',own:JSON.parse(JSON.stringify(c.own)),fin:{},un:{},fresh:{},snap:{},open:-1,rest:180,wd:{},pg:V=='on'};stopRest();was={};c.fin.forEach(n=>{s.fin[n]=1;s.wd[n]=1});if(V=='done')s.wd[c.today]=1;focus();draw()};
+const say=t=>{s.toast=t;draw();clearTimeout(timer);timer=setTimeout(()=>{s.toast='';draw()},2200)};
+const close=()=>{clearTimeout(timer);s.cel=false;draw()};
+const finish=how=>{const n=s.sel;s.snap[n]=JSON.stringify(own());s.ask=false;s.hold=false;s.busy=true;s.toast='';stopRest();if(how=='all')s.own[n]=own().map(a=>a.map(x=>x||1));s.un={};draw();clearTimeout(timer);timer=setTimeout(()=>{s.busy=false;s.fin[n]=1;s.last=n;s.open=-1;s.cel=true;draw();timer=setTimeout(close,5000)},how=='all'?520:120)};
+const mmss=()=>`${Math.floor(s.rest/60)}:${String(s.rest%60).padStart(2,'0')}`;
+const goRest=()=>{stopRest();rest=setInterval(()=>{s.rest--;if(s.rest<=0)stopRest();const r=app.querySelector('.ring b');if(r)r.textContent=mmss()},1000)};
+const cell=(n,x,p)=>`<span>${wd(n)}</span><span class="c">${num(n)}${x&&s.fin[n]?(cnt(n)[0]<cnt(n)[1]?`<span class="lf" aria-label="还有 ${cnt(n)[1]-cnt(n)[0]} 组没做">${cnt(n)[1]-cnt(n)[0]}</span>`:`<span class="tk">${tick(10,3.4)}</span>`):''}</span>`;
+const grow=(id,p,prop)=>{const f=was[id]??p;was[id]=p;return `<i data-p="${p}" data-k="${prop}" style="${prop}:${prop=='--p'&&f==100?112:f}%"></i>`};
+function setRow(e,i,x,j,fin){
+ const st=own()[i][j],lock=past()&&st&&!s.fresh[s.sel+'-'+i+'-'+j],c=`<button class="sc s${st}" data-a="set" data-v="${i}" data-j="${j}" aria-label="${e.n}第 ${j+1} 组，${['未完成','已完成','失败'][st]}" ${lock?'disabled':''}><span>${st==1?tick(16,2.8):st==2?svg(X,15,2.8):j+1}</span></button>`,cam=`<button class="cam" data-a="old" aria-label="拍摄第 ${j+1} 组"><span>${svg(CAM,24,1.9)}</span></button>`;
+ if(x[3]&&!st)return `<div class="row bx3">${c}<div class="f"><small class="g">按 RPE ${x[2]} 推荐</small><span class="h">${x[3]} kg</span></div><div class="f"><small>次数</small><span>${x[1]}</span></div><div class="f"><small>RPE</small><span>${x[2]}</span></div>${cam}</div>`;
+ return `<div class="row">${c}<div><b>${x[0]||'115'}</b> <u>kg</u></div><div><u>×</u> <b>${x[1]}</b></div><em>RPE ${x[2]}</em>${cam}</div>`}
+
+// 学员看到的是一串「段」：模板名是教练归档用的，不给学员看；排在第一个小标题之前的动作，用模板名当段标题
+const wuSecs=w=>{const o=[];w.forEach(t=>{let c=null;t.items.forEach(x=>{if(x.h)o.push(c={t:x.h,items:[]});else{if(!c)o.push(c={t:t.name,items:[]});c.items.push(x)}})});return o.filter(x=>x.items.length)};
+// 每个动作一张同样的卡：名字在上，容量在下；有备注就接在容量后面。序号从头排到尾
+function wuList(w){let k=0;return wuSecs(w).map(c=>`<h3 class="wg">${c.t}</h3>${c.items.map(x=>`<div class="wc"><i>${++k}</i><div><b>${x.n}</b><p>${[x.d,x.c].filter(Boolean).join(' · ')}</p></div></div>`).join('')}`).join('')}
+const FLAME='<path d="M12 2.4c.5 3.7 6.8 6 6.8 12.1a6.8 6.8 0 0 1-13.6 0c0-2.5 1.1-4.3 2.5-5.7.3 1.5.9 2.4 1.8 2.8C9.3 8.3 10 4.900 12 2.4z"/><path d="M12 21.300c-1.700 0-2.900-1.200-2.900-2.800 0-1.700 1.500-2.500 2.100-4.200 1.600 1 3.700 2.200 3.700 4.200 0 1.600-1.200 2.800-2.900 2.800z"/>';
+function wuPill(){const w=wuOf(s.sel);if(!w)return '';const ok=!!s.wd[s.sel];return `<button class="wpl${ok?' ok':''}${s.wj?' just':''}" data-a="wpg" aria-label="热身，${wuN(w)} 项${ok?'，已完成':''}"><span class="ic">${ok?tick(13,3.2):svg(FLAME,21,2)}</span><b>热身</b><small>${wuN(w)} 项</small><span class="go2">${svg('<path d="m9 5.500 6.500 6.500L9 18.500"/>',18,2.3)}</span></button>`}
+function wuPage(){const w=wuOf(s.sel),ok=!!s.wd[s.sel];
+ return `<div class="wp${s.pin?' in':''}" role="dialog" aria-modal="true" aria-label="热身"><div class="wph"><button data-a="wcl" aria-label="返回">${svg('<path d="m15 6-6 6 6 6"/>',24,2)}</button></div><div class="wpb"><h1>热身</h1><p class="wi">热身也是训练的一部分，热身做到位，<br>正式组才能更好地发上力</p>${wuList(w)}</div><div class="dock">${ok?`<div class="done wdn" role="status"><span class="dot">${tick(12,3)}</span><b>热身已完成</b></div>`:`<button class="big go" data-a="wud"><span>${svg('<circle cx="12" cy="12" r="9.5"/><path d="M7.8 12.3 10.8 15.2 16.2 9.3"/>',19,2.2)}热身完成</span></button>`}</div></div>`}
+function draw(){
+ const d=cur(),L=list(),fin=s.fin[s.sel],last=1,firstP=0,O=own(),part=fin&&left()>0,now=fin&&!past()?-1:O.findIndex((a,i)=>a.includes(0)||un(i)),y=app.querySelector('.exs')?.scrollTop||0,n=got(),key=s.k+s.sel;
+ app.className=`app R${look.dark?' dark':''}`;
+ app.innerHTML=`<div class="hd"><div><h1>W${d.w}</h1><span class="pill">整个周期 ›</span></div><p>${d.p[0]} · ${d.p[1]} 周</p></div>
+ <div class="strip"><button data-a="pg" data-v="-1" aria-label="上一周" ${s.page<=firstP?'disabled':''}>‹</button><div class="days">${[0,1,2,3,4,5,6].map(i=>{const q=s.page*7+i,x=at(q);return x?`<button class="d tr${q==s.sel?' sel':''}" data-a="day" data-v="${q}">${cell(q,x)}</button>`:`<div class="d">${cell(q)}</div>`}).join('')}</div><button data-a="pg" data-v="1" aria-label="下一周" ${s.page>=last?'disabled':''}>›</button></div>
+ ${wuOf(s.sel)?wuPill():`<h2>W${d.w}D${d.d} · ${L.length} 个动作</h2>`}
+ <div class="exs">${L.map((e,i)=>{const k=O[i].filter(Boolean).length,ok=k==e.s.length&&!un(i),op=s.open==i;return `<section class="e${ok?' ok':i==now?' on':''}"><div class="sb">${grow(key+'e'+i,Math.round(k/e.s.length*100),'height')}</div><div class="eh"><button class="en" data-a="ex" data-v="${i}" aria-expanded="${op}"><b>${e.n}</b><span class="kc"><small>${k}/${e.s.length}</small>${svg(op?'<path d="m6 15 6-6 6 6"/>':'<path d="m6 9 6 6 6-6"/>',14,2)}</span>${op?'':e.l.map(r=>`<p><span>${r[0]}</span><span>${r[1]=='—'&&k?'115':r[1]}</span><em>${r[2]}</em></p>`).join('')}</button><button class="ck" data-a="ck" data-v="${i}" aria-label="${e.n}${ok?'，已全部完成':'，全部打勾'}" ${fin&&ok?'disabled':''}><span>${ok?tick(16,2.8):''}</span></button></div>${op?`${e.c?`<p class="nt"><b>教练</b>${e.c}</p>`:''}${fin?'':`<div class="ln"><button data-a="old">＋ 加热身组</button><button data-a="old" aria-label="给教练留言">${svg(MSG,19,1.6)}</button></div>`}<div class="rows">${e.s.map((x,j)=>setRow(e,i,x,j,fin)).join('')}</div>${fin?'':'<div class="ln"><button data-a="old">＋ 加一组</button></div>'}`:''}</section>`}).join('')}${fin?'':'<button class="add" data-a="old">＋ 加动作</button>'}</div>
+ ${fin&&!(part&&past())?'':`<button class="ring" data-a="rest" aria-label="组间休息">${svg('<circle cx="12" cy="13.5" r="7.5"/><path d="M12 10v3.5M9.5 3h5"/>',18,1.8)}<b>${mmss()}</b></button>`}
+ <div class="dock">${fin?`<div class="done${part?' part':''}"><button data-a="rev">${part?`<svg class="pr" viewBox="0 0 22 22" stroke-width="3"><circle cx="11" cy="11" r="9" stroke="var(--line)"/><circle cx="11" cy="11" r="9" pathLength="100" stroke-dasharray="${n/total()*100} 100" stroke-linecap="butt"/></svg><b>已完成 ${n}/${total()} 组</b>`:`<span class="dot">${tick(12,3)}</span><b>${past()?'训练完成':'今日训练完成'} · ${total()} 组</b>`}<small>查看回顾 ›</small></button>${s.last==s.sel?'<i></i><button data-a="undo" aria-label="撤销完成">撤销</button>':''}</div>`:`<button class="big go" data-a="fin" aria-label="完成今日训练，已完成 ${n} 组，共 ${total()} 组">${grow(key+'go',+(n/total()*100).toFixed(2),'--p')}<span>${svg('<circle cx="12" cy="12" r="9.5"/><path d="M7.8 12.3 10.8 15.2 16.2 9.3"/>',19,2.2)}完成今日训练<small>${n}/${total()}</small></span></button>`}</div>
+ <div class="tab">${[['训练','<path d="M3 9v6M6 7v10M18 7v10M21 9v6M6 12h12"/>'],['教练','<path d="M4 5h16v12H9l-5 4z"/>'],['成长','<path d="M4 4v16h16M8 14l4-4 3 3 5-6"/>'],['我的','<circle cx="12" cy="8" r="4"/><path d="M5 21v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1"/>']].map(t=>`<div>${svg(t[1],23)}${t[0]}</div>`).join('')}</div>
+ ${s.pg?wuPage():''}${s.toast?`<div class="toast" role="status">${tick(15,2.6)}${s.toast}</div>`:''}
+ ${s.ask?`<div class="veil"><div class="pop" role="dialog" aria-modal="true" aria-label="还有组没打勾"><div><h3 style="padding:0">${n?`还有 ${left()} 组没打勾`:'今天一组都没打勾'}</h3>${n?'':`<p>要把 ${left()} 组全部标为已完成吗？</p>`}</div><button class="rem" role="checkbox" aria-checked="${s.rem}" data-a="rem"><i>${s.rem?tick(14,3.2):''}</i>以后都默认全部完成</button><div class="${n?'three':'two'}"><button class="big no" data-a="back">继续训练</button>${n?'<button class="big no" data-a="later">以后补</button>':''}<button class="big acc" data-a="yes">全部完成</button></div></div></div>`:''}
+	 ${s.cel?`<div class="rw" role="dialog" aria-modal="true" aria-label="今日训练完成"><span class="med"><svg width="110" height="110" viewBox="-7 -3 110 110" aria-hidden="true" style="stroke:none"><defs><linearGradient id="ml" x2="100%" y2="100%"><stop stop-color="#D97706"/><stop offset="1" stop-color="#9A6413"/></linearGradient><linearGradient id="mr" x1="100%" x2="0%" y2="100%"><stop stop-color="#B8791A"/><stop offset="1" stop-color="#7A4E0E"/></linearGradient><linearGradient id="mm" x2="0%" y2="100%"><stop stop-color="#FEF3C7"/><stop offset=".55" stop-color="#D97706"/><stop offset="1" stop-color="#B8791A"/></linearGradient></defs><path d="M27 0H44L53 39 38 48Z" fill="url(#ml)"/><path d="M69 0H52L43 39 58 48Z" fill="url(#mr)"/><circle cx="48" cy="72" r="29" fill="url(#mm)"/><circle cx="48" cy="72" r="22" fill="#17120A" fill-opacity=".92"/><path d="M37.5 73 45.5 80.5 59.5 62" fill="none" stroke="#F59E0B" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><h3>今日训练完成</h3><div class="rc"><i>教</i>陈教练已收到你的训练日志</div><div class="st"><div><b>W${d.w}D${d.d}</b><small>本周第 ${d.d} 练</small></div><i></i><div><b>${n}</b><u>/${total()} 组</u><small>${part?`${left()} 组以后补`:'全部完成'}</small></div></div><p class="mt">${reps()} 次 · 主项 RPE 8 · 符合计划</p><button class="big acc" data-a="rep">查看详细报告</button><button class="fn" data-a="cls">完成</button>${s.hold?'':'<span class="au">5 秒后自动关闭</span>'}</div>`:''}`;
+ app.querySelector('.exs').scrollTop=y;app.offsetWidth;
+ app.querySelectorAll('[data-p]').forEach(i=>i.style.setProperty(i.dataset.k,(i.dataset.k=='--p'&&i.dataset.p==100?112:i.dataset.p)+'%'));
+}
+const silent=()=>{DAYS.forEach(x=>{if(x.n<s.sel&&!s.fin[x.n]&&s.own[x.n]&&cnt(x.n)[0]){s.fin[x.n]=1;s.last=x.n}})};
+const mark=()=>{if(s.fin[s.sel]){left()?draw():(stopRest(),s.open=-1,say('已补完'))}else{silent();if(!left())finish('all');else draw()}};
+const act={wpg(){s.pin=true;s.pg=true;draw();s.pin=false},wcl(){s.pg=false;draw()},wud(){s.wd[s.sel]=1;s.pg=false;s.wj=true;draw();s.wj=false},
+ day(v){s.sel=v;stopRest();focus();draw();app.querySelector('.exs').scrollTop=0},
+ pg(v){s.page+=v;const f=DAYS.filter(x=>Math.floor(x.n/7)==s.page);s.sel=(f.find(x=>!s.fin[x.n])||f[0]).n;stopRest();focus();draw()},
+ ex(v){s.open=s.open==v?-1:v;draw()},
+ set(v,j){const a=own()[v];if(!a[j])s.fresh[s.sel+'-'+v+'-'+j]=1;a[j]=(a[j]+1)%3;if(a[j]==1&&left())goRest();if(!a[j])stopRest();a[j]==1?mark():draw()},
+ ck(v){const a=own()[v],k=s.sel+'-'+v;if(a.includes(0)||un(v)){a.forEach((x,j)=>{if(!x)s.fresh[k+'-'+j]=1});s.own[s.sel][v]=a.map(x=>x||1);delete s.un[k];const nx=own().findIndex((b,i)=>i>v&&b.includes(0));s.open=nx;mark()}else{s.un[k]=1;s.open=v;draw()}},
+ rest(){rest?stopRest():goRest();draw()},old(){say('沿用现有功能，稿子里不展开')},
+ fin(){if(left()&&!s.skip){s.ask=true;s.rem=false;s.toast='';draw()}else finish(s.skip||'all')},rem(){s.rem=!s.rem;draw()},back(){s.ask=false;draw()},
+ yes(){if(s.rem)s.skip='all';finish('all')},later(){finish('later')},
+ undo(){const n=s.sel;delete s.fin[n];if(s.snap[n]&&!s.fresh.x){const o=JSON.parse(s.snap[n]);s.own[n]=own().map((a,i)=>a.map((x,j)=>o[i][j]||(s.fresh[n+'-'+i+'-'+j]?x:0)))}s.last=Math.max(...Object.keys(s.fin).map(Number));focus();say('已撤销')},
+ cls:close,rep(){s.cel=false;act.rev()},rev(){say('回顾页沿用现有的，这里不展开')}};
+app.addEventListener('pointerdown',()=>{if(s.cel&&!s.hold){s.hold=true;clearTimeout(timer);app.querySelector('.au')?.remove()}});
+app.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b&&!b.disabled&&!s.busy)act[b.dataset.a](+b.dataset.v,+b.dataset.j)});
+$('scene').onchange=e=>{V=e.target.value;start('zero')};
+const lab=()=>{$('dark').setAttribute('aria-pressed',look.dark);$('dark').textContent=look.dark?'浅色':'深色'};
+$('dark').onclick=()=>{look.dark=!look.dark;lab();draw()};$('re').onclick=()=>start(s.k);
+start('zero');
+}
+</script></body></html>

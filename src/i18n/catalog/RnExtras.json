@@ -261,7 +261,6 @@
 "training.warmup.add": {"en": "Add warm-up set", "zh": "加热身组"},
 "training.warmup.limit": {"en": "Maximum 5 warm-up sets", "zh": "热身组最多 5 组"},
 "training.warmup.set": {"en": "Warm-up set {0}", "zh": "热身第 {0} 组"},
-"training.warmup.context": {"en": "{0} · Warm-up set {1} · {2}", "zh": "{0} · 热身第 {1} 组 · {2}"},
 "training.warmup.marker": {"en": "W", "zh": "热"},
 
 "training.pad.addSet": {"en": "Add set", "zh": "加一组"},

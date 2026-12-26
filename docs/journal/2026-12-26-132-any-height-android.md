@@ -8,3 +8,4 @@ T1 · fix/132-any-height · 基线 fe71d7a · [返修卡](../../specs/132-cross-
 - 最终 npx jest training-week-strip --maxWorkers=2 通过 24/24，含 299/300 ms 边界。运行中见 useReducedMotion 的 act 警告。
 - npx tsc --noEmit、npx eslint（3 个改动源码与测试文件）、git diff --check 通过。Standards 和 Spec 独立审查均 0 项。
 - 按卡未跑全量、整包或模拟器，未用真实账号。28 拖至上周 27 的高亮、落位及提示待收货方实机验收。
+- 收货（Opus，meetpr16 模拟器，换 JS 的演示包）：手指在周条下方约 400 点处翻到上一周并落位成功，提示「已调整 2 天」。CI 首轮红两条：plan-handoff-screen 的触摸素材缺 timestamp，已补，两套件 116/116。
