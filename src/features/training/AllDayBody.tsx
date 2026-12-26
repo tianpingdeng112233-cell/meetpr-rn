@@ -320,7 +320,10 @@ export function AllDayBody({ warmupEntry, titleRef, keepNoteOpen, swipeOffer, on
                   <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 54 }}>
                   {!row.kind ? <Pressable accessibilityRole="button" disabled={!writable} testID={`all-day-result-${row.stableSetId}`}
                     accessibilityLabel={t(row.status === 'complete' ? 'training.result.markFailed' : row.status === 'failed' ? 'training.result.clear' : 'training.result.complete', [ordinal])}
-                    onPress={() => { pad.current?.dismiss(); onResult(display); }}
+                    onPress={() => {
+                      const settled = editor.close();
+                      onResult(settled?.stableSetId === row.stableSetId ? settled : row);
+                    }}
                     style={leadingCell}>
                     <View style={{ width: spacing.point28, height: spacing.point28, borderRadius: spacing.point14, borderWidth: 1.8,
                       borderColor: resultColor ?? colors.textGhost, backgroundColor: resultColor, alignItems: 'center', justifyContent: 'center' }}>
@@ -421,7 +424,8 @@ export function AllDayBody({ warmupEntry, titleRef, keepNoteOpen, swipeOffer, on
 
 
 export function useAllDayEditor(onSave: (row: WorkoutSetDraft) => void, exerciseName: (id: string) => string,
-  onPadLayout: (row: View | null, panel: { top: number; height: number } | null) => void, scopeKey: string, unit: 'kg' | 'lb' = 'kg', onEffortChoice?: (row: WorkoutSetDraft) => void, rows: readonly WorkoutSetDraft[] = [], onAddSet?: (exercise: PlanExercise, warmup: boolean) => WorkoutSetDraft | null, actions?: TrainingActions, ranges?: AllDaySheet['ranges'], canEditRow?: (row: WorkoutSetDraft) => boolean) {
+  onPadLayout: (row: View | null, panel: { top: number; height: number } | null) => void, scopeKey: string, unit: 'kg' | 'lb' = 'kg', onEffortChoice?: (row: WorkoutSetDraft) => void, rows: readonly WorkoutSetDraft[] = [], onAddSet?: (exercise: PlanExercise, warmup: boolean) => WorkoutSetDraft | null, actions?: TrainingActions, ranges?: AllDaySheet['ranges'], canEditRow?: (row: WorkoutSetDraft) => boolean,
+  onResult?: (row: WorkoutSetDraft) => void) {
   const [editing, setEditing] = useState<{ row: WorkoutSetDraft; field: NumberPadField; weightInput?: string } | null>(null);
   const [feedback, setFeedback] = useState('');
   const [previousScope, setPreviousScope] = useState(scopeKey);
@@ -440,16 +444,27 @@ export function useAllDayEditor(onSave: (row: WorkoutSetDraft) => void, exercise
   const legalRow = useRef<WorkoutSetDraft | null>(null);
   const originalWeight = useRef('');
   const editStart = useRef<WorkoutSetDraft | null>(null);
+  // A circle save can finish while the same row is already being edited again.
+  const withCurrentStatus = (row: WorkoutSetDraft) => {
+    const latest = rows.find(candidate => candidate.stableSetId === row.stableSetId);
+    return latest && latest.status !== row.status ? { ...row, status: latest.status } : row;
+  };
   const settle = () => {
     const current = input.current;
     if (!current) return null;
-    const row = legalRow.current ?? current.row;
+    const row = withCurrentStatus(legalRow.current ?? current.row);
     if (editStart.current) actions?.edit(editStart.current, row, current.field);
     editStart.current = row;
     input.current = { ...current, row };
     return row;
   };
-  const close = () => { settle(); input.current = null; setEditing(null); onPadLayout(null, null); };
+  const close = () => {
+    const row = settle();
+    input.current = null;
+    setEditing(null);
+    onPadLayout(null, null);
+    return row;
+  };
   const edit = (row: WorkoutSetDraft, field: NumberPadField = 'weight') => {
     setFeedback('');
     const previous = settle();
@@ -459,6 +474,24 @@ export function useAllDayEditor(onSave: (row: WorkoutSetDraft) => void, exercise
     originalWeight.current = row.originalWeightText ?? (row.sourceLog ? row.weightText : '');
     input.current = { row, field };
     setEditing(input.current);
+  };
+  const saveLegal = (row: WorkoutSetDraft, field: NumberPadField) => {
+    legalRow.current = row;
+    if (field === 'rpe' || field === 'rir') onEffortChoice?.(row);
+    onSave(withCurrentStatus(row));
+  };
+  const pickEffort = (rpeText: string) => {
+    setFeedback('');
+    const current = input.current;
+    const legal = legalRow.current;
+    if (!current || !legal) return;
+    // Preserve an unfinished weight or rep count on screen, but never persist it.
+    input.current = { ...current, row: { ...current.row, rpeText } };
+    setEditing(input.current);
+    const picked = { ...legal, rpeText };
+    const field = legal.effortKind ?? 'rpe';
+    actions?.edit(legal, picked, field);
+    saveLegal(picked, field);
   };
   const change = (text: string) => {
     setFeedback('');
@@ -473,9 +506,7 @@ export function useAllDayEditor(onSave: (row: WorkoutSetDraft) => void, exercise
     input.current = { ...current, row, field: clearedRir ? 'rpe' : current.field, ...(current.field === 'weight' ? { weightInput: text } : {}) }; setEditing(input.current);
     const clearWeight = current.field === 'weight' && text === '' && (ranges?.has(row.stableSetId) || isBodyweightRow(row));
     if (clearWeight || (accessoryValue(text, current.field) !== undefined && settledAccessoryText(text, current.field, '\0') === text)) {
-      legalRow.current = row;
-      if (current.field === 'rpe' || current.field === 'rir') onEffortChoice?.(row);
-      onSave(row);
+      saveLegal(row, current.field);
     }
   };
   useEffect(() => {
@@ -511,12 +542,18 @@ export function useAllDayEditor(onSave: (row: WorkoutSetDraft) => void, exercise
     const fieldName = current.field === 'weight' ? t('student.accessory.pad.weight').toLowerCase() : current.field === 'reps' ? t('student.accessory.pad.reps').toLowerCase() : current.field.toUpperCase();
     setFeedback(t(targets.length ? direction === 'up' ? 'training.pad.filledUp' : 'training.pad.filledDown' : direction === 'up' ? 'training.pad.emptyUp' : 'training.pad.emptyDown', [targets.length, fieldName]));
   };
-  const panel = editing ? <NumberPad ref={pad} key={`${editing.row.stableSetId}:${editing.field}`} layout="allDay" unit={unit} mode="accessory" field={editing.field} minimumWeight={0}
+  const panel = editing ? <NumberPad ref={pad} key={`${editing.row.stableSetId}:${editing.field}`} layout="allDay" mode="accessory" field={editing.field}
       initialValue={editing.field === 'weight' ? editing.weightInput ?? displayWeight(editing.row.weightText, unit) : editing.field === 'reps' ? editing.row.repsText : editing.row.rpeText}
-      contextText={t(editing.row.kind === 'warmup' ? 'training.warmup.context' : 'student.accessory.pad.context', [exerciseName(editing.row.exercise.exercise_id), ordinal || editing.row.setIndex + 1, editing.field === 'weight' ? weightTitle(editing.row, unit) : editing.field === 'reps' ? t('student.accessory.pad.reps') : editing.field.toUpperCase()]) + (feedback ? ` · ${feedback}` : '')}
+      exerciseName={exerciseName(editing.row.exercise.exercise_id)}
+      contextText={` · ${t(editing.row.kind === 'warmup' ? 'training.warmup.set' : 'loadTypes.set', [ordinal || editing.row.setIndex + 1])}${feedback ? ` · ${feedback}` : ''}`}
       onFill={fill} onAddSet={add} addSetDisabled={!onAddSet || (editing.row.kind === 'warmup' ? peers.length >= 5 : peers.filter(row => row.kind).length >= 10)}
-      effortKind={editing.row.effortKind} onEffort={() => edit(input.current!.row, input.current!.row.effortKind ?? 'rpe')}
+      effortKind={editing.row.effortKind ?? 'rpe'} effortText={editing.row.rpeText} onPickEffort={pickEffort}
       onPanelLayout={(top, height) => onPadLayout(rowViews.current.get(editing.row.stableSetId) ?? null, { top, height })}
-      onChangeText={change} onCancel={close} onDismiss={close} onCommit={close} commitTitle={t('training.allDay.done')} /> : null;
+      onChangeText={change} onCancel={close} commitTitle={t('training.allDay.done')}
+      onCommit={() => {
+        // close consumes the edit synchronously, even if a second tap precedes unmount.
+        const settled = close();
+        if (settled && !settled.kind && settled.status === 'pending') onResult?.(settled);
+      }} /> : null;
   return { editing, edit, pad, rowViews, panel, close, settle };
 }
