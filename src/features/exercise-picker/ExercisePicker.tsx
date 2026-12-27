@@ -1,5 +1,5 @@
 import Feather from '@expo/vector-icons/Feather';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ActivityIndicator, FlatList, Keyboard, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
@@ -20,6 +20,10 @@ export type ExercisePickerProps = {
   title: string;
   /** Supplying this callback turns the title into a controlled field. */
   onTitleChange?: (value: string) => void;
+  /** Shown while the editable title is empty, such as a name derived from the selection. */
+  titlePlaceholder?: string;
+  /** Replaces the close button, title and feedback row, for example on a tab page. */
+  header?: ReactNode;
   searchPlaceholder: string;
   initialSearch?: string;
   initialSelected?: readonly string[];
@@ -116,21 +120,25 @@ export function ExercisePicker(props: ExercisePickerProps) {
     props.onSelectionChange?.(next.ids);
   }
   const filtered = !!(filters.pattern || filters.equipment);
-  const title = { ...font.body(17, 'bold'), color: c.textPrimary, textAlign: 'center' as const, flex: 1 };
+  const title = { ...font.body(17, 'bold'), color: c.textPrimary, textAlign: 'center' as const };
   return <SafeAreaView edges={bottomInset == null ? ['top', 'bottom'] : ['top']} style={{ flex: 1, backgroundColor: c.bgBase }}>
-    <View style={[s.row, { marginHorizontal: 14, marginTop: 4, marginBottom: 12 }]}>
+    {props.header ?? <View style={[s.row, { marginHorizontal: 14, marginTop: 4, marginBottom: 12 }]}>
       <View style={{ width: 88 }}>
         {onClose && <Pressable accessibilityLabel={t('history.close')} accessibilityRole="button" onPress={onClose}
           style={[s.close, { backgroundColor: c.surfaceCard }]}><Feather name="x" size={20} color={c.textPrimary} /></Pressable>}
       </View>
-      {onTitleChange ? <TextInput value={props.title} onChangeText={onTitleChange} maxLength={12} style={title} />
-        : <Text style={title}>{props.title}</Text>}
+      {onTitleChange ? <View style={[s.row, { flex: 1, justifyContent: 'center', gap: 5 }]}>
+        <TextInput testID="picker-title" value={props.title} onChangeText={onTitleChange} maxLength={12}
+          placeholder={props.titlePlaceholder} placeholderTextColor={c.textPrimary}
+          accessibilityLabel={props.title || props.titlePlaceholder} style={{ ...title, flexShrink: 1, minWidth: 34, minHeight: 44, padding: 0 }} />
+        <Feather name="edit-2" size={15} color={c.textMuted} importantForAccessibility="no" />
+      </View> : <Text style={{ ...title, flex: 1 }}>{props.title}</Text>}
       <Pressable accessibilityRole="button" style={[s.row, s.feedback, { backgroundColor: c.softGoldButton, borderColor: c.gold500 }]}
         onPress={() => onFeedback()}>
         <Feather name="message-square" size={17} color={c.finishInk} />
         <Text style={{ ...font.body(15, 'semibold'), color: c.finishInk }}>{t('profile.feedback')}</Text>
       </Pressable>
-    </View>
+    </View>}
     <View style={[s.row, s.search, { backgroundColor: c.surfaceCard }]}>
       <Feather name="search" size={17} color={c.textSecondary} />
       <TextInput style={{ flex: 1, ...font.body(16), color: c.textPrimary }} value={search} onChangeText={setSearch}
