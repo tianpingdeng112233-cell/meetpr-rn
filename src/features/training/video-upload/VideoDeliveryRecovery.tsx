@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Modal, Text, View } from 'react-native';
+import { Modal } from '@/navigation/student-visibility';
+import { Text, View } from 'react-native';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { AppButton, font, radius, spacing, useColors } from '@/design';
 import { t } from '@/i18n';

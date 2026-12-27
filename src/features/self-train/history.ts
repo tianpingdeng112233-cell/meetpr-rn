@@ -65,7 +65,7 @@ function eventTime(w: Workout, s: Row) {
   ).toISOString();
 }
 export const successful = (s: Row) => !!s.completed_at && !s.is_warmup && !!s.reps && !!s.weight_kg;
-export function records(workouts: Workout[], catalog: Catalog, entries: PrEntry[], lift: LiftFamily) {
+function prEvents(workouts: Workout[], catalog: Catalog, entries: PrEntry[], lift: LiftFamily) {
   const events: PrEvent[] = entries
     .filter((p) => p.lift === lift)
     .map((p) => ({ manual: p.weight_kg, date: workoutDate(new Date(p.recorded_at)), at: p.recorded_at }));
@@ -78,7 +78,10 @@ export function records(workouts: Workout[], catalog: Catalog, entries: PrEntry[
             date: w.workout_date,
             record: s.weight_kg!,
           });
-  return replay(events);
+  return events;
+}
+export function records(workouts: Workout[], catalog: Catalog, entries: PrEntry[], lift: LiftFamily) {
+  return replay(prEvents(workouts, catalog, entries, lift));
 }
 export function manualEntry(
   entries: PrEntry[],
@@ -108,21 +111,23 @@ export function manualEntry(
     entry_date: date,
   };
 }
-export function brokenPR(move: Move, prior: Workout[], catalog: Catalog, entries: PrEntry[]) {
+export function brokenPR(move: Move, prior: Workout[], catalog: Catalog, entries: PrEntry[], current: Workout) {
   const exercise = catalog[move.exercise_id];
   if (!exercise?.main_lift_family) return false;
   const lift = prLift(exercise);
-  const before = lift
-    ? records(prior, catalog, entries, lift).current
-    : Math.max(
-        0,
-        ...prior.flatMap((w) =>
-          w.exercises
-            .filter((e) => e.exercise_id === exercise.id)
-            .flatMap((e) => e.sets.filter(successful).map((s) => s.weight_kg!)),
-        ),
-      );
-  return !!before && move.sets.some((s) => successful(s) && s.weight_kg! > before);
+  const events: PrEvent[] = lift ? prEvents(prior, catalog, entries, lift) :
+    prior.flatMap(w => w.exercises.filter(e => e.exercise_id === exercise.id)
+      .flatMap(e => e.sets.filter(successful).map(s => ({ at: eventTime(w, s), record: s.weight_kg! }))));
+  const ordered = events.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  let index = 0, best = 0;
+  return move.sets.filter(successful).sort((a, b) => Date.parse(a.completed_at!) - Date.parse(b.completed_at!)).some(row => {
+    const at = Date.parse(eventTime(current, row));
+    while (index < ordered.length && Date.parse(ordered[index].at) <= at) {
+      const event = ordered[index++];
+      best = event.manual ?? Math.max(best, event.record!);
+    }
+    return best > 0 && row.weight_kg! > best;
+  });
 }
 export function competitionFamily(e?: Exercise) {
   if (!e) return null;
@@ -150,7 +155,7 @@ export function estimates(workouts: Workout[], catalog: Catalog) {
       if (!family) continue;
       for (const s of move.sets.filter(successful)) {
         const value = estimate({ family, weight: s.weight_kg!, reps: s.reps!, rpe: s.rpe, failed: false });
-        if (value) candidates.push({ date: w.workout_date, at: eventTime(w, s), family, value });
+        if (value) candidates.push({ date: w.workout_date, at: s.completed_at!, family, value });
       }
     }
   for (const { date, family, value } of candidates.sort(

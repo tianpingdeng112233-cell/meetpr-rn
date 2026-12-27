@@ -1,258 +1,203 @@
-import { Directory, File, Paths } from 'expo-file-system';
-import { initial, type State } from './sync';
+import * as fs from 'expo-file-system/legacy';
+import { z } from 'zod';
+import { ChangeSchema, SelfStateSchema, WorkoutSchema } from '@/api/domains/self-train';
+import { ExerciseSchema } from '@/api/domains/exercises';
+import { initial, local, type State } from './sync';
 import { newest } from './history';
+import { completionDraft, finish } from './engine';
+import { workoutDate } from './calculations';
 
-export type Disk = {
-  getItem(key: string): Promise<string | null>;
-  multiSet(pairs: [string, string][]): Promise<unknown>;
-};
-
-function files(prefix: string) {
-  const directory = new Directory(Paths.document, prefix + '.data');
-  const file = (name: string) => new File(directory, name);
-  return {
-    list: () => (directory.exists ? directory.list().map((f) => f.name) : []),
-    read: (name: string) => file(name).text(),
-    remove: (name: string) => file(name).delete(),
-    stage(name: string, value: string) {
-      if (!directory.exists) directory.create({ intermediates: true, idempotent: true });
-      const temp = file(name + '.tmp');
-      temp.write(value);
-      return () => temp.rename(name);
-    },
-  };
+const wireMove = WorkoutSchema.shape.exercises.element;
+const wireSet = wireMove.shape.sets.element;
+const row = wireSet.omit({ failed: true }).extend({
+  key: z.int(), reps: wireSet.shape.reps.nullable(), completed_at: wireSet.shape.completed_at.nullable(),
+});
+const moves = wireMove.extend({ exercise_id: z.string(), sets: row.array() }).array();
+const workout = WorkoutSchema.omit({ sync_seq: true }).extend({
+  id: z.string().regex(/^[\w-]+$/), exercises: moves, nextKey: z.int(), pausedAt: z.number().nullable(),
+  rest: z.object({ end: z.number(), total: z.number(), trigger: z.int(), body: z.string(), round: z.int().optional() }).nullable(),
+});
+const record = z.object({
+  revision: z.int().positive(), acked: z.int().nonnegative(), remote: ChangeSchema.optional(),
+  workout: workout.extend({ original: workout.optional() }).optional(), deleted: z.literal(true).optional(),
+});
+const activeFile = record.extend({ replaced: record.extend({ id: workout.shape.id }).optional() });
+type Saved = State['pending'][string] & { workout?: State['workouts'][string]; deleted?: true };
+function saved(s: State, id: string): Saved {
+  const workout = local(s, id);
+  const revision = workout?.revision ?? s.deleted[id];
+  return { ...(workout ? { workout } : { deleted: true }), ...(s.pending[id] ?? { revision, acked: revision }) };
 }
-
-type Commit = Pick<State, 'active' | 'pending' | 'daysPending' | 'prPending' | 'modePending'> & {
-  version: number;
-  count: number;
-  removed?: string[];
+const profile = z.object({
+  mode: SelfStateSchema.shape.training_mode, modePending: z.boolean(), available: z.boolean(), always: z.boolean(),
+  cursor: z.int(), calendar: z.enum(['names', 'list', 'moves', 'detail']).default('names'),
+});
+const prefs = ({ mode, modePending, available, always, cursor, calendar }: State) => ({ mode, modePending, available, always, cursor, calendar });
+const item = z.object({ id: z.string(), dirty: z.boolean(), generation: z.int() });
+const rows = {
+  days: item.extend({ value: SelfStateSchema.shape.days.element.extend({ id: z.string() }).nullable() }).array(),
+  entries: item.extend({ value: SelfStateSchema.shape.pr_entries.element.extend({ id: z.string() }) }).array()
 };
-const fields = ['available', 'mode', 'always', 'cursor', 'days', 'entries', 'catalog', 'deleted'] as const;
-type Collection = 'workouts' | 'drafts' | 'coached';
-type Changes = Map<string, string>;
+const draft = z.object({ date: z.string(), exercises: moves });
+const catalog = z.record(z.string(), ExerciseSchema);
+const groups = ['', 'workouts/', 'drafts/', 'coached/'] as const;
+export type Disk = Pick<Storage, 'read' | 'write'>;
 
-function changes(old: State, next: State, workoutIds: Set<string>) {
-  const rows: Changes = new Map();
-  for (const field of fields) {
-    if (old[field] === next[field]) continue;
-    const value = JSON.stringify(next[field]);
-    if (value !== JSON.stringify(old[field])) rows.set(field, value);
-  }
-  function compare(kind: Collection, before: Record<string, unknown>, after: Record<string, unknown>) {
-    if (before === after) return;
-    for (const id of kind === 'workouts'
-      ? workoutIds
-      : new Set([...Object.keys(before), ...Object.keys(after)])) {
-      if (before[id] === after[id]) continue;
-      const value = JSON.stringify(after[id] ?? null);
-      if (kind !== 'coached' || JSON.stringify(before[id]) !== value) rows.set(kind + '-' + id, value);
-    }
-  }
-  compare('workouts', old.workouts, next.workouts);
-  compare('drafts', old.drafts, next.drafts);
-  if (old.coached !== next.coached)
-    compare(
-      'coached',
-      Object.fromEntries(old.coached.map((w) => [w.id, w])),
-      Object.fromEntries(next.coached.map((w) => [w.id, w])),
-    );
-  return rows;
-}
-
-// A version becomes visible only with the matching pending queue. Keep the old files
-// until that commit succeeds. Recovery ignores both unfinished and uncommitted writes.
 export class Storage {
-  private version = 0;
-  private latest = new Map<string, string>();
-  private dirty = false;
-  private data?: ReturnType<typeof files>;
-  constructor(
-    private prefix: string,
-    private disk: Disk,
-    private demo = false,
-  ) {
-    if (!demo) this.data = files(prefix);
+  private root: string;
+  private blocked = new Set<string>();
+  private repair?: { key: string; value: unknown };
+  constructor(owner: string, private warn: () => void) { this.root = fs.documentDirectory + 'self.140.' + owner + '/'; }
+  // SDK 57 Android moveAsync(file://) uses renameTo. File.rename rejects an existing destination.
+  private async put(name: string, value: unknown) {
+    if (this.blocked.has(name)) throw Error('Cannot isolate ' + name);
+    const to = this.root + name + '.json';
+    if (!value) return fs.deleteAsync(to, { idempotent: true });
+    const from = to + '.tmp';
+    await fs.writeAsStringAsync(from, JSON.stringify(value));
+    await fs.moveAsync({ from, to });
   }
-  private removed: string[] = [];
-  private legacyNulls = new Set<string>();
-  private marker?: string;
-  private recover(validateCount?: number) {
-    const data = this.data!;
-    const keep = new Map<string, string>();
-    const names = data.list();
-    const backup = 'commit.' + this.version;
-    if (this.marker && !names.includes(backup)) data.stage(backup, this.marker)();
-    for (const name of names) {
-      const separator = name.lastIndexOf('.');
-      const key = name.slice(0, separator);
-      const version = Number(name.slice(separator + 1));
-      if (version <= this.version && version > Number(keep.get(key)?.slice(separator + 1) ?? 0))
-        keep.set(key, name);
+  // Once the primary rename succeeds the new state wins. Preserve its recovery
+  // source until the derived file exists, even if the device runs out of space.
+  private async derive(key: string, value: unknown) {
+    try { await this.put(key, value); }
+    catch { this.repair = { key, value }; this.warn(); }
+  }
+  async read() {
+    const s = initial();
+    const files = new Set<string>();
+    for (const group of groups) {
+      const path = this.root + group;
+      await fs.makeDirectoryAsync(path, { intermediates: true });
+      for (const file of await fs.readDirectoryAsync(path)) files.add(group + file);
     }
-    for (const key of this.removed) keep.delete(key);
-    keep.delete('commit');
-    if (validateCount !== undefined && keep.size !== validateCount)
-      throw Error('Incomplete self-train storage');
-    const retained = new Set(keep.values());
-    retained.add(backup);
-    this.latest = keep;
-    return () => {
-      for (const name of names) if (!retained.has(name)) data.remove(name);
-      this.dirty = false;
+    let reload = false;
+    const restore = (id: string, value: Saved, active = false) => {
+      const { revision, acked, remote, workout: w, deleted } = value;
+      if (acked > revision || (remote && remote.id !== id)) throw Error('Invalid revision');
+      if (deleted ? w || active : !w || w.id !== id || w.revision !== revision) throw Error('Invalid workout');
+      if (active) s.active = w ?? null;
+      else if (w) s.workouts[id] = w;
+      else s.deleted[id] = revision;
+      if (revision > acked) s.pending[id] = { revision, acked, remote };
+      else delete s.pending[id];
     };
-  }
-  async read(): Promise<State> {
-    const raw = await this.disk.getItem(this.prefix);
-    if (this.demo) return raw ? JSON.parse(raw) : initial();
-    const names = this.data!.list();
-    if (raw === null && names.every((name) => name === 'commit.1.tmp')) return initial();
-    const latest = names.reduce(
-      (max, name) => (/^commit\.\d+$/.test(name) ? Math.max(max, Number(name.slice(7))) : max),
-      0,
-    );
-    let marker = raw;
-    let hot: Commit | null = null;
-    try {
-      hot = raw ? JSON.parse(raw) : null;
-    } catch {
-      /* try the independent backup */
-    }
-    const hotVersion = hot && Number.isSafeInteger(hot.version) ? hot.version : 0;
-    if (
-      names.some(
-        (name) =>
-          /^commit\.\d+\.tmp$/.test(name) && Number(name.split('.')[1]) > Math.max(latest, hotVersion),
-      )
-    )
-      throw Error('Ambiguous interrupted commit');
-    if (latest > hotVersion) {
-      marker = await this.data!.read('commit.' + latest);
-    }
-    // Without either marker the legacy files cannot tell us which writes succeeded.
-    if (!marker) throw Error('Missing self-train commit');
-    const commit: Commit = JSON.parse(marker);
-    if (
-      !commit ||
-      !Number.isSafeInteger(commit.version) ||
-      commit.version < 1 ||
-      commit.version < latest ||
-      !commit.pending ||
-      !commit.daysPending ||
-      !commit.prPending
-    )
-      throw Error('Invalid commit');
-    this.version = commit.version;
-    this.removed = commit.removed ?? [];
-    this.marker = marker;
-    if (!Number.isSafeInteger(commit.count) || commit.count < 0) throw Error('Invalid self-train count');
-    const cleanup = this.recover(commit.count);
-    const { active, pending, modePending, daysPending, prPending } = commit;
-    const state = { ...initial(), active, pending, modePending, daysPending, prPending, ready: true };
-    const records = [...this.latest];
-    for (let i = 0; i < records.length; i += 32) {
-      await Promise.all(
-        records.slice(i, i + 32).map(async ([key, name]) => {
-          const value = JSON.parse(await this.data!.read(name));
-          if (value === null) {
-            this.legacyNulls.add(key);
+    const read = async (name: string) => {
+      const important = /^(active|profile|days|entries)\.json|^workouts\//.test(name);
+      if (name.endsWith('.bad') && important) {
+        s.damaged = true;
+        if (name.startsWith('workouts/') && !files.has(name.split('.json')[0] + '.json')) reload = true;
+      }
+      if (!name.endsWith('.json')) return;
+      const path = this.root + name;
+      const key = name.slice(0, -5);
+      const id = key.split('/')[1];
+      try {
+        const value = JSON.parse(await fs.readAsStringAsync(path));
+        if (key === 'profile') Object.assign(s, profile.parse(value));
+        else if (key === 'catalog') s.catalog = catalog.parse(value);
+        else if (key === 'days' || key === 'entries') {
+          rows[key].parse(value);
+          for (const { id, dirty, generation, value: row } of value) {
+            s.marks[key][id] = { dirty, generation };
+            if (row) s[key].push(row);
+          }
+        } else if (key.startsWith('coached/')) {
+          workout.parse(value);
+          s.coached.push(value);
+        } else if (key.startsWith('drafts/')) {
+          draft.parse(value);
+          s.drafts[id] = value;
+        } else if (key.startsWith('workouts/')) {
+          record.parse(value);
+          restore(id, value);
+        } else if (key === 'active') {
+          activeFile.parse(value);
+          const { workout: w, replaced } = value;
+          if (replaced && replaced.id !== w.id && replaced.revision > (s.workouts[replaced.id]?.revision ?? s.deleted[replaced.id] ?? 0)) {
+            restore(replaced.id, replaced);
+            await this.derive('workouts/' + replaced.id, replaced);
+          }
+          const existing = s.workouts[w.id];
+          if ((existing?.revision ?? s.deleted[w.id] ?? 0) < value.revision) {
+            restore(w.id, value, true);
+            delete s.workouts[w.id];
+            delete s.deleted[w.id];
             return;
           }
-          if (key.startsWith('workouts-')) state.workouts[value.id] = value;
-          else if (key.startsWith('coached-')) state.coached.push(value);
-          else if (key.startsWith('drafts-')) state.drafts[key.slice(7)] = value;
-          else if (fields.some((f) => f === key)) Object.assign(state, { [key]: value });
-        }),
-      );
+          // Completion may have been interrupted before the draft was renamed.
+          if (existing?.finished_at && existing.workout_date === workoutDate() && existing.finished_at !== w.original?.finished_at) {
+            const result = finish(w, Date.parse(existing.finished_at));
+            if ('draft' in result) {
+              const draft = completionDraft(existing, result.draft, Date.now());
+              if (draft) s.drafts[w.id] = draft;
+              else delete s.drafts[w.id];
+              await this.derive('drafts/' + w.id, draft);
+            }
+          }
+          if (!this.repair) await this.put('active', null).catch(this.warn);
+        }
+      } catch {
+        if (important) s.damaged = true;
+        if (key.startsWith('workouts/')) reload = true;
+        const suffix = files.has(name + '.bad') ? '.' + Date.now() : '';
+        await fs.moveAsync({ from: path, to: path + suffix + '.bad' }).catch(() => this.blocked.add(key));
+      }
+    };
+    const first = [...files].filter(n => n !== 'active.json');
+    for (let i = 0; i < first.length; i += 24) await Promise.all(first.slice(i, i + 24).map(read));
+    if (files.has('active.json')) await read('active.json');
+    if (reload) s.cursor = 0;
+    s.coached.sort(newest);
+    for (const id in s.drafts) if (s.deleted[id] || s.drafts[id].date !== workoutDate()) {
+      delete s.drafts[id];
+      await this.put('drafts/' + id, null).catch(this.warn);
     }
-    state.coached.sort(newest);
-    if (raw !== marker) await this.disk.multiSet([[this.prefix, marker]]);
-    cleanup();
-    return state;
+    return s;
   }
 
-  async write(old: State, next: State, workoutIds: Set<string>) {
-    if (this.demo) {
-      await this.disk.multiSet([[this.prefix, JSON.stringify(next)]]);
-      return;
+  async write(old: State, s: State, ids: Set<string>) {
+    const from = old.active?.id, to = s.active?.id;
+    if (from && !to) ids.add(from);
+    const writeActive = to && (s.active !== old.active || old.pending[to] !== s.pending[to]);
+    if (this.repair && (from !== to || ids.has(this.repair.key.split('/')[1]) || writeActive)) {
+      await this.put(this.repair.key, this.repair.value);
+      this.repair = undefined;
     }
-    if (!this.version) {
-      // A failed first transaction must be distinguishable from an older
-      // installation whose commit marker was lost.
-      const empty: Commit = {
-        version: 1,
-        count: 0,
-        active: null,
-        pending: {},
-        modePending: false,
-        daysPending: {},
-        prPending: {},
-      };
-      const baseline = JSON.stringify(empty);
-      this.data!.stage('commit.1', baseline)();
-      this.marker = baseline;
-      this.version = 1;
+    // When replacing an unchecked day, active owns the outcome of the old day
+    // until its tombstone (or restored original) has been materialized.
+    if (from && to && from !== to) {
+      const replaced = { id: from, ...saved(s, from) };
+      await this.put('active', { ...saved(s, to), replaced });
+      return this.derive('workouts/' + from, replaced);
     }
-    if (this.dirty) {
-      const cleanup = this.recover();
-      cleanup();
+    for (const id of ids) {
+      if (to === id || (!s.workouts[id] && !s.deleted[id])) continue;
+      if (old.workouts[id] !== s.workouts[id] || old.deleted[id] !== s.deleted[id] || old.pending[id] !== s.pending[id])
+        await this.put('workouts/' + id, saved(s, id));
     }
-    const rows = changes(old, next, workoutIds);
-    for (const key of this.legacyNulls) if (!rows.has(key)) rows.set(key, 'null');
-    const version = this.version + 1;
-    let count = this.latest.size;
-    const removed: string[] = [];
-    this.dirty = true;
-    for (const [key, value] of rows) {
-      if (value === 'null') {
-        removed.push(key);
-        if (this.latest.has(key)) count--;
-        continue;
+    if (to && writeActive) await this.put('active', saved(s, to));
+    if (old.drafts !== s.drafts) for (const id of new Set([...Object.keys(old.drafts), ...Object.keys(s.drafts)]))
+      if (old.drafts[id] !== s.drafts[id]) await this.derive('drafts/' + id, s.drafts[id]);
+    if (from && !to && !this.repair) await this.put('active', null).catch(this.warn);
+    for (const kind of ['days', 'entries'] as const) {
+      if (old[kind] === s[kind] && old.marks[kind] === s.marks[kind]) continue;
+      const values = new Map(s[kind].map(row => [row.id, row] as const));
+      const ids = new Set([...values.keys(), ...(kind === 'days' ? Object.keys(s.marks.days) : [])]);
+      await this.put(kind, [...ids].map(id => ({ id, ...(s.marks[kind][id] ?? { dirty: false, generation: 0 }), value: values.get(id) ?? null })));
+    }
+    if (old.catalog !== s.catalog) await this.put('catalog', s.catalog).catch(this.warn);
+    if (old.coached !== s.coached) {
+      const before = new Map(old.coached.map(w => [w.workout_date, w]));
+      for (const w of s.coached) {
+        if (JSON.stringify(before.get(w.workout_date)) !== JSON.stringify(w)) await this.put('coached/' + w.workout_date, w);
+        before.delete(w.workout_date);
       }
-      if (!this.latest.has(key)) count++;
-      this.data!.stage(key + '.' + version, value)();
+      for (const date of before.keys()) await this.put('coached/' + date, null);
     }
-    const { active, pending, modePending, daysPending, prPending } = next;
-    const commit: Commit = { active, pending, modePending, daysPending, prPending, version, count, removed };
-    const marker = JSON.stringify(commit);
-    const publish = this.data!.stage('commit.' + version, marker);
-    try {
-      await this.disk.multiSet([[this.prefix, marker]]);
-    } catch (error) {
-      // A rejected hot write is known not to have committed. A crash in this
-      // interval instead leaves an ambiguous marker, retained for recovery.
-      this.data!.remove('commit.' + version + '.tmp');
-      throw error;
-    }
-    this.marker = marker;
-    this.legacyNulls.clear();
-    this.version = version;
-    this.removed = removed;
-    try {
-      try {
-        publish();
-      } catch {
-        // Retry a transient rename before giving up the independent copy.
-        publish();
-      }
-      this.dirty = false;
-      if (version > 1) this.data!.remove('commit.' + (version - 1));
-    } catch {
-      // The hot commit already succeeded. Keep its predecessors until recovery.
-      this.dirty = true;
-      return;
-    }
-    for (const key of rows.keys()) {
-      const previous = this.latest.get(key);
-      if (rows.get(key) === 'null') this.latest.delete(key);
-      else this.latest.set(key, key + '.' + version);
-      if (previous) {
-        try {
-          this.data!.remove(previous);
-        } catch {
-          this.dirty = true;
-        }
-      }
+    if (JSON.stringify(prefs(old)) !== JSON.stringify(prefs(s))) {
+      const write = this.put('profile', prefs(s));
+      await (from && !to ? write.catch(this.warn) : write);
     }
   }
 }

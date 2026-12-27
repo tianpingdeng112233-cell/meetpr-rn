@@ -22,21 +22,21 @@ function globalMediaLibrary() {
   return require('expo-media-library') as typeof import('expo-media-library');
 }
 
-export async function galleryPermission(): Promise<boolean> {
+export async function galleryPermission(self = false): Promise<boolean> {
   if (BUILD_TRACK === 'china') {
     if (Number(Platform.Version) >= 29) return true;
     // On API 24–28 Expo's write-only request includes only WRITE_EXTERNAL_STORAGE.
     const current = await ImagePicker.getMediaLibraryPermissionsAsync(true);
     if (current.granted) return true;
     if (permissionDecision(current) !== 'sheet') return false;
-    if (!(await showPermissionNotice('gallery'))) throw new GallerySaveCancelled();
+    if (!(await showPermissionNotice('gallery', undefined, self))) throw new GallerySaveCancelled();
     return (await ImagePicker.requestMediaLibraryPermissionsAsync(true)).granted;
   }
   const MediaLibrary = globalMediaLibrary();
   const current = await MediaLibrary.getPermissionsAsync(true, ['video']);
   if (current.granted) return true;
   if (permissionDecision(current) !== 'sheet') return false;
-  if (!(await showPermissionNotice('gallery'))) throw new GallerySaveCancelled();
+  if (!(await showPermissionNotice('gallery', undefined, self))) throw new GallerySaveCancelled();
   return (await MediaLibrary.requestPermissionsAsync(true, ['video'])).granted;
 }
 

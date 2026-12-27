@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { ActivityIndicator, Modal, ScrollView, Text, TextInput, View } from 'react-native';
+import { Modal } from '@/navigation/student-visibility';
+import { ActivityIndicator, ScrollView, Text, TextInput, View } from 'react-native';
 import { useExerciseCatalog } from '@/api/domains/exercises';
 import { AppButton, Card, font, fontMetrics, radius, Screen, spacing, useColors } from '@/design';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';

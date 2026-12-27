@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Modal, StyleSheet, Text, View } from 'react-native';
+import { Modal } from '@/navigation/student-visibility';
+import { StyleSheet, Text, View } from 'react-native';
 import { useBodyWeights, useSaveBodyWeight } from '@/api/domains/body-weights';
 import { font, useColors } from '@/design';
 import { NumberPad } from '@/design/NumberPad';

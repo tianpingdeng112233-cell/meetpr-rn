@@ -1,3 +1,4 @@
+import { Modal, useStudentHidden } from '@/navigation/student-visibility';
 import { studentAction } from "@/analytics/student-action";
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import {
@@ -12,7 +13,6 @@ import {
 import {
   Animated,
   AppState,
-  Modal,
   PanResponder,
   Pressable,
   StyleSheet,
@@ -142,6 +142,7 @@ export function RestTimer({
   bottom = 94,
   completionSignal = 0, savedRest, onDeadline,
 }: Props) {
+  const hidden=useStudentHidden();
   const shellBlocked = useContext(StartupOverlayContext);
   const available = visible && !startupBlocked && !shellBlocked;
   const [appActive, setAppActive] = useState(
@@ -255,6 +256,7 @@ export function RestTimer({
   );
 
   useEffect(() => {
+    if(hidden)return;
     let disposed = false;
     void Promise.all([
       readRestPreference(studentId),
@@ -285,7 +287,7 @@ export function RestTimer({
     return () => {
       disposed = true;
     };
-  }, [studentId, loadAttempt, session]);
+  }, [studentId, loadAttempt, session, hidden]);
 
   useEffect(() => {
     const unsubscribe = session.subscribe((next) => {

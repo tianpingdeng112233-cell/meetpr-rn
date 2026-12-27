@@ -1,3 +1,4 @@
+import { initial } from '../sync';
 import { test, expect, jest, afterEach } from '@jest/globals';
 import { BindGate } from '@/navigation/BindGate';
 import { bindRepository, onboardingRepository } from '@/api/domains';
@@ -28,16 +29,16 @@ afterEach(async () => {
   jest.restoreAllMocks();
   await AsyncStorage.clear();
 });
-test('P13 confirmed account deletion still waits for unsent training and can be cancelled', async () => {
+test.each([false, true])('P13 deletion warns about unsent or damaged training (damaged=%s)', async damaged => {
   const del = jest.spyOn(accountRepository, 'deleteAccount').mockRejectedValue(Error('blocked'));
   useSessionStore.setState({
     user: { id: 'me', role: 'self_train_student', phone: null, created_at: '' },
     bootstrapped: true,
     status: 'authenticated',
   });
-  store = new SelfStore('me', AsyncStorage);
+  store = new SelfStore('me', { read: async () => ({ ...initial(), damaged }), write: async () => {} });
   await store.ready;
-  await store.replace(start('one', ['squat'], Date.now(), []));
+  if (!damaged) await store.replace(start('one', ['squat'], Date.now(), []));
   store.stop();
   await act(async () => {
     tree = create(
@@ -61,6 +62,7 @@ test('P13 confirmed account deletion still waits for unsent training and can be 
       .props.onPress(),
   );
   expect(del).not.toHaveBeenCalled();
+  expect(tree.root.findByType(PendingSetsDialog).props.unknown).toBe(damaged);
   await act(async () => tree.root.findByType(PendingSetsDialog).props.cancel());
   expect(del).not.toHaveBeenCalled();
 });
@@ -77,10 +79,10 @@ test('P13 deletion locks on first tap and closing invalidates a slow check', asy
     release = resolve;
   });
   store = new SelfStore('me', {
-    ...AsyncStorage,
-    getItem: async () => {
+    write: async () => {},
+    read: async () => {
       await wait;
-      return null;
+      return initial();
     },
   });
   await act(async () => {
@@ -123,8 +125,8 @@ test.each(['onDelete', 'onSignOut'])(
       status: 'authenticated',
     });
     store = new SelfStore('me', {
-      ...AsyncStorage,
-      getItem: async () => {
+      write: async () => {},
+      read: async () => {
         throw Error('unreadable disk');
       },
     });
@@ -163,10 +165,10 @@ test('P13 remount during a check unlocks the sheet and stale requests cannot res
     release = resolve;
   });
   store = new SelfStore('me', {
-    ...AsyncStorage,
-    getItem: async () => {
+    write: async () => {},
+    read: async () => {
       await wait;
-      return null;
+      return initial();
     },
   });
   const client = new QueryClient();
@@ -212,8 +214,8 @@ test('P13 binding error logout warns when self storage is unreadable', async () 
   jest.spyOn(bindRepository, 'mine').mockRejectedValue(Error('offline'));
   jest.spyOn(onboardingRepository, 'get').mockRejectedValue(Error('offline'));
   store = new SelfStore('me', {
-    ...AsyncStorage,
-    getItem: async () => {
+    write: async () => {},
+    read: async () => {
       throw Error('unreadable disk');
     },
   });
@@ -232,4 +234,31 @@ test('P13 binding error logout warns when self storage is unreadable', async () 
   );
   expect(logout).not.toHaveBeenCalled();
   expect(tree.root.findByType(PendingSetsDialog).props.unknown).toBe(true);
+});
+
+test('withdrawing consent still asks before leaving with an unsynced workout', async () => {
+  const withdraw = jest.fn(async () => {});
+  useSessionStore.setState({
+    user: { id: 'me', role: 'coached_student', phone: null, created_at: '' },
+    status: 'authenticated',
+    bootstrapped: true,
+  });
+  store = new SelfStore('me', { read: async () => initial(), write: async () => {} });
+  await store.ready;
+  await store.replace(start('one', ['squat'], Date.now(), []));
+  store.stop();
+  await act(async () => {
+    tree = create(
+      <QueryClientProvider client={new QueryClient()}>
+        <SelfContext.Provider value={store}>
+          <CoachQueuesPaused.Provider value={true}>
+            <PendingSetsSignOut onSignOut={withdraw} />
+          </CoachQueuesPaused.Provider>
+        </SelfContext.Provider>
+      </QueryClientProvider>,
+    );
+  });
+  await act(async () => tree.root.findByType(AppButton).props.onPress());
+  expect(tree.root.findByType(PendingSetsDialog).props.count).toBe(1);
+  expect(withdraw).not.toHaveBeenCalled();
 });

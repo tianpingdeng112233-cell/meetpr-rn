@@ -10,10 +10,11 @@ export type Row = Omit<WireSet, 'completed_at' | 'failed' | 'reps'> & {
   pausedAtCheck?: number;
 };
 export type Move = { exercise_id: string; note: string | null; sets: Row[] };
-export type Rest = { end: number; total: number; trigger: number; body: string };
+export type Rest = { end: number; total: number; trigger: number; round?: number; body: string };
 export type Workout = Omit<WireWorkout, 'sync_seq' | 'exercises'> & {
   exercises: Move[];
   nextKey: number;
+  expanded?: string | null;
   pausedAt: number | null;
   rest: Rest | null;
   coached?: boolean;
@@ -88,6 +89,11 @@ export function toWire(w: Workout): Omit<WireWorkout, 'id' | 'sync_seq'> {
       }))
       .filter((e) => e.sets.length),
   };
+}
+export function currentMove(w: Workout) {
+  if (w.expanded === undefined) return w.exercises[0];
+  return w.exercises.find(e => e.exercise_id === w.expanded) ??
+    w.exercises.find(e => e.sets.some(s => !s.completed_at)) ?? w.exercises.at(-1);
 }
 export const uncheckedWorking = (s: Row) => !s.is_warmup && !s.completed_at;
 export const checked = (w: Workout) => w.exercises.flatMap((e) => e.sets.filter((s) => s.completed_at));
@@ -249,7 +255,7 @@ export function edit(source: Workout, a: Action, now: number): Workout {
       if (!row.completed_at) {
         resume(w, now);
         if (!w.backfilled && a.seconds !== null)
-          w.rest = { trigger: row.key, end: now + a.seconds * 1000, total: a.seconds, body: a.body ?? '' };
+          w.rest = { trigger: row.key, round: w.revision, end: now + a.seconds * 1000, total: a.seconds, body: a.body ?? '' };
       }
       sets[j] = {
         ...row,
@@ -335,16 +341,31 @@ export function finish(
   if (!filled && !checked(source).length) return { missing: [0, 0] };
   return { workout: complete({ ...source, exercises }, now), filled, draft: exercises };
 }
+export function completionDraft(w: Workout, exercises: Move[], now: number) {
+  if (w.workout_date === workoutDate(new Date(now)) && exercises.some(e => !e.sets.length || e.sets.some(r => !r.completed_at)))
+    return { date: w.workout_date, exercises };
+}
 export function foreground(w: Workout, now: number) {
   if (w.finished_at || !expired(w.started_at, lastCheck(w), new Date(now))) return w;
   if (!checked(w).length) return null;
   return complete(w, now, true);
 }
-export function reopen(w: Workout, now: number, exercises = w.exercises) {
-  const result = edit(
-    { ...w, exercises, original: w, pausedAt: savedEnd(w), finished_at: null, ended_at: null },
+export function reopen(w: Workout, now: number, draft?: Move[]) {
+  // Remote rows have no local key. Replace checked slots in order and keep unsent blanks.
+  const remaining = new Map(w.exercises.map(e => [e.exercise_id, e]));
+  const moves = (draft ?? []).flatMap(e => {
+    const saved = remaining.get(e.exercise_id);
+    remaining.delete(e.exercise_id);
+    const checked = saved?.sets ?? [];
+    let i = 0;
+    const sets = e.sets.flatMap(row => row.completed_at ? checked[i++] ?? [] : row).concat(checked.slice(i));
+    return sets.length || !e.sets.length ? [{ ...e, note: saved?.note ?? e.note, sets }] : [];
+  });
+  let nextKey = 0;
+  const exercises = moves.concat([...remaining.values()]).map(e => ({ ...e, sets: e.sets.map(row => ({ ...row, key: nextKey++ })) }));
+  return edit(
+    { ...w, exercises, nextKey, original: w, pausedAt: savedEnd(w), finished_at: null, ended_at: null },
     { type: 'resume' },
     now,
   );
-  return result;
 }

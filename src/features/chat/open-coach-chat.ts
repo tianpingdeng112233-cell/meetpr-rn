@@ -1,5 +1,6 @@
+import { coachAlert, isSelfVisible } from '@/navigation/student-visibility';
 import { chatVideoOutbox } from './chat-videos';
-import { Alert, AppState } from 'react-native';
+import { AppState } from 'react-native';
 import { ApiError } from '@/api/client';
 import { bindKeys, useMineBindRequest } from '@/api/domains/bind';
 import { chatRepository } from '@/api/domains/chat';
@@ -74,7 +75,7 @@ export function useOpenCoachChat(studentId: string) {
     if (opening.current) return;
     opening.current = true;
     setIsOpening(true);
-    const failure = (kind: 'noCoach' | 'binding' | 'network') => Alert.alert(
+    const failure = (kind: 'noCoach' | 'binding' | 'network') => coachAlert(
       t(kind === 'noCoach' ? 'student.studentNotificationComponents.copy001' : kind === 'binding' ? 'student.studentNotificationComponents.copy003' : 'student.studentNotificationComponents.copy005'),
       t(kind === 'noCoach' ? 'student.studentNotificationComponents.copy002' : kind === 'binding' ? 'student.studentNotificationComponents.copy004' : 'student.studentNotificationComponents.copy006'),
       [{ text: t('student.studentNotificationComponents.copy007') }],
@@ -92,6 +93,7 @@ export function useOpenCoachChat(studentId: string) {
       const queryKey = studentChatKeys.conversations(studentId);
       await client.cancelQueries({ queryKey });
       client.setQueryData<Awaited<ReturnType<typeof chatRepository.list>>>(queryKey, previous => ({ conversations: [...(previous?.conversations ?? []).filter(item => item.id !== conversation.id), conversation] }));
+      if (isSelfVisible()) return;
       router.navigate({ pathname: '/(student)/chat', params: { conversationId: conversation.id, coachName: current.coach_display_name?.trim() || conversation.other_party.display_name } });
     } catch (error) {
       if (error instanceof ApiError && String(error.code ?? error.envelope?.error) === 'CHAT_BIND_REQUIRED') {

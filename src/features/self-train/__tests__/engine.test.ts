@@ -2,6 +2,7 @@ import { expect, test } from '@jest/globals';
 import samples from '../../../../specs/140-self-train/contract-samples.json';
 import {
   start,
+  currentMove,
   edit,
   finish,
   foreground,
@@ -109,4 +110,11 @@ test('P8 wire resume never deducts the gap from a previous tick on finish or for
   expect(durationMinutes(done.workout)).toBe(18);
   expect(durationMinutes(foreground(resumed, now + 86400000)!)).toBe(18);
   expect(elapsed(resumed, end + 7200000)).toBe(1080);
+});
+
+test('P32 checking a prefilled first move leaves that card expanded', () => {
+  const w = start('id', ['one', 'two'], now, []);
+  w.exercises[0].sets[0].reps = 5;
+  const checked = edit(w, { type: 'check', i: 0, j: 0, seconds: null }, now);
+  expect(currentMove(checked)?.exercise_id).toBe('one');
 });

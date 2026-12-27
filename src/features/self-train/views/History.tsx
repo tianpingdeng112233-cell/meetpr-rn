@@ -1,5 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useMemo, useState, useEffect } from 'react';
+import { useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, View } from 'react-native';
 import { Screen, useColors } from '@/design';
 import { offsetDate } from '@/domain/plan/week-strip';
@@ -66,26 +65,12 @@ export function History({
   ...actions
 }: Actions & { list: Workout[]; detail: (date: string) => void; stats: (month: string) => void }) {
   const {
-    state: { active, catalog },
+    state: { active, catalog, calendar },
     store,
   } = useSelf();
   const c = useColors();
   const [past, setPast] = useState<string>();
   const storageKey = 'self.140.calendar.' + store.owner;
-  const [listMode, setListMode] = useState<boolean>();
-  // The shared calendar restores silently and emptyState overrides renderList.
-  useEffect(() => {
-    if (list.length || active || listMode !== undefined) return;
-    let alive = true;
-    void AsyncStorage.getItem(storageKey)
-      .catch(() => null)
-      .then((mode) => {
-        if (alive) setListMode((previous) => previous ?? mode === 'list');
-      });
-    return () => {
-      alive = false;
-    };
-  }, [storageKey, listMode, active, list.length]);
   const today = workoutDate();
   const grouped = useMemo(() => {
     const map = new Map<string, Workout[]>();
@@ -132,7 +117,7 @@ export function History({
         days={days}
         today={today}
         storageKey={storageKey}
-        onModeChange={(mode) => setListMode(mode === 'list')}
+        mode={calendar} onModeChange={(mode) => void store.setCalendar(mode).catch(() => undefined)}
         renderRight={(month) => (
           <ActionButton
             id="stats"
@@ -143,7 +128,7 @@ export function History({
           />
         )}
         emptyState={
-          !grouped.size && listMode === false ? (
+          !grouped.size && calendar !== 'list' ? (
             <Panel
               style={{
                 flexDirection: 'row',

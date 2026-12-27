@@ -42,19 +42,21 @@ function buildStrength(list: Workout[], catalog: Catalog, entries: PrEntry[], pr
       total: squat && bench && deadlift ? squat + bench + deadlift : null,
     };
   }
-  const series = (key: Metric, today = workoutDate()) => {
+  function chart(key: Metric, today = workoutDate(), after = '') {
     const keys: readonly LiftFamily[] = key === 'total' ? lifts : [key];
-    const dates = keys.flatMap((l) => points[l].map(([date]) => String(date)));
-    if (!pr) dates.push(today);
-    return [...new Set(dates)]
-      .filter((date) => date <= today)
-      .sort()
-      .flatMap((date) => {
-        const value = at(date)[key];
-        return value ? [{ date, value }] : [];
-      });
-  };
-  return { points, at, series };
+    const dates = new Set(keys.flatMap(lift => points[lift].map(([date]) => String(date))));
+    const series: Point[] = [];
+    for (const date of [...dates].sort()) {
+      if (date <= after || date > today) continue;
+      const value = at(date)[key];
+      if (value) series.push({ date, value });
+    }
+    const single = series.length < 2;
+    const current = !pr && !dates.has(today) && at(today)[key];
+    if (current) series.push({ date: today, value: current });
+    return { series, single };
+  }
+  return { points, at, chart };
 }
 
 export function bestSets(list: Workout[], catalog: Catalog, lift: LiftFamily) {

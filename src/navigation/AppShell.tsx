@@ -6,7 +6,6 @@ import { PermissionNoticeHost } from '@/features/permissions/PermissionNotice';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { WebPageModal } from '@/navigation/WebPageModal';
 import { BindGate } from '@/navigation/BindGate';
-import { useUnboundShell } from '@/navigation/unbound-shell';
 import { firstMeetRun } from '@/features/meet-results/reminder-storage';
 import { BadgeCaptureHost } from '@/features/video-player/BadgeCaptureHost';
 import { useChatVideoSession } from '@/features/chat/chat-videos';
@@ -17,7 +16,7 @@ import { restTimerNotifications } from '@/features/training/rest-timer-notificat
 import { trainingVideoTrim } from '@/features/training/video-upload/training-video-module';
 import { VideoUploadNotificationSession } from '@/features/training/video-upload/VideoUploadNotificationSession';
 import { MinimumVersionGate } from '@/features/updates/MinimumVersionGate';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavigationThemeProvider } from 'expo-router';
+import { DarkTheme, DefaultTheme, Stack, useRouter, ThemeProvider as NavigationThemeProvider } from 'expo-router';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import { Archivo_800ExtraBold } from '@expo-google-fonts/archivo/800ExtraBold';
@@ -69,6 +68,15 @@ const fontAssets = {
   [fontNames.mono.bold]: IBMPlexMono_700Bold,
 };
 
+function useStudentOpened() {
+  const route = useSelfRoute();
+  const owner = useSessionStore(state => state.status === 'authenticated' && isStudentRole(state.user?.role) ? state.user?.id : null);
+  const [opened, setOpened] = useState<string>();
+  if (owner && route !== 'loading' && route !== 'self' && opened !== owner) setOpened(owner);
+  if (!owner && opened) setOpened(undefined);
+  return !!owner && (opened === owner || (route !== 'loading' && route !== 'self'));
+}
+
 export function RootNavigator() {
   const colors = useColors();
   const status = useSessionStore((state) => state.status);
@@ -76,6 +84,7 @@ export function RootNavigator() {
   const bootstrapped = useSessionStore((state) => state.bootstrapped);
 
   const route = useSelfRoute();
+  const opened = useStudentOpened();
   const isCoach = status === 'authenticated' && canUseCoachApp(user?.role);
   const isStudent = bootstrapped && status === 'authenticated' && isStudentRole(user?.role);
 
@@ -102,9 +111,9 @@ export function RootNavigator() {
       </Stack.Protected>
       <Stack.Protected guard={isStudent}>
         <Stack.Protected guard={route === 'self'}>
-          <Stack.Screen name="(self-train)" />
+          <Stack.Screen name="(self-train)" options={{ animation: 'none', gestureEnabled: false }} />
         </Stack.Protected>
-        <Stack.Protected guard={route !== 'self' && route !== 'loading'}>
+        <Stack.Protected guard={opened}>
           <Stack.Screen name="(student)" />
         </Stack.Protected>
         <Stack.Screen name="training-history" />
@@ -128,7 +137,7 @@ export function RootNavigator() {
   );
 }
 
-function LiveSessions() {
+function LiveSessions({ ready }: { ready: (owner?: string) => void }) {
   const user = useSessionStore(state => state.user);
   useChatRealtimeLifecycle();
   useChatVideoSession();
@@ -145,39 +154,52 @@ function LiveSessions() {
     let stop: (() => void) | undefined;
     void import('@/features/training/set-sync/runtime').then(({ accountSetSync }) => { if (!disposed) stopSets = accountSetSync(user.id).stop; }).catch(() => undefined);
     void import('@/features/training/video-upload/manager')
-      .then(({ videoUploadManager }) => disposed ? undefined : videoUploadManager.start(user.id))
+      .then(({ videoUploadManager }) => disposed ? undefined : videoUploadManager.start(user.id, () => ready(user.id)))
       .then(cleanup => { if (disposed) cleanup?.(); else stop = cleanup; })
       .catch(() => undefined);
-    return () => { disposed = true; stopOutbox(); stop?.(); stopSets?.(); };
-  }, [user?.id, user?.role]);
+    return () => { disposed = true; ready(undefined); stopOutbox(); stop?.(); stopSets?.(); };
+  }, [user?.id, user?.role, ready]);
 
-  return <><PlanNotificationSession /><VideoUploadNotificationSession /></>;
+  return null;
 }
 
-function StudentNavigation({ children }: PropsWithChildren) {
-  const shell = useUnboundShell();
-  return <>{!shell && <LiveSessions />}{children}</>;
-}
-
-function SelfNavigation({ children }: PropsWithChildren) {
+function SelfLaunch() {
   useReportBindGateLaunchState(false);
-  const user = useSessionStore(state => state.user);
-  const owner = user?.role === 'coached_student' ? user.id : null;
+  return null;
+}
+
+function StudentNavigation({ children, owner, covered }: PropsWithChildren<{ owner: string | null; covered: boolean }>) {
+  const client = useQueryClient();
+  const self = useSelfRoute() === 'self';
+  const opened = useStudentOpened();
+  const router = useRouter();
+  const [gate, setGate] = useState<boolean>();
+  const [ready, setReady] = useState<string>();
   const { data, isFetchedAfterMount, isSuccess } = useQuery({
-    queryKey: bindKeys.mine,
-    enabled: !!owner,
-    refetchOnMount: 'always',
+    queryKey: bindKeys.mine, enabled: self && !!owner, refetchOnMount: 'always',
     queryFn: () => loadTrainingBinding(owner!, () => useSessionStore.getState().user?.id === owner),
   });
   const binding = data?.bind_request;
-  const bound = isFetchedAfterMount && isSuccess && !!owner && binding?.student_id === owner && binding.status === 'accepted' && !binding.ended_at;
-  return <CoachQueuesPaused.Provider value={!bound}>
-    {bound ? <LiveSessions /> : <><PlanNotificationSession /><VideoUploadNotificationSession /></>}
-    {children}
+  const [verified, setVerified] = useState(false);
+  const accepted = !!owner && binding?.student_id === owner && binding.status === 'accepted' && !binding.ended_at;
+  // A failed refetch is not a revocation. A cached result alone cannot start a cold session.
+  const bound = accepted && (isFetchedAfterMount && isSuccess || verified || gate === true);
+  if (verified !== bound) setVerified(bound);
+  const live = self ? bound : !owner || (gate ?? bound);
+  useEffect(() => {
+    if (self && covered) router.navigate('/(self-train)/self');
+  }, [self, covered, router]);
+  return <CoachQueuesPaused.Provider value={!live}>
+    {live && <LiveSessions ready={setReady} />}
+    <PlanNotificationSession />
+    <VideoUploadNotificationSession readyOwner={live ? ready : undefined} />
+    <RestTimerNotificationSession />
+    {self && <SelfLaunch />}
+    {opened && owner ? <BindGate studentId={owner} client={client} hidden={self} onBound={setGate}>{children}</BindGate> : children}
   </CoachQueuesPaused.Provider>;
 }
 
-function NavigationLayout({ children }: PropsWithChildren) {
+function NavigationLayout({ children, covered }: PropsWithChildren<{ covered: boolean }>) {
   const route = useSelfRoute();
   const client = useQueryClient();
   const user = useSessionStore(state => state.user);
@@ -194,10 +216,7 @@ function NavigationLayout({ children }: PropsWithChildren) {
   }, [client, owner]);
   if (!authenticated || !user) return children;
   if (route === 'loading') return null;
-  if (route === 'self') return <SelfNavigation key={user.id}><RestTimerNotificationSession />{children}</SelfNavigation>;
-  const content = <StudentNavigation key={user.id}><RestTimerNotificationSession />{children}</StudentNavigation>;
-  return user.role === 'coached_student'
-    ? <BindGate key={user.id} studentId={user.id} client={client}>{content}</BindGate> : content;
+  return <StudentNavigation key={user.id} owner={owner} covered={covered}>{children}</StudentNavigation>;
 }
 
 function renderNavigationLayout({ children, state }: PropsWithChildren<{
@@ -205,7 +224,7 @@ function renderNavigationLayout({ children, state }: PropsWithChildren<{
 }>) {
   // BindGate can withhold the stack while the privacy notice is already visible.
   return <>
-    <NavigationLayout>{children}</NavigationLayout>
+    <NavigationLayout covered={state.routes.some(r => r.name === '(student)') && !state.routes.some(r => r.name === '(self-train)')}>{children}</NavigationLayout>
     {state.routes[state.index]?.name === 'web' && <WebPageModal />}
   </>;
 }

@@ -1,10 +1,10 @@
 import { studentAction } from "@/analytics/student-action";
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import { useContext, useEffect, useRef, useState } from "react";
+import { Modal } from '@/navigation/student-visibility';
 import {
   Animated,
   Easing,
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,

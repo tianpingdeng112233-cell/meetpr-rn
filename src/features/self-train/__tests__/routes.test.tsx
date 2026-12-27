@@ -27,7 +27,7 @@ afterEach(async () => {
   await AsyncStorage.clear();
 });
 test('old student keeps coached route, switching three times preserves active and history', async () => {
-  store = new SelfStore('student', AsyncStorage, undefined, demoState('coached'));
+  store = new SelfStore('student', undefined, undefined, demoState('coached'));
   await store.ready;
   await act(async () => {
     tree = create(

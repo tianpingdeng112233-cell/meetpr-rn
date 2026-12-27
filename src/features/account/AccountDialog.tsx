@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { Modal, Text, View } from 'react-native';
+import { Modal } from '@/navigation/student-visibility';
+import { Text, View } from 'react-native';
 import { font, useColors } from '@/design';
 
 export function AccountDialog({ title, message, close, children }: { title: string; message: ReactNode; close: () => void; children: ReactNode }) {

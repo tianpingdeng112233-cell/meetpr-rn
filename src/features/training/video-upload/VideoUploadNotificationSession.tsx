@@ -1,47 +1,51 @@
-import { useContext, useEffect } from 'react';
-import { SelfContext, CoachQueuesPaused } from '@/features/self-train/context';
+import { useContext, useEffect, useEffectEvent, useRef } from 'react';
+import { SelfContext } from '@/features/self-train/context';
 import { openStudentNotification } from '@/features/notifications/open-student';
 import { useRouter } from 'expo-router';
 import * as Notifications from 'expo-notifications';
 import { useStudentTabsStore } from '@/features/student-tabs';
 import { useSessionStore } from '@/api/session';
 
-export function VideoUploadNotificationSession() {
+export function VideoUploadNotificationSession({ readyOwner }: { readyOwner?: string }) {
   const studentId = useSessionStore(state => state.status === 'authenticated' &&
     (state.user?.role === 'coached_student' || state.user?.role === 'self_train_student') ? state.user.id : null);
   const self = useContext(SelfContext);
-  const paused = useContext(CoachQueuesPaused);
   const router = useRouter();
+  const intent = useRef<string | undefined>(undefined);
+  const navigate = useEffectEvent(() => router.navigate('/(student)/training'));
+  const retryWhenReady = useEffectEvent(() => {
+    const retry = intent.current;
+    if (!retry || readyOwner !== retry || studentId !== retry || useSessionStore.getState().user?.id !== retry) return;
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { videoUploadManager } = require('./manager') as typeof import('./manager');
+    void videoUploadManager.retryAll(retry).catch(() => undefined);
+    void Notifications.clearLastNotificationResponseAsync().catch(() => undefined);
+    intent.current = undefined;
+  });
+  useEffect(() => { retryWhenReady() }, [readyOwner, studentId]);
   useEffect(() => {
     if (!studentId) return;
     void import('./failure-notifier').then(({ configureVideoUploadChannel }) => configureVideoUploadChannel()).catch(() => undefined);
-    let disposed = false;
-    const consumed = new Set<string>();
+    let disposed = false, opening = false;
     const handle = async (response: Notifications.NotificationResponse | null) => {
-      if (!response || disposed || useSessionStore.getState().user?.id !== studentId) return;
-      const request = response.notification.request;
-      if (request.identifier !== 'video-upload-failures' || consumed.has(request.identifier)) return;
-      // Old notifications lack ownership: open training, but never retry another account's videos.
-      if (request.content.data?.studentId && request.content.data?.studentId !== studentId) return;
-      consumed.add(request.identifier);
+      if (!response || disposed || opening || useSessionStore.getState().user?.id !== studentId) return;
+      const { identifier, content: { data } } = response.notification.request;
+      if (identifier !== 'video-upload-failures' || (data?.studentId && data.studentId !== studentId)) return;
+      opening = true;
       try {
         const opened = await openStudentNotification(self, studentId, () => {
-          const dayId = request.content.data?.dayId;
+          const dayId = data?.dayId;
           if (typeof dayId === 'string') useStudentTabsStore.setState({ videoNotificationDay: { studentId, dayId } });
-          router.navigate('/(student)/training');
+          navigate();
         });
-        if (!opened) return;
-        await Notifications.clearLastNotificationResponseAsync();
-        if (paused) return;
-        const { videoUploadManager } = await import('./manager');
-        if (useSessionStore.getState().user?.id === studentId) await videoUploadManager.retryAll(studentId);
-      } finally {
-        consumed.delete(request.identifier);
-      }
+        if (!opened || disposed) return;
+        if (data?.studentId === studentId) { intent.current = studentId; retryWhenReady(); }
+        else await Notifications.clearLastNotificationResponseAsync();
+      } finally { opening = false; }
     };
     const subscription = Notifications.addNotificationResponseReceivedListener(response => { void handle(response).catch(() => undefined); });
     void Notifications.getLastNotificationResponseAsync().then(handle).catch(() => undefined);
     return () => { disposed = true; subscription.remove(); };
-  }, [studentId, router, self, paused]);
+  }, [studentId, self]);
   return null;
 }

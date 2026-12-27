@@ -9,7 +9,7 @@ import { t } from '@/i18n';
 
 import { useRouter } from 'expo-router';
 import type { PropsWithChildren } from 'react';
-import { useCallback, useContext, useEffect, useState, useMemo, useRef } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useState, useMemo, useRef } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -74,9 +74,11 @@ type Snapshot = {
 type BindGateProps = PropsWithChildren<{
   studentId?: string;
   client?: QueryClient;
+  hidden?: boolean;
+  onBound?: (bound: boolean) => void;
 }>;
 
-export function BindGate({ children, client, studentId: explicitStudentId }: BindGateProps) {
+export function BindGate({ children, client, studentId: explicitStudentId, hidden, onBound }: BindGateProps) {
   const colors = useColors();
   const user = useSessionStore((current) => current.user);
   const logout = useSessionStore((current) => current.logout);
@@ -89,7 +91,8 @@ export function BindGate({ children, client, studentId: explicitStudentId }: Bin
   }, []);
   const returnToTraining = useRef(false);
   const [state, setState] = useState<BindGateViewState>('loading');
-  useReportBindGateLaunchState(state === 'loading');
+  useReportBindGateLaunchState(!hidden && state === 'loading');
+  useLayoutEffect(() => { if (state !== 'loading') onBound?.(state === 'bound'); }, [state, onBound]);
   const [notice, setNotice] = useState<string | null>(null);
   const [prefillDisplayName, setPrefillDisplayName] = useState('');
   const [snapshot, setSnapshot] = useState<Snapshot>({ profile: null, request: null, stash: null });
@@ -226,18 +229,19 @@ export function BindGate({ children, client, studentId: explicitStudentId }: Bin
   }, [state]);
 
   useEffect(() => {
-    if (returnToTraining.current && (state === 'bound' || state === 'inviteShell' || state === 'waitingShell')) {
+    if (!hidden && returnToTraining.current && (state === 'bound' || state === 'inviteShell' || state === 'waitingShell')) {
       router.replace('/(student)/training');
       returnToTraining.current = false;
     }
-  }, [router, state]);
+  }, [router, state, hidden]);
 
   const retry = () => {
     setState('loading');
     setReload({});
   };
 
-  if (state === 'bound' && evaluationSealed) return children;
+  if ((state === 'bound' && evaluationSealed) || (hidden && state !== 'inviteShell' && state !== 'waitingShell'))
+    return <UnboundShellContext.Provider value={null}>{children}</UnboundShellContext.Provider>;
   if (state === 'welcome' && snapshot.request) return <WelcomeScreen
     key={`${studentId}.${snapshot.request.id}`}
     studentId={studentId} bindingId={snapshot.request.id}
@@ -256,7 +260,7 @@ export function BindGate({ children, client, studentId: explicitStudentId }: Bin
     const pending = state === 'waitingShell' ? snapshot.request : null;
     return <UnboundShellContext.Provider value={{ pending, openDetails: () => setDetail(state) }}>
       {children}
-      {detail === state && <Modal visible animationType="none" onRequestClose={close}>
+      {!hidden && detail === state && <Modal visible animationType="none" onRequestClose={close}>
         {pending ? <PendingBindView onBack={close} onReload={() => setReload({})}
           onCancelled={() => { close(); retry(); }} profile={snapshot.profile} request={pending} studentId={studentId} />
           : <EnterCodeView
@@ -272,7 +276,7 @@ export function BindGate({ children, client, studentId: explicitStudentId }: Bin
             onReload={() => { close(); retry(); }} onboardingComplete={snapshot.profile?.completed_at != null}
             onBack={close} studentId={studentId} />}
       </Modal>}
-      {detail === 'wizard' && <OnboardingWizard visible onExit={close} profile={snapshot.profile} studentId={studentId}
+      {!hidden && detail === 'wizard' && <OnboardingWizard visible onExit={close} profile={snapshot.profile} studentId={studentId}
         onCompleted={completed => {
           if (!mounted.current) return;
           const profile = client ? cacheOnboardingWrite(client, studentId, completed) ?? completed : completed;

@@ -4,7 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSessionStore } from '@/api/session';
 import { RestTimerNotificationSession } from '../../training/RestTimerNotificationSession';
 import { VideoUploadNotificationSession } from '../../training/video-upload/VideoUploadNotificationSession';
-import { SelfContext } from '../context';
+import { SelfContext, CoachQueuesPaused } from '../context';
 import { SelfStore } from '../store';
 import { demoState } from '../demo';
 import { useStudentTabsStore } from '@/features/student-tabs';
@@ -12,6 +12,8 @@ jest.mock('@react-native-async-storage/async-storage', () =>
   jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'),
 );
 const mockNavigate = jest.fn();
+const mockClear = jest.fn(async () => {});
+const mockRetry = jest.fn<(id: string) => Promise<void>>().mockResolvedValue(undefined);
 jest.mock('expo-router', () => ({ useRouter: () => ({ navigate: mockNavigate }) }));
 jest.mock('expo-notifications', () => ({
   addNotificationResponseReceivedListener: () => ({ remove: jest.fn() }),
@@ -20,10 +22,10 @@ jest.mock('expo-notifications', () => ({
       request: { identifier: 'video-upload-failures', content: { data: { studentId: 'me', dayId: 'day' } } },
     },
   }),
-  clearLastNotificationResponseAsync: async () => {},
+  clearLastNotificationResponseAsync: () => mockClear(),
 }));
 jest.mock('../../training/video-upload/failure-notifier', () => ({ configureVideoUploadChannel: jest.fn() }));
-jest.mock('../../training/video-upload/manager', () => ({ videoUploadManager: { retryAll: jest.fn() } }));
+jest.mock('../../training/video-upload/manager', () => ({ videoUploadManager: { retryAll: mockRetry } }));
 let store: SelfStore, tree: ReactTestRenderer;
 afterEach(async () => {
   await act(async () => tree?.unmount());
@@ -38,7 +40,7 @@ test('P11 video failure opens the right training day only after switching to coa
     bootstrapped: true,
     status: 'authenticated',
   });
-  store = new SelfStore('me', AsyncStorage, undefined, demoState('regular'));
+  store = new SelfStore('me', undefined, undefined, demoState('regular'));
   await store.ready;
   const modes: string[] = [];
   mockNavigate.mockImplementation(() => modes.push(store.snapshot().mode));
@@ -70,7 +72,7 @@ test('P11 coach rest notification waits for the coached stack', async () => {
     bootstrapped: true,
     status: 'authenticated',
   });
-  store = new SelfStore('me', AsyncStorage, undefined, demoState('regular'));
+  store = new SelfStore('me', undefined, undefined, demoState('regular'));
   await store.ready;
   const modes: string[] = [];
   mockNavigate.mockImplementation(() => modes.push(store.snapshot().mode));
@@ -85,4 +87,38 @@ test('P11 coach rest notification waits for the coached stack', async () => {
     await jest.advanceTimersByTimeAsync(100);
   });
   expect(modes).toEqual(['coached']);
+});
+
+test('P29 video tap is consumed once only after the matching upload manager is ready', async () => {
+  jest.useFakeTimers();
+  useSessionStore.setState({
+    user: { id: 'me', role: 'coached_student', phone: null, created_at: '' },
+    bootstrapped: true,
+    status: 'authenticated',
+  });
+  store = new SelfStore('me', undefined, undefined, demoState('regular'));
+  await store.ready;
+  mockClear.mockClear();
+  mockRetry.mockClear();
+  const render = (ready?: string) => (
+    <SelfContext.Provider value={store}>
+      <CoachQueuesPaused.Provider value={!ready}>
+        <VideoUploadNotificationSession readyOwner={ready} />
+      </CoachQueuesPaused.Provider>
+    </SelfContext.Provider>
+  );
+  await act(async () => {
+    tree = create(render());
+  });
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(100);
+  });
+  expect(store.snapshot().mode).toBe('coached');
+  expect(mockClear).not.toHaveBeenCalled();
+  await act(async () => tree.update(render('other')));
+  expect(mockRetry).not.toHaveBeenCalled();
+  await act(async () => tree.update(render('me')));
+  expect(mockRetry).toHaveBeenCalledWith('me');
+  expect(mockRetry).toHaveBeenCalledTimes(1);
+  expect(mockClear).toHaveBeenCalledTimes(1);
 });

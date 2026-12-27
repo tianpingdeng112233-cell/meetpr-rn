@@ -1,3 +1,4 @@
+import { coachAlert } from '@/navigation/student-visibility';
 import { beginDelivery, deliveryEvent, type Delivery } from './telemetry';
 import { studentAction, type StudentContext } from '@/analytics/student-action';
 import { allowRecorder } from '@/features/permissions/recording-permission';
@@ -21,7 +22,7 @@ import { sameVideo, type SelectedVideo, type VideoUploadRecord } from './model';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { t } from '@/i18n';
-import { ActivityIndicator, Alert, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Text, View, useWindowDimensions } from 'react-native';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 
 import { useColors, radius, spacing, font, fontMetrics } from '@/design';
@@ -92,7 +93,7 @@ function promptConsent(input: {
       resolved = true;
       resolve(value);
     };
-    Alert.alert(
+    coachAlert(
       input.title,
       input.message,
       [
@@ -180,7 +181,7 @@ export function VideoAttachmentControls({
     const message = error instanceof VideoNativeError
       ? error.copy
       : t('student.videoAttachmentViewModel.copy001');
-    if (cameraOnly) Alert.alert('', message, [{ text: t('student.cameraRecorderView.copy005') }]);
+    if (cameraOnly) coachAlert('', message, [{ text: t('student.cameraRecorderView.copy005') }]);
     else setActionErrorMessage(message);
   }, [cameraOnly]);
   const hasCamera = useCameraAvailability();

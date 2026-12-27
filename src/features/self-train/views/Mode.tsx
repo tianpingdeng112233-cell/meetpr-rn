@@ -1,5 +1,6 @@
 import { useContext, useState } from 'react';
-import { Modal, Pressable, ScrollView, View } from 'react-native';
+import { Modal } from '@/navigation/student-visibility';
+import { Pressable, ScrollView, View } from 'react-native';
 import { MeetPRMark, useColors } from '@/design';
 import { t } from '@/i18n';
 import { ProgressMenuRow } from '@/features/history/ProgressMenuRow';

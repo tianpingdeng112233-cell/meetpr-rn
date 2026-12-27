@@ -1,12 +1,11 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useState, type PropsWithChildren } from 'react';
 import { AppState } from 'react-native';
 import { isStudentRole } from '@/api/auth';
 import { listenForNetwork } from '@/api/network';
 import { useSessionStore } from '@/api/session';
 import { isDemoMode, selfDemo } from '@/demo/mode';
-import { memoryStorage } from '@/demo/memory-storage';
 import { SelfStore } from './store';
+import type { State } from './sync';
 import { SelfContext } from './context';
 
 export function SelfSession({ children }: PropsWithChildren) {
@@ -21,25 +20,21 @@ export function SelfSession({ children }: PropsWithChildren) {
     children
   );
 }
+const demos = new Map<string, State>();
 function Account({ owner, children }: PropsWithChildren<{ owner: string }>) {
   const [store] = useState(() => {
     const persona = selfDemo();
-    const disk = persona
-      ? {
-          getItem: (key: string) => memoryStorage.getItem(persona + key),
-          multiSet: (pairs: [string, string][]) =>
-            Promise.all(pairs.map(([k, v]) => memoryStorage.setItem(persona + k, v))),
-        }
-      : AsyncStorage;
-    return new SelfStore(
-      owner,
-      disk,
-      undefined,
-      // Keep the flags inline so Metro can drop the dependency before collecting modules.
-      (__DEV__ || process.env.EXPO_PUBLIC_DEMO_MODE === '1') && persona
+    // Keep the flags inline so Metro can drop the dependency before collecting modules.
+    const seed = (__DEV__ || process.env.EXPO_PUBLIC_DEMO_MODE === '1') && persona
         // eslint-disable-next-line @typescript-eslint/no-require-imports
         ? (require('./demo') as typeof import('./demo')).demoState(persona)
-        : undefined,
+        : undefined;
+    const key = owner + '/' + persona;
+    return new SelfStore(
+      owner,
+      seed ? { read: async () => demos.get(key) ?? seed, write: async (_, state) => { demos.set(key, state); } } : undefined,
+      undefined,
+      seed,
       () => useSessionStore.getState().user?.id === owner,
     );
   });

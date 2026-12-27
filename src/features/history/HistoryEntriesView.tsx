@@ -1,7 +1,8 @@
 import { VideoFailureSummary } from '@/features/training/video-upload/VideoFailureSummary';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useMemo, useState, type ReactNode } from 'react';
-import { Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Modal } from '@/navigation/student-visibility';
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 
 import { getLocale, matchesExerciseSearch, t } from '@/i18n';

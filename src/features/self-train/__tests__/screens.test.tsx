@@ -28,12 +28,13 @@ jest.mock('react-native-compressor', () => ({}));
 jest.mock('react-native-video', () => 'Video');
 jest.mock('@expo/vector-icons/MaterialCommunityIcons', () => 'Icon');
 jest.mock('@expo/vector-icons/Feather', () => 'Icon');
+const write=jest.fn(async()=>{});
 let store: SelfStore, tree: ReactTestRenderer;
 beforeEach(async () => {
   jest.useFakeTimers({ now: new Date('2026-12-27T12:00:00') });
   setLocaleOverride('zh');
   await AsyncStorage.clear();
-  store = new SelfStore('demo', AsyncStorage, undefined, demoState('new'));
+  store = new SelfStore('demo', {read:async()=>demoState('new'),write}, undefined, demoState('new'));
   await store.ready;
 });
 afterEach(async () => {
@@ -173,7 +174,7 @@ test('complete all, undo and independent reminder switch keep the draft', async 
 
 test('repeat uses selected workout including coached warmups, not a newer session', async () => {
   store.stop();
-  store = new SelfStore('regular', AsyncStorage, undefined, demoState('regular'));
+  store = new SelfStore('regular', undefined, undefined, demoState('regular'));
   await store.ready;
   await mount();
   await press('tab-history');
@@ -295,7 +296,7 @@ test('calendar empty, past picker, future disabled and history list failure', as
 
 test('stats by month, year and empty month, chart follows finger and returns to latest', async () => {
   store.stop();
-  store = new SelfStore('stats', AsyncStorage, undefined, demoState('regular', '2026-12-27'));
+  store = new SelfStore('stats', undefined, undefined, demoState('regular', '2026-12-27'));
   await store.ready;
   await mount();
   await press('tab-history');
@@ -426,7 +427,7 @@ test.each(['en', 'zh-Hant'] as const)(
 
 test('restore empty list mode with no button for a future date', async () => {
   await store.choose('self');
-  await AsyncStorage.setItem('self.140.calendar.demo', 'list');
+  await store.setCalendar('list');
   await mount();
   await press('tab-history');
   await press('day-2026-12-28');
@@ -709,7 +710,7 @@ test('S3 failed edit cannot check the old prefilled number', async () => {
     await store.act({ type: 'set', i: 0, j: 0, values: { reps: 5 } });
   });
   await press('reps-0');
-  jest.mocked(AsyncStorage.multiSet).mockRejectedValueOnce(Error('full'));
+  write.mockRejectedValueOnce(Error('full'));
   await act(async () => {
     tree.root.findByProps({ accessibilityLabel: '7' }).props.onPress();
     await tree.root.findByProps({ testID: 'pad-done' }).props.onPress();
@@ -744,7 +745,7 @@ test('S3 complete all cannot tick an old number after failed input and closing t
   await mount();
   await press('return');
   await press('reps-0');
-  jest.mocked(AsyncStorage.multiSet).mockRejectedValueOnce(Error('full'));
+  write.mockRejectedValueOnce(Error('full'));
   await act(async () => tree.root.findByProps({ accessibilityLabel: '7' }).props.onPress());
   await act(async () => tree.root.findByType(NumberPad).props.onCancel());
   await press('finish');
@@ -781,7 +782,7 @@ test('P1 only today resume takes over a remote unfinished history item', async (
   seed.workouts = { remote };
   seed.active = null;
   store.stop();
-  store = new SelfStore('p1', AsyncStorage, undefined, seed);
+  store = new SelfStore('p1', undefined, undefined, seed);
   await store.ready;
   await mount();
   await press('tab-history');
@@ -971,7 +972,7 @@ test('home keeps saved days first and orders distinct history by oldest last wor
   store.stop();
   const state = demoState('regular');
   state.days = demoState('new').days;
-  store = new SelfStore('home-order', AsyncStorage, undefined, state);
+  store = new SelfStore('home-order', undefined, undefined, state);
   await store.ready;
   await mount();
   const plays = tree.root.findAll((n) => typeof n.type === 'string' && n.props.testID?.startsWith('play-'));
@@ -1006,7 +1007,7 @@ test.each<['zh' | 'en', string, string, string]>([
 
 test('training keeps the count right and distinguishes prefilled and committed numbers', async () => {
   store.stop();
-  store = new SelfStore('training-layout', AsyncStorage, undefined, demoState('regular'));
+  store = new SelfStore('training-layout', undefined, undefined, demoState('regular'));
   await store.ready;
   await mount();
   await press('play-demo21');
@@ -1084,4 +1085,36 @@ test('PR and e1RM curve keeps a year label at the left edge clear of the next mo
   for (const [i, tick] of ticks().entries()) {
     if (i) expect(tick.x - ticks()[i - 1].x).toBeGreaterThanOrEqual(44);
   }
+});
+
+test('P31 yesterday alone still shows the single-record hint with a valid estimate today',async()=>{
+  await store.choose('self');
+  await store.replace(start('only',['demo-0'],Date.now(),[],null,'2026-12-26'));
+  await store.act({type:'set',i:0,j:0,values:{reps:1,weight_kg:100,rpe:10}});
+  await store.complete();
+  await mount();
+  await press('home-total');
+  await press('trend-squat');
+  expect(texts()).toContain(t('self.trend.e1rmOne'));
+  expect(texts()).toContain('100.0');
+});
+test('P32 active move survives collapse, return and a self-root remount',async()=>{
+  await store.choose('self');
+  await store.replace(start('move',['demo-0','demo-1'],Date.now(),[]));
+  await mount();
+  await press('return');
+  await act(async()=>tree.root.findAllByType(Swipe).filter(n=>n.props.move)[1].props.toggle());
+  await press('collapse');
+  expect(tree.root.findByProps({testID:'return'}).findAllByType(Text).flatMap(n=>n.props.children)).toContain('竞技卧推');
+  await act(async()=>tree.unmount());
+  await mount();
+  await press('return');
+  expect(tree.root.findByProps({testID:'check-1'})).toBeTruthy();
+});
+test('checking an empty set focuses reps even when the weight is empty',async()=>{
+  await store.choose('self');
+  await mount();
+  await press('play-day0');
+  await press('check-0');
+  expect(tree.root.findByType(NumberPad).props.field).toBe('reps');
 });

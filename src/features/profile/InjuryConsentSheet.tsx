@@ -1,7 +1,8 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { type ReactNode, useContext, useEffect, useState } from 'react';
-import { Modal, ScrollView, StyleSheet, Text, ToastAndroid, View } from 'react-native';
+import { Modal } from '@/navigation/student-visibility';
+import { ScrollView, StyleSheet, Text, ToastAndroid, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useOnboardingProfile } from '@/api/domains/onboarding';
 import { AppButton, font, radius, useColors } from '@/design';

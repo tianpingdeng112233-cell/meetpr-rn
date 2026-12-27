@@ -53,7 +53,6 @@ type Props = {
   finished: (id: string, undo: () => Promise<boolean>, filled: number) => void;
   notify: (notice: Notice) => void;
   openPicker: OpenPicker;
-  onExpand: (id?: string) => void;
   busy: (value: boolean) => void;
 };
 function NumericField({
@@ -140,17 +139,14 @@ function Timer({ w }: { w: Workout }) {
     </Label>
   );
 }
-export function Training({ w, collapse, finished, notify, openPicker, busy, onExpand }: Props) {
+export function Training({ w, collapse, finished, notify, openPicker, busy }: Props) {
   const { store, state } = useSelf();
   const { catalog } = state;
   const c = useColors();
   const { height, fontScale } = useWindowDimensions();
-  const [expandedId, expand] = useState<string | undefined>(w.exercises[0]?.exercise_id);
-  const open = w.exercises.findIndex((e) => e.exercise_id === expandedId);
-  useEffect(() => {
-    onExpand(expandedId);
-    return () => onExpand(undefined);
-  }, [onExpand, expandedId]);
+  const expandedId = w.expanded === undefined ? w.exercises[0]?.exercise_id : w.expanded;
+  const expand = (id?: string) => void store.expand(w.id, id).catch(() => undefined);
+  const open = w.exercises.findIndex(e => e.exercise_id === expandedId);
   const exercise = (i: number) => ({ workoutId: w.id, exerciseId: w.exercises[i].exercise_id });
   const [focus, select] = useState<Focus>();
   const [input, setInput] = useState<string>();
@@ -493,7 +489,7 @@ export function Training({ w, collapse, finished, notify, openPicker, busy, onEx
                               accessibilityLabel={t('self.record.button')}
                               onPress={async () => {
                                 closePad();
-                                if (await allowRecorder()) record(rowTarget(w, i, j));
+                                if (await allowRecorder(true)) record(rowTarget(w, i, j));
                               }}
                               style={[
                                 layout.middle,

@@ -5,7 +5,7 @@ import { Screen, useColors } from '@/design';
 import { RestTimer } from '@/features/training/RestTimer';
 import { t } from '@/i18n';
 import { useSelf } from '../context';
-import { checked, start } from '../engine';
+import { currentMove, checked, start } from '../engine';
 import { history } from '../store';
 import { Choice } from './Mode';
 import { Shell, type Tab, type Begin } from './Shell';
@@ -15,7 +15,7 @@ import { Completion } from './Completion';
 
 import { Picker, type Selection } from './Picker';
 
-export function SelfRoot() {
+export function SelfRoot({ focused = true }: { focused?: boolean }) {
   const [picker, pick] = useState<Selection>();
   const openPicker = (intent: Selection['intent'], confirm: Selection['confirm']) =>
     pick({ intent, confirm });
@@ -54,18 +54,19 @@ export function SelfRoot() {
     return () => clearTimeout(timer);
   }, [notice]);
   useEffect(() => {
+    if (!focused) return;
     const listener = BackHandler.addEventListener('hardwareBackPress', () => {
       if (picker) {
         pick(undefined);
         return true;
       }
       if (screen === 'workout' && w) return false;
-      if (screen === 'tabs' && tab === 'home') return false;
+      if (screen === 'tabs' && tab === 'home') { BackHandler.exitApp(); return true; }
       home();
       return true;
     });
     return () => listener.remove();
-  }, [screen, w, tab, home, picker]);
+  }, [screen, w, tab, home, picker, focused]);
   async function openWorkout(target: Parameters<typeof store.switchWorkout>[0]) {
     const switched = await store.switchWorkout(target);
     if (!switched || store.snapshot().active?.id !== switched.next.id) return;
@@ -82,11 +83,7 @@ export function SelfRoot() {
     openWorkout(
       start(uuid.v4(), ids, Date.now(), repeat ? [repeat] : history(store.snapshot()), name, past, dayId),
     );
-  const [expanded, setExpanded] = useState<string>();
-  const move =
-    w?.exercises.find((e) => e.exercise_id === expanded) ??
-    w?.exercises.find((e) => e.sets.some((s) => !s.completed_at)) ??
-    w?.exercises.at(-1);
+  const move = w && currentMove(w);
   if (s.choice)
     return (
       <Screen>
@@ -114,7 +111,6 @@ export function SelfRoot() {
           w={w}
           openPicker={openPicker}
           busy={setBusy}
-          onExpand={setExpanded}
           notify={notify}
           collapse={() => show('tabs')}
           finished={(id, undo, filled) => {

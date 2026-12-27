@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Modal, Text, View } from 'react-native';
+import { isSelfVisible, Modal } from '@/navigation/student-visibility';
+import { Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import type { ChatMessage, ExerciseRef } from '@/api/domains/chat';
 import { plansRepository, type PlanDetail } from '@/api/domains/plans';
@@ -41,6 +42,7 @@ export function ChatExerciseNoteCard({ message, outgoing, student = false }: { m
       }
       if (useSessionStore.getState().user?.id !== userId) return;
       const planDay = plan?.days.find(day => day.id === reference.plan_day_id) ?? null;
+      if (isSelfVisible()) return;
       if (student && plan && planDay) {
         useStudentTabsStore.getState().handoffTraining({ plan, dayID: planDay.id, existingLogs: logs });
         router.navigate('/(student)/training');

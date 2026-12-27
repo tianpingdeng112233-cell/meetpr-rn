@@ -26,6 +26,7 @@ export function Curve({
   today,
   endDate = today,
   mini = false,
+  ghost = series.length < 2,
   index,
   select,
 }: {
@@ -33,6 +34,7 @@ export function Curve({
   today: string;
   endDate?: string;
   mini?: boolean;
+  ghost?: boolean;
   index?: number;
   select?: (index?: number) => void;
 }) {
@@ -42,7 +44,6 @@ export function Curve({
   const left = mini ? 3 : 18,
     right = width - (mini ? 8 : 18);
   const base = mini ? 86 : 168;
-  const ghost = series.length < 2;
   const height = mini ? (ghost ? 96 : 86) : ghost ? (series.length ? 130 : 150) : 208;
   const low = Math.min(...series.map((p) => p.value)),
     high = Math.max(...series.map((p) => p.value));
@@ -161,7 +162,7 @@ export function Curve({
             />
           </>
         )}
-        {ghost && series.length === 1 && <Circle cx={left} cy={height * 0.86} r={5} fill={c.gold500} />}
+        {ghost && series.length > 0 && <Circle cx={left} cy={height * 0.86} r={5} fill={c.gold500} />}
       </Svg>
     </View>
   );

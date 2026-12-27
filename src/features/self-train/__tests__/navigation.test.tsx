@@ -1,3 +1,5 @@
+import { Stack } from 'expo-router';
+import { onboardingRepository } from '@/api/domains/onboarding';
 import { expect, jest, test, afterEach } from '@jest/globals';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -57,11 +59,9 @@ async function render(role: 'self_train_student' | 'coached_student', accepted =
   const user = { id: 'student', role, phone: null, created_at: '' };
   useSessionStore.setState({ status: 'authenticated', bootstrapped: true, user });
   jest.spyOn(bindRepository, 'mine').mockResolvedValue({
-    bind_request: accepted
-      ? ({ student_id: user.id, status: 'accepted', ended_at: null } as BindRequest)
-      : null,
+    bind_request: accepted ? ({ student_id: user.id, status: 'accepted', ended_at: null } as BindRequest) : null,
   });
-  store = new SelfStore(user.id, AsyncStorage, undefined, demoState('regular'));
+  store = new SelfStore(user.id, undefined, undefined, demoState('regular'));
   await store.ready;
   await act(async () => {
     tree = create(
@@ -139,4 +139,49 @@ test('P11 production navigator consumes only the matching rest source and never 
   expect(mockNavigate).toHaveBeenLastCalledWith('/(student)/training');
   expect(store.snapshot().mode).toBe('coached');
   expect(store.snapshot().active?.pausedAt).not.toBeNull();
+});
+
+test('P26 P27 P28 switching keeps one live outbox and the same mounted student screen', async () => {
+  jest.spyOn(onboardingRepository, 'get').mockResolvedValue(null);
+  await render('coached_student', true);
+  await act(async () => {
+    await store.choose('coached');
+  });
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 30));
+  });
+  const student = () => tree.root.findAllByType(Stack.Screen).find((n) => n.props.name === '(student)');
+  const before = student();
+  expect(before).toBeDefined();
+  await act(async () => {
+    await store.choose('self');
+  });
+  expect(student() === before).toBe(true);
+  await act(async () => {
+    await store.choose('coached');
+  });
+  expect(student() === before).toBe(true);
+  expect(mockOutbox).toHaveBeenCalledTimes(1);
+});
+
+test('P26 a failed binding refresh cannot stop the existing live chat session', async () => {
+  jest.spyOn(onboardingRepository, 'get').mockResolvedValue(null);
+  await render('coached_student', true);
+  await act(async () => {
+    await store.choose('coached');
+  });
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 25));
+  });
+  jest.mocked(bindRepository.mine).mockRejectedValue({ status: 500 });
+  await act(async () => {
+    await store.choose('self');
+  });
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 25));
+  });
+  await act(async () => {
+    await store.choose('coached');
+  });
+  expect(mockOutbox).toHaveBeenCalledTimes(1);
 });

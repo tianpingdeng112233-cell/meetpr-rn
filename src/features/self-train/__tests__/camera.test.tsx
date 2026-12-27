@@ -1,5 +1,4 @@
 import { expect, jest, test } from '@jest/globals';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CameraView } from 'expo-camera';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { ThemeProvider } from '@/design';
@@ -50,7 +49,7 @@ jest.mock('../../training/video-upload/gallery-save', () => ({
 jest.mock('@/features/video-player/BadgeCaptureHost', () => ({ useBadgeCapture: () => jest.fn() }));
 test('warm-up recording uses only badge export, retake deletes the source and saving marks the row', async () => {
   setLocaleOverride('zh');
-  const store = new SelfStore('cam', AsyncStorage, undefined, demoState('regular'));
+  const store = new SelfStore('cam', undefined, undefined, demoState('regular'));
   await store.ready;
   let tree!: ReactTestRenderer;
   try {

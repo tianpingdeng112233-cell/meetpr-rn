@@ -1,3 +1,4 @@
+import { useStudentHidden } from '@/navigation/student-visibility';
 import { hasLiveWeight } from './suggestion-gating';
 import { allowsHistoricalWeight } from './accessory-history-weight';
 import { EffortHelpButton } from './EffortHelpButton';
@@ -509,11 +510,12 @@ export function useAllDayEditor(onSave: (row: WorkoutSetDraft) => void, exercise
       saveLegal(row, current.field);
     }
   };
+  const hidden=useStudentHidden();
   useEffect(() => {
-    if (!editing) return;
+    if (!editing || hidden) return;
     const back = BackHandler.addEventListener('hardwareBackPress', () => { pad.current?.dismiss(); return true; });
     return () => back.remove();
-  }, [editing]);
+  }, [editing, hidden]);
   const peers = editing ? rows.filter(row => row.exercise.id === editing.row.exercise.id && (row.kind === 'warmup') === (editing.row.kind === 'warmup')) : [];
   const ordinal = editing ? peers.findIndex(row => row.stableSetId === editing.row.stableSetId) + 1 : 0;
   const add = () => {

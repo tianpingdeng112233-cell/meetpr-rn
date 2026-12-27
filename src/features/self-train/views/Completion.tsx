@@ -46,7 +46,8 @@ export function Completion({
   const list = trainingHistory(state);
   const { nth, sum, moves } = useMemo(() => {
     const current = list.find((item) => item.id === w.id)!;
-    const prior = list.filter((x) => newest(x, current) > 0);
+    const others = list.filter((item) => item.id !== current.id);
+    const prior = others.filter((x) => newest(x, current) > 0);
     const nth = prior.filter((x) => mondayOf(x.workout_date) === mondayOf(current.workout_date)).length + 1;
     const sum = totals(checked(current));
     const moves = current.exercises
@@ -55,12 +56,7 @@ export function Completion({
         const sets = e.sets.filter((s) => s.completed_at && !s.is_warmup);
         const top = topSet(sets.filter((s) => s.reps));
         const last = topSet(historyFor(prior, e.exercise_id)[0]?.sets.filter(successful) ?? []);
-        const pr = brokenPR(
-          e,
-          prior,
-          catalog,
-          entries.filter((p) => Date.parse(p.recorded_at) <= Date.parse(current.finished_at!)),
-        );
+        const pr = brokenPR(e, others, catalog, entries, current);
         const delta = last && top ? Number(((top.weight_kg ?? 0) - (last.weight_kg ?? 0)).toFixed(2)) : null;
         const diff = delta
           ? t('self.review.vsLast', [(delta > 0 ? '+' : '') + delta])

@@ -22,7 +22,7 @@ export function Total({ list, open }: { list: Workout[]; open: () => void }) {
   const now = data.at(today);
   const previous = data.at(offsetDate(today, -28)).total;
   const start = offsetDate(today, -84);
-  const series = data.series('total', today).filter((p) => p.date > start);
+  const { series, single } = data.chart('total', today, start);
   return (
     <Pressable
       testID="home-total"
@@ -63,7 +63,7 @@ export function Total({ list, open }: { list: Workout[]; open: () => void }) {
           <Label size={18}>kg</Label>
         </View>
       )}
-      <Curve mini series={now.total ? series : []} today={today} />
+      <Curve mini ghost={single || !now.total} series={now.total ? series : []} today={today} />
       {!now.total && (
         <View style={[layout.row, { flexWrap: 'wrap', gap: 18 }]}>
           {lifts.map((lift) => (
@@ -111,7 +111,7 @@ export function Trend({
   const [key, setKey] = useState<Metric>(initial);
   const [index, select] = useState<number>();
   const data = useMemo(() => strength(list, catalog, entries, pr), [list, catalog, entries, pr]);
-  const series = useMemo(() => data.series(key, today), [data, key, today]);
+  const { series, single } = useMemo(() => data.chart(key, today), [data, key, today]);
   const first = series[0];
   const selected = index !== undefined ? series[index] : undefined;
   const latest = series.at(-1);
@@ -173,7 +173,7 @@ export function Trend({
             </Pressable>
           ))}
         </View>
-        <Panel style={{ paddingHorizontal: 0, paddingTop: 18, paddingBottom: series.length < 2 ? 18 : 4 }}>
+        <Panel style={{ paddingHorizontal: 0, paddingTop: 18, paddingBottom: single ? 18 : 4 }}>
           {(value !== null || !!latest) && (
             <View style={[layout.row, { justifyContent: 'center', paddingHorizontal: 8 }]}>
               <Label size={stacked ? 38 : 58} fit mono bold style={{ letterSpacing: -1.3 }}>
@@ -184,7 +184,7 @@ export function Trend({
               </Label>
             </View>
           )}
-          {series.length > 1 && (!cleared || selected) && (
+          {!single && (!cleared || selected) && (
             <Label
               bold
               style={{ textAlign: 'center', paddingHorizontal: 14 }}
@@ -198,13 +198,14 @@ export function Trend({
             </Label>
           )}
           <Curve
+            ghost={single}
             series={series}
             today={today}
             endDate={pr ? cleared : latest?.date}
             index={index}
             select={select}
           />
-          {series.length < 2 && (
+          {single && (
             <Label style={{ textAlign: 'center', paddingHorizontal: 14 }}>
               {first
                 ? t(pr ? 'self.trend.prOne' : 'self.trend.e1rmOne')

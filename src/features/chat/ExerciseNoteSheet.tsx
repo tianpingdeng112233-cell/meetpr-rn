@@ -1,6 +1,7 @@
 import { operationId, studentScope } from '@/analytics/student-action';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Modal, Text, TextInput, View } from 'react-native';
+import { Modal } from '@/navigation/student-visibility';
+import { Text, TextInput, View } from 'react-native';
 import { AppButton, font, useColors } from '@/design';
 import { t } from '@/i18n';
 import type { ExerciseRef } from '@/api/domains/chat';

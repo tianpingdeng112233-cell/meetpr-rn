@@ -1,6 +1,7 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import type { PropsWithChildren } from 'react';
-import { Modal, ScrollView, Text, View } from 'react-native';
+import { Modal } from '@/navigation/student-visibility';
+import { ScrollView, Text, View } from 'react-native';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { font, radius, useColors } from '@/design';

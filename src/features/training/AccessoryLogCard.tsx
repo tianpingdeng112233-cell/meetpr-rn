@@ -1,7 +1,8 @@
 import { EffortHelpButton } from './EffortHelpButton';
 import { EffortToggleLabel } from './EffortToggleLabel';
 import { useEffect, useRef, useState } from 'react';
-import { Modal, Text, View, Vibration, useWindowDimensions, type ViewStyle } from 'react-native';
+import { Modal } from '@/navigation/student-visibility';
+import { Text, View, Vibration, useWindowDimensions, type ViewStyle } from 'react-native';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { AppButton, font, fontMetrics, radius, spacing, useColors } from '@/design';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';

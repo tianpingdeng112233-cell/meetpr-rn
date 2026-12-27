@@ -1,6 +1,7 @@
+import { coachAlert } from '@/navigation/student-visibility';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { listenForNetwork } from '@/api/network';
-import { Alert, AppState } from 'react-native';
+import { AppState } from 'react-native';
 import { useMemo, useSyncExternalStore } from 'react';
 import { useSessionStore } from '@/api/session';
 import { plansRepository, type PlanDetail, type CompletionBody, type DayCompletion } from '@/api/domains/plans';
@@ -57,7 +58,7 @@ export function accountSetSync(studentId: string): AccountSync {
       void track(AnalyticsEvent.SetLogged, {exercise_id:entry.exerciseId, set_index:entry.log.set_index,
         has_video:Boolean(video && video.status !== 'none'), outcome:entry.log.failed?'failed':'completed'});
     },
-    onRemovalRejected: error => Alert.alert(t('student.setEntrySheet.copy010'), saveErrorCopy(error)),
+    onRemovalRejected: error => coachAlert(t('student.setEntrySheet.copy010'), saveErrorCopy(error)),
     onRemoved: entry => {
       void trainingE1RMRepository.removeSetLog(studentId, entry.log.id).catch(() => {});
       if (!queue.pending().some(item => item.stableSetId === entry.stableSetId)) {

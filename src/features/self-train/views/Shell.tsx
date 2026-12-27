@@ -7,7 +7,7 @@ import { mondayOf, offsetDate } from '@/domain/plan/week-strip';
 import { getLocale, t } from '@/i18n';
 import { durationText } from '@/features/settings/rest-timer';
 import { workoutDate, topSet } from '../calculations';
-import { checked, prefill, elapsed, type Workout } from '../engine';
+import { currentMove, checked, prefill, elapsed, type Workout } from '../engine';
 import { useSelf } from '../context';
 import { DAY_LIMIT, history } from '../store';
 import { successful } from '../history';
@@ -60,7 +60,7 @@ function Live({ w, resume }: { w: Workout; resume: () => void }) {
   } = useSelf();
   const pause = w.pausedAt !== null;
   const remaining = w.rest ? Math.ceil((w.rest.end - (w.pausedAt ?? now)) / 1000) : 0;
-  const move = w.exercises.find((e) => e.sets.some((s) => !s.completed_at)) ?? w.exercises.at(-1);
+  const move = currentMove(w);
   const p = progress(w);
   return (
     <Pressable

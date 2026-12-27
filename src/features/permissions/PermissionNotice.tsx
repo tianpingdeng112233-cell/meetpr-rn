@@ -1,3 +1,4 @@
+import { useNativeVisibility } from '@/navigation/student-visibility';
 import { useSelfRoute } from '@/features/self-train/context';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useEffect, type ComponentProps } from 'react';
@@ -12,6 +13,7 @@ const icons: Record<PermissionNoticeKind, ComponentProps<typeof MaterialCommunit
 };
 
 export function PermissionNoticeHost() {
+  useNativeVisibility();
   const route = useSelfRoute();
   const notice = useNotice(state => state.notice);
   const colors = useColors();
@@ -20,7 +22,9 @@ export function PermissionNoticeHost() {
     const sub = AppState.addEventListener('change', state => { if (state === 'background') cancel(); });
     return () => { sub.remove(); cancel(); };
   }, []);
-  if (!notice) return null;
+  const hidden = notice && notice.self !== (route === 'self');
+  useEffect(() => { if (hidden) notice?.finish(false); }, [hidden, notice]);
+  if (!notice || hidden) return null;
   return <Modal visible transparent animationType="fade" onShow={notice.onShown} onRequestClose={() => notice.finish(false)}>
     <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: colors.modalShadow }}>
       <View accessibilityViewIsModal style={{ backgroundColor: colors.surfaceCard, padding: spacing.xl, paddingBottom: spacing.xxl, gap: spacing.md,

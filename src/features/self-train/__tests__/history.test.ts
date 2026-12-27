@@ -4,7 +4,7 @@ import samples from '../../../../specs/140-self-train/contract-samples.json';
 import type { Exercise } from '@/api/domains/exercises';
 import type { SetLog } from '@/api/domains/sets';
 import { fromWire } from '../engine';
-import { coachedHistory, records, manualEntry, estimates, prLift } from '../history';
+import { brokenPR, coachedHistory, records, manualEntry, estimates, prLift } from '../history';
 import { trainingLogCSV } from '../../account/csv';
 const w = fromWire(samples.morning.response);
 const id = w.exercises[0].exercise_id;
@@ -70,9 +70,7 @@ test('CSV keeps columns, quotes names and appends checked self rows once includi
     { ...w, backfilled: true },
     draft,
   ]);
-  expect(csv.split('\n')[0]).toBe(
-    'date,exercise,exercise_en,set_index,weight_kg,reps,rpe,completed,failed,adhoc',
-  );
+  expect(csv.split('\n')[0]).toBe('date,exercise,exercise_en,set_index,weight_kg,reps,rpe,completed,failed,adhoc');
   expect(csv.split('\n')).toHaveLength(5);
   expect(csv).toContain('2026-01-02,"A, ""B""",,3,190,0,10,true,true,true');
 });
@@ -162,9 +160,7 @@ test('P15 clamp ticks to their assigned 04:00 day and preserve in-range coached 
           workout_date: '2026-12-26',
           backfilled: kind === 'backfilled',
           coached: kind === 'coached',
-          exercises: [
-            { ...w.exercises[0], sets: [{ ...w.exercises[0].sets[1], weight_kg: 150, completed_at: at }] },
-          ],
+          exercises: [{ ...w.exercises[0], sets: [{ ...w.exercises[0].sets[1], weight_kg: 150, completed_at: at }] }],
         },
       ],
       catalog,
@@ -177,4 +173,32 @@ test('P15 clamp ticks to their assigned 04:00 day and preserve in-range coached 
   expect(replay('2026-12-27T05:00:00', 'ordinary')).toEqual([['2026-12-26', 150]]);
   const midday = manualEntry([], [], 'squat', 90, '2026-01-02T16:00:00', 'b');
   expect(records([{ ...w, coached: true }], catalog, [midday], 'squat').current).toBe(90);
+});
+
+test('a manual PR during a workout cannot retroactively award or erase an earlier PR', () => {
+  const earlier = manualEntry([], [], 'squat', 180, '2026-01-02T06:00:00Z', 'a');
+  const later = manualEntry([], [], 'squat', 200, '2026-01-02T08:25:00Z', 'b');
+  expect(brokenPR(w.exercises[0], [], catalog, [earlier, later], w)).toBe(true);
+  expect(
+    brokenPR(
+      w.exercises[0],
+      [],
+      catalog,
+      [
+        { ...earlier, weight_kg: 200 },
+        { ...later, weight_kg: 150 },
+      ],
+      w,
+    ),
+  ).toBe(false);
+});
+test('jump rejection follows actual completion time even for reversed backfill sets clamped to day end', () => {
+  const row = { ...w.exercises[0].sets[1], rpe: 10 };
+  const sets = [
+    { ...row, weight_kg: 150, completed_at: '2026-01-05T12:00:00Z' },
+    { ...row, weight_kg: 100, completed_at: '2026-01-05T11:00:00Z' },
+  ];
+  expect(estimates([{ ...w, backfilled: true, exercises: [{ ...w.exercises[0], sets }] }], catalog).squat).toEqual([
+    ['2026-01-02', 100],
+  ]);
 });

@@ -9,7 +9,8 @@ import type { VideoBadgeInfo } from '@/features/video-player/types';
 import { videoBadgeLayout } from '@/features/video-player/video-badge-layout';
 import { GallerySaveCancelled, galleryPermission, saveRecordingVideo, saveReplayVideo } from './gallery-save';
 import { useEffect, useId, useRef, useState } from 'react';
-import { Alert, AppState, Linking, Modal, StatusBar, StyleSheet, Text, ToastAndroid, useWindowDimensions, View } from 'react-native';
+import { Modal } from '@/navigation/student-visibility';
+import { Alert, AppState, Linking, StatusBar, StyleSheet, Text, ToastAndroid, useWindowDimensions, View } from 'react-native';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import Video from 'react-native-video';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -264,7 +265,7 @@ export function CameraRecorder({
       usingRef.current = true;
       setUsing(true);
       try {
-        if (!(await galleryPermission())) {
+        if (!(await galleryPermission(true))) {
           Alert.alert(t('compliance.gallery.title'), t('compliance.gallery.body'), [
             { text: t('self.workout.cancel'), style: 'cancel' },
             { text: t('student.cameraRecorderView.copy004'), onPress: () => void Linking.openSettings() },
