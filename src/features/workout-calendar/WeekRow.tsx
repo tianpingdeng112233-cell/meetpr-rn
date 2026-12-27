@@ -22,14 +22,17 @@ function Entry({ entry, mode, id, width, scale, fallback }: {
   entry: CalendarEntry; mode: CalendarMode; id: string; width: number; scale: number; fallback?: () => void;
 }) {
   const c = useColors();
+  // A line height ignores maxFontSizeMultiplier, so scale both here to keep them together.
+  const type = (size: number, weight: 'medium' | 'semibold' | 'bold', line: number) =>
+    ({ ...font.body(size * scale, weight), lineHeight: line * scale, includeFontPadding: false });
   const compact = mode === 'list';
   const press = compact ? undefined : entry.onPress ?? fallback;
   const common = { testID: 'entry-' + id, accessibilityLabel: entry.accessibilityLabel ?? entry.text,
     accessibilityRole: 'button' as const, onPress: press, disabled: !press, feedback: 'none' as const };
-  if (entry.kind === 'jump') return <Pressable {...common} style={[s.jump, { height: compact ? 13 : 4 + 16 * scale }]}>
+  if (entry.kind === 'jump') return <Pressable {...common} style={[s.jump, { height: compact ? 13 * scale : 4 + 16 * scale }]}>
     <Feather name="corner-down-right" color={c.pickerMuted} size={11} />
-    <Text numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.3} style={{ ...font.body(compact ? 10 : 11, 'medium'),
-      flexShrink: 1, color: c.textMuted, includeFontPadding: false }}>{entry.text}</Text>
+    <Text numberOfLines={1} adjustsFontSizeToFit allowFontScaling={false} style={{ ...type(compact ? 10 : 11, 'medium', 13),
+      flexShrink: 1, color: c.textMuted }}>{entry.text}</Text>
   </Pressable>;
 
   const solid = entry.style === 'solid', pending = entry.style === 'outline';
@@ -41,8 +44,8 @@ function Entry({ entry, mode, id, width, scale, fallback }: {
       backgroundColor: !compact && solid ? c.calendarLabel : c.surfaceCard,
       borderWidth: compact || solid ? 0 : 1.2, borderColor: pending ? c.calendarOutline : c.success,
     }]}>
-      <Text numberOfLines={compact ? 1 : label.count} adjustsFontSizeToFit maxFontSizeMultiplier={1.3}
-        style={{ ...font.body(11.5, 'semibold'), includeFontPadding: false, lineHeight: 14, textAlign: 'center', letterSpacing: -0.1, color }}>{entry.text}</Text>
+      <Text numberOfLines={compact ? 1 : label.count} adjustsFontSizeToFit allowFontScaling={false}
+        style={{ ...type(11.5, 'semibold', 14), textAlign: 'center', letterSpacing: -0.1, color }}>{entry.text}</Text>
     </Pressable>
     {(mode === 'moves' || mode === 'detail') && entry.moves?.map((move, index) => {
       const action = move.onPress ?? press;
@@ -52,10 +55,10 @@ function Entry({ entry, mode, id, width, scale, fallback }: {
       return <Pressable key={index} testID={`move-${id}-${index}`} accessibilityRole="button" disabled={!action} accessibilityLabel={move.accessibilityLabel}
         feedback="none" onPress={action} style={{ borderRadius: 5, borderWidth: pending ? 1 : 0, borderColor: c.calendarLine,
           paddingHorizontal: pending ? 1 : 2, paddingVertical: pending ? 2 : 3, backgroundColor: pending ? c.surfaceCard : c.calendarMove }}>
-        <Text numberOfLines={size.count} maxFontSizeMultiplier={1.3} style={[s.move, { color: ink, height: size.nameHeight }]}>{move.name}</Text>
-        {segments.slice(0, maxSegments).map((part, i) => <Text key={i} numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.3}
-          style={[s.move, { height: segmentHeight(scale), marginTop: 1, color: c.textSecondary, letterSpacing: -0.4 }]}>
-          {part.setsReps}{' '}<Text style={{ ...font.body(10.5, 'bold'), color: ink }}>{part.weight + (i === maxSegments - 1 && segments.length > maxSegments ? '…' : '')}</Text>
+        <Text numberOfLines={size.count} allowFontScaling={false} style={[type(10.5, 'medium', 13), s.move, { color: ink, height: size.nameHeight }]}>{move.name}</Text>
+        {segments.slice(0, maxSegments).map((part, i) => <Text key={i} numberOfLines={1} adjustsFontSizeToFit allowFontScaling={false}
+          style={[type(10.5, 'medium', 13), s.move, { height: segmentHeight(scale), marginTop: 1, color: c.textSecondary, letterSpacing: -0.4 }]}>
+          {part.setsReps}{' '}<Text allowFontScaling={false} style={{ ...font.body(10.5 * scale, 'bold'), color: ink }}>{part.weight + (i === maxSegments - 1 && segments.length > maxSegments ? '…' : '')}</Text>
         </Text>)}
       </Pressable>;
     })}
@@ -110,5 +113,5 @@ const s = StyleSheet.create({
   date: { alignSelf: 'center', borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   jump: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 1 },
   label: { justifyContent: 'center', borderRadius: 6 },
-  move: { ...font.body(10.5, 'medium'), lineHeight: 13, letterSpacing: -0.2, includeFontPadding: false },
+  move: { letterSpacing: -0.2 },
 });

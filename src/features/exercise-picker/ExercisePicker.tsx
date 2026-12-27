@@ -45,6 +45,9 @@ export type ExercisePickerProps = {
 const noCounts = {};
 const prefix: Partial<Record<Category, string>> = { squat: 'S ', bench: 'B ', deadlift: 'D ' };
 
+// The rail is a fixed 128 wide. Beyond this a category wraps to one character per line.
+const railScale = 1.12;
+
 function Rail({ current, select, result, frequent }: {
   current: Category; select: (category: Category) => void; result: ReturnType<typeof filterPicker>; frequent: boolean;
 }) {
@@ -58,18 +61,18 @@ function Rail({ current, select, result, frequent }: {
       onPress={() => select(category)} style={[s.row, { minHeight: 54, paddingHorizontal: 12, borderLeftWidth: 3,
         borderBottomWidth: 1, borderBottomColor: c.borderHairline, borderLeftColor: active ? c.gold500 : c.bgBase,
         backgroundColor: active ? c.surfaceCard : c.bgBase }]}>
-      <Text style={{ flex: 1, ...font.body(15.5, active ? 'semibold' : 'regular'), letterSpacing: 0.3,
+      <Text maxFontSizeMultiplier={railScale} style={{ flex: 1, ...font.body(15.5, active ? 'semibold' : 'regular'), letterSpacing: 0.3,
         color: active ? c.goldText : count ? c.textPrimary : c.pickerMuted }}>{prefix[category]}{categoryName(category)}</Text>
-      {selected ? <Text style={{ ...font.mono(12, 'bold'), color: c.inkOnGold, backgroundColor: c.gold500,
+      {selected ? <Text maxFontSizeMultiplier={railScale} style={{ ...font.mono(12, 'bold'), color: c.inkOnGold, backgroundColor: c.gold500,
         minWidth: 18, textAlign: 'center', borderRadius: 12, paddingHorizontal: 4 }}>{selected}</Text>
-        : <Text style={{ ...font.mono(12.5), color: active ? c.goldText : c.pickerMuted }}>{count}</Text>}
+        : <Text maxFontSizeMultiplier={railScale} style={{ ...font.mono(12.5), color: active ? c.goldText : c.pickerMuted }}>{count}</Text>}
     </Pressable>;
   }
   return <ScrollView style={{ width: 128, flexGrow: 0 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
     {frequent && button('frequent')}
     {button('all')}
     {sections.map(([heading, keys]) => <View key={heading}>
-      <Text style={{ ...font.body(12), color: c.pickerMuted, paddingTop: 18, paddingLeft: 15, paddingBottom: 7 }}>{t(heading)}</Text>
+      <Text maxFontSizeMultiplier={railScale} style={{ ...font.body(12), color: c.pickerMuted, paddingTop: 18, paddingLeft: 15, paddingBottom: 7 }}>{t(heading)}</Text>
       {keys.map(button)}
     </View>)}
   </ScrollView>;
