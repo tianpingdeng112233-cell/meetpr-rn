@@ -1,0 +1,537 @@
+{
+ "exercises": {
+  "comp_squat": {
+   "family": "squat",
+   "type": "main_lift",
+   "primary": "quad",
+   "comp": true,
+   "zh": "竞技深蹲"
+  },
+  "comp_bench": {
+   "family": "bench",
+   "type": "main_lift",
+   "primary": "chest",
+   "comp": true,
+   "zh": "竞技卧推"
+  },
+  "conv_deadlift": {
+   "family": "deadlift",
+   "type": "main_lift",
+   "primary": "hamstring",
+   "comp": true,
+   "stance": "conventional",
+   "zh": "传统硬拉"
+  },
+  "pause_squat": {
+   "family": "squat",
+   "type": "main_lift_variation",
+   "primary": "quad",
+   "comp": false,
+   "zh": "暂停深蹲"
+  },
+  "leg_press": {
+   "family": null,
+   "type": "accessory",
+   "primary": "quad",
+   "comp": false,
+   "zh": "腿举"
+  },
+  "barbell_row": {
+   "family": null,
+   "type": "accessory",
+   "primary": "back",
+   "comp": false,
+   "zh": "杠铃划船"
+  }
+ },
+ "autoName": [
+  {
+   "ids": [
+    "comp_squat"
+   ],
+   "zh": "深蹲日"
+  },
+  {
+   "ids": [
+    "comp_squat",
+    "comp_bench"
+   ],
+   "zh": "深蹲卧推日"
+  },
+  {
+   "ids": [
+    "comp_bench",
+    "leg_press",
+    "comp_squat"
+   ],
+   "zh": "卧推深蹲日"
+  },
+  {
+   "ids": [
+    "pause_squat",
+    "comp_squat"
+   ],
+   "zh": "深蹲日"
+  },
+  {
+   "ids": [
+    "comp_squat",
+    "comp_bench",
+    "conv_deadlift"
+   ],
+   "zh": "三项日"
+  },
+  {
+   "ids": [
+    "barbell_row",
+    "leg_press"
+   ],
+   "zh": "背日"
+  },
+  {
+   "ids": [
+    "leg_press"
+   ],
+   "zh": "股四头日"
+  }
+ ],
+ "setSummary": [
+  {
+   "sets": [
+    [
+     140,
+     5
+    ],
+    [
+     140,
+     5
+    ],
+    [
+     140,
+     5
+    ],
+    [
+     140,
+     5
+    ]
+   ],
+   "zh": "4×5　140 kg"
+  },
+  {
+   "sets": [
+    [
+     140,
+     5
+    ],
+    [
+     145,
+     3
+    ],
+    [
+     145,
+     2
+    ]
+   ],
+   "zh": "3 组　最重 145 kg × 3"
+  },
+  {
+   "sets": [
+    [
+     null,
+     10
+    ],
+    [
+     null,
+     10
+    ],
+    [
+     null,
+     10
+    ]
+   ],
+   "zh": "3×10　自重"
+  }
+ ],
+ "pr": [
+  {
+   "name": "自动更新，手改更高后不倒退，再破才更新",
+   "events": [
+    {
+     "at": "2026-10-01T10:00:00Z",
+     "record": 100
+    },
+    {
+     "at": "2026-10-05T10:00:00Z",
+     "record": 95
+    },
+    {
+     "at": "2026-10-08T10:00:00Z",
+     "record": 110
+    },
+    {
+     "at": "2026-10-09T10:00:00Z",
+     "manual": 120
+    },
+    {
+     "at": "2026-10-12T10:00:00Z",
+     "record": 115
+    },
+    {
+     "at": "2026-10-15T10:00:00Z",
+     "record": 122.5
+    }
+   ],
+   "points": [
+    [
+     "2026-10-01",
+     100
+    ],
+    [
+     "2026-10-08",
+     110
+    ],
+    [
+     "2026-10-09",
+     120
+    ],
+    [
+     "2026-10-15",
+     122.5
+    ]
+   ],
+   "current": 122.5
+  },
+  {
+   "name": "手动改低后，之后的记录超过它就更新",
+   "events": [
+    {
+     "at": "2026-10-01T10:00:00Z",
+     "record": 150
+    },
+    {
+     "at": "2026-10-02T10:00:00Z",
+     "manual": 130
+    },
+    {
+     "at": "2026-10-03T10:00:00Z",
+     "record": 135
+    }
+   ],
+   "points": [
+    [
+     "2026-10-01",
+     150
+    ],
+    [
+     "2026-10-02",
+     130
+    ],
+    [
+     "2026-10-03",
+     135
+    ]
+   ],
+   "current": 135
+  },
+  {
+   "name": "同一天只留最后一个",
+   "events": [
+    {
+     "at": "2026-10-01T09:00:00Z",
+     "record": 100
+    },
+    {
+     "at": "2026-10-01T09:10:00Z",
+     "record": 105
+    }
+   ],
+   "points": [
+    [
+     "2026-10-01",
+     105
+    ]
+   ],
+   "current": 105
+  },
+  {
+   "name": "清空后没有 PR，再练才有",
+   "events": [
+    {
+     "at": "2026-10-01T10:00:00Z",
+     "record": 100
+    },
+    {
+     "at": "2026-10-02T10:00:00Z",
+     "manual": 0
+    },
+    {
+     "at": "2026-10-03T10:00:00Z",
+     "record": 90
+    }
+   ],
+   "points": [
+    [
+     "2026-10-01",
+     100
+    ],
+    [
+     "2026-10-02",
+     null
+    ],
+    [
+     "2026-10-03",
+     90
+    ]
+   ],
+   "current": 90
+  }
+ ],
+ "e1rmSet": [
+  {
+   "family": "squat",
+   "weight": 140,
+   "reps": 5,
+   "rpe": 8,
+   "failed": false,
+   "value": 172.63
+  },
+  {
+   "family": "squat",
+   "weight": 100,
+   "reps": 5,
+   "rpe": null,
+   "failed": false,
+   "value": 116.67
+  },
+  {
+   "family": "squat",
+   "weight": 100,
+   "reps": 5,
+   "rpe": 5.5,
+   "failed": false,
+   "value": 116.67
+  },
+  {
+   "family": "bench",
+   "weight": 95,
+   "reps": 3,
+   "rpe": 9.5,
+   "failed": false,
+   "value": 104.74
+  },
+  {
+   "family": "deadlift",
+   "weight": 170,
+   "reps": 5,
+   "rpe": 8,
+   "failed": false,
+   "value": 209.62
+  },
+  {
+   "family": "deadlift",
+   "weight": 150,
+   "reps": 6,
+   "rpe": 8,
+   "failed": false,
+   "value": null
+  },
+  {
+   "family": "squat",
+   "weight": 100,
+   "reps": 11,
+   "rpe": 8,
+   "failed": false,
+   "value": null
+  },
+  {
+   "family": "squat",
+   "weight": 100,
+   "reps": 0,
+   "rpe": null,
+   "failed": true,
+   "value": null
+  }
+ ],
+ "e1rmDay": {
+  "note": "值取往前 28 天内（含当天，不含第 28 天前那天）最好的一次；合计要三项都有",
+  "points": {
+   "squat": [
+    [
+     "2026-11-01",
+     170
+    ],
+    [
+     "2026-11-20",
+     172
+    ],
+    [
+     "2026-12-27",
+     171
+    ]
+   ],
+   "bench": [
+    [
+     "2026-11-22",
+     110
+    ]
+   ],
+   "deadlift": [
+    [
+     "2026-11-24",
+     200
+    ]
+   ]
+  },
+  "expect": [
+   {
+    "date": "2026-11-20",
+    "squat": 172,
+    "bench": null,
+    "deadlift": null,
+    "total": null
+   },
+   {
+    "date": "2026-11-24",
+    "squat": 172,
+    "bench": 110,
+    "deadlift": 200,
+    "total": 482
+   },
+   {
+    "date": "2026-11-29",
+    "squat": 172,
+    "bench": 110,
+    "deadlift": 200,
+    "total": 482
+   },
+   {
+    "date": "2026-12-27",
+    "squat": 171,
+    "bench": null,
+    "deadlift": null,
+    "total": null
+   }
+  ]
+ },
+ "volume": {
+  "sets": [
+   {
+    "w": 60,
+    "r": 8,
+    "warmup": true
+   },
+   {
+    "w": 100,
+    "r": 5
+   },
+   {
+    "w": 100,
+    "r": 0,
+    "failed": true
+   },
+   {
+    "w": null,
+    "r": 10
+   }
+  ],
+  "volume": 500,
+  "setCount": 3,
+  "reps": 15,
+  "failed": 1
+ },
+ "duration": [
+  {
+   "name": "正常完成",
+   "start": 0,
+   "lastTick": 3000,
+   "finish": 3120,
+   "paused": 120,
+   "minutes": 50
+  },
+  {
+   "name": "完成点晚了超过 30 分钟，算到最后一组",
+   "start": 0,
+   "lastTick": 3000,
+   "finish": 9000,
+   "paused": 0,
+   "minutes": 50
+  },
+  {
+   "name": "最少 1 分钟",
+   "start": 0,
+   "lastTick": 20,
+   "finish": 25,
+   "paused": 0,
+   "minutes": 1
+  }
+ ],
+ "autoFinish": [
+  {
+   "name": "第二天打开，超过 4 小时：收尾",
+   "start": "2026-12-26T19:00",
+   "lastTick": "2026-12-26T20:00",
+   "now": "2026-12-27T09:00",
+   "finish": true
+  },
+  {
+   "name": "跨过凌晨 4 点但刚练完：不收尾",
+   "start": "2026-12-27T02:30",
+   "lastTick": "2026-12-27T03:50",
+   "now": "2026-12-27T04:10",
+   "finish": false
+  },
+  {
+   "name": "同一训练日隔很久：不收尾",
+   "start": "2026-12-27T08:00",
+   "lastTick": "2026-12-27T09:00",
+   "now": "2026-12-27T20:00",
+   "finish": false
+  }
+ ],
+ "workoutDate": [
+  [
+   "2026-12-27T23:50",
+   "2026-12-27"
+  ],
+  [
+   "2026-12-28T01:00",
+   "2026-12-27"
+  ],
+  [
+   "2026-12-28T04:00",
+   "2026-12-28"
+  ]
+ ],
+ "weekStreak": [
+  {
+   "today": "2026-12-27",
+   "dates": [
+    "2026-12-22",
+    "2026-12-15",
+    "2026-12-09",
+    "2026-11-20"
+   ],
+   "weeks": 3
+  },
+  {
+   "today": "2026-12-27",
+   "dates": [
+    "2026-12-15",
+    "2026-12-09"
+   ],
+   "weeks": 2
+  },
+  {
+   "today": "2026-12-27",
+   "dates": [
+    "2026-12-09"
+   ],
+   "weeks": 0
+  },
+  {
+   "today": "2026-12-27",
+   "dates": [],
+   "weeks": 0
+  }
+ ]
+}
