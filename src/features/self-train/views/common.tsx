@@ -116,7 +116,13 @@ export function useNow() {
   return now;
 }
 export function dateText(date: string, weekday = false) {
-  return new Date(date + 'T12:00:00').toLocaleDateString(getLocale(), {
+  const day = new Date(date + 'T12:00:00');
+  const locale = getLocale();
+  if (weekday && locale !== 'en') {
+    const stamp = day.toLocaleDateString(locale, { month: 'short', day: 'numeric' });
+    return stamp + ' ' + day.toLocaleDateString(locale, { weekday: 'short' });
+  }
+  return day.toLocaleDateString(locale, {
     month: 'short',
     day: 'numeric',
     weekday: weekday ? 'short' : undefined,

@@ -48,7 +48,7 @@ test('fill skips warmups and checked rows, completion validates, keeps blank dra
   const result = finish(w, now);
   if (!('workout' in result)) throw Error();
   expect(result.filled).toBe(2);
-  expect(result.workout.exercises[0].sets.some((s) => s.is_warmup)).toBe(false);
+  expect(result.workout.exercises[0].sets.map((s) => s.is_warmup)).toEqual([true, false, false]);
   const again = reopen(result.workout, now + 3600000, result.draft);
   expect(again.exercises).toHaveLength(2);
   expect(elapsed(again, now + 3605000)).toBe(5);

@@ -137,6 +137,10 @@ function Live({ w, resume }: { w: Workout; resume: () => void }) {
     </Pressable>
   );
 }
+function weekLabel(name: string) {
+  return getLocale() === 'en' ? name.trim().split(/\s+/, 1)[0] : Array.from(name).slice(0, 4).join('');
+}
+
 export function Shell({ reopen, notify, tab, setTab, begin, resume, openPicker }: Props) {
   const { state: s, store } = useSelf();
   const { catalog, active: w } = s;
@@ -318,8 +322,8 @@ export function Shell({ reopen, notify, tab, setTab, begin, resume, openPicker }
                           />
                         )}
                       </View>
-                      <Label bold size={11.5} fit color={c.goldText}>
-                        {item ? titleOf(item, catalog).slice(0, 4) : ' '}
+                      <Label bold size={11.5} lines={1} fit={getLocale() !== 'en'} color={c.goldText} style={{ maxWidth: '100%' }}>
+                        {item ? weekLabel(titleOf(item, catalog)) : ' '}
                       </Label>
                     </Pressable>
                   );
@@ -395,20 +399,15 @@ export function Shell({ reopen, notify, tab, setTab, begin, resume, openPicker }
                           {ids.map((id) => exerciseTitle(catalog, id)).join(' · ')}
                         </Label>
                         {stacked && top && (
-                          <Label mono size={14}>
+                          <Label mono fit size={14}>
                             {top.weight_kg} kg × {top.reps}
                           </Label>
                         )}
                       </Pressable>
                       {!stacked && top && (
-                        <View style={{ alignItems: 'flex-end', gap: 3 }}>
-                          <Label mono bold size={15}>
-                            {top.weight_kg} kg
-                          </Label>
-                          <Label size={12.5} mono color={c.textSecondary}>
-                            × {top.reps}
-                          </Label>
-                        </View>
+                        <Label mono fit bold size={14} style={{ maxWidth: '42%' }}>
+                          {top.weight_kg} kg × {top.reps}
+                        </Label>
                       )}
                       {(!locked || current) && (
                         <Pressable

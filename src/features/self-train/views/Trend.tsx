@@ -231,6 +231,7 @@ export function Trend({
                     layout.row,
                     {
                       minHeight: 58,
+                      alignContent: 'center',
                       borderTopWidth: i ? 1 : 0,
                       borderColor: c.borderHairline,
                       flexWrap: 'wrap',

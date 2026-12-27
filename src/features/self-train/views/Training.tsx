@@ -1,5 +1,5 @@
 import { Help } from '@/features/glossary';
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   BackHandler,
@@ -41,6 +41,9 @@ import {
 import { Swipe } from './Swipe';
 import type { OpenPicker } from './Shell';
 
+// RestTimer floats over the list. Backfilled workouts never show its 76dp ring.
+const ringDiameter = 76;
+
 type Field = 'weight_kg' | 'reps';
 type Focus = Target & { key: number; field: Field };
 function rowTarget(w: Workout, i: number, j: number) {
@@ -50,7 +53,7 @@ function rowTarget(w: Workout, i: number, j: number) {
 type Props = {
   w: Workout;
   collapse: () => void;
-  finished: (id: string, undo: () => Promise<boolean>, filled: number) => void;
+  finished: (id: string, filled: number, undo?: () => Promise<boolean>) => void;
   notify: (notice: Notice) => void;
   openPicker: OpenPicker;
   busy: (value: boolean) => void;
@@ -143,7 +146,7 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
   const { store, state } = useSelf();
   const { catalog } = state;
   const c = useColors();
-  const { height, fontScale } = useWindowDimensions();
+  const { fontScale } = useWindowDimensions();
   const expandedId = w.expanded === undefined ? w.exercises[0]?.exercise_id : w.expanded;
   const expand = (id?: string) => void store.expand(w.id, id).catch(() => undefined);
   const open = w.exercises.findIndex(e => e.exercise_id === expandedId);
@@ -157,7 +160,9 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
   const [drag, dragging] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const scroll = useRef<ScrollView>(null);
-  const cards = useRef<number[]>([]);
+  const content = useRef<View>(null!);
+  const editingRow = useRef<View>(null);
+  const viewport = useRef(0);
   const focusedMove = w.exercises.findIndex((e) => e.exercise_id === focus?.exerciseId);
   const focusedRow = w.exercises[focusedMove]?.sets.findIndex((s) => s.key === focus?.key) ?? -1;
   const selected = focus && w.exercises[focusedMove]?.sets[focusedRow];
@@ -237,7 +242,7 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
       if (result.failedField) return pad(rowTarget(w, i, j), result.failedField);
       pad(rowTarget(w, i, j), 'reps');
       notify({ message: t('self.workout.fillReps') });
-    } else finished(w.id, result.undo, result.filled);
+    } else finished(w.id, result.filled, result.didFill ? result.undo : undefined);
   };
   const remove = async (i: number, j?: number) => {
     closePad();
@@ -265,85 +270,95 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
     : null;
   const field = focus?.field ?? 'reps';
   const position = () => {
-    if (focus)
-      scroll.current?.scrollTo({
-        y: Math.max(0, (cards.current[focusedMove] ?? 0) + focusedRow * 56 - 8),
-        animated: false,
-      });
+    const row = editingRow.current;
+    if (!row || !content.current || !viewport.current) return;
+    row.measureLayout(content.current, (_x, y, _width, height) => {
+      if (row !== editingRow.current) return;
+      const offset = y - Math.max(0, (viewport.current - height) / 2);
+      scroll.current?.scrollTo({ y: Math.max(0, offset), animated: false });
+    });
   };
-  return (
-    <>
-      <View style={[layout.row, { paddingHorizontal: 12, minHeight: 64 }]}>
-        <Pressable
-          testID="collapse"
-          accessibilityLabel={t('training.numberPad.dismiss')}
-          style={[layout.middle, { width: 44, height: 44 }]}
-          onPress={collapse}
-        >
-          <Icon name="chevron-down" size={24} color={c.textPrimary} />
-        </Pressable>
-        <View style={{ flex: 1, alignItems: 'center' }}>
-          <View style={[layout.row, { gap: 5 }]}>
-            <TextInput
-              maxLength={nameLimit()}
-              selectTextOnFocus
-              accessibilityLabel={currentName}
-              onFocus={() => {
-                setEditingName(true);
-                closePad();
-              }}
-              onBlur={() => setEditingName(false)}
-              defaultValue={currentName}
-              placeholder={w.name ? undefined : currentName}
-              placeholderTextColor={c.textMuted}
-              style={{
-                ...font.body(17, 'bold'),
-                color: c.textPrimary,
-                textAlign: 'center',
-                paddingVertical: 3,
-                paddingHorizontal: 0,
-                minWidth: 34,
-                flexShrink: 1,
-              }}
-              onChangeText={(name) =>
-                void store.act({ type: 'name', name }, Date.now(), w).catch(() => undefined)
-              }
-            />
-            <Icon name="pencil-outline" size={13} color={c.textMuted} />
-          </View>
-          <Timer w={w} />
+  useLayoutEffect(position, [focus]);
+  const header = (
+    <View style={[layout.row, { paddingHorizontal: 12, minHeight: 64 }]}>
+      <Pressable
+        testID="collapse"
+        accessibilityLabel={t('training.numberPad.dismiss')}
+        style={[layout.middle, { width: 44, height: 44 }]}
+        onPress={collapse}
+      >
+        <Icon name="chevron-down" size={24} color={c.textPrimary} />
+      </Pressable>
+      <View style={{ flex: 1, alignItems: 'center' }}>
+        <View style={[layout.row, { gap: 5 }]}>
+          <TextInput
+            maxLength={nameLimit()}
+            selectTextOnFocus
+            accessibilityLabel={currentName}
+            onFocus={() => {
+              setEditingName(true);
+              closePad();
+            }}
+            onBlur={() => setEditingName(false)}
+            defaultValue={currentName}
+            placeholder={w.name ? undefined : currentName}
+            placeholderTextColor={c.textMuted}
+            style={{
+              ...font.body(17, 'bold'),
+              color: c.textPrimary,
+              textAlign: 'center',
+              paddingVertical: 3,
+              paddingHorizontal: 0,
+              minWidth: 34,
+              flexShrink: 1,
+            }}
+            onChangeText={(name) =>
+              void store.act({ type: 'name', name }, Date.now(), w).catch(() => undefined)
+            }
+          />
+          <Icon name="pencil-outline" size={13} color={c.textMuted} />
         </View>
-        <Pressable
-          accessibilityLabel={t('chat.more')}
-          style={[layout.middle, { width: 44, height: 44 }]}
-          onPress={() =>
-            Alert.alert(currentName, undefined, [
-              {
-                text: t('self.workout.discard'),
-                style: 'destructive',
-                onPress: async () => {
-                  if (!(await store.discard(w.id))) return;
-                  collapse();
-                  notify({ message: t('self.workout.discarded') });
-                },
-              },
-              { text: t('self.workout.cancel'), style: 'cancel' },
-            ])
-          }
-        >
-          <Icon name="dots-horizontal" size={24} color={c.textPrimary} />
-        </Pressable>
+        <Timer w={w} />
       </View>
+      <Pressable
+        accessibilityLabel={t('chat.more')}
+        style={[layout.middle, { width: 44, height: 44 }]}
+        onPress={() =>
+          Alert.alert(currentName, undefined, [
+            {
+              text: t('self.workout.discard'),
+              style: 'destructive',
+              onPress: async () => {
+                if (!(await store.discard(w.id))) return;
+                collapse();
+                notify({ message: t('self.workout.discarded') });
+              },
+            },
+            { text: t('self.workout.cancel'), style: 'cancel' },
+          ])
+        }
+      >
+        <Icon name="dots-horizontal" size={24} color={c.textPrimary} />
+      </Pressable>
+    </View>
+  );
+  const body = (
+    <View style={{ flex: 1 }}>
       <ScrollView
+        style={{ flexBasis: 0, flexGrow: 1 }}
         ref={scroll}
         scrollEnabled={!drag}
         keyboardShouldPersistTaps="handled"
-        onLayout={position}
+        innerViewRef={content}
+        onLayout={({ nativeEvent }) => {
+          viewport.current = nativeEvent.layout.height;
+          position();
+        }}
         onContentSizeChange={position}
         contentContainerStyle={{
           paddingHorizontal: 18,
           paddingTop: 14,
-          paddingBottom: focus ? 150 : 105,
+          paddingBottom: focus ? 150 : 104 + (w.backfilled ? 0 : ringDiameter),
           gap: 12,
         }}
       >
@@ -367,9 +382,6 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
           return (
             <View
               key={e.exercise_id}
-              onLayout={(ev) => {
-                cards.current[i] = ev.nativeEvent.layout.y;
-              }}
               style={{ zIndex: drag && i === open ? 5 : 0 }}
             >
               <Panel style={{ paddingHorizontal: 14, paddingVertical: 12, gap: 4 }}>
@@ -443,7 +455,12 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
                           : c.textSecondary;
                       return (
                         <Swipe key={s.key} label={t('self.home.delete')} remove={() => remove(i, j)}>
-                          <View style={[layout.row, { gap: 8, paddingVertical: 7 * Math.max(1, fontScale) }]}>
+                          <View
+                            ref={active ? editingRow : undefined}
+                            testID={'self-row-' + s.key}
+                            onLayout={active ? position : undefined}
+                            style={[layout.row, { gap: 8, paddingVertical: 7 * Math.max(1, fontScale) }]}
+                          >
                             <Pressable
                               accessibilityRole="checkbox"
                               accessibilityLabel={
@@ -562,10 +579,17 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
         />
       </ScrollView>
       {focus && selected ? (
-        <ScrollView style={{ maxHeight: height * 0.62, flexGrow: 0 }} keyboardShouldPersistTaps="handled">
+        <ScrollView
+          testID="self-pad"
+          // Reserve a full row above the pad, relative to the space below the header.
+          // ScrollView defaults to flexShrink: 1 even with flexGrow disabled.
+          style={{ maxHeight: fontScale > 1.25 ? '70%' : '85%', flexGrow: 0, flexShrink: 0 }}
+          keyboardShouldPersistTaps="handled"
+        >
           <NumberPad
             key={selected.key + field}
             layout="allDay"
+            fitKeyLabels
             mode="accessory"
             field={field === 'weight_kg' ? 'weight' : 'reps'}
             initialValue={String(selected[field] ?? '')}
@@ -638,6 +662,8 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
                       ])}
                 </Label>
                 <Pressable
+                  testID="self-pad-toggle"
+                  accessibilityRole="button"
                   hitSlop={6}
                   onPress={() =>
                     void store.apply(focus, (i, j, latest) => ({
@@ -714,6 +740,12 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
           </View>
         )
       )}
+    </View>
+  );
+  return (
+    <>
+      {header}
+      {body}
       {dialog && (
         <Modal transparent onRequestClose={() => ask(false)}>
           <View style={[layout.middle, { flex: 1, backgroundColor: c.numberPadScrim }]}>

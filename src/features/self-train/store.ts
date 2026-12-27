@@ -8,7 +8,7 @@ import { selfApi, type Mode, type Day, type PrEntry } from '@/api/domains/self-t
 import {
   checked,
   completionDraft,
-  uncheckedWorking,
+  hasUncheckedWorking,
   edit,
   finish,
   foreground,
@@ -500,7 +500,8 @@ export class SelfStore {
     const saved = await this.commit((s) => {
       if (!s.active || (request && request.id !== s.active.id)) return s;
       const before = s.active;
-      if (request && !request.confirmed && !s.always && before.exercises.some((e) => e.sets.some(uncheckedWorking))) {
+      const fillAll = hasUncheckedWorking(before);
+      if (request && !request.confirmed && !s.always && fillAll) {
         request.ask();
         return s;
       }
@@ -508,7 +509,7 @@ export class SelfStore {
       const undo = async () => (result && 'workout' in result ? this.restore(before, result.workout, previous) : false);
       for (const [i, move] of before.exercises.entries()) {
         for (const [j, row] of move.sets.entries()) {
-          if (row.is_warmup && !row.completed_at) continue;
+          if (!fillAll && row.is_warmup && !row.completed_at) continue;
           const field = this.failedField(row.key);
           if (field) {
             result = { before, undo, missing: [i, j], failedField: field === 'reps' ? field : 'weight_kg' };

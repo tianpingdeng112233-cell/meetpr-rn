@@ -96,6 +96,7 @@ export function currentMove(w: Workout) {
     w.exercises.find(e => e.sets.some(s => !s.completed_at)) ?? w.exercises.at(-1);
 }
 export const uncheckedWorking = (s: Row) => !s.is_warmup && !s.completed_at;
+export const hasUncheckedWorking = (w: Workout) => w.exercises.some(e => e.sets.some(uncheckedWorking));
 export const checked = (w: Workout) => w.exercises.flatMap((e) => e.sets.filter((s) => s.completed_at));
 type PastSets = { date: string; sets: Row[] }[];
 const byExercise = new WeakMap<Workout[], Map<string, PastSets>>();
@@ -314,19 +315,23 @@ function complete(source: Workout, now: number, automatic = false) {
 export function finish(
   source: Workout,
   now: number,
-): { missing: [number, number] } | { workout: Workout; filled: number; draft: Move[] } {
+): { missing: [number, number] } | { workout: Workout; filled: number; didFill: boolean; draft: Move[] } {
+  // Only a pending working set triggers Complete All (including the saved preference).
+  const fillAll = hasUncheckedWorking(source);
   let filled = 0;
+  let didFill = false;
   const exercises: Move[] = [];
   for (const [i, e] of source.exercises.entries()) {
     const sets: Row[] = [];
     for (const [j, s] of e.sets.entries()) {
-      if (!uncheckedWorking(s)) {
+      if (s.completed_at || (s.is_warmup && !fillAll)) {
         sets.push(s);
         continue;
       }
       if (s.reps === null && (s.weight_kg !== null || s.rpe !== null)) return { missing: [i, j] };
       if (s.reps !== null) {
-        filled++;
+        didFill = true;
+        if (!s.is_warmup) filled++;
         sets.push({
           ...s,
           pausedAtCheck:
@@ -338,8 +343,8 @@ export function finish(
     }
     exercises.push({ ...e, sets });
   }
-  if (!filled && !checked(source).length) return { missing: [0, 0] };
-  return { workout: complete({ ...source, exercises }, now), filled, draft: exercises };
+  if (!didFill && !checked(source).length) return { missing: [0, 0] };
+  return { workout: complete({ ...source, exercises }, now), filled, didFill, draft: exercises };
 }
 export function completionDraft(w: Workout, exercises: Move[], now: number) {
   if (w.workout_date === workoutDate(new Date(now)) && exercises.some(e => !e.sets.length || e.sets.some(r => !r.completed_at)))

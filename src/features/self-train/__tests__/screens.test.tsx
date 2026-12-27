@@ -8,7 +8,7 @@ import { RestTimer } from '../../training/RestTimer';
 import { workoutDate } from '../calculations';
 import { offsetDate } from '@/domain/plan/week-strip';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { Alert, Dimensions, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Dimensions, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { setLocaleOverride, t } from '@/i18n';
 import { SelfStore } from '../store';
 import { demoState } from '../demo';
@@ -928,7 +928,7 @@ test('P14 double confirm creates one day with a unique name and current position
   expect(days.at(-1)).toMatchObject({ name: '深蹲日 2', position: 9 });
 });
 
-test('S3 finish counts only working sets and leaves unchecked warm-ups out of history', async () => {
+test('walkthrough complete all saves warmups, undo restores them, ordinary finish skips them', async () => {
   await store.choose('self');
   await store.replace(start('warm', ['demo-0'], Date.now(), []));
   await store.act({ type: 'set', i: 0, j: 0, values: { reps: 5, is_warmup: true } });
@@ -938,8 +938,10 @@ test('S3 finish counts only working sets and leaves unchecked warm-ups out of hi
   await press('finish');
   expect(texts()).toContain(t('self.finish.title', [1]));
   await press('complete-all');
-  expect(store.snapshot().workouts.warm.exercises[0].sets).toHaveLength(1);
+  expect(texts()).toContain(t('self.workout.filled', [1]));
+  expect(store.snapshot().workouts.warm.exercises[0].sets.map(s => s.key)).toEqual([0, 1]);
   await press('undo');
+  expect(store.snapshot().active!.exercises[0].sets.every(s => !s.completed_at)).toBe(true);
   await press('check-1');
   await press('finish');
   expect(store.snapshot().workouts.warm.exercises[0].sets.map((s) => s.key)).toEqual([1]);
@@ -1117,4 +1119,178 @@ test('checking an empty set focuses reps even when the weight is empty',async()=
   await press('play-day0');
   await press('check-0');
   expect(tree.root.findByType(NumberPad).props.field).toBe('reps');
+});
+
+test.each([
+  [393, 852, 1], [360, 640, 1], [393, 852, 2], [360, 640, 2],
+])('walkthrough pad %i×%i at fontScale %i reserves the key grid before the workout list', async (width, height, fontScale) => {
+  const dimensions = jest.spyOn(Dimensions, 'get').mockReturnValue({ width, height, fontScale, scale: 3 });
+  try {
+    await regularHome();
+    await press('play-demo21');
+    await press('weight_kg-5');
+    const [list, pad] = tree.root.findAllByType(ScrollView);
+    // RN's vertical ScrollView defaults to grow AND shrink, with content-sized basis.
+    // A long list must never take space from the pad.
+    expect(StyleSheet.flatten(pad.props.style)).toMatchObject({ flexGrow: 0, flexShrink: 0 });
+    expect(StyleSheet.flatten(list.props.style)).toMatchObject({ flexBasis: 0, flexGrow: 1 });
+    expect(pad.props.scrollEnabled).not.toBe(false);
+    expect(pad.props.keyboardShouldPersistTaps).toBe('handled');
+    const body = height - 80 - 64 * fontScale;
+    const limit = parseFloat(StyleSheet.flatten(pad.props.style).maxHeight) * body / 100;
+    expect(body - limit).toBeGreaterThanOrEqual(56 * fontScale);
+    // Four 52dp rows and their 8dp gaps fit together even when the header has to scroll.
+    expect(limit).toBeGreaterThanOrEqual(4 * 52 + 3 * 8 + 22);
+    if (height === 852 && fontScale === 1) expect(limit).toBeGreaterThanOrEqual(414);
+    for (const accessibilityLabel of [
+      ...'0123456789', t('designSystem.numberPad.decimalPoint'), t('designSystem.numberPad.backspace'),
+      t('training.pad.addSet'), t('training.pad.fillUp'), t('training.pad.fillDown'), t('training.pad.hide'),
+      ...[6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10].map(n => 'RPE ' + n), t('self.workout.complete'),
+    ]) {
+      const key = pad.findByProps({ accessibilityLabel });
+      expect(key.props.disabled).not.toBe(true);
+      expect(key.props.onPress).toEqual(expect.any(Function));
+      if (fontScale === 2) {
+        for (const label of key.findAllByType(Text)) {
+          expect(label.props).toMatchObject({ numberOfLines: 1, adjustsFontSizeToFit: true });
+        }
+      }
+    }
+    expect(pad.findByProps({ testID: 'help-rpe' }).props.onPress).toEqual(expect.any(Function));
+    await press('self-pad-toggle');
+    expect(store.snapshot().active!.exercises[0].sets[5].is_warmup).toBe(true);
+    await press('self-pad-toggle');
+    await press('pad-done');
+    expect(store.snapshot().active!.exercises[0].sets[5].completed_at).toBeTruthy();
+    expect(tree.root.findAllByType(NumberPad)).toHaveLength(0);
+  } finally {
+    dimensions.mockRestore();
+  }
+});
+
+test('walkthrough pad follows measured rows on resize and when switching sets without a resize', async () => {
+  const scroll = jest.spyOn(ScrollView.prototype, 'scrollTo').mockImplementation(() => {});
+  try {
+    await regularHome();
+    await press('play-demo21');
+    await press('weight_kg-5');
+    const list = tree.root.findAllByType(ScrollView)[0];
+    const rows = tree.root.findAllByType(View).filter(n => n.props.testID?.startsWith('self-row-'));
+    expect(rows).toHaveLength(6);
+    for (const [index, row] of rows.entries()) {
+      row.instance.measureLayout = jest.fn((...args: unknown[]) =>
+        (args[1] as (x: number, y: number, width: number, height: number) => void)(0, 240 + index * 116, 296, 112),
+      );
+    }
+    // Supply the native content host omitted by Jest's ScrollView mock.
+    list.props.innerViewRef.current = rows[0].instance;
+    const visible = (top: number, height: number) => {
+      const offset = (scroll.mock.calls.at(-1)?.[0] as { y: number }).y;
+      expect(offset).toBeLessThanOrEqual(top);
+      expect(offset + height).toBeGreaterThanOrEqual(top + 112);
+    };
+    await act(async () => list.props.onLayout({ nativeEvent: { layout: { height: 138 } } }));
+    visible(820, 138);
+    await press('reps-2');
+    visible(472, 138);
+  } finally {
+    scroll.mockRestore();
+  }
+});
+
+test('walkthrough hides a covered self root and removes home targets during training', async () => {
+  await store.choose('self');
+  const screen = (focused: boolean) => (
+    <ThemeProvider><SelfContext.Provider value={store}><SelfRoot focused={focused} /></SelfContext.Provider></ThemeProvider>
+  );
+  await act(async () => { tree = create(screen(true)); });
+  await act(async () => tree.update(screen(false)));
+  const surface = () => tree.root.findByProps({ testID: 'self-surface' }).props;
+  expect(surface()).toMatchObject({ importantForAccessibility: 'no-hide-descendants', accessibilityElementsHidden: true });
+  await act(async () => tree.update(screen(true)));
+  expect(surface().importantForAccessibility).toBe('auto');
+  await press('play-day0');
+  expect(tree.root.findAllByProps({ testID: 'tab-home' })).toHaveLength(0);
+  expect(tree.root.findAllByProps({ testID: 'play-day0' })).toHaveLength(0);
+  expect(tree.root.findByProps({ testID: 'self-tabs' }).props.importantForAccessibility).toBe('no-hide-descendants');
+  await press('collapse');
+  expect(tree.root.findByProps({ testID: 'self-tabs' }).props.importantForAccessibility).toBe('auto');
+  expect(tree.root.findByProps({ testID: 'tab-home' })).toBeDefined();
+});
+
+async function regularHome() {
+  store.stop();
+  store = new SelfStore('walkthrough', undefined, undefined, demoState('regular'));
+  await store.ready;
+  await mount();
+}
+
+test('walkthrough shows the training day top set on one line', async () => {
+  await regularHome();
+  expect(screenText('140 kg × 5')?.props.numberOfLines).toBe(1);
+});
+
+test('walkthrough English week labels keep the first word and truncate only at the edge', async () => {
+  setLocaleOverride('en');
+  await regularHome();
+  for (const word of ['Squat', 'Bench', 'Deadlift']) {
+    expect(screenText(word)?.props).toMatchObject({ numberOfLines: 1, adjustsFontSizeToFit: false });
+  }
+});
+
+test('walkthrough centers all wrapped lines of each e1RM breakdown row', async () => {
+  await regularHome();
+  await press('home-total');
+  const rows = tree.root.findAll(n => !!n.props.onPress && StyleSheet.flatten(n.props.style)?.minHeight === 58);
+  expect(rows).toHaveLength(3);
+  for (const row of rows) {
+    expect(StyleSheet.flatten(row.props.style)).toMatchObject({ alignItems: 'center', alignContent: 'center' });
+  }
+});
+
+test('walkthrough day subtitle separates the Chinese date and weekday', async () => {
+  await regularHome();
+  await press('day-row-demo23');
+  expect(screenText('12月23日 周三')).toBeDefined();
+});
+
+test('walkthrough B15 keeps a wide glow and puts undo directly below Done in the reward scroll', async () => {
+  await regularHome();
+  await press('play-demo21');
+  await press('finish');
+  await press('complete-all');
+  const reward = tree.root.findByType(ScrollView);
+  expect(reward.findAllByProps({ testID: 'undo' }).length).toBeGreaterThan(0);
+  const medal = reward.findByProps({ testID: 'self-medal' });
+  expect(StyleSheet.flatten(medal.props.style).height).toBe(132);
+  expect(medal.findByProps({ testID: 'self-medal-glow' }).props.width).toBeGreaterThanOrEqual(320);
+});
+
+test('walkthrough leaves an extra ring diameter after Add Exercise only for a live workout', async () => {
+  await regularHome();
+  await press('play-demo21');
+  const padding = () => StyleSheet.flatten(tree.root.findByType(ScrollView).props.contentContainerStyle).paddingBottom;
+  const ring = tree.root.findByProps({ testID: 'rest-ring-anchor' });
+  expect(padding()).toBe(104 + StyleSheet.flatten(ring.props.style).height);
+  await press('collapse');
+  await act(async () => {
+    await store.discard();
+    await store.replace(start('past', ['demo-0'], Date.now(), [], null, '2026-12-19'));
+  });
+  await press('return');
+  expect(padding()).toBe(104);
+});
+
+test('walkthrough complete all still offers undo when only a warmup has reps', async () => {
+  await store.choose('self');
+  await store.replace(start('warm-only', ['demo-0', 'demo-1'], Date.now(), []));
+  await store.act({ type: 'set', i: 0, j: 0, values: { is_warmup: true, reps: 8 } });
+  await mount();
+  await press('return');
+  await press('finish');
+  await press('complete-all');
+  expect(store.snapshot().workouts['warm-only'].exercises).toHaveLength(1);
+  expect(texts()).not.toContain(t('self.workout.filled', [1]));
+  await press('undo');
+  expect(store.snapshot().active!.exercises[0].sets[0].completed_at).toBeNull();
 });

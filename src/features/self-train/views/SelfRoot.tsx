@@ -84,64 +84,108 @@ export function SelfRoot({ focused = true }: { focused?: boolean }) {
       start(uuid.v4(), ids, Date.now(), repeat ? [repeat] : history(store.snapshot()), name, past, dayId),
     );
   const move = w && currentMove(w);
+  const toast = notice && (
+    <View
+      style={[
+        layout.row,
+        {
+          paddingHorizontal: 18,
+          paddingVertical: 6,
+          borderRadius: 26,
+          minHeight: 44,
+          backgroundColor: c.ctaFill,
+        },
+      ]}
+    >
+      {!!notice.message && <Label size={14} color={c.inkOnCTAFill}>{notice.message}</Label>}
+      {notice.undo && (
+        <Pressable
+          testID="undo"
+          hitSlop={6}
+          onPress={() => {
+            notice.undo?.();
+            notify(undefined);
+          }}
+          disabled={!!w && !!checked(w).length && notice.switching}
+        >
+          <Label bold color={c.gold300}>
+            {t('self.home.undo')}
+          </Label>
+        </Pressable>
+      )}
+    </View>
+  );
   if (s.choice)
     return (
       <Screen>
         <Choice />
       </Screen>
     );
+  const foreground = picker ? (
+    <Picker
+      {...picker}
+      close={() => pick(undefined)}
+      confirm={(ids) => {
+        pick(undefined);
+        return picker.confirm(ids);
+      }}
+    />
+  ) : screen === 'workout' && w ? (
+    <Training
+      key={w.id}
+      w={w}
+      openPicker={openPicker}
+      busy={setBusy}
+      notify={notify}
+      collapse={() => show('tabs')}
+      finished={(id, filled, undo) => {
+        setResult(id);
+        show('reward');
+        notify(
+          undo
+            ? {
+                message: filled ? t('self.workout.filled', [filled]) : '',
+                undo: async () => {
+                  if (!(await undo())) return;
+                  show('workout');
+                },
+              }
+            : undefined,
+        );
+      }}
+    />
+  ) : (screen === 'reward' || screen === 'review') && done ? (
+    <Completion notice={toast} w={done} review={screen === 'review'} report={() => show('review')} home={home} />
+  ) : null;
   return (
     <Screen
+      testID="self-surface"
+      importantForAccessibility={focused ? 'auto' : 'no-hide-descendants'}
+      accessibilityElementsHidden={!focused}
       edges={
         picker ? [] : screen === 'tabs' && (tab === 'exercises' || tab === 'history') ? ['bottom'] : undefined
       }
     >
-      {picker ? (
-        <Picker
-          {...picker}
-          close={() => pick(undefined)}
-          confirm={(ids) => {
-            pick(undefined);
-            return picker.confirm(ids);
-          }}
-        />
-      ) : screen === 'workout' && w ? (
-        <Training
-          key={w.id}
-          w={w}
-          openPicker={openPicker}
-          busy={setBusy}
-          notify={notify}
-          collapse={() => show('tabs')}
-          finished={(id, undo, filled) => {
-            setResult(id);
-            show('reward');
-            notify(
-              filled
-                ? {
-                    message: t('self.workout.filled', [filled]),
-                    undo: async () => {
-                      if (!(await undo())) return;
-                      show('workout');
-                    },
-                  }
-                : undefined,
-            );
-          }}
-        />
-      ) : (screen === 'reward' || screen === 'review') && done ? (
-        <Completion w={done} review={screen === 'review'} report={() => show('review')} home={home} />
-      ) : (
-        <Shell
-          reopen={openWorkout}
-          notify={notify}
-          tab={tab}
-          setTab={setTab}
-          begin={begin}
-          openPicker={openPicker}
-          resume={resume}
-        />
-      )}
+      {foreground}
+      <View
+        testID="self-tabs"
+        collapsable={false}
+        style={{ flex: 1, display: foreground ? 'none' : 'flex' }}
+        importantForAccessibility={foreground ? 'no-hide-descendants' : 'auto'}
+        accessibilityElementsHidden={!!foreground}
+      >
+        {!foreground && (
+          <Shell
+            reopen={openWorkout}
+            notify={notify}
+            tab={tab}
+            setTab={setTab}
+            begin={begin}
+            openPicker={openPicker}
+            resume={resume}
+          />
+        )}
+      </View>
       {w && !w.backfilled && (
         <RestTimer
           key={w.id}
@@ -158,47 +202,17 @@ export function SelfRoot({ focused = true }: { focused?: boolean }) {
           }}
         />
       )}
-      {notice && (
+      {toast && screen !== 'reward' && (
         <View
           pointerEvents="box-none"
           style={{
             position: 'absolute',
-            bottom: busy ? '48%' : screen === 'reward' ? '18%' : 125,
+            ...(busy ? { top: '10%' } : { bottom: 125 }),
             alignSelf: 'center',
             maxWidth: '95%',
           }}
         >
-          <View
-            style={[
-              layout.row,
-              {
-                paddingHorizontal: 18,
-                paddingVertical: 6,
-                borderRadius: 26,
-                minHeight: 44,
-                backgroundColor: c.ctaFill,
-              },
-            ]}
-          >
-            <Label size={14} color={c.inkOnCTAFill}>
-              {notice.message}
-            </Label>
-            {notice.undo && (
-              <Pressable
-                testID="undo"
-                hitSlop={6}
-                onPress={() => {
-                  notice.undo?.();
-                  notify(undefined);
-                }}
-                disabled={!!w && !!checked(w).length && notice.switching}
-              >
-                <Label bold color={c.gold300}>
-                  {t('self.home.undo')}
-                </Label>
-              </Pressable>
-            )}
-          </View>
+          {toast}
         </View>
       )}
     </Screen>

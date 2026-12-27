@@ -1,6 +1,7 @@
 import { Help } from '@/features/glossary';
-import { useMemo, useEffect, useState } from 'react';
+import { useId, useMemo, useEffect, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, TextInput, View } from 'react-native';
+import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
 import { font, useColors, GradientFill } from '@/design';
 import { RewardMedalMotion } from '@/design/TrainingRewardMotion';
 import { CelebrationMedal } from '@/features/training/WorkoutCelebrationView';
@@ -29,12 +30,38 @@ function Countdown({ home }: { home: () => void }) {
     </Label>
   );
 }
+function Medal() {
+  const c = useColors();
+  const glow = useId();
+  return (
+    <View testID="self-medal" pointerEvents="none" style={[layout.middle, { height: 132 }]}>
+      <Svg testID="self-medal-glow" width={360} height={360} style={{ position: 'absolute' }}>
+        <Defs>
+          <RadialGradient id={glow}>
+            <Stop stopColor={c.gold300} stopOpacity={0.32} />
+            <Stop offset={1} stopColor={c.gold500} stopOpacity={0} />
+          </RadialGradient>
+        </Defs>
+        <Circle cx={180} cy={180} r={180} fill={`url(#${glow})`} />
+      </Svg>
+      <RewardMedalMotion>
+        {/* B15 has a 76dp disc. The shared medal draws a 58dp disc. */}
+        <View style={{ transform: [{ scale: 76 / 58 }] }}>
+          <CelebrationMedal />
+        </View>
+      </RewardMedalMotion>
+    </View>
+  );
+}
+
 export function Completion({
+  notice,
   w,
   review,
   report,
   home,
 }: {
+  notice?: ReactNode;
   w: Workout;
   review: boolean;
   report: () => void;
@@ -93,13 +120,10 @@ export function Completion({
             justifyContent: 'center',
             alignItems: 'center',
             padding: 24,
-            paddingBottom: 70,
             gap: 22,
           }}
         >
-          <RewardMedalMotion>
-            <CelebrationMedal />
-          </RewardMedalMotion>
+          <Medal />
           <Label bold size={28} style={{ textAlign: 'center' }}>
             {t(w.backfilled ? 'self.reward.past' : 'self.reward.today')}
           </Label>
@@ -131,9 +155,12 @@ export function Completion({
             onPress={report}
             style={{ minWidth: 176 }}
           />
-          <Pressable onPress={home} style={[layout.middle, { minHeight: 44 }]}>
-            <Label>{t('self.reward.done')}</Label>
-          </Pressable>
+          <View style={{ alignItems: 'center' }}>
+            <Pressable onPress={home} style={[layout.middle, { minHeight: 44 }]}>
+              <Label>{t('self.reward.done')}</Label>
+            </Pressable>
+            <View style={{ minHeight: 44 }}>{notice}</View>
+          </View>
         </ScrollView>
         <Countdown home={home} />
       </>
