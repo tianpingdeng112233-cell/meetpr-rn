@@ -87,7 +87,7 @@ import { recordTrainingSetE1RM } from './e1rm-live';
 import { createExerciseMetadataResolver, exerciseTitle } from './exercise-metadata';
 import { LoadGeneration } from './load-generation';
 import { hasNewSetResult, setResultStatus, type SessionReview, type TrainingLoadState, type WorkoutSetDraft } from './model';
-import { RestTimer, type RestTimerHandle } from './RestTimer';
+import { RestTimer, RING, type RestTimerHandle } from './RestTimer';
 import { currentRestExercise, gymDayText, parseFiniteDecimal, prescribedRestSeconds } from './policy';
 import { saveErrorCopy } from './save-errors';
 import { SerialTaskQueue } from './serial-task-queue';
@@ -1514,7 +1514,8 @@ export function TodayWorkoutView() {
   const completedDrafts = liveDrafts.filter(draft => draft.kind !== 'warmup' && (!needsSetResult(draft) && draft.status !== 'pending'));
   const stickyCompletion = (editable || waitingForVideos || (!showEmpty && dayState?.kind === 'completed')) && state.kind === 'loaded';
   const contentBottomPadding = stickyCompletion
-    ? completionDockHeight + spacing.md
+    // The floating rest ring would cover the end of the full-width add button.
+    ? completionDockHeight + spacing.md + (canTrain && restExercise ? RING : 0)
     : styles.content.paddingBottom;
   // On-screen work and uploads actually in flight always hold the page; both end on their own.
   const interactionLocked = (ignoreOutlook = false) => Boolean((outlookOpen && !ignoreOutlook) || weightEditing.current || videoInteractions.current.size > 0 || savingSets.current > 0 || confirming || dayLocked || editor.editing || pickerVisible || noteRow || uploadsIn(['preparing', 'uploading']));

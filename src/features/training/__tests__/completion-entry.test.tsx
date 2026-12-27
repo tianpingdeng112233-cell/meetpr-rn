@@ -5,6 +5,7 @@ import { ApiError } from '@/api/client';
 import type { PlanDetail } from '@/api/domains/plans';
 import { authenticatedRequest, useSessionStore } from '@/api/session';
 import { useStudentTabsStore } from '@/features/student-tabs';
+import { RestTimer, RING } from '../RestTimer';
 import { TodayWorkoutView } from '@/features/training/TodayWorkoutView';
 import { setLocaleOverride, t } from '@/i18n';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -293,7 +294,9 @@ test('a completed day docks its banner and undo outside scroll content, and undo
   expect(copy()).not.toContain(t('student.trainingWeekStrip.completed'));
   expect(copy()).not.toContain(t('student.todayWorkoutScreen.copy024'));
   await act(async () => dock.props.onLayout({ nativeEvent: { layout: { height: 160 } } }));
-  expect(StyleSheet.flatten(scroll.props.contentContainerStyle).paddingBottom).toBe(160 + spacing.md);
+  // Sets are still open, so the rest ring floats over the page and needs its own room.
+  expect(renderer.root.findByType(RestTimer).props.visible).toBe(true);
+  expect(StyleSheet.flatten(scroll.props.contentContainerStyle).paddingBottom).toBe(160 + spacing.md + RING);
   await press(t('student.todayWorkoutScreen.copy023'));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
   expect(jest.mocked(authenticatedRequest).mock.calls.some(([path, options]) => path === `/plans/days/${plan.days[0].id}/complete` && options?.method === 'DELETE')).toBe(true);

@@ -46,7 +46,7 @@ import {
 
 const POSITION_KEY = "meetpr.rest-ring.position.v1";
 /** Floating ring diameter; edges keep 16 from the screen side and 12 from the header / completion button. */
-const RING = 76;
+export const RING = 76;
 const EDGE = 16;
 type Position = { side: "left" | "right"; y: number | null };
 type RestContext = {
