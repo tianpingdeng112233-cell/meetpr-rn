@@ -1,5 +1,5 @@
 import { Help } from '@/features/glossary';
-import { useEffect, useState } from 'react';
+import { useMemo, useEffect, useState } from 'react';
 import { Pressable, ScrollView, TextInput, View } from 'react-native';
 import { font, useColors, GradientFill } from '@/design';
 import { RewardMedalMotion } from '@/design/TrainingRewardMotion';
@@ -7,7 +7,7 @@ import { CelebrationMedal } from '@/features/training/WorkoutCelebrationView';
 import { mondayOf } from '@/domain/plan/week-strip';
 import { t } from '@/i18n';
 import { useSelf } from '../context';
-import { history } from '../store';
+import { trainingHistory } from '../store';
 import { checked, durationMinutes, historyFor, type Workout } from '../engine';
 import { topSet, totals } from '../calculations';
 import { brokenPR, successful, newest } from '../history';
@@ -43,36 +43,41 @@ export function Completion({
   const { state, store } = useSelf();
   const c = useColors();
   const { catalog, entries } = state;
-  const prior = history(state).filter((x) => newest(x, w) > 0);
-  const nth = prior.filter((x) => mondayOf(x.workout_date) === mondayOf(w.workout_date)).length + 1;
-  const sum = totals(checked(w));
-  const moves = w.exercises
-    .filter((e) => e.sets.some((s) => s.completed_at))
-    .map((e) => {
-      const sets = e.sets.filter((s) => s.completed_at && !s.is_warmup);
-      const top = topSet(sets.filter((s) => s.reps));
-      const last = topSet(historyFor(prior, e.exercise_id)[0]?.sets.filter(successful) ?? []);
-      const pr = brokenPR(
-        e,
-        prior,
-        catalog,
-        entries.filter((p) => Date.parse(p.recorded_at) <= Date.parse(w.finished_at!)),
-      );
-      const delta = last && top ? Number(((top.weight_kg ?? 0) - (last.weight_kg ?? 0)).toFixed(2)) : null;
-      const diff = delta
-        ? t('self.review.vsLast', [(delta > 0 ? '+' : '') + delta])
-        : last && top && top.reps! > last.reps!
-          ? t('self.review.moreReps', [top.reps! - last.reps!])
-          : '';
-      return {
-        name: exerciseTitle(catalog, e.exercise_id),
-        sets,
-        top,
-        pr,
-        diff,
-        failed: sets.filter((s) => !s.reps).length,
-      };
-    });
+  const list = trainingHistory(state);
+  const { nth, sum, moves } = useMemo(() => {
+    const current = list.find((item) => item.id === w.id)!;
+    const prior = list.filter((x) => newest(x, current) > 0);
+    const nth = prior.filter((x) => mondayOf(x.workout_date) === mondayOf(current.workout_date)).length + 1;
+    const sum = totals(checked(current));
+    const moves = current.exercises
+      .filter((e) => e.sets.some((s) => s.completed_at))
+      .map((e) => {
+        const sets = e.sets.filter((s) => s.completed_at && !s.is_warmup);
+        const top = topSet(sets.filter((s) => s.reps));
+        const last = topSet(historyFor(prior, e.exercise_id)[0]?.sets.filter(successful) ?? []);
+        const pr = brokenPR(
+          e,
+          prior,
+          catalog,
+          entries.filter((p) => Date.parse(p.recorded_at) <= Date.parse(current.finished_at!)),
+        );
+        const delta = last && top ? Number(((top.weight_kg ?? 0) - (last.weight_kg ?? 0)).toFixed(2)) : null;
+        const diff = delta
+          ? t('self.review.vsLast', [(delta > 0 ? '+' : '') + delta])
+          : last && top && top.reps! > last.reps!
+            ? t('self.review.moreReps', [top.reps! - last.reps!])
+            : '';
+        return {
+          name: exerciseTitle(catalog, e.exercise_id),
+          sets,
+          top,
+          pr,
+          diff,
+          failed: sets.filter((s) => !s.reps).length,
+        };
+      });
+    return { nth, sum, moves };
+  }, [list, w.id, catalog, entries]);
   const avg = sum.average?.toFixed(1);
   const duration = durationMinutes(w);
   const name = titleOf(w, catalog);

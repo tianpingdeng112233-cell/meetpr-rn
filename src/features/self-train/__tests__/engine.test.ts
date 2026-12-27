@@ -47,7 +47,7 @@ test('fill skips warmups and checked rows, completion validates, keeps blank dra
   const result = finish(w, now);
   if (!('workout' in result)) throw Error();
   expect(result.filled).toBe(3);
-  const again = reopen(result.workout, now + 3600000);
+  const again = reopen(result.workout, now + 3600000, result.draft);
   expect(again.exercises).toHaveLength(2);
   expect(elapsed(again, now + 3605000)).toBe(5);
 });
@@ -65,4 +65,24 @@ test('backfill has no rest or duration, stale foreground drops empties and ends 
   expect(durationMinutes({ ...done, backfilled: true })).toBeNull();
   expect(durationMinutes({ ...done, coached: true })).toBeNull();
   expect(done.ended_at).toBe(new Date(now).toISOString());
+});
+
+test('S4 production duration uses the last tick when end was omitted', () => {
+  const w = edit(begin(), { type: 'check', i: 0, j: 0, seconds: null }, now + 1200000);
+  expect(durationMinutes({ ...w, finished_at: new Date(now + 3600000).toISOString() })).toBe(20);
+});
+
+test('P8 undoing a later tick uses the pause count at the remaining tick', () => {
+  const tick = { type: 'check', i: 0, j: 1, seconds: null } as const;
+  let w = edit(begin(), { ...tick, j: 0 }, now + 20 * 60000);
+  w = edit(w, { type: 'pause' }, now + 21 * 60000);
+  w = edit(w, tick, now + 52 * 60000);
+  w = edit(w, tick, now + 53 * 60000);
+  expect(durationMinutes(foreground(w, now + 86400000)!)).toBe(20);
+});
+
+test('P22 editing prefilled weight does not mark reps as edited', () => {
+  const row = edit(begin(), { type: 'set', i: 0, j: 1, values: { weight_kg: 200 } }, now).exercises[0]
+    .sets[1];
+  expect(row.edited).toEqual({ weight_kg: true });
 });

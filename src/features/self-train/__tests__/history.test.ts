@@ -102,3 +102,52 @@ test('stats use the same rolling e1RM as the chart, clip weeks and exclude untim
   expect(stats.average).toBe(stats.rows[0].average);
   expect(stats.rows[1].average).toBeNull();
 });
+
+test('P15 post-midnight manual PR and later set replay on one training date', () => {
+  const entry = manualEntry([], [], 'squat', 90, '2026-12-27T00:05:00', 'a');
+  const base = w.exercises[0].sets[1];
+  const result = records(
+    [
+      {
+        ...w,
+        workout_date: '2026-12-26',
+        exercises: [
+          {
+            ...w.exercises[0],
+            sets: [
+              { ...base, weight_kg: 100, completed_at: '2026-12-26T23:00:00' },
+              { ...base, weight_kg: 110, completed_at: '2026-12-27T01:00:00' },
+            ],
+          },
+        ],
+      },
+    ],
+    catalog,
+    [entry],
+    'squat',
+  );
+  expect(result.points).toEqual([['2026-12-26', 110]]);
+  expect(entry.entry_date).toBe('2026-12-26');
+});
+
+test('P17 annual total only uses days with three concurrent rolling values', () => {
+  const points = {
+    squat: [
+      ['2026-01-01', 100],
+      ['2026-01-02', 110],
+    ],
+    bench: [
+      ['2026-05-01', 80],
+      ['2026-05-02', 85],
+    ],
+    deadlift: [
+      ['2026-09-01', 120],
+      ['2026-09-02', 130],
+    ],
+  };
+  const total = () => periodStats([], points, '2026-01', true, '2026-12-27').changes.at(-1);
+  expect(total()).toEqual({ key: 'total', first: null, last: null });
+  points.squat.push(['2026-09-01', 105]);
+  points.bench.push(['2026-09-01', 90]);
+  expect(total()).toEqual({ key: 'total', first: 315, last: 325 });
+});

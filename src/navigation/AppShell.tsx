@@ -1,7 +1,9 @@
 import { SelfSession } from '@/features/self-train/Session';
-import { useSelfRoute } from '@/features/self-train/context';
+import { bindKeys } from '@/api/domains/bind';
+import { loadTrainingBinding } from '@/features/onboarding/offline-binding';
+import { CoachQueuesPaused, useSelfRoute } from '@/features/self-train/context';
 import { PermissionNoticeHost } from '@/features/permissions/PermissionNotice';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { WebPageModal } from '@/navigation/WebPageModal';
 import { BindGate } from '@/navigation/BindGate';
 import { useUnboundShell } from '@/navigation/unbound-shell';
@@ -66,7 +68,7 @@ const fontAssets = {
   [fontNames.mono.bold]: IBMPlexMono_700Bold,
 };
 
-function RootNavigator() {
+export function RootNavigator() {
   const colors = useColors();
   const status = useSessionStore((state) => state.status);
   const user = useSessionStore((state) => state.user);
@@ -112,9 +114,7 @@ function RootNavigator() {
         <Stack.Screen name="profile/help" />
         <Stack.Screen name="profile/feedback" />
         <Stack.Screen name="profile/permissions" />
-        <Stack.Protected guard={user?.role === 'coached_student'}>
-          <Stack.Screen name="progress/calculator" />
-        </Stack.Protected>
+        <Stack.Screen name="progress/calculator" />
         <Stack.Screen name="progress/rpe-table" />
         <Stack.Screen name="progress/e1rm" />
         <Stack.Screen name="progress/meets" />
@@ -160,7 +160,20 @@ function StudentNavigation({ children }: PropsWithChildren) {
 
 function SelfNavigation({ children }: PropsWithChildren) {
   useReportBindGateLaunchState(false);
-  return <><LiveSessions />{children}</>;
+  const user = useSessionStore(state => state.user);
+  const owner = user?.role === 'coached_student' ? user.id : null;
+  const { data, isFetchedAfterMount, isSuccess } = useQuery({
+    queryKey: bindKeys.mine,
+    enabled: !!owner,
+    refetchOnMount: 'always',
+    queryFn: () => loadTrainingBinding(owner!, () => useSessionStore.getState().user?.id === owner),
+  });
+  const binding = data?.bind_request;
+  const bound = isFetchedAfterMount && isSuccess && !!owner && binding?.student_id === owner && binding.status === 'accepted' && !binding.ended_at;
+  return <CoachQueuesPaused.Provider value={!bound}>
+    {bound ? <LiveSessions /> : <><PlanNotificationSession /><VideoUploadNotificationSession /></>}
+    {children}
+  </CoachQueuesPaused.Provider>;
 }
 
 function NavigationLayout({ children }: PropsWithChildren) {

@@ -1,3 +1,4 @@
+import { DAY_LIMIT } from '../store';
 import { uuid } from 'expo-modules-core';
 import { autoName } from '../calculations';
 import { ActionButton, Label, titleOf } from './common';
@@ -40,13 +41,13 @@ export function Picker({ intent, confirm, close }: Selection & { close?: () => v
       title = base.slice(0, 12 - suffix.length).trimEnd() + suffix;
     }
     const id = uuid.v4();
-    await store.setDay(id, {
+    const saved = await store.setDay(id, {
       id,
       name: title,
       position: (days.at(-1)?.position ?? -1) + 1,
       exercise_ids: [...ids],
     });
-    confirm([...ids]);
+    if (saved) confirm([...ids]);
   }
   const [status, setStatus] = useState<'loading' | 'failed' | 'ready'>('loading');
   function retry() {
@@ -85,7 +86,7 @@ export function Picker({ intent, confirm, close }: Selection & { close?: () => v
           select(ids);
           if (!name?.trim()) rename(undefined);
         }}
-        confirmDisabled={selected.length + blocked.length > 30}
+        confirmDisabled={(creating && days.length >= DAY_LIMIT) || selected.length + blocked.length > 30}
         onTitleChange={creating ? rename : undefined}
         title={creating ? (name ?? suggested) : tab ? '' : t('picker.title')}
         searchPlaceholder={t('picker.search')}

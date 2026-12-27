@@ -4,9 +4,9 @@ import type { PrEntry } from '@/api/domains/self-train';
 import { resolveCompetitionLiftFamily } from '@/domain/e1rm/competition-lift-resolver';
 import { E1RM_POLICY } from '@/domain/e1rm/constants';
 import type { LiftFamily } from '@/domain/e1rm/types';
-import { localDateText } from '@/domain/plan/workout-date-policy';
-import { t, canonicalExerciseName } from '@/i18n';
-import { estimate, replay, rolling, type LiftPoints, type PrEvent } from './calculations';
+import prNames from './pr-lifts.json';
+import { canonicalExerciseName } from '@/i18n';
+import { workoutDate, estimate, replay, rolling, type LiftPoints, type PrEvent } from './calculations';
 import { checked, start, type Workout, type Row, type Move } from './engine';
 
 export type Catalog = Record<string, Exercise>;
@@ -47,11 +47,11 @@ export function coachedHistory(logs: SetLog[]) {
 export function prLift(e?: Exercise): LiftFamily | null {
   if (!e || e.created_by_coach_id) return null;
   switch (canonicalExerciseName(e)) {
-    case t('self.exercise.0', [], 'zh'):
+    case prNames.squat:
       return 'squat';
-    case t('self.exercise.1', [], 'zh'):
+    case prNames.bench:
       return 'bench';
-    case t('self.exercise.2', [], 'zh'):
+    case prNames.deadlift:
       return 'deadlift';
     default:
       return null;
@@ -66,12 +66,16 @@ export const successful = (s: Row) => !!s.completed_at && !s.is_warmup && !!s.re
 export function records(workouts: Workout[], catalog: Catalog, entries: PrEntry[], lift: LiftFamily) {
   const events: PrEvent[] = entries
     .filter((p) => p.lift === lift)
-    .map((p) => ({ manual: p.weight_kg, date: p.entry_date, at: p.recorded_at }));
+    .map((p) => ({ manual: p.weight_kg, date: workoutDate(new Date(p.recorded_at)), at: p.recorded_at }));
   for (const w of workouts)
     for (const e of w.exercises)
       if (prLift(catalog[e.exercise_id]) === lift)
         for (const s of e.sets.filter(successful))
-          events.push({ at: eventTime(w, s), date: w.workout_date, record: s.weight_kg! });
+          events.push({
+            at: eventTime(w, s),
+            date: w.backfilled || w.coached ? w.workout_date : workoutDate(new Date(s.completed_at!)),
+            record: s.weight_kg!,
+          });
   return replay(events);
 }
 export function manualEntry(
@@ -82,9 +86,9 @@ export function manualEntry(
   at: string,
   id: string,
 ): PrEntry {
-  const date = localDateText(new Date(at));
+  const date = workoutDate(new Date(at));
   const previous = entries
-    .filter((p) => p.lift === lift && p.entry_date === date)
+    .filter((p) => p.lift === lift && workoutDate(new Date(p.recorded_at)) === date)
     .sort((a, b) => Date.parse(b.recorded_at) - Date.parse(a.recorded_at))[0];
   const reuse =
     previous &&

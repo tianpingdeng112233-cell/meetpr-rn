@@ -1,0 +1,96 @@
+import { expect, jest, test, afterEach } from '@jest/globals';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { useSessionStore } from '@/api/session';
+import { bindKeys, bindRepository, type BindRequest } from '@/api/domains/bind';
+import { ThemeProvider } from '@/design';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { SelfContext } from '../context';
+import { SelfStore } from '../store';
+import { demoState } from '../demo';
+import { RootNavigator } from '@/navigation/AppShell';
+const mockOutbox = jest.fn(() => () => {});
+jest.mock('@/features/chat/exercise-note-outbox', () => ({
+  startExerciseNoteOutbox: (id: string) => mockOutbox(),
+}));
+jest.mock('@/features/chat/realtime', () => ({ useChatRealtimeLifecycle: jest.fn() }));
+jest.mock('@/features/chat/chat-videos', () => ({ useChatVideoSession: jest.fn() }));
+jest.mock('@/features/training/set-sync/runtime', () => ({ accountSetSync: () => ({ stop: jest.fn() }) }));
+jest.mock('@/features/training/video-upload/manager', () => ({ videoUploadManager: { start: jest.fn() } }));
+jest.mock('@/features/training/video-upload/VideoUploadNotificationSession', () => ({
+  VideoUploadNotificationSession: () => null,
+}));
+jest.mock('@/features/notifications/PlanNotificationSession', () => ({
+  PlanNotificationSession: () => null,
+}));
+jest.mock('@/features/launch/launch-ready', () => ({ useReportBindGateLaunchState: jest.fn() }));
+jest.mock('@/features/training/week-dates', () => ({ weekDatesFor: () => ({ restore: jest.fn() }) }));
+jest.mock('@react-native-async-storage/async-storage', () =>
+  jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'),
+);
+jest.mock('react-native-compressor', () => ({}));
+jest.mock('react-native-video', () => 'Video');
+jest.mock('expo-router', () => ({
+  Stack: Object.assign(
+    ({ layout, children }: any) => layout({ children, state: { index: 0, routes: [{ name: 'index' }] } }),
+    {
+      Screen: ({ name }: { name: string }) => name,
+      Protected: ({ guard, children }: any) => (guard ? children : null),
+    },
+  ),
+}));
+let tree: ReactTestRenderer, store: SelfStore;
+const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+afterEach(async () => {
+  await act(async () => tree?.unmount());
+  store?.stop();
+  client.clear();
+  jest.restoreAllMocks();
+  mockOutbox.mockClear();
+  await AsyncStorage.clear();
+});
+async function render(role: 'self_train_student' | 'coached_student', accepted = false) {
+  const user = { id: 'student', role, phone: null, created_at: '' };
+  useSessionStore.setState({ status: 'authenticated', bootstrapped: true, user });
+  jest.spyOn(bindRepository, 'mine').mockResolvedValue({
+    bind_request: accepted
+      ? ({ student_id: user.id, status: 'accepted', ended_at: null } as BindRequest)
+      : null,
+  });
+  store = new SelfStore(user.id, AsyncStorage, undefined, demoState('regular'));
+  await store.ready;
+  await act(async () => {
+    tree = create(
+      <QueryClientProvider client={client}>
+        <ThemeProvider>
+          <SelfContext.Provider value={store}>
+            <RootNavigator />
+          </SelfContext.Provider>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+  });
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 20));
+  });
+}
+test.each([false, true])('P10 coach sessions follow accepted binding %s', async (accepted) => {
+  await render('coached_student', accepted);
+  expect(mockOutbox).toHaveBeenCalledTimes(accepted ? 1 : 0);
+});
+test.each(['self_train_student', 'coached_student'] as const)(
+  'P23 calculator accessible to %s without opening student tabs',
+  async (role) => {
+    await render(role);
+    expect(tree.toJSON()).toContain('progress/calculator');
+    expect(tree.toJSON()).not.toContain('(student)');
+  },
+);
+
+test('P10 stale accepted cache cannot start queues after unbinding', async () => {
+  client.setQueryData(bindKeys.mine, {
+    bind_request: { student_id: 'student', status: 'accepted', ended_at: null },
+  });
+  await render('coached_student', false);
+  expect(mockOutbox).not.toHaveBeenCalled();
+});

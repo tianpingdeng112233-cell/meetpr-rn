@@ -1,5 +1,5 @@
 import { useContext } from 'react';
-import { SelfContext, useSelfValue } from '@/features/self-train/context';
+import { CoachQueuesPaused, SelfContext, useSelfValue } from '@/features/self-train/context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useUnboundShell } from '@/navigation/unbound-shell';
 import { weekDatesFor } from '../week-dates';
@@ -15,12 +15,14 @@ import { pendingSetCount, useSetSync } from './runtime';
 
 type SignOutActionProps = {
   Trigger?: ComponentType<{ request: () => void }>;
+  onDelete?: () => Promise<void>;
   onSignOut?: () => Promise<void>;
 };
 
 export function PendingSetsSignOut(props: SignOutActionProps) {
   const studentId = useSessionStore(state => state.user?.id ?? '');
-  return useUnboundShell() ? <PausedSignOut studentId={studentId} {...props} /> : <LiveSignOut studentId={studentId} {...props} />;
+  const paused = useContext(CoachQueuesPaused);
+  return useUnboundShell() || paused ? <PausedSignOut studentId={studentId} {...props} /> : <LiveSignOut studentId={studentId} {...props} />;
 }
 
 function PausedSignOut({ studentId, ...props }: SignOutActionProps & { studentId: string }) {
@@ -40,7 +42,7 @@ function LiveSignOut({ studentId, ...props }: SignOutActionProps & { studentId: 
     upload={() => queue.sendNow(undefined, true)} />;
 }
 
-function SignOut({ studentId, count: coachedCount, checkPending, upload, Trigger, onSignOut }: SignOutActionProps & {
+function SignOut({ studentId, count: coachedCount, checkPending, upload, Trigger, onSignOut, onDelete }: SignOutActionProps & {
   studentId: string; count: number; checkPending: () => Promise<boolean>; upload?: () => void;
 }) {
   const self = useContext(SelfContext);
@@ -55,6 +57,7 @@ function SignOut({ studentId, count: coachedCount, checkPending, upload, Trigger
     if (loggingOut.current || useSessionStore.getState().user?.id !== studentId) return;
     loggingOut.current = true; setBusy(true); setVisible(false); setUploading(false);
     try {
+      if (onDelete) return await onDelete();
       // The custom action withdraws consent and must close the network gate immediately.
       if (!onSignOut) {
         await weekDatesFor(studentId, client).beforeLogout();
@@ -66,24 +69,35 @@ function SignOut({ studentId, count: coachedCount, checkPending, upload, Trigger
     finally { loggingOut.current = false; setBusy(false); }
   };
   useEffect(() => {
-    if (uploading && count === 0) void logout();
+    if (uploading && count === 0 && !onDelete) void logout();
     // logout reads current session identity; only a pending count change can finish this intent.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [uploading, count]);
   const cancel = () => { setUploading(false); setVisible(false); };
   const request = () => {
     if (loggingOut.current) return;
-    void checkPending().then(pending => { if (pending || selfCount) setVisible(true); else return logout(); }).catch(() => setVisible(true));
+    void checkPending().then(async pending => {
+      await self?.settled();
+      if (pending || (self && Object.keys(self.snapshot().pending).length)) setVisible(true);
+      else await logout();
+    }).catch(() => setVisible(true));
   };
   return <>
     {Trigger ? <Trigger request={request} /> : <AppButton variant="secondary" icon="logout" label={t('student.myProfileView.copy013')} disabled={busy} onPress={request} />}
-    {visible ? <PendingSetsDialog count={count} uploading={uploading} cancel={cancel} body={t('student.setSync.logoutBody')}
-      uploadLabel={t('student.setSync.uploadLogout')} onUpload={upload && (() => { setUploading(true); void self?.flush(); upload(); })} skip={() => void logout()} /> : null}
+    {visible ? <PendingSetsDialog count={count} uploading={uploading} cancel={cancel} body={t(onDelete ? 'student.accountSecuritySheets.copy005' : 'student.setSync.logoutBody')}
+      skipLabel={onDelete && t('student.accountSecuritySheets.copy012')}
+      uploadLabel={t(onDelete ? 'student.setSync.retry' : 'student.setSync.uploadLogout')}
+      onUpload={upload || (!coachedCount && selfCount) ? () => {
+        if (onDelete) cancel();
+        else setUploading(true);
+        void self?.flush();
+        upload?.();
+      } : undefined} skip={() => void logout()} /> : null}
   </>;
 }
 
-export function PendingSetsDialog({ count, uploading, cancel, body, uploadLabel, onUpload, skip }: {
-  count: number; uploading: boolean; cancel: () => void; body: string; uploadLabel: string; onUpload?: () => void; skip?: () => void;
+export function PendingSetsDialog({ count, uploading, cancel, body, uploadLabel, onUpload, skip, skipLabel }: {
+  count: number; uploading: boolean; cancel: () => void; body: string; uploadLabel: string; onUpload?: () => void; skip?: () => void; skipLabel?: string;
 }) {
   const colors = useColors();
   return <Modal visible transparent animationType="none" onRequestClose={cancel}>
@@ -97,7 +111,7 @@ export function PendingSetsDialog({ count, uploading, cancel, body, uploadLabel,
             </View> : null}
           </View>
           {onUpload && <SignOutAction label={uploadLabel} primary onPress={onUpload} />}
-          {skip ? <SignOutAction label={t('student.setSync.logoutNow')} onPress={skip} /> : null}
+          {skip ? <SignOutAction label={skipLabel ?? t('student.setSync.logoutNow')} onPress={skip} /> : null}
           <SignOutAction label={t('student.added.cancel')} onPress={cancel} />
         </View>
       </View>

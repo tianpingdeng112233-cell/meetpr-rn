@@ -91,8 +91,17 @@ export class RestTimerSession {
     this.sync();
     this.publish();
   }
+  private restored = false;
   /** Restore a locally owned timer without starting a second rest or emitting a plan event. */
   restore(saved: { end: number; total: number; body: string; trigger: number } | null) {
+    if (!this.restored) {
+      this.restored = true;
+      const { skipped, endAtEpochMs } = this.notifications.consumeState();
+      if (skipped) saved = null;
+      else if (saved && endAtEpochMs !== null && endAtEpochMs > saved.end) {
+        saved = { ...saved, total: saved.total + (endAtEpochMs - saved.end) / 1000, end: endAtEpochMs };
+      }
+    }
     if (!saved || saved.end <= this.now()) {
       if (this.endAt !== null) this.close();
       return;

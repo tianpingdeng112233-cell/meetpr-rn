@@ -2,6 +2,7 @@ import { createContext, useContext, useSyncExternalStore } from 'react';
 import type { SelfStore } from './store';
 import type { State } from './sync';
 
+export const CoachQueuesPaused = createContext(false);
 export const SelfContext = createContext<SelfStore | null>(null);
 const noop = () => () => {};
 export function useSelfValue<T>(select: (s: State) => T) {

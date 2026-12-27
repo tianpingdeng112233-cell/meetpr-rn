@@ -9,7 +9,6 @@ import { useSelf } from '../context';
 import type { Workout } from '../engine';
 import { strength, bestSets, lifts, type Metric } from '../metrics';
 import { Icon, Label, layout, PageHeader, Panel, dateText } from './common';
-import { localDateText } from '@/domain/plan/workout-date-policy';
 import { PrEditor } from './PrEditor';
 import { Curve } from './Curve';
 
@@ -108,7 +107,7 @@ export function Trend({
   const c = useColors();
   const { fontScale, width } = useWindowDimensions();
   const stacked = width / fontScale < 340;
-  const today = pr ? localDateText(new Date()) : workoutDate();
+  const today = workoutDate();
   const [key, setKey] = useState<Metric>(initial);
   const [index, select] = useState<number>();
   const data = useMemo(() => strength(list, catalog, entries, pr), [list, catalog, entries, pr]);
@@ -117,6 +116,15 @@ export function Trend({
   const selected = index !== undefined ? series[index] : undefined;
   const latest = series.at(-1);
   const current = data.at(today);
+  const cleared =
+    pr && current[key] === null && latest
+      ? lifts
+          .filter((l) => key === 'total' || key === l)
+          .flatMap((l) =>
+            data.points[l].filter(([d, v]) => v === null && String(d) > latest.date).map(([d]) => String(d)),
+          )
+          .sort()[0]
+      : undefined;
   const value = selected?.value ?? (pr ? current[key] : (latest?.value ?? null));
   const values = selected ? data.at(selected.date) : latest && !pr ? data.at(latest.date) : current;
   const before = first ? data.at(first.date) : undefined;
@@ -176,7 +184,7 @@ export function Trend({
               </Label>
             </View>
           )}
-          {series.length > 1 && (
+          {series.length > 1 && (!cleared || selected) && (
             <Label
               bold
               style={{ textAlign: 'center', paddingHorizontal: 14 }}
@@ -189,7 +197,7 @@ export function Trend({
                   : t('self.trend.flat', [since])}
             </Label>
           )}
-          <Curve series={series} today={today} index={index} select={select} />
+          <Curve series={series} today={today} endDate={cleared} index={index} select={select} />
           {series.length < 2 && (
             <Label style={{ textAlign: 'center', paddingHorizontal: 14 }}>
               {first

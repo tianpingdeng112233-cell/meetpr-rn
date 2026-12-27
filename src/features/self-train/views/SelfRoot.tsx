@@ -64,29 +64,25 @@ export function SelfRoot() {
     });
     return () => listener.remove();
   }, [screen, w, tab, home, picker]);
-  const begin: Begin = async (ids, name, dayId, past, repeat) => {
-    const next = start(uuid.v4(), ids, Date.now(), repeat ? [repeat] : history(s), name, past, dayId);
-    if (!(await store.replace(next))) return;
+  async function openWorkout(target: Parameters<typeof store.switchWorkout>[0]) {
+    const switched = await store.switchWorkout(target);
+    if (!switched) return;
+    const { previous, next } = switched;
     show('workout');
-    if (w)
+    if (previous)
       notify({
-        switching: true,
+        switching: !next.original,
         message: t('self.home.switched', [titleOf(next, s.catalog)]),
-        undo: () => void store.replace(w, true),
+        undo: () => store.undoSwitch(next, previous),
       });
-  };
-  async function reopen(id: string) {
-    const draft = store.snapshot().active;
-    if (!(await store.continue(id))) return;
-    const continued = store.snapshot().active;
-    if (draft && continued)
-      notify({
-        message: t('self.home.switched', [titleOf(continued, s.catalog)]),
-        undo: () => store.undoContinue(continued, draft),
-      });
-    show('workout');
   }
-  const move = w?.exercises.find((e) => e.sets.some((s) => !s.completed_at)) ?? w?.exercises.at(-1);
+  const begin: Begin = (ids, name, dayId, past, repeat) =>
+    openWorkout(start(uuid.v4(), ids, Date.now(), repeat ? [repeat] : history(s), name, past, dayId));
+  const [expanded, setExpanded] = useState<string>();
+  const move =
+    w?.exercises.find((e) => e.exercise_id === expanded) ??
+    w?.exercises.find((e) => e.sets.some((s) => !s.completed_at)) ??
+    w?.exercises.at(-1);
   if (s.choice)
     return (
       <Screen>
@@ -114,9 +110,10 @@ export function SelfRoot() {
           w={w}
           openPicker={openPicker}
           busy={setBusy}
+          onExpand={setExpanded}
           notify={notify}
           collapse={() => show('tabs')}
-          finished={(id, before, filled) => {
+          finished={(id, undo, filled) => {
             setResult(id);
             show('reward');
             notify(
@@ -124,7 +121,7 @@ export function SelfRoot() {
                 ? {
                     message: t('self.workout.filled', [filled]),
                     undo: async () => {
-                      await store.restore(before);
+                      if (!(await undo())) return;
                       show('workout');
                     },
                   }
@@ -136,7 +133,7 @@ export function SelfRoot() {
         <Completion w={done} review={screen === 'review'} report={() => show('review')} home={home} />
       ) : (
         <Shell
-          reopen={reopen}
+          reopen={openWorkout}
           notify={notify}
           tab={tab}
           setTab={setTab}

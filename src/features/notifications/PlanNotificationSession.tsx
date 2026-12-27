@@ -1,3 +1,4 @@
+import { openStudentNotification } from './open-student';
 import { SelfContext } from '@/features/self-train/context';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
@@ -23,11 +24,7 @@ export function PlanNotificationSession() {
     const studentId = currentStudent();
     if (!studentId) return;
     const open = (path: '/(student)/training' | '/(student)/chat') => {
-      if (self && (self.snapshot().mode === 'self' || self.snapshot().choice)) {
-        void self.choose('coached').then(() => requestAnimationFrame(() => {
-          if (currentStudent() === studentId) router.navigate(path);
-        }));
-      } else router.navigate(path);
+      void openStudentNotification(self, studentId, () => router.navigate(path)).catch(() => undefined);
     };
     return startPlanNotifications({
       studentId, currentStudent,

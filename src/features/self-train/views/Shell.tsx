@@ -6,10 +6,10 @@ import { MeetPRMark, useColors } from '@/design';
 import { mondayOf, offsetDate } from '@/domain/plan/week-strip';
 import { getLocale, t } from '@/i18n';
 import { durationText } from '@/features/settings/rest-timer';
-import { workoutDate, topSet } from '../calculations';
+import { autoName, workoutDate, topSet } from '../calculations';
 import { checked, prefill, elapsed, type Workout } from '../engine';
 import { useSelf } from '../context';
-import { history } from '../store';
+import { DAY_LIMIT, history } from '../store';
 import { successful } from '../history';
 
 import {
@@ -148,30 +148,43 @@ export function Shell({ reopen, notify, tab, setTab, begin, resume, openPicker }
   const [refreshing, setRefreshing] = useState(false);
   const [month, setMonth] = useState<string>();
   const [selected, setSelected] = useState<string>();
-  const list = useMemo(() => history(s), [s]);
+  const list = history(s);
   const today = workoutDate();
   const monday = mondayOf(today);
   const locked = w && checked(w).length > 0;
   const pause = w?.pausedAt != null;
   const toggle = () => store.act({ type: pause ? 'resume' : 'pause' });
-  const days = s.days.map((d) => ({ ...d, last: list.find((x) => titleOf(x, catalog) === d.name) }));
-  for (const item of list) {
-    const name = titleOf(item, catalog);
-    if (
-      !days.some((d) => d.name === name) &&
-      (item.name || catalog[item.exercises[0]?.exercise_id]?.main_lift_family)
-    )
-      days.push({
-        id: item.id,
-        name,
-        position: days.length,
-        exercise_ids: item.exercises.map((e) => e.exercise_id),
-        last: item,
-      });
-  }
+  const locale = getLocale();
+  const days = useMemo(() => {
+    const latest = new Map<string, Workout>();
+    for (const item of list) {
+      const name = titleOf(item, catalog);
+      if (!latest.has(name)) latest.set(name, item);
+    }
+    const rows = s.days.map((d) => {
+      const automatic = autoName(d.exercise_ids.map((key) => catalog[key]).filter(Boolean));
+      const name = locale === 'en' && automatic.slice(0, 12) === d.name ? automatic : d.name;
+      return { ...d, name, last: latest.get(name) };
+    });
+    const saved = new Set(rows.map((d) => d.name));
+    for (const [name, item] of latest) {
+      if (!saved.has(name) && (item.name || catalog[item.exercises[0]?.exercise_id]?.main_lift_family))
+        rows.push({
+          id: item.id,
+          name,
+          position: rows.length,
+          exercise_ids: item.exercises.map((e) => e.exercise_id),
+          last: item,
+        });
+    }
+    return rows;
+  }, [list, catalog, s.days, locale]);
   const startDefault = (date?: string) => openPicker('start', (ids) => begin(ids, null, undefined, date));
   const actions = { reopen, start: startDefault, begin, resume, locked: !!locked };
-  const weekCount = list.filter((x) => x.workout_date >= monday && x.workout_date <= today).length;
+  const weekCount = useMemo(
+    () => list.filter((x) => x.workout_date >= monday && x.workout_date <= today).length,
+    [list, monday, today],
+  );
   const [trend, setTrend] = useState(false);
   const openTrend = () => setTrend(true);
   const showHistory = setSelected;
@@ -326,11 +339,14 @@ export function Shell({ reopen, notify, tab, setTab, begin, resume, openPicker }
                   const current = w && (w.dayId === id || (!w.dayId && titleOf(w, catalog) === name));
                   const top = topSet(last?.exercises[0]?.sets.filter(successful) ?? []);
                   const diff = last ? (Date.parse(today) - Date.parse(last.workout_date)) / 86400000 : 0;
-                  const play = () => begin(ids, name, id);
+                  const play = () => {
+                    const automatic = autoName(exercise_ids.map((key) => catalog[key]).filter(Boolean));
+                    return begin(ids, name === automatic ? null : name, id);
+                  };
                   const day = s.days.find((d) => d.id === id);
                   async function remove() {
                     if (!day) return;
-                    await store.setDay(id, null);
+                    if (!(await store.setDay(id, null))) return;
                     notify({ message: t('self.home.deleted', [name]), undo: () => store.setDay(id, day) });
                   }
                   const row = (
@@ -435,6 +451,7 @@ export function Shell({ reopen, notify, tab, setTab, begin, resume, openPicker }
               {!w && (
                 <ActionButton
                   id="new-day"
+                  disabled={s.days.length >= DAY_LIMIT}
                   title={t('self.home.newDay')}
                   icon="plus"
                   style={{ backgroundColor: c.surfaceCard, minHeight: 50 }}

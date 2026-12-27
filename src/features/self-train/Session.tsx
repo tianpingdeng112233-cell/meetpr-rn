@@ -9,7 +9,6 @@ import { memoryStorage } from '@/demo/memory-storage';
 import { SelfStore } from './store';
 import { demoState } from './demo';
 import { SelfContext } from './context';
-import { onInvitation } from './invitation';
 
 export function SelfSession({ children }: PropsWithChildren) {
   const owner = useSessionStore((s) =>
@@ -42,29 +41,26 @@ function Account({ owner, children }: PropsWithChildren<{ owner: string }>) {
     );
   });
   useEffect(() => {
-    let active = true;
     const refresh = () => void store.refresh('foreground').catch(() => undefined);
-    const unsubscribe = onInvitation(
-      () =>
-        void store.ready.then(() => {
-          if (active) return store.choose('coached');
-        }),
-    );
     refresh();
+    let background = AppState.currentState === 'background';
     const listener = AppState.addEventListener('change', (state) => {
-      if (state === 'active') refresh();
-      else void store.flush();
+      if (state === 'active') {
+        if (background) refresh();
+        background = false;
+      } else {
+        if (state === 'background') background = true;
+        void store.flush();
+      }
     });
     let offline = false;
     const network = selfDemo()
       ? undefined
       : listenForNetwork((state) => {
-          if (state.isConnected && offline) refresh();
+          if (state.isConnected && offline) void store.refresh('network').catch(() => undefined);
           offline = state.isConnected === false || state.isInternetReachable === false;
         });
     return () => {
-      active = false;
-      unsubscribe();
       listener.remove();
       network?.();
       store.stop();

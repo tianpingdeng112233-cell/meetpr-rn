@@ -1,4 +1,5 @@
 import { expect, test, beforeAll, afterAll } from '@jest/globals';
+import { start, edit, finish, durationMinutes } from '../engine';
 import vectors from '../../../../specs/140-self-train/vectors.json';
 import { setLocaleOverride } from '@/i18n';
 import {
@@ -8,7 +9,6 @@ import {
   estimate,
   rolling,
   totals,
-  minutes,
   expired,
   weekStreak,
   workoutDate,
@@ -42,11 +42,30 @@ test.each(vectors.e1rmDay.expect)('rolling $date', (row) => {
 });
 test('volume counts failures, not warm-ups', () => {
   const { sets, ...expected } = vectors.volume;
-  expect(totals(sets.map((s) => ({ is_warmup: s.warmup, weight_kg: s.w, reps: s.r })))).toMatchObject(expected);
+  expect(totals(sets.map((s) => ({ is_warmup: s.warmup, weight_kg: s.w, reps: s.r })))).toMatchObject(
+    expected,
+  );
 });
-test.each(vectors.duration)('$name', (row) => expect(minutes(row)).toBe(row.minutes));
+test.each(vectors.duration)('S4 duration $name', (row) => {
+  const w = start('duration', ['lift'], row.start * 1000, []);
+  w.paused_seconds = row.paused;
+  w.exercises[0].sets[0].reps = 1;
+  const tick = edit(w, { type: 'check', i: 0, j: 0, seconds: null }, row.lastTick * 1000);
+  const result = finish(tick, row.finish * 1000);
+  if (!('workout' in result)) throw Error('Missing workout');
+  expect(durationMinutes(result.workout)).toBe(row.minutes);
+});
 test.each(vectors.autoFinish)('$name', (row) =>
   expect(expired(row.start, row.lastTick, new Date(row.now))).toBe(row.finish),
 );
 test.each(vectors.workoutDate)('date %s', (at, date) => expect(workoutDate(new Date(at))).toBe(date));
-test.each(vectors.weekStreak)('streak $weeks', (row) => expect(weekStreak(row.dates, row.today)).toBe(row.weeks));
+test.each(vectors.weekStreak)('streak $weeks', (row) =>
+  expect(weekStreak(row.dates, row.today)).toBe(row.weeks),
+);
+
+test('English automatic name joins families with an ampersand', () => {
+  setLocaleOverride('en');
+  expect(
+    autoName(['squat', 'bench'].map((main_lift_family) => ({ main_lift_family, muscle_groups: null }))),
+  ).toBe('Squat & Bench Day');
+});

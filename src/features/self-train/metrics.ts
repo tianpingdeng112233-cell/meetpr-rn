@@ -8,7 +8,18 @@ import { estimates, records, successful, competitionFamily, type Catalog } from 
 export const lifts = ['squat', 'bench', 'deadlift'] as const;
 export type Metric = LiftFamily | 'total';
 export type Point = { date: string; value: number };
+type CachedStrength = { catalog: Catalog; entries: PrEntry[]; data: ReturnType<typeof buildStrength> };
+const manual = new WeakMap<Workout[], CachedStrength>();
+const calculated = new WeakMap<Workout[], CachedStrength>();
 export function strength(list: Workout[], catalog: Catalog, entries: PrEntry[], pr: boolean) {
+  const cache = pr ? manual : calculated;
+  const cached = cache.get(list);
+  if (cached && cached.catalog === catalog && (!pr || cached.entries === entries)) return cached.data;
+  const data = buildStrength(list, catalog, entries, pr);
+  cache.set(list, { catalog, entries, data });
+  return data;
+}
+function buildStrength(list: Workout[], catalog: Catalog, entries: PrEntry[], pr: boolean) {
   const events = pr
     ? {
         squat: records(list, catalog, entries, 'squat').points,
@@ -83,12 +94,20 @@ export function periodStats(
       last: values.length > 1 ? values[values.length - 1] : null,
     };
   });
-  const full = changes.every((c) => c.last !== null);
-  changes.push({
-    key: 'total',
-    first: full ? changes.reduce((n, c) => n + c.first!, 0) : null,
-    last: full ? changes.reduce((n, c) => n + c.last!, 0) : null,
-  });
+  let first: number | null = null,
+    last: number | null = null;
+  for (
+    let date = annual ? prefix + '-01-01' : prefix + '-01';
+    date.startsWith(prefix) && date <= today;
+    date = offsetDate(date, 1)
+  ) {
+    const { total } = rolling(points, date);
+    if (total !== null) {
+      first ??= total;
+      last = total;
+    }
+  }
+  changes.push({ key: 'total', first, last });
   const rows = [];
   if (annual) {
     for (let m = 1; m <= 12; m++) {
@@ -96,7 +115,7 @@ export function periodStats(
       if (data.length) rows.push({ period: String(m), ...summary(data) });
     }
   } else {
-    for (let start = month + '-01'; start.startsWith(month) && start <= today; ) {
+    for (let start = month + '-01'; start.startsWith(month) && start <= today;) {
       let end = offsetDate(mondayOf(start), 6);
       if (!end.startsWith(month)) end = offsetDate(end, -Number(end.slice(-2)));
       rows.push({

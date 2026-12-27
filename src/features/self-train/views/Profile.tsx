@@ -4,7 +4,6 @@ import { useState } from 'react';
 import { Modal, Pressable, View, useWindowDimensions } from 'react-native';
 import { useSessionStore } from '@/api/session';
 import { useColors } from '@/design';
-import { localDateText } from '@/domain/plan/workout-date-policy';
 import { ExportDataSheet } from '@/features/account/AccountSecuritySection';
 import { profileIdentity } from '@/features/profile/model';
 import { t } from '@/i18n';
@@ -38,7 +37,7 @@ export function Profile({ list }: { list: Workout[] }) {
   const { width, fontScale } = useWindowDimensions();
   const stacked = width / fontScale < 335;
   const today = workoutDate();
-  const pr = strength(list, catalog, entries, true).at(localDateText(new Date()));
+  const pr = strength(list, catalog, entries, true).at(today);
   const stats = [
     list.length,
     weekStreak(

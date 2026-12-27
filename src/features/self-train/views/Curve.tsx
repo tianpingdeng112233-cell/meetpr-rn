@@ -9,12 +9,14 @@ import type { Point } from '../metrics';
 export function Curve({
   series,
   today,
+  endDate = today,
   mini = false,
   index,
   select,
 }: {
   series: Point[];
   today: string;
+  endDate?: string;
   mini?: boolean;
   index?: number;
   select?: (index?: number) => void;
@@ -37,7 +39,8 @@ export function Curve({
     y: (mini ? 10 : 18) + ((high - value) / (high - low || 1)) * (mini ? 46 : 128),
   }));
   const end = positions.at(-1);
-  if (end && end.x < right) positions.push({ ...end, x: right });
+  const stop = x(Date.parse(endDate));
+  if (end && end.x < stop) positions.push({ ...end, x: stop });
   const path = ghost
     ? monotonePath(
         [0, 0.25, 0.48, 0.77, 1].map((v, i) => ({

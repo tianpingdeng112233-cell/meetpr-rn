@@ -33,6 +33,7 @@ export type ApiErrorKind = 'backend' | 'server' | 'network';
 
 export const KNOWN_BACKEND_ERROR_CODES = [
   'SELF_WORKOUT_STALE',
+  'SELF_DAY_LIMIT',
   'ACCOUNT_SUSPENDED',
   'CONTENT_BLOCKED',
   'AUTH_INVALID_CREDENTIALS',

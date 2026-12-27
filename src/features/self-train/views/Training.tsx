@@ -14,6 +14,7 @@ import {
 import { font, useColors, GradientFill } from '@/design';
 import { NumberPad } from '@/design/NumberPad';
 import { t } from '@/i18n';
+import { RIR_KEYS } from '@/features/training/constants';
 import { effortExplainerFor } from '@/features/training/effort-explainer';
 import { allowRecorder } from '@/features/permissions/recording-permission';
 import { CameraRecorder } from '@/features/training/video-upload/CameraRecorder';
@@ -21,7 +22,7 @@ import { readRestPreference } from '@/features/settings/storage';
 import { durationText, defaultRestPreference } from '@/features/settings/rest-timer';
 import { resolveRestSeconds } from '@/features/training/policy';
 import { useSelf } from '../context';
-import { history } from '../store';
+import { history, type Target } from '../store';
 import { elapsed, historyFor, prefill, type Workout, type Row } from '../engine';
 import { autoName, setSummary } from '../calculations';
 import {
@@ -41,13 +42,18 @@ import { Swipe } from './Swipe';
 import type { OpenPicker } from './Shell';
 
 type Field = 'weight_kg' | 'reps';
-type Focus = { i: number; j: number; field: Field };
+type Focus = Target & { key: number; field: Field };
+function rowTarget(w: Workout, i: number, j: number) {
+  const move = w.exercises[i];
+  return { workoutId: w.id, exerciseId: move.exercise_id, key: move.sets[j].key };
+}
 type Props = {
   w: Workout;
   collapse: () => void;
-  finished: (id: string, before: Workout, filled: number) => void;
+  finished: (id: string, undo: () => Promise<boolean>, filled: number) => void;
   notify: (notice: Notice) => void;
   openPicker: OpenPicker;
+  onExpand: (id?: string) => void;
   busy: (value: boolean) => void;
 };
 function NumericField({
@@ -107,11 +113,11 @@ function NumericField({
       ]}
     >
       <Label
-        bold={Boolean(s.completed_at || s.edited)}
+        bold={Boolean(s.completed_at || s.edited?.[field])}
         size={18}
         fit
         mono
-        color={s.completed_at || s.edited ? c.textPrimary : c.textMuted}
+        color={s.completed_at || s.edited?.[field] ? c.textPrimary : c.textMuted}
       >
         {text ?? s[field] ?? ''}
       </Label>
@@ -128,23 +134,32 @@ function Timer({ w }: { w: Workout }) {
     </Label>
   );
 }
-export function Training({ w, collapse, finished, notify, openPicker, busy }: Props) {
+export function Training({ w, collapse, finished, notify, openPicker, busy, onExpand }: Props) {
   const { store, state } = useSelf();
   const { catalog } = state;
   const c = useColors();
   const { height, fontScale } = useWindowDimensions();
-  const [open, expand] = useState(0);
+  const [expandedId, expand] = useState<string | undefined>(w.exercises[0]?.exercise_id);
+  const open = w.exercises.findIndex((e) => e.exercise_id === expandedId);
+  useEffect(() => {
+    onExpand(expandedId);
+    return () => onExpand(undefined);
+  }, [onExpand, expandedId]);
+  const exercise = (i: number) => ({ workoutId: w.id, exerciseId: w.exercises[i].exercise_id });
   const [focus, select] = useState<Focus>();
+  const latestInput = useRef<{ key: number; write: ReturnType<typeof store.apply> } | null>(null);
   const [input, setInput] = useState<string>();
   const [showHistory, setHistory] = useState<string>();
-  const [camera, record] = useState<{ i: number; j: number }>();
+  const [camera, record] = useState<Target>();
   const [dialog, ask] = useState(false);
   const [always, setAlways] = useState(false);
   const [drag, dragging] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const scroll = useRef<ScrollView>(null);
   const cards = useRef<number[]>([]);
-  const selected = focus && w.exercises[focus.i]?.sets[focus.j];
+  const focusedMove = w.exercises.findIndex((e) => e.exercise_id === focus?.exerciseId);
+  const focusedRow = w.exercises[focusedMove]?.sets.findIndex((s) => s.key === focus?.key) ?? -1;
+  const selected = focus && w.exercises[focusedMove]?.sets[focusedRow];
   const rows = w.exercises.flatMap((e) => e.sets);
   const missing = rows.filter((s) => !s.completed_at).length;
   const p = progress(w);
@@ -154,11 +169,11 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
     select(undefined);
     setInput(undefined);
   };
-  const pad = (i: number, j: number, field: Field) => {
+  const pad = (target: ReturnType<typeof rowTarget>, field: Field) => {
     Keyboard.dismiss();
-    expand(i);
+    expand(target.exerciseId);
     setInput(undefined);
-    select({ i, j, field });
+    select({ ...target, field });
   };
   useEffect(() => {
     busy(!!focus || !!camera || dialog || !!showHistory || editingName);
@@ -172,36 +187,35 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
     });
     return () => sub.remove();
   }, [focus, collapse]);
-  const add = async (i: number) => {
-    const before = w.exercises[i].sets.length;
-    await store.act({ type: 'addSet', i });
-    pad(i, before, 'weight_kg');
+  const add = async (index: number, field: Field = 'weight_kg') => {
+    const result = await store.apply(exercise(index), (i) => ({ type: 'addSet', i }));
+    if (result && result.after !== result.before)
+      pad(rowTarget(result.after, result.i, result.after.exercises[result.i].sets.length - 1), field);
   };
-  const check = async (i: number, j: number, commit = false) => {
-    const latest = store.snapshot().active;
-    if (!latest || latest.id !== w.id) return;
-    const e = latest.exercises[i],
-      s = e.sets[j];
-    if (s.reps === null) {
-      pad(i, j, 'reps');
+  const check = async (target: ReturnType<typeof rowTarget>, commit = false) => {
+    const input = latestInput.current;
+    if (input?.key === target.key && !(await input.write)) {
+      if (input === latestInput.current) {
+        latestInput.current = null;
+        closePad();
+      }
       return;
     }
-    closePad();
-    if (commit && s.completed_at) return;
-    const preference =
-      s.completed_at || w.backfilled
-        ? undefined
-        : await readRestPreference(store.owner).catch(() => defaultRestPreference);
-    if (store.snapshot().active?.id !== w.id) return;
-    await store.act({
-      type: 'check',
-      i,
-      j,
-      seconds: preference
-        ? resolveRestSeconds({ preference, accessory: !catalog[e.exercise_id]?.main_lift_family })
-        : null,
-      body: exerciseTitle(catalog, e.exercise_id),
+    const preference = await readRestPreference(store.owner).catch(() => defaultRestPreference);
+    const result = await store.apply(target, (i, j, latest) => {
+      const row = latest.exercises[i].sets[j];
+      if (row.reps === null || (commit && row.completed_at)) return;
+      return {
+        type: 'check',
+        i,
+        j,
+        seconds: resolveRestSeconds({ preference, accessory: !catalog[target.exerciseId]?.main_lift_family }),
+        body: exerciseTitle(catalog, target.exerciseId),
+      };
     });
+    if (!result) return;
+    if (result.before.exercises[result.i].sets[result.j].reps === null) pad(target, 'reps');
+    else closePad();
   };
   const complete = async () => {
     ask(false);
@@ -209,6 +223,7 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
     if (!result) return;
     if ('missing' in result) {
       let [i, j] = result.missing;
+      const w = result.before;
       if (!w.exercises.length) {
         notify({ message: t('self.workout.noExercise') });
         return;
@@ -216,29 +231,34 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
       if (!w.exercises[i]?.sets.length) {
         i = w.exercises.findIndex((e) => e.sets.length);
         if (i < 0) {
-          i = 0;
-          await store.act({ type: 'addSet', i });
+          await add(0, 'reps');
+          return;
         }
         j = 0;
       }
-      pad(i, j, 'reps');
+      pad(rowTarget(w, i, j), 'reps');
       notify({ message: t('self.workout.fillReps') });
-    } else finished(w.id, w, result.filled);
+    } else finished(w.id, result.undo, result.filled);
   };
   const remove = async (i: number, j?: number) => {
     closePad();
-    await store.act(j === undefined ? { type: 'remove', i } : { type: 'removeSet', i, j });
-    if (j === undefined) expand(Math.max(0, i - 1));
+    const result = await store.apply(j === undefined ? exercise(i) : rowTarget(w, i, j), (index, row) =>
+      j === undefined ? { type: 'remove', i: index } : { type: 'removeSet', i: index, j: row },
+    );
+    if (!result) return;
+    if (j === undefined) expand(result.after.exercises[Math.max(0, result.i - 1)]?.exercise_id);
     notify({
       message:
         j === undefined
           ? t('self.workout.removed', [exerciseTitle(catalog, w.exercises[i].exercise_id)])
           : t('self.workout.setDeleted'),
-      undo: () => void store.undoRemoval(w, i, j),
+      undo: () => void store.undoRemoval(result.before, result.i, j === undefined ? undefined : result.j),
     });
   };
   const historyRows = showHistory ? historyFor(list, showHistory) : [];
-  const activeRow = camera && w.exercises[camera.i]?.sets[camera.j];
+  const activeRow =
+    camera &&
+    w.exercises.find((e) => e.exercise_id === camera.exerciseId)?.sets.find((s) => s.key === camera.key);
   const desc = selected?.rpe
     ? effortExplainerFor('rpe').rows.find(
         (r) => r.value === String(selected.rpe) || (selected.rpe === 6 && r.value === '5–6'),
@@ -248,7 +268,7 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
   const position = () => {
     if (focus)
       scroll.current?.scrollTo({
-        y: Math.max(0, (cards.current[focus.i] ?? 0) + focus.j * 56 - 8),
+        y: Math.max(0, (cards.current[focusedMove] ?? 0) + focusedRow * 56 - 8),
         animated: false,
       });
   };
@@ -300,7 +320,7 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
                 text: t('self.workout.discard'),
                 style: 'destructive',
                 onPress: async () => {
-                  await store.discard();
+                  if (!(await store.discard())) return;
                   collapse();
                   notify({ message: t('self.workout.discarded') });
                 },
@@ -357,18 +377,21 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
                   dragging={(v) => {
                     dragging(v);
                     if (v) {
-                      expand(i);
+                      expand(e.exercise_id);
                       closePad();
                     }
                   }}
                   toggle={() => {
                     closePad();
-                    expand(expanded ? -1 : i);
+                    expand(expanded ? undefined : e.exercise_id);
                   }}
                   move={(offset) => {
-                    const to = Math.min(w.exercises.length - 1, Math.max(0, i + offset));
-                    void store.act({ type: 'move', i, to });
-                    expand(to);
+                    void store.apply(exercise(i), (index) => ({
+                      type: 'move',
+                      i: index,
+                      to: Math.max(0, index + offset),
+                    }));
+                    expand(e.exercise_id);
                   }}
                 >
                   <View style={[layout.row, { minHeight: 38 }]}>
@@ -402,10 +425,12 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
                       onFocus={closePad}
                       placeholderTextColor={c.textMuted}
                       style={{ padding: 0, minHeight: 34, ...font.body(14), color: c.textPrimary }}
-                      onChangeText={(note) => void store.act({ type: 'note', i, note })}
+                      onChangeText={(note) =>
+                        void store.apply(exercise(i), (index) => ({ type: 'note', i: index, note }))
+                      }
                     />
                     {e.sets.map((s, j) => {
-                      const active = focus?.i === i && focus.j === j;
+                      const active = focus?.key === s.key && focus.exerciseId === e.exercise_id;
                       const ordinal = e.sets.slice(0, j + 1).filter((r) => !r.is_warmup).length;
                       const tint = s.completed_at
                         ? s.reps
@@ -425,7 +450,7 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
                               accessibilityState={{ checked: !!s.completed_at }}
                               testID={'check-' + s.key}
                               hitSlop={5}
-                              onPress={() => check(i, j)}
+                              onPress={() => check(rowTarget(w, i, j))}
                               style={[
                                 layout.middle,
                                 {
@@ -453,7 +478,7 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
                                 s={s}
                                 active={active}
                                 text={active && field === f ? input : undefined}
-                                tap={() => pad(i, j, f)}
+                                tap={() => pad(rowTarget(w, i, j), f)}
                               />
                             ))}
                             <Pressable
@@ -462,7 +487,7 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
                               accessibilityLabel={t('self.record.button')}
                               onPress={async () => {
                                 closePad();
-                                if (await allowRecorder()) record({ i, j });
+                                if (await allowRecorder()) record(rowTarget(w, i, j));
                               }}
                               style={[
                                 layout.middle,
@@ -538,26 +563,41 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
             initialValue={String(selected[field] ?? '')}
             effortKind="rpe"
             effortText={String(selected.rpe ?? '')}
-            exerciseName={exerciseTitle(catalog, w.exercises[focus.i].exercise_id)}
+            exerciseName={exerciseTitle(catalog, w.exercises[focusedMove].exercise_id)}
             commitTitle={t('self.workout.complete')}
             commitTestID="pad-done"
             onCancel={closePad}
-            addSetDisabled={w.exercises[focus.i].sets.length >= 50}
-            onAddSet={() => add(focus.i)}
-            onFill={(d) => void store.act({ ...focus, type: 'fill', direction: d === 'up' ? -1 : 1 })}
+            addSetDisabled={w.exercises[focusedMove].sets.length >= 50}
+            onAddSet={() => add(focusedMove)}
+            onFill={(d) =>
+              void store.apply(focus, (i, j) => ({
+                i,
+                j,
+                field,
+                type: 'fill',
+                direction: d === 'up' ? -1 : 1,
+              }))
+            }
             onChangeText={(v) => {
               if (Number(v) > 999.99) return;
               setInput(v);
-              void store.act({ ...focus, type: 'set', values: { [field]: v === '' ? null : Number(v) } });
+              const write = store.apply(focus, (i, j) => ({
+                i,
+                j,
+                type: 'set',
+                values: { [field]: v === '' ? null : Number(v) },
+              }));
+              latestInput.current = { key: focus.key, write };
             }}
             onPickEffort={(v) =>
-              void store.act({
-                ...focus,
+              void store.apply(focus, (i, j, latest) => ({
+                i,
+                j,
                 type: 'set',
-                values: { rpe: selected.rpe === Number(v) ? null : Number(v) },
-              })
+                values: { rpe: latest.exercises[i].sets[j].rpe === Number(v) ? null : Number(v) },
+              }))
             }
-            onCommit={() => check(focus.i, focus.j, true)}
+            onCommit={() => check(focus, true)}
             header={() => (
               <View style={[layout.row, { gap: 4, flexWrap: 'wrap' }]}>
                 <Label size={14} bold>
@@ -565,19 +605,29 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
                 </Label>
                 <Help kind="rpe" />
                 <Label size={12} color={selected.rpe ? c.goldText : c.textMuted}>
-                  {desc ? t(desc.copy) : selected.rpe ? String(selected.rpe) : t('self.workout.optional')}
+                  {desc
+                    ? t(desc.copy)
+                    : selected.rpe
+                      ? t(RIR_KEYS[selected.rpe as keyof typeof RIR_KEYS])
+                      : t('self.workout.optional')}
                 </Label>
                 <Label size={12} lines={1} style={{ flex: 1 }}>
-                  {!selected.rpe ? exerciseTitle(catalog, w.exercises[focus.i].exercise_id) + ' · ' : ''}
+                  {!selected.rpe ? exerciseTitle(catalog, w.exercises[focusedMove].exercise_id) + ' · ' : ''}
                   {selected.is_warmup
                     ? t('self.workout.warmupSet')
                     : t('self.workout.setN', [
-                        w.exercises[focus.i].sets.slice(0, focus.j + 1).filter((s) => !s.is_warmup).length,
+                        w.exercises[focusedMove].sets.slice(0, focusedRow + 1).filter((s) => !s.is_warmup)
+                          .length,
                       ])}
                 </Label>
                 <Pressable
                   onPress={() =>
-                    void store.act({ ...focus, type: 'set', values: { is_warmup: !selected.is_warmup } })
+                    void store.apply(focus, (i, j, latest) => ({
+                      i,
+                      j,
+                      type: 'set',
+                      values: { is_warmup: !latest.exercises[i].sets[j].is_warmup },
+                    }))
                   }
                   style={[
                     layout.middle,
@@ -720,13 +770,13 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
       {camera && activeRow && (
         <CameraRecorder
           badge={{
-            exerciseName: exerciseTitle(catalog, w.exercises[camera.i].exercise_id),
+            exerciseName: exerciseTitle(catalog, camera.exerciseId),
             weightKg: activeRow.weight_kg,
             reps: activeRow.reps,
           }}
           onClose={() => record(undefined)}
           onSavedToAlbum={() => {
-            void store.act({ type: 'set', ...camera, values: { saved: true } });
+            void store.apply(camera, (i, j) => ({ type: 'set', i, j, values: { saved: true } }));
             record(undefined);
             notify({ message: t('self.workout.savedVideo') });
           }}

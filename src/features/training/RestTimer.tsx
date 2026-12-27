@@ -322,7 +322,10 @@ export function RestTimer({
   }, [completionSignal, session]);
 
   useEffect(() => {
-    if (savedRest !== undefined) session.restore(savedRest);
+    if (savedRest === undefined) return;
+    session.restore(savedRest);
+    const restored = session.deadline();
+    if (savedRest && restored?.end !== savedRest.end) deadlineListener.current?.(restored);
   }, [session, savedRest]);
   const context = timerContext({ dayId, exerciseId, accessory });
   const start = useCallback(

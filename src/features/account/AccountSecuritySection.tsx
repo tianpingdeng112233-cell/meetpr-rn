@@ -1,4 +1,5 @@
-import { SelfContext } from '@/features/self-train/context';
+import { PendingSetsSignOut } from '@/features/training/set-sync/PendingSetsSignOut';
+import { CoachQueuesPaused, SelfContext } from '@/features/self-train/context';
 import { UnbindCoachRow } from './UnbindCoachRow';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, ToastAndroid } from 'react-native';
@@ -19,10 +20,11 @@ import { ProfilePageRow } from '@/features/profile/ProfilePage';
 import { csvFileName, trainingLogCSV } from './csv';
 type Action = 'password' | 'export' | 'delete';
 export function AccountSecuritySection({ studentId }: { studentId: string }) {
+  const paused=useContext(CoachQueuesPaused);
   const coached = useSessionStore(state => state.user?.role === 'coached_student');
   const [action, setAction] = useState<Action | null>(null);
   return <>
-    <MyProfileGroupCard><ProfilePageRow singleLine title={t('student.accountSecuritySheets.copy001')} onPress={() => setAction('password')} /><MyProfileDivider inset /><ProfilePageRow singleLine title={t('student.accountSecuritySheets.copy002')} onPress={() => setAction('export')} /><MyProfileDivider inset />{coached ? <UnbindCoachRow studentId={studentId} /> : null}<ProfilePageRow singleLine danger title={t('student.accountSecuritySheets.copy003')} onPress={() => setAction('delete')} /></MyProfileGroupCard>
+    <MyProfileGroupCard><ProfilePageRow singleLine title={t('student.accountSecuritySheets.copy001')} onPress={() => setAction('password')} /><MyProfileDivider inset /><ProfilePageRow singleLine title={t('student.accountSecuritySheets.copy002')} onPress={() => setAction('export')} /><MyProfileDivider inset />{coached && !paused ? <UnbindCoachRow studentId={studentId} /> : null}<ProfilePageRow singleLine danger title={t('student.accountSecuritySheets.copy003')} onPress={() => setAction('delete')} /></MyProfileGroupCard>
     {action === 'password' ? <ChangePasswordSheet onClose={() => setAction(null)} /> : null}
     {action === 'export' ? <ExportDataSheet studentId={studentId} onClose={() => setAction(null)} /> : null}
     {action === 'delete' ? <DeleteAccountScreen onClose={() => setAction(null)} /> : null}
@@ -74,7 +76,9 @@ function DeleteAccountScreen({ onClose }: { onClose: () => void }) {
     {(['student.accountSecuritySheets.copy006', 'student.accountSecuritySheets.copy007', 'student.accountSecuritySheets.copy008', 'student.accountSecuritySheets.copy009'] as const).map((key) => <ProfileText key={key}>• {t(key)}</ProfileText>)}
     <TextField label={t('student.accountSecuritySheets.copy010', [required])} value={word} onChangeText={setWord} autoCapitalize="none" autoCorrect={false} editable={!busy} />
     {error ? <ProfileText error>{t('student.accountSecurityViewModels.copy002')}</ProfileText> : null}
-    <AppButton variant="danger" label={t(busy ? 'student.accountSecuritySheets.copy011' : 'student.accountSecuritySheets.copy012')} disabled={word !== required || busy} onPress={() => void submit()} />
+    <PendingSetsSignOut onDelete={submit} Trigger={({ request }) =>
+      <AppButton variant="danger" label={t(busy ? 'student.accountSecuritySheets.copy011' : 'student.accountSecuritySheets.copy012')} disabled={word !== required || busy} onPress={request} />
+    } />
   </ProfileModal>;
 }
 export function ExportDataSheet({ studentId, onClose }: { studentId: string; onClose: () => void }) {

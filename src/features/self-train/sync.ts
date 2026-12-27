@@ -17,12 +17,14 @@ export type State = {
   mode: Mode;
   modePending: boolean;
   active: Workout | null;
+  drafts: Record<string, { date: string; exercises: Workout['exercises'] }>;
   workouts: Record<string, Workout>;
   coached: Workout[];
   catalog: Catalog;
   days: Day[];
   entries: PrEntry[];
   cursor: number;
+  deleted: Record<string, number>;
   pending: Record<string, number>;
   daysPending: Record<string, Day | null>;
   prPending: Record<string, PrEntry>;
@@ -36,6 +38,7 @@ export function initial(): State {
     mode: 'coached',
     modePending: false,
     active: null,
+    drafts: {},
     workouts: {},
     coached: [],
     catalog: {},
@@ -43,6 +46,7 @@ export function initial(): State {
     entries: [],
     cursor: 0,
     pending: {},
+    deleted: {},
     daysPending: {},
     prPending: {},
     always: false,
@@ -70,7 +74,9 @@ export function local(s: State, id: string) {
 }
 export function accept(s: State, c: Change, force = false): State {
   const old = local(s, c.id);
-  if (!force && (s.pending[c.id] || (old && old.revision >= c.revision))) return s;
+  if (s.active?.id === c.id) return s;
+  if (!force && (s.deleted[c.id] >= c.revision || s.pending[c.id] || (old && old.revision >= c.revision)))
+    return s;
   const workouts = { ...s.workouts },
     pending = { ...s.pending };
   delete pending[c.id];
@@ -79,10 +85,13 @@ export function accept(s: State, c: Change, force = false): State {
   if (!('deleted' in c)) {
     const w = fromWire(c);
     if (w.finished_at) workouts[c.id] = w;
-    else if (!active || (Date.parse(w.started_at) > Date.parse(active.started_at) && !pending[active.id]))
-      active = w;
+    else if (!active && !old) active = w;
+    else if (w.exercises.some((e) => e.sets.length)) workouts[c.id] = w;
   }
-  return { ...s, active, pending, workouts };
+  const deleted = 'deleted' in c ? { ...s.deleted, [c.id]: c.revision } : s.deleted;
+  const drafts = { ...s.drafts };
+  delete drafts[c.id];
+  return { ...s, active, pending, workouts, deleted, drafts };
 }
 export async function sendWorkout(api: typeof selfApi, s: State, id: string) {
   const w = local(s, id);
@@ -112,49 +121,4 @@ export async function sendWorkout(api: typeof selfApi, s: State, id: string) {
     delete pending[id];
     return { ...latest, pending };
   };
-}
-export type Disk = {
-  getItem(key: string): Promise<string | null>;
-  multiSet(pairs: [string, string][]): Promise<unknown>;
-};
-// Keep large history/catalog rows out of the hot path and under Android's CursorWindow limit.
-const large = ['catalog', 'workouts', 'coached'] as const;
-export class Storage {
-  constructor(
-    private prefix: string,
-    private disk: Disk,
-  ) {}
-  private sizes: Record<string, number> = {};
-  async read() {
-    const raw = await this.disk.getItem(this.prefix);
-    if (!raw) return initial();
-    const { sizes, ...data } = JSON.parse(raw);
-    this.sizes = sizes;
-    for (const field of large) {
-      const n = sizes[field] ?? 0;
-      if (!n) continue;
-      const parts = await Promise.all(
-        Array.from({ length: n }, (_, i) => this.disk.getItem(this.prefix + '.' + field + i)),
-      );
-      if (parts.some((p) => p === null)) throw Error('Incomplete self-train storage');
-      data[field] = JSON.parse(parts.join(''));
-    }
-    return { ...initial(), ...data, choice: false } as State;
-  }
-  async write(old: State, next: State) {
-    const sizes = { ...this.sizes };
-    const rows: [string, string][] = [];
-    const { catalog, workouts, coached, ...data } = next;
-    for (const field of large) {
-      if (old[field] === next[field] && sizes[field]) continue;
-      const json = JSON.stringify({ catalog, workouts, coached }[field]);
-      const length = 250000;
-      sizes[field] = Math.ceil(json.length / length);
-      for (let i = 0; i < Math.max(this.sizes[field] ?? 0, sizes[field]); i++)
-        rows.push([this.prefix + '.' + field + i, json.slice(i * length, (i + 1) * length)]);
-    }
-    rows.push([this.prefix, JSON.stringify({ ...data, sizes })]);
-    await this.disk.multiSet(rows);
-    this.sizes = sizes;
-  }
 }

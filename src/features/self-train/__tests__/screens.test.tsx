@@ -1,8 +1,11 @@
+import { test, expect, jest, afterEach, beforeEach } from '@jest/globals';
+import { Curve } from '../views/Curve';
+import { Swipe } from '../views/Swipe';
+import { RestTimer } from '../../training/RestTimer';
 import { workoutDate } from '../calculations';
 import { offsetDate } from '@/domain/plan/week-strip';
-import { test, expect, jest, afterEach, beforeEach } from '@jest/globals';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { Dimensions, Text } from 'react-native';
+import { Dimensions, Text, TextInput } from 'react-native';
 import { setLocaleOverride, t } from '@/i18n';
 import { SelfStore } from '../store';
 import { demoState } from '../demo';
@@ -72,7 +75,7 @@ test('choice → home → workout → keyboard → check → medal → review �
   });
   await press('pad-done');
   expect(store.snapshot().active?.exercises[0].sets[0].reps).toBe(5);
-  if (!store.snapshot().active?.exercises[0].sets[0].completed_at) await press('check-0');
+  expect(store.snapshot().active?.exercises[0].sets[0].completed_at).toBeTruthy();
   await press('finish');
   await press('complete-all');
   expect(texts()).toContain('今日训练完成');
@@ -529,4 +532,188 @@ test('PR scrubbing restores the latest manual value and stats have an empty year
   );
   await press('stats-month-12');
   expect(texts()).toContain(t('self.stats.emptyYear'));
+});
+
+test('P4 new day is disabled at fifty saved days and the store refuses another', async () => {
+  await store.choose('self');
+  const day = store.snapshot().days[0];
+  for (let i = 2; i <= 50; i++) await store.setDay('day' + i, { ...day, id: 'day' + i });
+  await mount();
+  expect(tree.root.findByProps({ testID: 'new-day' }).props.disabled).toBe(true);
+  expect(store.snapshot().days).toHaveLength(50);
+});
+
+test('P19 cleared PR stops at the clear date without a gain to today', async () => {
+  await store.choose('self');
+  for (const [date, kg] of [
+    ['20', 100],
+    ['21', 110],
+    ['22', 0],
+  ] as const)
+    await store.setPR('bench', kg, new Date('2026-12-' + date + 'T12:00:00'));
+  await mount();
+  await press('tab-profile');
+  await press('profile-pr');
+  await press('trend-bench');
+  expect(texts()).not.toContain('至今');
+  expect(tree.root.findByType(Curve).props.endDate).toBe('2026-12-22');
+});
+
+test('P18 active list shows unchecked numbers and the title returns to training', async () => {
+  await store.choose('self');
+  await store.replace(start('active', ['demo-0'], Date.now(), [], 'Draft'));
+  await store.act({ type: 'set', i: 0, j: 0, values: { weight_kg: 123, reps: 4 } });
+  await mount();
+  await press('tab-history');
+  await press('calendar-mode');
+  await press('mode-list');
+  expect(texts()).toContain('123');
+  await press('history-title-active');
+  expect(texts()).toContain('加一组');
+});
+
+test('P20 selected RPE 6.5 explains remaining reps', async () => {
+  await store.choose('self');
+  await mount();
+  await press('play-day0');
+  await press('reps-0');
+  await press('effort-preset-6.5');
+  expect(texts()).toContain(t('student.setEntryRpe.copy004'));
+});
+
+test('S3 pressing Done in the same turn as the digit checks once', async () => {
+  await store.choose('self');
+  await mount();
+  await press('play-day0');
+  await press('reps-0');
+  await act(async () => {
+    tree.root.findByProps({ accessibilityLabel: '5' }).props.onPress();
+    await tree.root.findByProps({ testID: 'pad-done' }).props.onPress();
+  });
+  const row = store.snapshot().active!.exercises[0].sets[0];
+  expect(row.reps).toBe(5);
+  expect(row.completed_at).toBeTruthy();
+});
+
+test('P6 keyboard keeps the second row through undo of the first', async () => {
+  await store.choose('self');
+  await store.replace(start('two', ['demo-0'], Date.now(), []));
+  await store.act({ type: 'addSet', i: 0 });
+  await mount();
+  await press('return');
+  await act(async () =>
+    tree.root
+      .findAllByType(Swipe)
+      .find((node) => !node.props.move)!
+      .props.remove(),
+  );
+  await press('reps-1');
+  await press('undo');
+  await act(async () => tree.root.findByProps({ accessibilityLabel: '5' }).props.onPress());
+  await press('pad-done');
+  const rows = store.snapshot().active!.exercises[0].sets;
+  expect(rows.map((r) => r.reps)).toEqual([null, 5]);
+  expect(rows[1].completed_at).toBeTruthy();
+});
+
+test('P7 undo completion and removal include edits queued just before the action', async () => {
+  await store.choose('self');
+  await store.replace(start('note', ['demo-0'], Date.now(), []));
+  await store.act({ type: 'set', i: 0, j: 0, values: { reps: 3 } });
+  await store.setAlways(true);
+  await mount();
+  await press('return');
+  const note = () =>
+    tree.root.findAllByType(TextInput).find((n) => n.props.placeholder === t('self.workout.note'))!;
+  await act(async () => {
+    note().props.onChangeText('new');
+    tree.root.findByProps({ testID: 'finish' }).props.onPress();
+  });
+  await press('undo');
+  expect(store.snapshot().active?.exercises[0].note).toBe('new');
+  await act(async () => {
+    note().props.onChangeText('later');
+    await tree.root
+      .findAllByType(Swipe)
+      .find((n) => n.props.move)!
+      .props.remove();
+  });
+  await press('undo');
+  expect(store.snapshot().active?.exercises[0].note).toBe('later');
+});
+
+test('P21 standby ring follows the expanded accessory', async () => {
+  await store.choose('self');
+  await store.replace(start('ring', ['demo-0', 'demo-3'], Date.now(), []));
+  await mount();
+  await press('return');
+  await act(async () =>
+    tree.root
+      .findAllByType(Swipe)
+      .filter((n) => n.props.move)[1]
+      .props.toggle(),
+  );
+  expect(tree.root.findByType(RestTimer).props.accessory).toBe(true);
+});
+
+test('P14 automatic day name on medal reflects only moves actually trained', async () => {
+  await store.choose('self');
+  await mount();
+  await press('play-day0');
+  await act(async () => {
+    await store.act({ type: 'set', i: 1, j: 0, values: { reps: 3 } });
+  });
+  await press('finish');
+  await press('complete-all');
+  expect(texts()).toContain('卧推日');
+  expect(texts()).not.toContain('深蹲卧推日');
+});
+
+test('P7 switching and undo keep queued local edits', async () => {
+  await store.choose('self');
+  await mount();
+  await press('play-day0');
+  await press('collapse');
+  await act(async () => {
+    void store.act({ type: 'note', i: 0, note: 'queued' });
+    await tree.root.findByProps({ testID: 'play-day1' }).props.onPress();
+  });
+  await press('undo');
+  expect(store.snapshot().active!.exercises[0].note).toBe('queued');
+});
+
+test('S3 failed edit cannot check the old prefilled number', async () => {
+  await store.choose('self');
+  await mount();
+  await press('play-day0');
+  await act(async () => {
+    await store.act({ type: 'set', i: 0, j: 0, values: { reps: 5 } });
+  });
+  await press('reps-0');
+  jest.mocked(AsyncStorage.multiSet).mockRejectedValueOnce(Error('full'));
+  await act(async () => {
+    tree.root.findByProps({ accessibilityLabel: '7' }).props.onPress();
+    await tree.root.findByProps({ testID: 'pad-done' }).props.onPress();
+  });
+  const row = store.snapshot().active!.exercises[0].sets[0];
+  expect(row.completed_at && row.reps === 5).toBeFalsy();
+});
+
+test('P14 English generated day stays automatic when saved and partially completed', async () => {
+  setLocaleOverride('en');
+  await store.choose('self');
+  await mount();
+  await press('new-day');
+  await press('exercise-demo-0');
+  await press('exercise-demo-1');
+  await press('picker-confirm');
+  const day = store.snapshot().days.at(-1)!;
+  await press('play-' + day.id);
+  await act(async () => {
+    await store.act({ type: 'set', i: 1, j: 0, values: { reps: 4 } });
+  });
+  await press('finish');
+  await press('complete-all');
+  expect(texts()).toContain('Bench Day');
+  expect(texts()).not.toContain('Squat');
 });

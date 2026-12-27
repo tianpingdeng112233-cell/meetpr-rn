@@ -2,7 +2,7 @@ import { calculateE1RM } from '@/domain/e1rm/calculator';
 import { E1RM_POLICY } from '@/domain/e1rm/constants';
 import type { LiftFamily } from '@/domain/e1rm/types';
 import { mondayOf, offsetDate } from '@/domain/plan/week-strip';
-import { gymDayToday as workoutDate, localDateText } from '@/domain/plan/workout-date-policy';
+import { gymDayToday as workoutDate } from '@/domain/plan/workout-date-policy';
 import { getLocale, t } from '@/i18n';
 import { exerciseCategory } from '../exercise-picker/model';
 import { categoryName } from '../exercise-picker/labels';
@@ -30,7 +30,7 @@ export function autoName(exercises: NamedExercise[], n = 1) {
     });
     labels.push(tag ? categoryName(tag) : t('student.added.tag.other'));
   }
-  return t('self.dayName.suffix', [labels.join(getLocale() === 'en' ? ' + ' : '')]);
+  return t('self.dayName.suffix', [labels.join(getLocale() === 'en' ? ' & ' : '')]);
 }
 
 type Numbers = { weight_kg: number | null; reps: number | null; is_warmup?: boolean; rpe?: number | null };
@@ -55,7 +55,7 @@ export function replay(events: PrEvent[]) {
   for (const e of [...events].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
     if (e.manual === undefined && (!e.record || e.record <= (current ?? 0))) continue;
     current = (e.manual ?? e.record) || null;
-    days.set(e.date ?? localDateText(new Date(e.at)), current);
+    days.set(e.date ?? workoutDate(new Date(e.at)), current);
   }
   return { points: Array.from(days), current };
 }
@@ -127,19 +127,6 @@ export function totals(sets: Numbers[]) {
 }
 export function endTime(lastTick: number, finish: number) {
   return finish - lastTick > 1800 ? lastTick : finish;
-}
-export function minutes({
-  start,
-  lastTick,
-  finish,
-  paused,
-}: {
-  start: number;
-  lastTick: number;
-  finish: number;
-  paused: number;
-}) {
-  return Math.max(1, Math.round((endTime(lastTick, finish) - start - paused) / 60));
 }
 export function expired(start: string, lastTick: string | null, now: Date) {
   return (

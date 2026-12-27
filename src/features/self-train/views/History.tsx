@@ -106,12 +106,12 @@ export function History({
       result[date] = {
         entries: items.map((w) => ({
           kind: 'label',
-          style: w.finished_at ? 'solid' : 'green',
+          style: w.id === active?.id ? 'green' : 'solid',
           text: titleOf(w, catalog),
           moves: moves(w, catalog),
-          onPress: w.finished_at ? open : resume,
+          onPress: w.id === active?.id ? resume : open,
         })),
-        onPress: items.some((w) => w.finished_at)
+        onPress: items.some((w) => w.id !== active?.id)
           ? open
           : items.length
             ? resume
@@ -203,8 +203,8 @@ export function History({
 
 function SetLine({ row, number, compact }: { row: Row; number: number; compact: boolean }) {
   const c = useColors();
-  const failed = row.reps === 0;
-  const color = failed ? c.danger : c.textPrimary;
+  const failed = !!row.completed_at && row.reps === 0;
+  const color = failed ? c.danger : row.completed_at ? c.textPrimary : c.textMuted;
   return (
     <View
       style={[
@@ -229,7 +229,8 @@ function SetLine({ row, number, compact }: { row: Row; number: number; compact: 
         )
       )}
       <Label size={compact ? 14 : 16} bold mono color={color} style={{ flexGrow: 1 }}>
-        {row.weight_kg ? row.weight_kg + (compact ? '' : ' kg') : t('self.workout.bodyweight')} × {row.reps}
+        {row.weight_kg ? row.weight_kg + (compact ? '' : ' kg') : t('self.workout.bodyweight')} ×{' '}
+        {row.reps ?? '—'}
       </Label>
       {row.rpe != null && (
         <Label size={compact ? 12 : 15} color={compact ? c.goldText : c.textSecondary}>
@@ -248,9 +249,9 @@ export function Day({ items, date, back, open, locked, begin, resume, start, reo
   const last = items.at(-1);
   const compact = !back;
   const multi = items.length > 1;
-  const continuing = last && !last.coached && date === today;
+  const continuing = last?.finished_at && !last.coached && date === today;
   function repeat(w: Workout) {
-    if (!w.finished_at) return resume();
+    if (w.id === active?.id) return resume();
     if (continuing) return reopen(w.id);
     return begin(
       w.exercises.filter((e) => e.sets.some((r) => r.completed_at)).map((e) => e.exercise_id),
@@ -261,11 +262,11 @@ export function Day({ items, date, back, open, locked, begin, resume, start, reo
     );
   }
   const action =
-    last && (!locked || !last.finished_at) ? (
+    last && (!locked || last.id === active?.id) ? (
       <ActionButton
         id={'repeat-' + last.id}
         title={
-          !last.finished_at
+          last.id === active?.id
             ? t('self.home.back')
             : continuing
               ? multi
@@ -302,7 +303,12 @@ export function Day({ items, date, back, open, locked, begin, resume, start, reo
         return (
           <View key={w.id} style={{ gap: 12 }}>
             <View style={[layout.row, { flexWrap: 'wrap' }]}>
-              <Pressable disabled={!compact} onPress={open} style={{ flexGrow: 1, flexShrink: 1, gap: 4 }}>
+              <Pressable
+                testID={'history-title-' + w.id}
+                disabled={!compact}
+                onPress={w.id === active?.id ? resume : open}
+                style={{ flexGrow: 1, flexShrink: 1, gap: 4 }}
+              >
                 {(compact || multi) && (
                   <Label size={18} bold>
                     {titleOf(w, catalog)}
@@ -323,7 +329,7 @@ export function Day({ items, date, back, open, locked, begin, resume, start, reo
               {compact && last === w && action}
             </View>
             {w.exercises.map((e) => {
-              const sets = e.sets.filter((row) => row.completed_at);
+              const sets = w.id === active?.id ? e.sets : e.sets.filter((row) => row.completed_at);
               if (!sets.length && w.finished_at) return null;
               let number = 0;
               return (
