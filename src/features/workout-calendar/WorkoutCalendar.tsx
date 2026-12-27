@@ -15,6 +15,7 @@ import { defaultDay, modes, monthsBetween, monthWeeks, type CalendarDays, type C
 export type WorkoutCalendarProps = {
   /** Local YYYY-MM-DD dates, with inclusive YYYY-MM bounds. */
   today: string;
+  location?: { date: string };
   startMonth: string;
   endMonth: string;
   days: CalendarDays;
@@ -34,7 +35,7 @@ export function WorkoutCalendar(props: WorkoutCalendarProps) {
   return <Calendar key={props.storageKey} {...props} />;
 }
 
-function Calendar({ today, startMonth, endMonth, days, storageKey, mode: controlled, onModeChange,
+function Calendar({ today, location, startMonth, endMonth, days, storageKey, mode: controlled, onModeChange,
   onMonthChange, onBack, renderRight, renderList, emptyState }: WorkoutCalendarProps) {
   const c = useColors();
   const { width, fontScale } = useWindowDimensions();
@@ -44,7 +45,7 @@ function Calendar({ today, startMonth, endMonth, days, storageKey, mode: control
   const clamp = (month: string) => month < startMonth ? startMonth : month > endMonth ? endMonth : month;
   const [visible, setVisible] = useState(clamp(current));
   const month = clamp(visible);
-  const [destination, jump] = useState({ month });
+  const [destination, jump] = useState<{ month: string; date?: string }>({ month });
   const [inView, setInView] = useState(true);
   const [selected, select] = useState<string>();
   const [saved, save] = useState<CalendarMode>();
@@ -83,6 +84,14 @@ function Calendar({ today, startMonth, endMonth, days, storageKey, mode: control
     if (!months.includes(target)) return;
     if (target !== month) choose(target);
     select(date);
+  }
+  const [lastLocation, setLastLocation] = useState(location);
+  if (location && lastLocation !== location) {
+    setLastLocation(location);
+    const month = location.date.slice(0, 7);
+    setVisible(month);
+    jump({ month, date: location.date });
+    select(location.date);
   }
   const swipe = Gesture.Pan().withTestId('calendar-swipe').runOnJS(true).activeOffsetX([-16, 16]).failOffsetY([-18, 18]).onEnd(e => {
     if (Math.abs(e.translationX) < 36) return;

@@ -2,6 +2,7 @@ export const modes = ['names', 'moves', 'detail', 'list'] as const;
 export type CalendarMode = typeof modes[number];
 export type GridMode = Exclude<CalendarMode, 'list'>;
 export type WorkoutMove = {
+  accessibilityLabel?: string;
   name: string;
   segments?: readonly { setsReps: string; weight: string }[];
   onPress?: () => void;

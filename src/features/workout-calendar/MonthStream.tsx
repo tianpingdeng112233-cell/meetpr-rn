@@ -14,7 +14,7 @@ import {
 
 type Props = {
   mode: GridMode; today: string; months: string[]; days: CalendarDays; scale: number;
-  destination: { month: string };
+  destination: { month: string; date?: string };
   report: (month: string, todayVisible: boolean) => void;
   switchMode: (mode: GridMode) => void;
 };
@@ -37,8 +37,11 @@ export function MonthStream({ mode, today, months, days, scale, destination, rep
   const { width, height } = size;
   const layout = useMemo(() => gridLayout(months, days, mode, width, scale), [months, days, mode, width, scale]);
   const scroll = useRef<ScrollView>(null);
-  const [center, setCenter] = useState(() => openingOffset(layout, destination.month, today, height));
+  const [center, setCenter] = useState(() => openingOffset(layout, destination.month, destination.date ?? today, height));
   const offset = useRef(center);
+  // Where the last jump or zoom is heading. The scroll command reaches Android before the taller
+  // content does and stops at the old end, so go again once the content has grown.
+  const heading = useRef<number | undefined>(undefined);
   const previous = useRef({ layout, destination, measured: false, mode });
   const [measured, setMeasured] = useState(false);
   const focal = useRef<number | undefined>(undefined);
@@ -58,14 +61,16 @@ export function MonthStream({ mode, today, months, days, scale, destination, rep
   }, [mode, switchMode]);
   const finishPinch = useCallback(() => setPinching(false), []);
 
+  const tail = Math.max(70, height - layout.rows.at(-1)!.height);
+
   // Keep the scroll extent stable during a zoom. Interpolate only the mounted
   // rows, in the new scroll coordinates, so the touched row never translates.
   useLayoutEffect(() => {
     const last = previous.current;
     const zoom = last.mode !== mode;
     const jump = last.destination !== destination || last.measured !== measured;
-    const target = jump ? openingOffset(layout, destination.month, today, height)
-      : anchoredOffset(last.layout, layout, offset.current, focal.current ?? height / 2);
+    const target = Math.min(layout.height + tail - height, jump ? openingOffset(layout, destination.month, destination.date ?? today, height)
+      : anchoredOffset(last.layout, layout, offset.current, focal.current ?? height / 2));
     focal.current = undefined;
     previous.current = { layout, destination, measured, mode };
     if (zoom && !jump && !reduced && last.layout.rows.length === layout.rows.length) {
@@ -76,15 +81,15 @@ export function MonthStream({ mode, today, months, days, scale, destination, rep
     } else animate(undefined);
     offset.current = target;
     setCenter(target);
+    heading.current = target;
     scroll.current?.scrollTo({ y: target, animated: false });
     report(layout.rows[rowAt(layout, target + height * 0.3)].month, todayVisible(layout, today, target, height));
-  }, [destination, height, layout, measured, mode, reduced, report, today]);
+  }, [destination, height, layout, measured, mode, reduced, report, tail, today]);
 
   // A bounded window of weeks, not whole months. Even a very tall week can be
   // reached directly by its absolute position without rendering its predecessors.
   const first = rowAt(layout, center - height);
   const last = rowAt(layout, center + height * 2);
-  const tail = Math.max(70, height - layout.rows.at(-1)!.height);
   return <View style={{ flex: 1, backgroundColor: c.surfaceCard }} onLayout={e => {
       const { width, height } = e.nativeEvent.layout;
       if (width && height) {
@@ -94,8 +99,14 @@ export function MonthStream({ mode, today, months, days, scale, destination, rep
     }}>
     <PinchSurface begin={beginPinch} update={zoomAt} finish={finishPinch}>
       <ScrollView ref={scroll} scrollEnabled={!pinching} scrollEventThrottle={16} showsVerticalScrollIndicator={false}
+        onContentSizeChange={() => {
+          if (heading.current !== undefined) scroll.current?.scrollTo({ y: heading.current, animated: false });
+        }}
+        onScrollBeginDrag={() => { heading.current = undefined; }}
         onScroll={event => {
           const y = event.nativeEvent.contentOffset.y;
+          if (heading.current !== undefined && Math.abs(y - heading.current) > 1) return;
+          heading.current = undefined;
           offset.current = y;
           if (Math.abs(y - center) > height / 3) setCenter(y);
           report(layout.rows[rowAt(layout, y + height * 0.3)].month, todayVisible(layout, today, y, height));
