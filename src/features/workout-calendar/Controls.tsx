@@ -66,7 +66,7 @@ export function Controls({ month, months, mode, onBack, choose, switchMode, righ
       {right}
     </View>
     {menu && <Modal transparent onRequestClose={close} statusBarTranslucent>
-      <SafeAreaView style={{ flex: 1, backgroundColor: menu === 'month' ? c.modalShadow : 'transparent', justifyContent: menu === 'month' ? 'flex-end' : 'flex-start' }}>
+      <SafeAreaView edges={menu === 'month' ? ['top'] : undefined} style={{ flex: 1, backgroundColor: menu === 'month' ? c.modalShadow : 'transparent', justifyContent: menu === 'month' ? 'flex-end' : 'flex-start' }}>
         <Pressable style={StyleSheet.absoluteFill} onPress={close} accessibilityLabel={t('history.close')} />
         {menu === 'mode' ? <ScrollView style={[s.menu, { marginTop: height - 4, backgroundColor: c.surfaceElevated }]}>
           {modes.map(key => {
@@ -78,7 +78,7 @@ export function Controls({ month, months, mode, onBack, choose, switchMode, righ
               <Text style={{ ...font.body(16, 'semibold'), flexShrink: 1, color }}>{t(`history.${key}`)}</Text>
             </Pressable>;
           })}
-        </ScrollView> : <ScrollView style={[s.sheet, { backgroundColor: c.bgBase }]}>
+        </ScrollView> : <SafeAreaView edges={['bottom']} style={[s.sheet, { backgroundColor: c.bgBase }]}><ScrollView style={{ flexGrow: 0 }}>
           <View style={{ width: 38, height: 5, backgroundColor: c.borderStrong, borderRadius: 3, alignSelf: 'center', marginVertical: 8 }} />
           <View style={[s.row, { justifyContent: 'space-between', marginBottom: 15 }]}>
             {arrow(false)}
@@ -96,7 +96,7 @@ export function Controls({ month, months, mode, onBack, choose, switchMode, righ
               </Pressable>;
             })}
           </View>)}
-        </ScrollView>}
+        </ScrollView></SafeAreaView>}
       </SafeAreaView>
     </Modal>}
   </View>;

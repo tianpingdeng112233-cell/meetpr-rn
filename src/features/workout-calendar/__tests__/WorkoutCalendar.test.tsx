@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { fireGestureHandler, getByGestureTestId } from 'react-native-gesture-handler/jest-utils';
-import { Dimensions, Text } from 'react-native';
+import { Dimensions, ScrollView, StyleSheet, Text } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { setLocaleOverride } from '@/i18n';
 import { WorkoutCalendar, type WorkoutCalendarProps } from '..';
@@ -94,4 +94,42 @@ test('pinch crosses zoom thresholds and horizontal list swipes change month', as
   press('mode-list');
   act(() => fireGestureHandler(getByGestureTestId('calendar-swipe'), [{ translationX: 0 }, { translationX: -85 }]));
   expect(texts()).toContain('2027-01-01');
+});
+
+test('days in a short week keep the columns of a full week', async () => {
+  await render(base);
+  let row = tree.root.findAllByProps({ testID: 'day-2026-12-31' })[0];
+  while (row.children.length !== 7) row = row.parent!;
+  const cells = row.children.map(cell => StyleSheet.flatten((cell as typeof row).props.style));
+  expect(cells.map(cell => [cell.flex, cell.paddingHorizontal])).toEqual(Array(7).fill([1, 1]));
+});
+
+test('zooming twice keeps the week even when the first scroll stops at the old end', async () => {
+  const days: Record<string, WorkoutCalendarProps['days'][string]> = {};
+  for (let i = 1; i < 340; i += 2) {
+    const date = new Date(Date.UTC(2026, 0, i)).toISOString().slice(0, 10);
+    days[date] = { entries: [{ kind: 'label', style: 'solid', text: 'W1D1',
+      moves: ['a', 'b', 'c', 'd'].map(name => ({ name, segments: [{ setsReps: '3×5', weight: '100' }] })) }] };
+  }
+  const scrollTo = jest.spyOn(ScrollView.prototype as unknown as { scrollTo: (to: { y: number }) => void }, 'scrollTo').mockImplementation(() => undefined);
+  const view = () => tree.root.findAllByType(ScrollView).find(x => x.props.onContentSizeChange)!;
+  const zoom = (mode: string) => { press('calendar-mode'); press('mode-' + mode); };
+  const run = async (short: number) => {
+    await AsyncStorage.clear();
+    await render({ ...base, startMonth: '2026-01', days });
+    const target = () => scrollTo.mock.calls.at(-1)![0].y;
+    const settle = (y: number) => act(() => { view().props.onScroll({ nativeEvent: { contentOffset: { y } } }); });
+    settle(target());
+    zoom('moves');
+    const aim = target();
+    settle(aim - short); // Android stops at the end of the shorter content.
+    scrollTo.mockClear();
+    act(() => { view().props.onContentSizeChange(400, 99999); });
+    if (short) expect(target()).toBe(aim);
+    zoom('detail');
+    const end = target();
+    act(() => tree.unmount());
+    return end;
+  };
+  expect(await run(900)).toBe(await run(0));
 });

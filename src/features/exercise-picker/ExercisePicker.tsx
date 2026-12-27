@@ -1,6 +1,6 @@
 import Feather from '@expo/vector-icons/Feather';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ActivityIndicator, FlatList, Keyboard, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, FlatList, Keyboard, KeyboardAvoidingView, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import { useColors } from '@/design/theme';
@@ -45,6 +45,9 @@ export type ExercisePickerProps = {
 const noCounts = {};
 const prefix: Partial<Record<Category, string>> = { squat: 'S ', bench: 'B ', deadlift: 'D ' };
 
+// The rail is a fixed 128 wide. Beyond this a category wraps to one character per line.
+const railScale = 1.12;
+
 function Rail({ current, select, result, frequent }: {
   current: Category; select: (category: Category) => void; result: ReturnType<typeof filterPicker>; frequent: boolean;
 }) {
@@ -58,18 +61,18 @@ function Rail({ current, select, result, frequent }: {
       onPress={() => select(category)} style={[s.row, { minHeight: 54, paddingHorizontal: 12, borderLeftWidth: 3,
         borderBottomWidth: 1, borderBottomColor: c.borderHairline, borderLeftColor: active ? c.gold500 : c.bgBase,
         backgroundColor: active ? c.surfaceCard : c.bgBase }]}>
-      <Text style={{ flex: 1, ...font.body(15.5, active ? 'semibold' : 'regular'), letterSpacing: 0.3,
+      <Text maxFontSizeMultiplier={railScale} style={{ flex: 1, ...font.body(15.5, active ? 'semibold' : 'regular'), letterSpacing: 0.3,
         color: active ? c.goldText : count ? c.textPrimary : c.pickerMuted }}>{prefix[category]}{categoryName(category)}</Text>
-      {selected ? <Text style={{ ...font.mono(12, 'bold'), color: c.inkOnGold, backgroundColor: c.gold500,
+      {selected ? <Text maxFontSizeMultiplier={railScale} style={{ ...font.mono(12, 'bold'), color: c.inkOnGold, backgroundColor: c.gold500,
         minWidth: 18, textAlign: 'center', borderRadius: 12, paddingHorizontal: 4 }}>{selected}</Text>
-        : <Text style={{ ...font.mono(12.5), color: active ? c.goldText : c.pickerMuted }}>{count}</Text>}
+        : <Text maxFontSizeMultiplier={railScale} style={{ ...font.mono(12.5), color: active ? c.goldText : c.pickerMuted }}>{count}</Text>}
     </Pressable>;
   }
   return <ScrollView style={{ width: 128, flexGrow: 0 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
     {frequent && button('frequent')}
     {button('all')}
     {sections.map(([heading, keys]) => <View key={heading}>
-      <Text style={{ ...font.body(12), color: c.pickerMuted, paddingTop: 18, paddingLeft: 15, paddingBottom: 7 }}>{t(heading)}</Text>
+      <Text maxFontSizeMultiplier={railScale} style={{ ...font.body(12), color: c.pickerMuted, paddingTop: 18, paddingLeft: 15, paddingBottom: 7 }}>{t(heading)}</Text>
       {keys.map(button)}
     </View>)}
   </ScrollView>;
@@ -121,7 +124,7 @@ export function ExercisePicker(props: ExercisePickerProps) {
   }
   const filtered = !!(filters.pattern || filters.equipment);
   const title = { ...font.body(17, 'bold'), color: c.textPrimary, textAlign: 'center' as const };
-  return <SafeAreaView edges={bottomInset == null ? ['top', 'bottom'] : ['top']} style={{ flex: 1, backgroundColor: c.bgBase }}>
+  return <SafeAreaView edges={bottomInset == null ? ['top', 'bottom'] : ['top']} style={{ flex: 1, backgroundColor: c.bgBase }}><KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
     {props.header ?? <View style={[s.row, { marginHorizontal: 14, marginTop: 4, marginBottom: 12 }]}>
       <View style={{ width: 88 }}>
         {onClose && <Pressable accessibilityLabel={t('history.close')} accessibilityRole="button" onPress={onClose}
@@ -186,7 +189,7 @@ export function ExercisePicker(props: ExercisePickerProps) {
         if (!result.items.length && result.total) select('all');
         show(false);
       }} />}
-  </SafeAreaView>;
+  </KeyboardAvoidingView></SafeAreaView>;
 }
 
 const s = StyleSheet.create({
