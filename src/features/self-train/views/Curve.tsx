@@ -2,9 +2,24 @@ import { useId, useState } from 'react';
 import { View, type GestureResponderEvent } from 'react-native';
 import Svg, { Circle, Defs, Line, LinearGradient, Path, Stop, Text as SvgText } from 'react-native-svg';
 import { useColors } from '@/design';
-import { monotonePath } from '@/design/e1rm-chart';
+import { monotonePath, type ChartPosition } from '@/design/e1rm-chart';
 import { getLocale } from '@/i18n';
 import type { Point } from '../metrics';
+
+// Only thin the drawn path. Hit testing and the marker use the full series.
+function lineSamples(points: ChartPosition[]) {
+  const segments = 14;
+  if (points.length <= segments + 1) return points;
+  const first = points[0];
+  const span = points[points.length - 1].x - first.x;
+  if (span <= 0) return points;
+  const buckets = new Map<number, ChartPosition>();
+  for (const point of points) {
+    const bucket = Math.ceil(((point.x - first.x) * segments) / span);
+    buckets.set(bucket, point);
+  }
+  return [...buckets.values()];
+}
 
 export function Curve({
   series,
@@ -48,7 +63,7 @@ export function Curve({
           y: height * [0.86, 0.72, 0.6, 0.32, 0.15][i],
         })),
       )
-    : monotonePath(positions);
+    : monotonePath(lineSamples(positions));
   const marker = index === undefined ? positions.at(-1) : positions[index];
   const ticks = [];
   if (!mini && !ghost) {

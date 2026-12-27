@@ -1,6 +1,7 @@
 import { expect, test, beforeEach, afterEach, jest } from '@jest/globals';
 import { Alert } from 'react-native';
 import { t } from '@/i18n';
+import { demoState } from '../demo';
 import { strength } from '../metrics';
 import * as fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -71,7 +72,8 @@ test('incremental pages, active 409 rebases, finished 409 adopts server and tomb
   const store = new SelfStore('c', disk, remote);
   await store.ready;
   await store.pull();
-  expect(store.snapshot().active?.id).toBe(w.id);
+  expect(store.snapshot().active).toBeNull();
+  expect(await store.continue(w.id, Date.parse(w.started_at) + 1200000)).toBe(true);
   await store.act({ type: 'name', name: 'new' });
   remote.put
     .mockRejectedValueOnce({
@@ -549,13 +551,15 @@ test('S2 typing reuses history, last sets and strength, reflection writes one wo
   const store = new SelfStore('cache', disk, remote);
   await store.ready;
   await store.pull();
+  await store.continue(w.id, Date.parse(w.started_at) + 1200000);
   const before = store.snapshot();
   const list = history(before);
   const lift = list[0].exercises[0].exercise_id;
   const last = historyFor(list, lift);
   const pr = strength(list, before.catalog, before.entries, true);
   const estimate = strength(list, before.catalog, before.entries, false);
-  const files = () => fs.readdir(mockDir + '/self.140.v2.cache.data');
+  const files = async () =>
+    (await fs.readdir(mockDir + '/self.140.v2.cache.data')).filter((n) => !n.startsWith('commit.'));
   const names = await files();
   await store.act({ type: 'set', i: 0, j: 0, values: { reps: 7 } });
   const after = store.snapshot();
@@ -644,4 +648,349 @@ test('S1 unpublished chunk cache does not disable the new store', async () => {
   await store.replace(w);
   store.stop();
   expect(store.snapshot().active?.id).toBe(w.id);
+});
+
+test('S1 missing marker recovers committed history and outbox without adopting failed writes', async () => {
+  const remote = api();
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const hot = { ...disk, multiSet: jest.fn(disk.multiSet) };
+  const store = new SelfStore('lost', hot, remote);
+  await store.ready;
+  expect(alert).not.toHaveBeenCalled();
+  await store.replace(w);
+  await store.complete();
+  hot.multiSet.mockRejectedValueOnce(Error('full'));
+  await store.reflect(w.id, 'goal', 'uncommitted').catch(() => {});
+  store.stop();
+  await fs.unlink(mockDir + '/self.140.v2.lost');
+  const restart = new SelfStore('lost', disk, remote);
+  await restart.ready;
+  restart.stop();
+  alert.mockRestore();
+  expect(restart.snapshot().workouts[w.id]).toEqual(store.snapshot().workouts[w.id]);
+  expect(restart.snapshot().pending[w.id]).toBeTruthy();
+  expect(await disk.getItem('self.140.v2.lost')).toBeTruthy();
+});
+
+test('S1 collect expired drafts and removed history only after commit', async () => {
+  const store = new SelfStore('gc', disk, api());
+  await store.ready;
+  const now = Date.now();
+  await store.replace(start('one', ['squat', 'bench'], now, []));
+  await store.act({ type: 'set', i: 1, j: 0, values: { reps: 5 } });
+  await store.complete(now);
+  await store.continue('one', now);
+  const during = await fs.readdir(mockDir + '/self.140.v2.gc.data');
+  expect(during.filter((n) => n.startsWith('workouts-'))).toEqual([]);
+  await store.reconcile(now + 86400000);
+  store.stop();
+  const files = await fs.readdir(mockDir + '/self.140.v2.gc.data');
+  expect(files.filter((n) => n.startsWith('drafts-'))).toEqual([]);
+  const restart = new SelfStore('gc', disk, api());
+  await restart.ready;
+  restart.stop();
+  expect(restart.snapshot().workouts.one).toBeDefined();
+});
+
+test('S2 reflection does not read unrelated workouts or mutate previous snapshots', async () => {
+  const store = new SelfStore('indexed', disk, api());
+  await store.ready;
+  await store.pull();
+  const before = store.snapshot();
+  const id = samples.morning.response.id;
+  const other = { ...before.workouts[id], id: 'other' };
+  const read = jest.fn(() => other);
+  Object.defineProperty(before.workouts, 'other', { enumerable: true, get: read });
+  history(before);
+  read.mockClear();
+  await store.reflect(id, 'goal', 'a');
+  await store.reflect(id, 'goal', 'ab');
+  store.stop();
+  expect(read).not.toHaveBeenCalled();
+  expect(before.workouts[id].reflection?.goal).toBe('稳定');
+  expect(history(store.snapshot()).find((x) => x.id === id)?.reflection?.goal).toBe('ab');
+});
+
+test('P1 idle device follows remote edits and completion, explicit same-day takeover restores on discard', async () => {
+  const remote = api();
+  const store = new SelfStore('idle', disk, remote);
+  await store.ready;
+  const now = Date.parse(w.started_at) + 1200000;
+  const unfinished = samples.evening.response;
+  remote.workouts.mockResolvedValue({ workouts: [unfinished], next: 1, has_more: false });
+  await store.pull();
+  await store.reconcile(now + 86400000);
+  expect(store.snapshot().active).toBeNull();
+  expect(history(store.snapshot())[0].finished_at).toBeNull();
+  expect(await store.continue(w.id, now + 86400000)).toBe(false);
+  expect(await store.continue(w.id, now)).toBe(true);
+  expect(store.snapshot().active?.paused_seconds).toBe(0);
+  await store.discard();
+  expect(store.snapshot().active).toBeNull();
+  expect(store.snapshot().workouts[w.id].finished_at).toBeNull();
+  remote.put.mockResolvedValue(unfinished);
+  await store.flush();
+  expect(remote.remove).not.toHaveBeenCalled();
+  const edited = { ...unfinished, revision: 7, name: 'updated' };
+  remote.workouts.mockResolvedValue({ workouts: [edited], next: 2, has_more: false });
+  await store.pull();
+  expect(store.snapshot().workouts[w.id].name).toBe('updated');
+  const end = new Date(now).toISOString();
+  remote.workouts.mockResolvedValue({
+    workouts: [{ ...edited, revision: 8, finished_at: end, ended_at: end }],
+    next: 3,
+    has_more: false,
+  });
+  await store.pull();
+  store.stop();
+  expect(store.snapshot().workouts[w.id].finished_at).toBe(end);
+});
+
+test('P7 undo all keeps a queued report reflection and cannot undo a later completion', async () => {
+  const store = new SelfStore('report', disk, api());
+  await store.ready;
+  await store.replace(start('one', ['a'], Date.now(), []));
+  await store.act({ type: 'set', i: 0, j: 0, values: { reps: 4 } });
+  const result = (await store.complete())!;
+  const writing = store.reflect('one', 'goal', 'new');
+  expect(await result.undo()).toBe(true);
+  await writing;
+  expect(store.snapshot().active?.reflection?.goal).toBe('new');
+  await store.complete();
+  expect(await result.undo()).toBe(false);
+  store.stop();
+  expect(store.snapshot().active).toBeNull();
+});
+
+test('P15 active checked sets separate manual PR entries on the same day', async () => {
+  const store = new SelfStore('activepr', disk, api());
+  await store.ready;
+  const time = (h: number) => new Date(2026, 11, 26, h);
+  await store.setPR('squat', 140, time(7));
+  await store.replace(start('today', ['squat'], +time(8), []));
+  await store.act({ type: 'set', i: 0, j: 0, values: { reps: 1, weight_kg: 150 } }, +time(8));
+  await store.act({ type: 'check', i: 0, j: 0, seconds: null }, +time(8));
+  await store.setPR('squat', 90, time(9));
+  await store.setPR('squat', 92, time(10));
+  store.stop();
+  expect(store.snapshot().entries.map((p) => p.weight_kg)).toEqual([140, 92]);
+});
+
+test('late 404 and older profile reads cannot revert the current mode', async () => {
+  const remote = api();
+  const store = new SelfStore('delayed-mode', disk, remote);
+  await store.ready;
+  let reject!: (error: unknown) => void;
+  remote.state.mockImplementationOnce(
+    () =>
+      new Promise((_, fail) => {
+        reject = fail;
+      }),
+  );
+  const late = store.refreshMode();
+  await store.choose('self');
+  await store.flush();
+  reject({ status: 404 });
+  await late;
+  expect(store.snapshot().mode).toBe('self');
+  let release!: () => void;
+  remote.state.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return SelfStateSchema.parse(samples.newStudent.response);
+  });
+  const older = store.refreshMode();
+  remote.state.mockResolvedValueOnce(SelfStateSchema.parse(samples.mode.response));
+  await store.refreshMode();
+  release();
+  await older;
+  store.stop();
+  expect(store.snapshot().mode).toBe('self');
+  expect(store.snapshot().choice).toBe(false);
+});
+
+test('S3 failed direct edit also protects same-turn tick and complete until corrected', async () => {
+  const hot = { ...disk, multiSet: jest.fn(disk.multiSet) };
+  const store = new SelfStore('direct', hot, api());
+  await store.ready;
+  await store.replace(start('one', ['a'], Date.now(), []));
+  const set = (reps: number) => store.act({ type: 'set', i: 0, j: 0, values: { reps } });
+  await set(5);
+  hot.multiSet.mockRejectedValueOnce(Error('full'));
+  const edit = set(7).catch(() => {});
+  const tick = store.act({ type: 'check', i: 0, j: 0, seconds: null });
+  const result = await store.complete();
+  await Promise.all([edit, tick]);
+  expect(result).not.toHaveProperty('workout');
+  expect(store.snapshot().active?.exercises[0].sets[0].completed_at).toBeNull();
+  await set(7);
+  expect(await store.complete()).toHaveProperty('workout');
+  store.stop();
+});
+
+test('S1 first failed write does not lock out a fresh account on restart', async () => {
+  const store = new SelfStore(
+    'first-failed',
+    {
+      ...disk,
+      multiSet: async () => {
+        throw Error('full');
+      },
+    },
+    api(),
+  );
+  await store.ready;
+  expect(await store.replace(w)).toBe(false);
+  store.stop();
+  const restart = new SelfStore('first-failed', disk, api());
+  await restart.ready;
+  expect(restart.readFailed).toBe(false);
+  expect(restart.snapshot().active).toBeNull();
+  expect(await restart.replace(w)).toBe(true);
+  restart.stop();
+});
+
+test('S3 failed bulk fill blocks completion until the same rows are saved', async () => {
+  const hot = { ...disk, multiSet: jest.fn(disk.multiSet) };
+  const store = new SelfStore('bulk', hot, api());
+  await store.ready;
+  await store.replace(start('one', ['a'], Date.now(), []));
+  await store.act({ type: 'set', i: 0, j: 0, values: { reps: 5 } });
+  await store.act({ type: 'addSet', i: 0 });
+  await store.act({ type: 'set', i: 0, j: 0, values: { reps: 7 } });
+  const fill = () => store.act({ type: 'fill', i: 0, j: 0, field: 'reps', direction: 1 });
+  hot.multiSet.mockRejectedValueOnce(Error('full'));
+  await fill().catch(() => {});
+  expect(await store.complete()).toMatchObject({ missing: [0, 1] });
+  await fill();
+  await store.complete();
+  store.stop();
+  expect(store.snapshot().workouts.one.exercises[0].sets.map((s) => s.reps)).toEqual([7, 7]);
+});
+
+test('S1 stale hot marker cannot delete a newer published history', async () => {
+  const store = new SelfStore('rollback', disk, api());
+  await store.ready;
+  await store.replace(w);
+  const key = 'self.140.v2.rollback';
+  const old = await disk.getItem(key);
+  await store.complete();
+  store.stop();
+  await disk.multiSet([[key, old!]]);
+  const restart = new SelfStore('rollback', disk, api());
+  await restart.ready;
+  restart.stop();
+  expect(restart.snapshot().workouts[w.id]?.finished_at).toBeTruthy();
+  const names = await fs.readdir(mockDir + '/' + key + '.data');
+  expect(names.some((n) => n.startsWith('workouts-'))).toBe(true);
+});
+
+test('S3 adding a set cannot copy a failed number', async () => {
+  const hot = { ...disk, multiSet: jest.fn(disk.multiSet) };
+  const store = new SelfStore('addition', hot, api());
+  await store.ready;
+  await store.replace(start('one', ['a'], Date.now(), []));
+  await store.act({ type: 'set', i: 0, j: 0, values: { reps: 5 } });
+  hot.multiSet.mockRejectedValueOnce(Error('full'));
+  await store.act({ type: 'set', i: 0, j: 0, values: { reps: 7 } }).catch(() => {});
+  await store.act({ type: 'addSet', i: 0 });
+  store.stop();
+  expect(store.snapshot().active?.exercises[0].sets[1]?.reps).not.toBe(5);
+});
+
+test('S1 recovery backup survives an interrupted rename after a hot commit', async () => {
+  const store = new SelfStore('publish', disk, api());
+  await store.ready;
+  await store.replace(w);
+  const file = jest.requireMock<typeof import('expo-file-system')>('expo-file-system');
+  const original = file.File.prototype.rename;
+  let fail = true;
+  const rename = jest.spyOn(file.File.prototype, 'rename').mockImplementation(function (
+    this: InstanceType<typeof file.File>,
+    name,
+  ) {
+    if (name.startsWith('commit.') && fail) {
+      fail = false;
+      throw Error('transient');
+    }
+    return original.call(this, name);
+  });
+  await store.complete();
+  rename.mockRestore();
+  store.stop();
+  await fs.unlink(mockDir + '/self.140.v2.publish');
+  const restart = new SelfStore('publish', disk, api());
+  await restart.ready;
+  restart.stop();
+  expect(restart.snapshot().workouts[w.id]?.finished_at).toBeTruthy();
+});
+
+test('P13 a corrupt catalog leaves the pending workout intact and the store unreadable', async () => {
+  const remote = api();
+  remote.state.mockResolvedValue({
+    ...SelfStateSchema.parse(samples.mode.response),
+    exercises: Object.values(demoState('new').catalog),
+  });
+  const store = new SelfStore('corrupt', disk, remote);
+  await store.ready;
+  await store.replace(w);
+  await store.refreshMode();
+  store.stop();
+  const path = mockDir + '/self.140.v2.corrupt.data/';
+  const catalog = (await fs.readdir(path)).find((n) => n.startsWith('catalog.'));
+  expect(catalog).toBeDefined();
+  const old = await fs.readFile(path + catalog);
+  await fs.writeFile(path + catalog, '{');
+  const broken = new SelfStore('corrupt', disk, api());
+  await broken.settled();
+  broken.stop();
+  expect(broken.readFailed).toBe(true);
+  await fs.writeFile(path + catalog, old);
+  const restored = new SelfStore('corrupt', disk, api());
+  await restored.ready;
+  restored.stop();
+  expect(restored.snapshot().pending[w.id]).toBeTruthy();
+});
+
+test('S1 preserve files if both commit sources are older than an unresolved publication', async () => {
+  const store = new SelfStore('ambiguous', disk, api());
+  await store.ready;
+  await store.replace(w);
+  const key = 'self.140.v2.ambiguous';
+  const old = await disk.getItem(key);
+  const file = jest.requireMock<typeof import('expo-file-system')>('expo-file-system');
+  const original = file.File.prototype.rename;
+  const rename = jest.spyOn(file.File.prototype, 'rename').mockImplementation(function (
+    this: InstanceType<typeof file.File>,
+    name,
+  ) {
+    if (name.startsWith('commit.')) throw Error('cannot publish');
+    return original.call(this, name);
+  });
+  await store.complete();
+  rename.mockRestore();
+  store.stop();
+  await disk.multiSet([[key, old!]]);
+  const dir = mockDir + '/' + key + '.data';
+  const names = await fs.readdir(dir);
+  const restart = new SelfStore('ambiguous', disk, api());
+  await restart.ready;
+  restart.stop();
+  expect(await fs.readdir(dir)).toEqual(names);
+  expect(restart.readFailed).toBe(true);
+});
+
+test('S3 undoing a switch restores failed input protection', async () => {
+  const hot = { ...disk, multiSet: jest.fn(disk.multiSet) };
+  const store = new SelfStore('switch-input', hot, api());
+  await store.ready;
+  await store.replace(start('one', ['a'], Date.now(), []));
+  await store.act({ type: 'set', i: 0, j: 0, values: { reps: 5 } });
+  hot.multiSet.mockRejectedValueOnce(Error('full'));
+  await store.act({ type: 'set', i: 0, j: 0, values: { reps: 7 } }).catch(() => {});
+  const switched = (await store.switchWorkout(start('two', ['b'], Date.now(), [])))!;
+  await store.undoSwitch(switched.next, switched.previous!);
+  expect(await store.complete()).toMatchObject({ missing: [0, 0] });
+  store.stop();
 });

@@ -1,5 +1,5 @@
 import type { WireWorkout } from '@/api/domains/self-train';
-import { endTime, expired, workoutDate } from './calculations';
+import { endTime, expired, workoutDate, nameLimit } from './calculations';
 type WireSet = WireWorkout['exercises'][number]['sets'][number];
 export type Row = Omit<WireSet, 'completed_at' | 'failed' | 'reps'> & {
   reps: number | null;
@@ -18,6 +18,7 @@ export type Workout = Omit<WireWorkout, 'sync_seq' | 'exercises'> & {
   rest: Rest | null;
   coached?: boolean;
   dayId?: string;
+  nameSource?: 'automatic' | 'day' | 'fixed';
   original?: Workout;
 };
 export type Action =
@@ -43,7 +44,14 @@ export type Action =
 export function fromWire({ sync_seq, ...wire }: WireWorkout): Workout {
   let key = 0;
   const exercises = wire.exercises.map((e) => ({ ...e, sets: e.sets.map((s) => ({ ...s, key: key++ })) }));
-  return { ...wire, exercises, nextKey: key, pausedAt: null, rest: null };
+  return {
+    ...wire,
+    nameSource: wire.name === null ? 'automatic' : 'fixed',
+    exercises,
+    nextKey: key,
+    pausedAt: null,
+    rest: null,
+  };
 }
 export function toWire(w: Workout): Omit<WireWorkout, 'id' | 'sync_seq'> {
   const {
@@ -81,6 +89,7 @@ export function toWire(w: Workout): Omit<WireWorkout, 'id' | 'sync_seq'> {
       .filter((e) => e.sets.length),
   };
 }
+export const uncheckedWorking = (s: Row) => !s.is_warmup && !s.completed_at;
 export const checked = (w: Workout) => w.exercises.flatMap((e) => e.sets.filter((s) => s.completed_at));
 type PastSets = { date: string; sets: Row[] }[];
 const byExercise = new WeakMap<Workout[], Map<string, PastSets>>();
@@ -133,7 +142,8 @@ export function start(
     id,
     revision: 1,
     started_at: new Date(now).toISOString(),
-    name: name && name.length <= 12 ? name : null,
+    name: name || null,
+    nameSource: !name ? 'automatic' : dayId ? 'day' : 'fixed',
     workout_date: past && past < date ? past : date,
     backfilled: !!past && past < date,
     paused_seconds: 0,
@@ -157,11 +167,13 @@ export function elapsed(w: Workout, now: number) {
 }
 export function durationMinutes(w: Workout) {
   if (w.backfilled || w.coached || !w.finished_at) return null;
-  const finish = Date.parse(w.finished_at) / 1000;
-  const end = w.ended_at
-    ? Date.parse(w.ended_at) / 1000
-    : endTime(Date.parse(lastCheck(w) ?? w.finished_at) / 1000, finish);
+  const end = savedEnd(w)! / 1000;
   return Math.max(1, Math.round((end - Date.parse(w.started_at) / 1000 - w.paused_seconds) / 60));
+}
+function savedEnd(w: Workout) {
+  if (w.ended_at) return Date.parse(w.ended_at);
+  if (!w.finished_at) return null;
+  return endTime(Date.parse(lastCheck(w) ?? w.finished_at) / 1000, Date.parse(w.finished_at) / 1000) * 1000;
 }
 function resume(w: Workout, now: number) {
   if (w.pausedAt === null) return;
@@ -188,7 +200,8 @@ export function edit(source: Workout, a: Action, now: number): Workout {
   if (j >= 0 && !row) return source;
   switch (a.type) {
     case 'name':
-      w.name = a.name?.trim().slice(0, 12) || null;
+      w.name = a.name?.trim().slice(0, nameLimit()) || null;
+      w.nameSource = w.name ? 'fixed' : 'automatic';
       break;
     case 'note':
       w.exercises[i].note = a.note.slice(0, 200) || null;
@@ -281,6 +294,7 @@ function complete(source: Workout, now: number, automatic = false) {
   if (end < now)
     w.paused_seconds =
       checked(w).findLast((s) => Date.parse(s.completed_at!) === tick)?.pausedAtCheck ??
+      source.original?.paused_seconds ??
       source.paused_seconds;
   delete w.original;
   w.finished_at = new Date(now).toISOString();
@@ -300,8 +314,12 @@ export function finish(
   for (const [i, e] of source.exercises.entries()) {
     const sets: Row[] = [];
     for (const [j, s] of e.sets.entries()) {
+      if (!uncheckedWorking(s)) {
+        sets.push(s);
+        continue;
+      }
       if (s.reps === null && (s.weight_kg !== null || s.rpe !== null)) return { missing: [i, j] };
-      if (!s.completed_at && s.reps !== null) {
+      if (s.reps !== null) {
         filled++;
         sets.push({
           ...s,
@@ -324,7 +342,7 @@ export function foreground(w: Workout, now: number) {
 }
 export function reopen(w: Workout, now: number, exercises = w.exercises) {
   const result = edit(
-    { ...w, exercises, original: w, pausedAt: Date.parse(w.ended_at!), finished_at: null, ended_at: null },
+    { ...w, exercises, original: w, pausedAt: savedEnd(w), finished_at: null, ended_at: null },
     { type: 'resume' },
     now,
   );

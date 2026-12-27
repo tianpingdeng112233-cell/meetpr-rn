@@ -25,6 +25,7 @@ import java.util.UUID
 
 /** All entry points share a lock, including the JS thread and Android's main-thread receiver. */
 internal object RestTimerNotifications {
+  val originKeys = listOf("source", "owner", "workoutId")
   const val OPEN_TRAINING = "com.meetpr.resttimer.OPEN_TRAINING"
   private const val SKIP = "com.meetpr.resttimer.SKIP"
   private const val ADD_15 = "com.meetpr.resttimer.ADD_15"
@@ -82,7 +83,7 @@ internal object RestTimerNotifications {
       "skipped" to state.getBoolean("skipped", false)
     )
     state.edit().remove("changedEndAt").remove("skipped").commit()
-    return result
+    return result + originKeys.associateWith { state.getString(it, "") }
   }
 
   @Synchronized fun receive(context: Context, intent: Intent) {
@@ -282,6 +283,8 @@ internal object RestTimerNotifications {
     } else {
       requireNotNull(context.packageManager.getLaunchIntentForPackage(name))
     }
+    val state = prefs(context)
+    originKeys.forEach { intent.putExtra("$OPEN_TRAINING.$it", state.getString(it, "")) }
     intent.putExtra(OPEN_TRAINING, true)
       .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     return PendingIntent.getActivity(context, 16000, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)

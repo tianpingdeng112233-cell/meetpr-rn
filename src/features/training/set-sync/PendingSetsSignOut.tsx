@@ -1,10 +1,9 @@
-import { useContext } from 'react';
 import { CoachQueuesPaused, SelfContext, useSelfValue } from '@/features/self-train/context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useUnboundShell } from '@/navigation/unbound-shell';
 import { weekDatesFor } from '../week-dates';
 import { readPendingSets } from './queue';
-import { useEffect, useRef, useState, type ComponentType } from 'react';
+import { useContext, useLayoutEffect, useEffect, useRef, useState, type ComponentType } from 'react';
 import { ActivityIndicator, Modal, Text, View } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSessionStore } from '@/api/session';
@@ -15,6 +14,7 @@ import { pendingSetCount, useSetSync } from './runtime';
 
 type SignOutActionProps = {
   Trigger?: ComponentType<{ request: () => void }>;
+  onChecking?: (checking: boolean) => void;
   onDelete?: () => Promise<void>;
   onSignOut?: () => Promise<void>;
 };
@@ -42,20 +42,33 @@ function LiveSignOut({ studentId, ...props }: SignOutActionProps & { studentId: 
     upload={() => queue.sendNow(undefined, true)} />;
 }
 
-function SignOut({ studentId, count: coachedCount, checkPending, upload, Trigger, onSignOut, onDelete }: SignOutActionProps & {
+function SignOut({ studentId, count: coachedCount, checkPending, upload, Trigger, onSignOut, onDelete, onChecking }: SignOutActionProps & {
   studentId: string; count: number; checkPending: () => Promise<boolean>; upload?: () => void;
 }) {
   const self = useContext(SelfContext);
   const selfCount = useSelfValue(s => Object.keys(s.pending).length) ?? 0;
   const count = coachedCount + selfCount;
   const client = useQueryClient();
-  const [visible, setVisible] = useState(false);
+  const [unknown, setUnknown] = useState(false);
+  const [dialog, setDialog] = useState<symbol>();
+  const currentIntent = useRef<symbol | null>(null);
+  const checking = useRef(false);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      currentIntent.current = null;
+      if (checking.current) onChecking?.(false);
+      checking.current = false;
+    };
+  }, [studentId, self, onChecking]);
   const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState(false);
   const loggingOut = useRef(false);
-  const logout = async () => {
-    if (loggingOut.current || useSessionStore.getState().user?.id !== studentId) return;
-    loggingOut.current = true; setBusy(true); setVisible(false); setUploading(false);
+  const logout = async (intent: symbol) => {
+    if (currentIntent.current !== intent || loggingOut.current || useSessionStore.getState().user?.id !== studentId) return;
+    currentIntent.current = null; loggingOut.current = true; setBusy(true); setDialog(undefined); setUploading(false);
     try {
       if (onDelete) return await onDelete();
       // The custom action withdraws consent and must close the network gate immediately.
@@ -69,42 +82,64 @@ function SignOut({ studentId, count: coachedCount, checkPending, upload, Trigger
     finally { loggingOut.current = false; setBusy(false); }
   };
   useEffect(() => {
-    if (uploading && count === 0 && !onDelete) void logout();
+    if (dialog && uploading && count === 0 && !onDelete) void logout(dialog);
     // logout reads current session identity; only a pending count change can finish this intent.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [uploading, count]);
-  const cancel = () => { setUploading(false); setVisible(false); };
+  }, [uploading, count, dialog]);
+  const cancel = () => {
+    if (dialog !== currentIntent.current) return;
+    currentIntent.current = null;
+    setUploading(false);
+    setDialog(undefined);
+  };
   const request = () => {
-    if (loggingOut.current) return;
-    void checkPending().then(async pending => {
-      await self?.settled();
-      if (pending || (self && Object.keys(self.snapshot().pending).length)) setVisible(true);
-      else await logout();
-    }).catch(() => setVisible(true));
+    if (!mounted.current || checking.current || loggingOut.current || dialog) return;
+    const intent = Symbol();
+    currentIntent.current = intent;
+    checking.current = true;
+    setBusy(true);
+    onChecking?.(true);
+    void (async () => {
+      let pending = true;
+      let failed = false;
+      try {
+        pending = await checkPending();
+        await self?.settled();
+        failed = !!self?.readFailed;
+      } catch { failed = true; }
+      if (currentIntent.current !== intent) return;
+      checking.current = false;
+      setBusy(false);
+      onChecking?.(false);
+      setUnknown(failed);
+      if (failed || pending || (self && Object.keys(self.snapshot().pending).length)) setDialog(intent);
+      else await logout(intent);
+    })();
   };
   return <>
     {Trigger ? <Trigger request={request} /> : <AppButton variant="secondary" icon="logout" label={t('student.myProfileView.copy013')} disabled={busy} onPress={request} />}
-    {visible ? <PendingSetsDialog count={count} uploading={uploading} cancel={cancel} body={t(onDelete ? 'student.accountSecuritySheets.copy005' : 'student.setSync.logoutBody')}
+    {dialog ? <PendingSetsDialog unknown={unknown} count={count} uploading={uploading} cancel={cancel} body={t(onDelete ? 'student.accountSecuritySheets.copy005' : 'student.setSync.logoutBody')}
       skipLabel={onDelete && t('student.accountSecuritySheets.copy012')}
       uploadLabel={t(onDelete ? 'student.setSync.retry' : 'student.setSync.uploadLogout')}
-      onUpload={upload || (!coachedCount && selfCount) ? () => {
+      onUpload={!unknown && (upload || (!coachedCount && selfCount)) ? () => {
+        if (dialog !== currentIntent.current) return;
         if (onDelete) cancel();
         else setUploading(true);
         void self?.flush();
         upload?.();
-      } : undefined} skip={() => void logout()} /> : null}
+      } : undefined} skip={() => void logout(dialog)} /> : null}
   </>;
 }
 
-export function PendingSetsDialog({ count, uploading, cancel, body, uploadLabel, onUpload, skip, skipLabel }: {
-  count: number; uploading: boolean; cancel: () => void; body: string; uploadLabel: string; onUpload?: () => void; skip?: () => void; skipLabel?: string;
+export function PendingSetsDialog({ unknown, count, uploading, cancel, body, uploadLabel, onUpload, skip, skipLabel }: {
+  unknown?: boolean; count: number; uploading: boolean; cancel: () => void; body: string; uploadLabel: string; onUpload?: () => void; skip?: () => void; skipLabel?: string;
 }) {
   const colors = useColors();
   return <Modal visible transparent animationType="none" onRequestClose={cancel}>
       <View style={{ flex: 1, justifyContent: 'center', padding: spacing.xl, backgroundColor: colors.numberPadScrim }}>
         <View accessibilityViewIsModal style={{ backgroundColor: colors.surfaceCard, borderRadius: radius.card, overflow: 'hidden' }}>
           <View style={{ padding: spacing.xl, gap: spacing.sm }}>
-            <Text style={{ ...font.body(fontMetrics.size18, 'bold'), color: colors.textPrimary }}>{t('student.setSync.logoutTitle', [count])}</Text>
+            <Text style={{ ...font.body(fontMetrics.size18, 'bold'), color: colors.textPrimary }}>{unknown ? t('student.setSync.unreadable') : t('student.setSync.logoutTitle', [count])}</Text>
             <Text style={{ ...font.body(fontMetrics.size14), color: colors.textSecondary }}>{body}</Text>
             {uploading ? <View accessibilityRole="progressbar" accessibilityLabel={t('student.setSync.logoutProgress', [count])} style={{ flexDirection: 'row', gap: spacing.sm }}>
               <ActivityIndicator color={colors.goldText} /><Text style={{ color: colors.goldText }}>{t('student.setSync.logoutProgress', [count])}</Text>

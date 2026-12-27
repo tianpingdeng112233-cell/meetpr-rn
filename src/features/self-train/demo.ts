@@ -81,6 +81,7 @@ export function demoState(persona: 'new' | 'regular' | 'coached', today = workou
       : t('self.dayName.suffix', [
           t((['self.dayName.squat', 'self.dayName.bench', 'self.dayName.deadlift'] as const)[main]),
         ]);
+    w.nameSource = w.name ? 'fixed' : 'automatic';
     w.finished_at = w.ended_at = new Date(at + duration * 60000).toISOString();
     const rows = (weight_kg: number, reps: number, rpe: number | null, n = 1, is_warmup = false): Row[] =>
       Array.from({ length: n }, () => ({

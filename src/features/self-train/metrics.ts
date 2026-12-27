@@ -1,7 +1,7 @@
 import type { LiftFamily } from '@/domain/e1rm/types';
 import { mondayOf, offsetDate } from '@/domain/plan/week-strip';
 import type { PrEntry } from '@/api/domains/self-train';
-import { rolling, totals, type LiftPoints } from './calculations';
+import { workoutDate, rolling, totals, type LiftPoints } from './calculations';
 import { checked, durationMinutes, type Workout } from './engine';
 import { estimates, records, successful, competitionFamily, type Catalog } from './history';
 
@@ -42,13 +42,17 @@ function buildStrength(list: Workout[], catalog: Catalog, entries: PrEntry[], pr
       total: squat && bench && deadlift ? squat + bench + deadlift : null,
     };
   }
-  const series = (key: Metric) => {
+  const series = (key: Metric, today = workoutDate()) => {
     const keys: readonly LiftFamily[] = key === 'total' ? lifts : [key];
     const dates = keys.flatMap((l) => points[l].map(([date]) => String(date)));
-    return [...new Set(dates)].sort().flatMap((date) => {
-      const value = at(date)[key];
-      return value ? [{ date, value }] : [];
-    });
+    if (!pr) dates.push(today);
+    return [...new Set(dates)]
+      .filter((date) => date <= today)
+      .sort()
+      .flatMap((date) => {
+        const value = at(date)[key];
+        return value ? [{ date, value }] : [];
+      });
   };
   return { points, at, series };
 }

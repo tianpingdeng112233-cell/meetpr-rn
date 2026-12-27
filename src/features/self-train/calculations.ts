@@ -7,6 +7,7 @@ import { getLocale, t } from '@/i18n';
 import { exerciseCategory } from '../exercise-picker/model';
 import { categoryName } from '../exercise-picker/labels';
 export { workoutDate };
+export const nameLimit = () => (getLocale() === 'en' ? 24 : 12);
 
 type NamedExercise = { main_lift_family: string | null; muscle_groups: string[] | null };
 export function autoName(exercises: NamedExercise[], n = 1) {

@@ -23,8 +23,8 @@ import { durationText, defaultRestPreference } from '@/features/settings/rest-ti
 import { resolveRestSeconds } from '@/features/training/policy';
 import { useSelf } from '../context';
 import { history, type Target } from '../store';
-import { elapsed, historyFor, prefill, type Workout, type Row } from '../engine';
-import { autoName, setSummary } from '../calculations';
+import { elapsed, uncheckedWorking, historyFor, prefill, type Workout, type Row } from '../engine';
+import { autoName, nameLimit, setSummary } from '../calculations';
 import {
   ActionButton,
   Icon,
@@ -147,7 +147,6 @@ export function Training({ w, collapse, finished, notify, openPicker, busy, onEx
   }, [onExpand, expandedId]);
   const exercise = (i: number) => ({ workoutId: w.id, exerciseId: w.exercises[i].exercise_id });
   const [focus, select] = useState<Focus>();
-  const latestInput = useRef<{ key: number; write: ReturnType<typeof store.apply> } | null>(null);
   const [input, setInput] = useState<string>();
   const [showHistory, setHistory] = useState<string>();
   const [camera, record] = useState<Target>();
@@ -161,7 +160,7 @@ export function Training({ w, collapse, finished, notify, openPicker, busy, onEx
   const focusedRow = w.exercises[focusedMove]?.sets.findIndex((s) => s.key === focus?.key) ?? -1;
   const selected = focus && w.exercises[focusedMove]?.sets[focusedRow];
   const rows = w.exercises.flatMap((e) => e.sets);
-  const missing = rows.filter((s) => !s.completed_at).length;
+  const missing = rows.filter(uncheckedWorking).length;
   const p = progress(w);
   const list = history(state);
   const currentName = titleOf(w, catalog);
@@ -193,18 +192,11 @@ export function Training({ w, collapse, finished, notify, openPicker, busy, onEx
       pad(rowTarget(result.after, result.i, result.after.exercises[result.i].sets.length - 1), field);
   };
   const check = async (target: ReturnType<typeof rowTarget>, commit = false) => {
-    const input = latestInput.current;
-    if (input?.key === target.key && !(await input.write)) {
-      if (input === latestInput.current) {
-        latestInput.current = null;
-        closePad();
-      }
-      return;
-    }
-    const preference = await readRestPreference(store.owner).catch(() => defaultRestPreference);
-    const result = await store.apply(target, (i, j, latest) => {
+    const result = await store.apply(target, async (i, j, latest) => {
       const row = latest.exercises[i].sets[j];
       if (row.reps === null || (commit && row.completed_at)) return;
+      if (row.completed_at) return { type: 'check', i, j, seconds: null };
+      const preference = await readRestPreference(store.owner).catch(() => defaultRestPreference);
       return {
         type: 'check',
         i,
@@ -219,7 +211,11 @@ export function Training({ w, collapse, finished, notify, openPicker, busy, onEx
   };
   const complete = async () => {
     ask(false);
-    const result = await store.complete(Date.now(), always || state.always);
+    const result = await store.complete(Date.now(), dialog && always ? true : undefined, {
+      id: w.id,
+      confirmed: dialog,
+      ask: () => ask(true),
+    });
     if (!result) return;
     if ('missing' in result) {
       let [i, j] = result.missing;
@@ -236,6 +232,7 @@ export function Training({ w, collapse, finished, notify, openPicker, busy, onEx
         }
         j = 0;
       }
+      if (result.failedField) return pad(rowTarget(w, i, j), result.failedField);
       pad(rowTarget(w, i, j), 'reps');
       notify({ message: t('self.workout.fillReps') });
     } else finished(w.id, result.undo, result.filled);
@@ -286,7 +283,7 @@ export function Training({ w, collapse, finished, notify, openPicker, busy, onEx
         <View style={{ flex: 1, alignItems: 'center' }}>
           <View style={layout.row}>
             <TextInput
-              maxLength={12}
+              maxLength={nameLimit()}
               selectTextOnFocus
               accessibilityLabel={currentName}
               onFocus={() => {
@@ -305,7 +302,9 @@ export function Training({ w, collapse, finished, notify, openPicker, busy, onEx
                 minWidth: 72,
                 flexShrink: 1,
               }}
-              onChangeText={(name) => void store.act({ type: 'name', name })}
+              onChangeText={(name) =>
+                void store.act({ type: 'name', name }, Date.now(), w).catch(() => undefined)
+              }
             />
             <Icon name="pencil-outline" size={14} color={c.textSecondary} />
           </View>
@@ -320,7 +319,7 @@ export function Training({ w, collapse, finished, notify, openPicker, busy, onEx
                 text: t('self.workout.discard'),
                 style: 'destructive',
                 onPress: async () => {
-                  if (!(await store.discard())) return;
+                  if (!(await store.discard(w.id))) return;
                   collapse();
                   notify({ message: t('self.workout.discarded') });
                 },
@@ -549,7 +548,13 @@ export function Training({ w, collapse, finished, notify, openPicker, busy, onEx
           title={t('self.workout.addExercise')}
           icon="plus"
           onPress={() =>
-            openPicker('add', (ids) => void store.act({ type: 'add', moves: prefill(ids, list) }))
+            openPicker(
+              'add',
+              (ids) =>
+                void store
+                  .act({ type: 'add', moves: prefill(ids, history(store.snapshot())) }, Date.now(), w)
+                  .catch(() => undefined),
+            )
           }
         />
       </ScrollView>
@@ -581,13 +586,12 @@ export function Training({ w, collapse, finished, notify, openPicker, busy, onEx
             onChangeText={(v) => {
               if (Number(v) > 999.99) return;
               setInput(v);
-              const write = store.apply(focus, (i, j) => ({
+              void store.apply(focus, (i, j) => ({
                 i,
                 j,
                 type: 'set',
                 values: { [field]: v === '' ? null : Number(v) },
               }));
-              latestInput.current = { key: focus.key, write };
             }}
             onPickEffort={(v) =>
               void store.apply(focus, (i, j, latest) => ({
@@ -655,10 +659,7 @@ export function Training({ w, collapse, finished, notify, openPicker, busy, onEx
             <Pressable
               testID="finish"
               accessibilityRole="button"
-              onPress={() => {
-                if (missing && !state.always) ask(true);
-                else void complete();
-              }}
+              onPress={complete}
               style={[
                 layout.button,
                 { overflow: 'hidden', borderColor: c.gold500, backgroundColor: c.finishBase },

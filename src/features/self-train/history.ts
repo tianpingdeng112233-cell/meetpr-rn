@@ -1,3 +1,4 @@
+import { dayRange } from '@/domain/plan/workout-date-policy';
 import type { Exercise } from '@/api/domains/exercises';
 import type { SetLog } from '@/api/domains/sets';
 import type { PrEntry } from '@/api/domains/self-train';
@@ -58,9 +59,10 @@ export function prLift(e?: Exercise): LiftFamily | null {
   }
 }
 function eventTime(w: Workout, s: Row) {
-  return w.backfilled || w.coached
-    ? new Date(w.workout_date + 'T23:59:59.999').toISOString()
-    : s.completed_at!;
+  const { start, end } = dayRange(w.workout_date);
+  return new Date(
+    Math.max(start.getTime(), Math.min(end.getTime() - 1, Date.parse(s.completed_at!))),
+  ).toISOString();
 }
 export const successful = (s: Row) => !!s.completed_at && !s.is_warmup && !!s.reps && !!s.weight_kg;
 export function records(workouts: Workout[], catalog: Catalog, entries: PrEntry[], lift: LiftFamily) {
@@ -73,7 +75,7 @@ export function records(workouts: Workout[], catalog: Catalog, entries: PrEntry[
         for (const s of e.sets.filter(successful))
           events.push({
             at: eventTime(w, s),
-            date: w.backfilled || w.coached ? w.workout_date : workoutDate(new Date(s.completed_at!)),
+            date: w.workout_date,
             record: s.weight_kg!,
           });
   return replay(events);

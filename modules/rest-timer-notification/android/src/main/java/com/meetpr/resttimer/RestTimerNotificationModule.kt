@@ -5,7 +5,7 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
 class RestTimerNotificationModule : Module() {
-  private var openRequested = false
+  private var openRequested: Map<String, String>? = null
   private val context get() = requireNotNull(appContext.reactContext)
 
   override fun definition() = ModuleDefinition {
@@ -17,15 +17,15 @@ class RestTimerNotificationModule : Module() {
     OnActivityEntersForeground { RestTimerNotifications.enterForeground(context) }
     OnActivityEntersBackground { RestTimerNotifications.leaveForeground() }
     OnNewIntent { intent ->
-      if (takeOpenRequest(intent)) {
-        openRequested = true
+      takeOpenRequest(intent)?.let { origin ->
+        openRequested = origin
         sendEvent("onOpenTraining")
       }
     }
     Function("consumeOpenRequest") {
       val fromLaunch = takeOpenRequest(appContext.currentActivity?.intent)
-      val requested = openRequested || fromLaunch
-      openRequested = false
+      val requested = openRequested ?: fromLaunch
+      openRequested = null
       requested
     }
     Function("isPermissionGranted") { RestTimerNotifications.isPermissionGranted(context) }
@@ -37,9 +37,11 @@ class RestTimerNotificationModule : Module() {
     Function("consumeState") { RestTimerNotifications.consumeState(context) }
   }
 
-  private fun takeOpenRequest(intent: Intent?): Boolean {
-    if (intent?.getBooleanExtra(RestTimerNotifications.OPEN_TRAINING, false) != true) return false
+  private fun takeOpenRequest(intent: Intent?): Map<String, String>? {
+    if (intent?.getBooleanExtra(RestTimerNotifications.OPEN_TRAINING, false) != true) return null
     intent.removeExtra(RestTimerNotifications.OPEN_TRAINING)
-    return true
+    return RestTimerNotifications.originKeys.associateWith { key ->
+      intent.getStringExtra("${RestTimerNotifications.OPEN_TRAINING}.$key") ?: ""
+    }
   }
 }

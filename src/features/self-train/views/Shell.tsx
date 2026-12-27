@@ -6,7 +6,7 @@ import { MeetPRMark, useColors } from '@/design';
 import { mondayOf, offsetDate } from '@/domain/plan/week-strip';
 import { getLocale, t } from '@/i18n';
 import { durationText } from '@/features/settings/rest-timer';
-import { autoName, workoutDate, topSet } from '../calculations';
+import { workoutDate, topSet } from '../calculations';
 import { checked, prefill, elapsed, type Workout } from '../engine';
 import { useSelf } from '../context';
 import { DAY_LIMIT, history } from '../store';
@@ -153,19 +153,15 @@ export function Shell({ reopen, notify, tab, setTab, begin, resume, openPicker }
   const monday = mondayOf(today);
   const locked = w && checked(w).length > 0;
   const pause = w?.pausedAt != null;
-  const toggle = () => store.act({ type: pause ? 'resume' : 'pause' });
-  const locale = getLocale();
+  const toggle = () =>
+    w && store.act({ type: pause ? 'resume' : 'pause' }, Date.now(), w).catch(() => undefined);
   const days = useMemo(() => {
     const latest = new Map<string, Workout>();
     for (const item of list) {
       const name = titleOf(item, catalog);
       if (!latest.has(name)) latest.set(name, item);
     }
-    const rows = s.days.map((d) => {
-      const automatic = autoName(d.exercise_ids.map((key) => catalog[key]).filter(Boolean));
-      const name = locale === 'en' && automatic.slice(0, 12) === d.name ? automatic : d.name;
-      return { ...d, name, last: latest.get(name) };
-    });
+    const rows = s.days.map((d) => ({ ...d, last: latest.get(d.name) }));
     const saved = new Set(rows.map((d) => d.name));
     for (const [name, item] of latest) {
       if (!saved.has(name) && (item.name || catalog[item.exercises[0]?.exercise_id]?.main_lift_family))
@@ -178,7 +174,7 @@ export function Shell({ reopen, notify, tab, setTab, begin, resume, openPicker }
         });
     }
     return rows;
-  }, [list, catalog, s.days, locale]);
+  }, [list, catalog, s.days]);
   const startDefault = (date?: string) => openPicker('start', (ids) => begin(ids, null, undefined, date));
   const actions = { reopen, start: startDefault, begin, resume, locked: !!locked };
   const weekCount = useMemo(
@@ -226,8 +222,13 @@ export function Shell({ reopen, notify, tab, setTab, begin, resume, openPicker }
           intent="exercises"
           confirm={async (ids) => {
             if (!w) return begin(ids);
-            await store.act({ type: 'add', moves: prefill(ids, list) });
-            resume();
+            const saved = await store
+              .act({ type: 'add', moves: prefill(ids, history(store.snapshot())) }, Date.now(), w)
+              .then(
+                () => true,
+                () => false,
+              );
+            if (saved && store.snapshot().active?.id === w.id) resume();
           }}
         />
       ) : (
@@ -339,10 +340,7 @@ export function Shell({ reopen, notify, tab, setTab, begin, resume, openPicker }
                   const current = w && (w.dayId === id || (!w.dayId && titleOf(w, catalog) === name));
                   const top = topSet(last?.exercises[0]?.sets.filter(successful) ?? []);
                   const diff = last ? (Date.parse(today) - Date.parse(last.workout_date)) / 86400000 : 0;
-                  const play = () => {
-                    const automatic = autoName(exercise_ids.map((key) => catalog[key]).filter(Boolean));
-                    return begin(ids, name === automatic ? null : name, id);
-                  };
+                  const play = () => begin(ids, name, id);
                   const day = s.days.find((d) => d.id === id);
                   async function remove() {
                     if (!day) return;

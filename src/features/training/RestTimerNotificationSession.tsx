@@ -14,7 +14,17 @@ export function RestTimerNotificationSession() {
   const role = useSessionStore(state => state.user?.role);
   useEffect(() => {
     if (!bootstrapped || status !== 'authenticated' || (role !== 'coached_student' && role !== 'self_train_student')) return;
-    return listenForRestNotificationOpen(() => {
+    return listenForRestNotificationOpen((origin = { source: 'coached' }) => {
+      if (origin.owner && origin.owner !== self?.owner) return;
+      if (origin.source === 'self') {
+        if (self && origin.workoutId) {
+          void self.openRest(origin.workoutId).then(opened => {
+            if (opened && useSessionStore.getState().user?.id === self.owner)
+              router.navigate('/(self-train)/self');
+          }).catch(() => undefined);
+        }
+        return;
+      }
       const navigate = () => router.navigate('/(student)/training');
       if (self) void openStudentNotification(self, self.owner, navigate).catch(() => undefined);
       else navigate();

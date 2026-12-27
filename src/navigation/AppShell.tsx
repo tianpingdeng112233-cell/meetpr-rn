@@ -12,6 +12,7 @@ import { BadgeCaptureHost } from '@/features/video-player/BadgeCaptureHost';
 import { useChatVideoSession } from '@/features/chat/chat-videos';
 import { weekDatesFor } from '@/features/training/week-dates';
 import { startExerciseNoteOutbox } from '@/features/chat/exercise-note-outbox';
+import { RestTimerNotificationSession } from '@/features/training/RestTimerNotificationSession';
 import { restTimerNotifications } from '@/features/training/rest-timer-notification';
 import { trainingVideoTrim } from '@/features/training/video-upload/training-video-module';
 import { VideoUploadNotificationSession } from '@/features/training/video-upload/VideoUploadNotificationSession';
@@ -193,8 +194,8 @@ function NavigationLayout({ children }: PropsWithChildren) {
   }, [client, owner]);
   if (!authenticated || !user) return children;
   if (route === 'loading') return null;
-  if (route === 'self') return <SelfNavigation key={user.id}>{children}</SelfNavigation>;
-  const content = <StudentNavigation key={user.id}>{children}</StudentNavigation>;
+  if (route === 'self') return <SelfNavigation key={user.id}><RestTimerNotificationSession />{children}</SelfNavigation>;
+  const content = <StudentNavigation key={user.id}><RestTimerNotificationSession />{children}</StudentNavigation>;
   return user.role === 'coached_student'
     ? <BindGate key={user.id} studentId={user.id} client={client}>{content}</BindGate> : content;
 }

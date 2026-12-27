@@ -3,7 +3,6 @@ import { BackHandler, Pressable, View } from 'react-native';
 import { uuid } from 'expo-modules-core';
 import { Screen, useColors } from '@/design';
 import { RestTimer } from '@/features/training/RestTimer';
-import { listenForRestNotificationOpen } from '@/features/training/rest-timer-notification';
 import { t } from '@/i18n';
 import { useSelf } from '../context';
 import { checked, start } from '../engine';
@@ -36,12 +35,15 @@ export function SelfRoot() {
     void store.flush();
   }, [store]);
   const resume = useCallback(async () => {
-    if (store.snapshot().active?.pausedAt != null) await store.act({ type: 'resume' });
-    show('workout');
+    const active = store.snapshot().active;
+    if (!active) return;
+    if (active.pausedAt !== null)
+      await store.act({ type: 'resume' }, Date.now(), active).catch(() => undefined);
+    if (store.snapshot().active?.id === active.id) show('workout');
   }, [store]);
   useEffect(
     () =>
-      listenForRestNotificationOpen(() => {
+      store.listenForRest(() => {
         if (store.snapshot().active) void resume();
       }),
     [resume, store],
@@ -66,7 +68,7 @@ export function SelfRoot() {
   }, [screen, w, tab, home, picker]);
   async function openWorkout(target: Parameters<typeof store.switchWorkout>[0]) {
     const switched = await store.switchWorkout(target);
-    if (!switched) return;
+    if (!switched || store.snapshot().active?.id !== switched.next.id) return;
     const { previous, next } = switched;
     show('workout');
     if (previous)
@@ -77,7 +79,9 @@ export function SelfRoot() {
       });
   }
   const begin: Begin = (ids, name, dayId, past, repeat) =>
-    openWorkout(start(uuid.v4(), ids, Date.now(), repeat ? [repeat] : history(s), name, past, dayId));
+    openWorkout(
+      start(uuid.v4(), ids, Date.now(), repeat ? [repeat] : history(store.snapshot()), name, past, dayId),
+    );
   const [expanded, setExpanded] = useState<string>();
   const move =
     w?.exercises.find((e) => e.exercise_id === expanded) ??
@@ -146,11 +150,15 @@ export function SelfRoot() {
         <RestTimer
           key={w.id}
           studentId={store.owner}
+          selfWorkoutId={w.id}
           visible={screen === 'workout' && !!w.exercises.length && !busy && !picker}
           accessory={!!move && !s.catalog[move.exercise_id]?.main_lift_family}
           savedRest={w.pausedAt !== null ? null : w.rest}
           onDeadline={(deadline) => {
-            if (w.rest) void store.act({ type: 'rest', rest: deadline ? { ...w.rest, ...deadline } : null });
+            if (w.rest)
+              void store
+                .act({ type: 'rest', rest: deadline ? { ...w.rest, ...deadline } : null }, Date.now(), w)
+                .catch(() => undefined);
           }}
         />
       )}

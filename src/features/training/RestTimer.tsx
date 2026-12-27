@@ -41,7 +41,7 @@ import { StartupOverlayContext } from "@/navigation/startup-overlay";
 import {
   playRestCompletionSound,
   restNotificationPermission,
-  restTimerNotifications,
+  notificationsFor,
 } from "./rest-timer-notification";
 
 const POSITION_KEY = "meetpr.rest-ring.position.v1";
@@ -65,6 +65,7 @@ export type RestTimerHandle = {
 type Props = Omit<RestTarget, "exerciseName"> & {
   ref?: Ref<RestTimerHandle>;
   studentId: string;
+  selfWorkoutId?: string;
   visible: boolean;
   startupBlocked?: boolean;
   onBusyChange?: (busy: boolean) => void;
@@ -129,6 +130,7 @@ function ProgressRing({
 export function RestTimer({
   ref,
   studentId,
+  selfWorkoutId,
   dayId,
   exerciseId,
   prescribed,
@@ -175,7 +177,7 @@ export function RestTimer({
   });
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
   const [session] = useState(
-    () => new RestTimerSession(restTimerNotifications),
+    () => new RestTimerSession(notificationsFor(studentId, selfWorkoutId)),
   );
   const deadlineListener = useRef(onDeadline);
   useEffect(() => { deadlineListener.current = onDeadline; }, [onDeadline]);

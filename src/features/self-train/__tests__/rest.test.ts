@@ -1,4 +1,5 @@
 import { expect, jest, test } from '@jest/globals';
+import { notificationsFor } from '../../training/rest-timer-notification';
 import { RestTimerSession } from '../../training/rest-timer-session';
 jest.mock('@react-native-async-storage/async-storage', () =>
   jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'),
@@ -37,3 +38,48 @@ test.each([false, true])(
     expect(native.consumeState).toHaveBeenCalledTimes(1);
   },
 );
+
+test('P11 native timers carry account and source, coach actions do not alter self rest', () => {
+  const show = jest.fn();
+  const native = {
+    show,
+    consumeState: () => ({
+      source: 'coached',
+      owner: 'me',
+      workoutId: '',
+      skipped: true,
+      endAtEpochMs: null,
+    }),
+  };
+  const module = jest
+    .spyOn(
+      jest.requireMock<typeof import('expo-modules-core')>('expo-modules-core'),
+      'requireOptionalNativeModule',
+    )
+    .mockReturnValue(native);
+  try {
+    const self = notificationsFor('me', 'one');
+    const coached = notificationsFor('me');
+    const alerts = { vibration: true, sound: true };
+    self.show(12345, 'lift', alerts);
+    coached.show(12345, 'lift', alerts);
+    expect(show).toHaveBeenNthCalledWith(
+      1,
+      12345,
+      'lift',
+      expect.objectContaining({ source: 'self', owner: 'me', workoutId: 'one' }),
+      alerts,
+    );
+    expect(show).toHaveBeenNthCalledWith(
+      2,
+      12345,
+      'lift',
+      expect.objectContaining({ source: 'coached', owner: 'me', workoutId: '' }),
+      alerts,
+    );
+    expect(self.consumeState().skipped).toBe(false);
+    expect(coached.consumeState().skipped).toBe(true);
+  } finally {
+    module.mockRestore();
+  }
+});

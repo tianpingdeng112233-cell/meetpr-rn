@@ -349,6 +349,7 @@
 "training.restRing.collapse": {"en": "Tap outside to close. Timer keeps running.", "zh": "点空白处收起，倒计时继续"},
 "training.restRing.save": {"en": "Save rest settings", "zh": "保存休息设置"},
 "training.restRing.loadError": {"en": "Could not load rest settings. Tap to retry.", "zh": "无法加载休息设置，轻点重试"},
+"student.setSync.unreadable": {"en": "Could not check for unsynced workouts", "zh": "无法确认是否还有训练未同步"},
 "training.restRing.saveError": {"en": "Could not save. Please try again.", "zh": "保存失败，请重试"},
 "training.handoff.subtitle": {"en": "{0} · {1} weeks", "zh": "{0} · 共 {1} 周"},
 "training.handoff.newCycle": {"en": "New cycle", "zh": "新周期"},

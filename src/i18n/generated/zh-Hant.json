@@ -2474,6 +2474,7 @@
   "training.restRing.collapse": "點空白處收起，倒計時繼續",
   "training.restRing.save": "儲存休息設定",
   "training.restRing.loadError": "無法載入休息設定，輕點重試",
+  "student.setSync.unreadable": "無法確認是否還有訓練未同步",
   "training.restRing.saveError": "儲存失敗，請重試",
   "training.handoff.subtitle": "{0} · 共 {1} 週",
   "training.handoff.newCycle": "新週期",

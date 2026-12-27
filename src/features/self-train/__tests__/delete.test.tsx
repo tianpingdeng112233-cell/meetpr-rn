@@ -1,4 +1,7 @@
 import { test, expect, jest, afterEach } from '@jest/globals';
+import { BindGate } from '@/navigation/BindGate';
+import { bindRepository, onboardingRepository } from '@/api/domains';
+import { ProfileModal } from '@/features/profile/components';
 import { create, act, type ReactTestRenderer } from 'react-test-renderer';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -10,7 +13,7 @@ import { SelfStore } from '../store';
 import { start } from '../engine';
 import { AppButton, TextField } from '@/design';
 import { ProfilePageRow } from '../../profile/ProfilePage';
-import { PendingSetsDialog } from '../../training/set-sync/PendingSetsSignOut';
+import { PendingSetsDialog, PendingSetsSignOut } from '../../training/set-sync/PendingSetsSignOut';
 import { t } from '@/i18n';
 jest.mock('@react-native-async-storage/async-storage', () =>
   jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'),
@@ -60,4 +63,173 @@ test('P13 confirmed account deletion still waits for unsent training and can be 
   expect(del).not.toHaveBeenCalled();
   await act(async () => tree.root.findByType(PendingSetsDialog).props.cancel());
   expect(del).not.toHaveBeenCalled();
+});
+
+test('P13 deletion locks on first tap and closing invalidates a slow check', async () => {
+  const del = jest.spyOn(accountRepository, 'deleteAccount').mockRejectedValue(Error('blocked'));
+  useSessionStore.setState({
+    user: { id: 'me', role: 'self_train_student', phone: null, created_at: '' },
+    bootstrapped: true,
+    status: 'authenticated',
+  });
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  store = new SelfStore('me', {
+    ...AsyncStorage,
+    getItem: async () => {
+      await wait;
+      return null;
+    },
+  });
+  await act(async () => {
+    tree = create(
+      <QueryClientProvider client={new QueryClient()}>
+        <SelfContext.Provider value={store}>
+          <CoachQueuesPaused.Provider value={true}>
+            <AccountSecuritySection studentId="me" />
+          </CoachQueuesPaused.Provider>
+        </SelfContext.Provider>
+      </QueryClientProvider>,
+    );
+  });
+  await act(async () => tree.root.findAllByType(ProfilePageRow).at(-1)!.props.onPress());
+  await act(async () =>
+    tree.root.findByType(TextField).props.onChangeText(t('student.accountSecurityViewModels.copy001')),
+  );
+  const confirm = () => tree.root.findAllByType(AppButton).find((n) => n.props.variant === 'danger')!;
+  await act(async () => {
+    confirm().props.onPress();
+    confirm().props.onPress();
+  });
+  const locked = confirm().props.disabled;
+  await act(async () => tree.root.findByType(ProfileModal).props.onClose());
+  await act(async () => {
+    release();
+    await store.ready;
+  });
+  expect(del).not.toHaveBeenCalled();
+  expect(locked).toBe(true);
+});
+
+test.each(['onDelete', 'onSignOut'])(
+  'P13 unreadable self files warn before %s and cannot auto-exit',
+  async (action) => {
+    const leave = jest.fn(async () => {});
+    useSessionStore.setState({
+      user: { id: 'me', role: 'self_train_student', phone: null, created_at: '' },
+      bootstrapped: true,
+      status: 'authenticated',
+    });
+    store = new SelfStore('me', {
+      ...AsyncStorage,
+      getItem: async () => {
+        throw Error('unreadable disk');
+      },
+    });
+    await store.ready;
+    await act(async () => {
+      tree = create(
+        <QueryClientProvider client={new QueryClient()}>
+          <SelfContext.Provider value={store}>
+            <CoachQueuesPaused.Provider value={true}>
+              <PendingSetsSignOut {...{ [action]: leave }} />
+            </CoachQueuesPaused.Provider>
+          </SelfContext.Provider>
+        </QueryClientProvider>,
+      );
+    });
+    await act(async () => tree.root.findByType(AppButton).props.onPress());
+    expect(leave).not.toHaveBeenCalled();
+    const dialog = tree.root.findByType(PendingSetsDialog);
+    expect(dialog.props.onUpload).toBeUndefined();
+    const oldSkip = dialog.props.skip;
+    await act(async () => dialog.props.cancel());
+    await act(async () => oldSkip());
+    expect(leave).not.toHaveBeenCalled();
+  },
+);
+
+test('P13 remount during a check unlocks the sheet and stale requests cannot restart deletion', async () => {
+  const del = jest.spyOn(accountRepository, 'deleteAccount').mockRejectedValue(Error('blocked'));
+  useSessionStore.setState({
+    user: { id: 'me', role: 'self_train_student', phone: null, created_at: '' },
+    bootstrapped: true,
+    status: 'authenticated',
+  });
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  store = new SelfStore('me', {
+    ...AsyncStorage,
+    getItem: async () => {
+      await wait;
+      return null;
+    },
+  });
+  const client = new QueryClient();
+  const screen = (value: SelfStore | null) => (
+    <QueryClientProvider client={client}>
+      <SelfContext.Provider value={value}>
+        <CoachQueuesPaused.Provider value={true}>
+          <AccountSecuritySection studentId="me" />
+        </CoachQueuesPaused.Provider>
+      </SelfContext.Provider>
+    </QueryClientProvider>
+  );
+  await act(async () => {
+    tree = create(screen(store));
+  });
+  await act(async () => tree.root.findAllByType(ProfilePageRow).at(-1)!.props.onPress());
+  await act(async () =>
+    tree.root.findByType(TextField).props.onChangeText(t('student.accountSecurityViewModels.copy001')),
+  );
+  const confirm = () => tree.root.findAllByType(AppButton).find((n) => n.props.variant === 'danger')!;
+  await act(async () => confirm().props.onPress());
+  await act(async () => tree.update(screen(null)));
+  const locked = confirm().props.disabled;
+  const stale = confirm().props.onPress;
+  await act(async () => tree.root.findByType(ProfileModal).props.onClose());
+  await act(async () => {
+    release();
+    await store.ready;
+    stale();
+  });
+  expect(locked).toBe(false);
+  expect(del).not.toHaveBeenCalled();
+});
+
+test('P13 binding error logout warns when self storage is unreadable', async () => {
+  const logout = jest.fn(async () => {});
+  useSessionStore.setState({
+    user: { id: 'me', role: 'coached_student', phone: null, created_at: '' },
+    bootstrapped: true,
+    status: 'authenticated',
+    logout,
+  });
+  jest.spyOn(bindRepository, 'mine').mockRejectedValue(Error('offline'));
+  jest.spyOn(onboardingRepository, 'get').mockRejectedValue(Error('offline'));
+  store = new SelfStore('me', {
+    ...AsyncStorage,
+    getItem: async () => {
+      throw Error('unreadable disk');
+    },
+  });
+  await store.ready;
+  await act(async () => {
+    tree = create(
+      <QueryClientProvider client={new QueryClient()}>
+        <SelfContext.Provider value={store}>
+          <BindGate studentId="me" />
+        </SelfContext.Provider>
+      </QueryClientProvider>,
+    );
+  });
+  await act(async () =>
+    tree.root.findByProps({ accessibilityLabel: t('student.bindGateView.copy007') }).props.onPress(),
+  );
+  expect(logout).not.toHaveBeenCalled();
+  expect(tree.root.findByType(PendingSetsDialog).props.unknown).toBe(true);
 });

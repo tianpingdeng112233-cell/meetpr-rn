@@ -1,3 +1,5 @@
+import { CoachQueuesPaused, SelfContext } from '@/features/self-train/context';
+import { PendingSetsSignOut } from '@/features/training/set-sync/PendingSetsSignOut';
 import type { QueryClient } from '@tanstack/react-query';
 import { bindKeys, type MineBindRequestResponse } from '@/api/domains/bind';
 import { cacheOnboardingWrite, onboardingKeys } from '@/api/domains/onboarding';
@@ -7,7 +9,7 @@ import { t } from '@/i18n';
 
 import { useRouter } from 'expo-router';
 import type { PropsWithChildren } from 'react';
-import { useCallback, useEffect, useState, useMemo, useRef } from 'react';
+import { useCallback, useContext, useEffect, useState, useMemo, useRef } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -555,13 +557,18 @@ function GateFrame({
 }: PropsWithChildren<{ onBack?: () => void; onLogout?: () => void; title: string }>) {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const self = useContext(SelfContext);
+  const logoutButton = (request: () => void) =>
+    <AppButton accessibilityLabel={t('student.bindGateView.copy007')} label={t('student.bindGateView.copy006')} onPress={request} variant="link" />;
   return (
     <Screen>
       {onBack && <ProgressPageHeader title="" onBack={onBack} />}
       {onLogout ? (
         <View style={styles.topBar}>
           <View style={styles.topSpacer} />
-          <AppButton accessibilityLabel={t('student.bindGateView.copy007')} label={t('student.bindGateView.copy006')} onPress={onLogout} variant="link" />
+          {self ? <CoachQueuesPaused.Provider value={true}>
+            <PendingSetsSignOut Trigger={({ request }) => logoutButton(request)} />
+          </CoachQueuesPaused.Provider> : logoutButton(onLogout)}
         </View>
       ) : null}
       <View style={styles.content}>

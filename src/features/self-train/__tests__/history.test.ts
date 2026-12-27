@@ -151,3 +151,30 @@ test('P17 annual total only uses days with three concurrent rolling values', () 
   points.bench.push(['2026-09-01', 90]);
   expect(total()).toEqual({ key: 'total', first: 315, last: 325 });
 });
+
+test('P15 clamp ticks to their assigned 04:00 day and preserve in-range coached times', () => {
+  const entry = manualEntry([], [], 'squat', 90, '2026-12-27T01:00:00', 'a');
+  const replay = (at: string, kind: 'backfilled' | 'coached' | 'ordinary') =>
+    records(
+      [
+        {
+          ...w,
+          workout_date: '2026-12-26',
+          backfilled: kind === 'backfilled',
+          coached: kind === 'coached',
+          exercises: [
+            { ...w.exercises[0], sets: [{ ...w.exercises[0].sets[1], weight_kg: 150, completed_at: at }] },
+          ],
+        },
+      ],
+      catalog,
+      [entry],
+      'squat',
+    ).points;
+  expect(replay('2026-12-28T08:00:00', 'backfilled')).toEqual([['2026-12-26', 150]]);
+  expect(replay('2026-12-27T02:00:00', 'coached')).toEqual([['2026-12-26', 150]]);
+  expect(replay('2026-12-26T03:00:00', 'ordinary')).toEqual([['2026-12-26', 90]]);
+  expect(replay('2026-12-27T05:00:00', 'ordinary')).toEqual([['2026-12-26', 150]]);
+  const midday = manualEntry([], [], 'squat', 90, '2026-01-02T16:00:00', 'b');
+  expect(records([{ ...w, coached: true }], catalog, [midday], 'squat').current).toBe(90);
+});

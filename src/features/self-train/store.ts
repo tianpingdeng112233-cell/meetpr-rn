@@ -5,12 +5,34 @@ import { Storage, type Disk } from './storage';
 import { createStore } from 'zustand/vanilla';
 import { uuid } from 'expo-modules-core';
 import { selfApi, type Mode, type Day, type PrEntry } from '@/api/domains/self-train';
-import { checked, edit, finish, foreground, reopen, type Action, type Workout } from './engine';
+import {
+  checked,
+  uncheckedWorking,
+  edit,
+  finish,
+  foreground,
+  reopen,
+  type Action,
+  type Workout,
+} from './engine';
 import { coachedHistory, newest, manualEntry } from './history';
-import { accept, initial, local, profile, sendWorkout, type State } from './sync';
+import { accept, initial, profile, sendWorkout, type State } from './sync';
 import { workoutDate } from './calculations';
 
 export const DAY_LIMIT = 50;
+// A report edits one existing workout. Keep one immutable overlay while typing,
+// materializing only when changing reports. Enumeration still sees every ID.
+const reports = new WeakMap<State['workouts'], { base: State['workouts']; id: string }>();
+function withReflection(workouts: State['workouts'], workout: Workout) {
+  const previous = reports.get(workouts);
+  const id = workout.id;
+  const base = !previous ? workouts : previous.id === id ? previous.base : { ...workouts };
+  const next = new Proxy(base, {
+    get: (target, key) => (key === id ? workout : Reflect.get(target, key)),
+  });
+  reports.set(next, { base, id });
+  return next;
+}
 const lists = new WeakMap<State['workouts'], { coached: Workout[]; list: Workout[]; training: Workout[] }>();
 function indexed(s: State) {
   const cached = lists.get(s.workouts);
@@ -35,9 +57,9 @@ export function pendingCount(s: State) {
     Number(s.modePending)
   );
 }
-function save(s: State, w: Workout): State {
+function save(s: State, w: Workout, asHistory = !!w.finished_at): State {
   const pending = { ...s.pending, [w.id]: w.revision };
-  if (w.finished_at)
+  if (asHistory)
     return {
       ...s,
       active: s.active?.id === w.id ? null : s.active,
@@ -51,7 +73,7 @@ function save(s: State, w: Workout): State {
 function discard(s: State) {
   const w = s.active;
   if (!w) return s;
-  if (w.original) return save(s, { ...w.original, revision: w.revision + 1 });
+  if (w.original) return save(s, { ...w.original, revision: w.revision + 1 }, true);
   return {
     ...s,
     active: null,
@@ -65,6 +87,7 @@ function expireDrafts(s: State, now: number) {
   if (!Object.values(s.drafts).some((d) => d.date !== date)) return s;
   return { ...s, drafts: Object.fromEntries(Object.entries(s.drafts).filter(([, d]) => d.date === date)) };
 }
+type ChangeState = (s: State) => State | Promise<State>;
 export type Target = { workoutId: string; exerciseId: string; key?: number };
 const closing = new Map<string, Promise<void>>();
 export class SelfStore {
@@ -120,6 +143,9 @@ export class SelfStore {
   private alive() {
     return !this.stopped && !this.unreadable && this.valid();
   }
+  get readFailed() {
+    return this.unreadable;
+  }
   settled() {
     return this.chain;
   }
@@ -145,18 +171,23 @@ export class SelfStore {
   }
   // UI commands stop on a failed disk commit. Network acknowledgments must still
   // throw so the drain backs off instead of looping on an uncommitted request.
-  private commit(change: (s: State) => State, send = false) {
-    return this.update(change, send).then(
+  private commit(change: ChangeState, send = false, ids: string[] = []) {
+    return this.update(change, send, ids).then(
       () => this.alive(),
       () => false,
     );
   }
-  private update(change: (s: State) => State, send = false) {
+  private update(
+    change: ChangeState,
+    send = false,
+    workoutIds: string[] = [],
+    written?: (ok: boolean) => void,
+  ) {
     if (!this.alive()) return Promise.resolve();
     const task = this.chain.then(async () => {
       if (this.unreadable) return;
       const s = this.snapshot();
-      const next = change(s);
+      const next = await change(s);
       if (s === next) return;
       if (this.seed) {
         next.modePending = false;
@@ -165,11 +196,25 @@ export class SelfStore {
         next.daysPending = {};
       }
       try {
-        await this.storage.write(s, next);
+        await this.storage.write(
+          s,
+          next,
+          new Set([
+            ...workoutIds,
+            ...(s.active ? [s.active.id] : []),
+            ...(next.active ? [next.active.id] : []),
+          ]),
+        );
       } catch (error) {
+        written?.(false);
         Alert.alert(t('training.restRing.saveError'));
         throw error;
       }
+      if (s.active && next.active?.id !== s.active.id && this.failedInputs.size) {
+        this.inputsBeforeSwitch.set(s.active, this.failedInputs);
+        this.failedInputs = new Set();
+      }
+      written?.(true);
       for (const [kind, field] of [
         ['day', 'daysPending'],
         ['pr', 'prPending'],
@@ -190,6 +235,29 @@ export class SelfStore {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.flush(), ms);
   }
+  private restListener?: () => void;
+  private pendingRest?: string;
+  listenForRest(listener: () => void) {
+    this.restListener = listener;
+    if (this.pendingRest && this.snapshot().active?.id === this.pendingRest) listener();
+    this.pendingRest = undefined;
+    return () => {
+      this.restListener = undefined;
+    };
+  }
+  async openRest(id: string) {
+    await this.settled();
+    if (!this.alive() || this.snapshot().active?.id !== id) return false;
+    if (this.snapshot().mode !== 'self') {
+      await this.choose('self');
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    }
+    const state = this.snapshot();
+    if (!this.alive() || state.mode !== 'self' || state.active?.id !== id) return false;
+    if (this.restListener) this.restListener();
+    else this.pendingRest = id;
+    return true;
+  }
   async choose(mode: Mode) {
     this.generation++;
     if (!(await this.commit((s) => ({ ...s, mode, choice: false, modePending: true })))) return;
@@ -198,7 +266,7 @@ export class SelfStore {
   }
   async refreshMode() {
     if (this.seed || !this.alive()) return;
-    const generation = this.generation;
+    const generation = ++this.generation;
     try {
       const since = this.version;
       const p = await this.api.state();
@@ -207,13 +275,17 @@ export class SelfStore {
       );
     } catch (error) {
       if ((error as { status?: number }).status === 404)
-        await this.update((s) => ({
-          ...s,
-          mode: 'coached',
-          choice: false,
-          modePending: false,
-          available: false,
-        }));
+        await this.update((s) =>
+          generation !== this.generation
+            ? s
+            : {
+                ...s,
+                mode: 'coached',
+                choice: false,
+                modePending: false,
+                available: false,
+              },
+        );
     }
   }
   private catalogRequest?: Promise<void>;
@@ -276,7 +348,11 @@ export class SelfStore {
     while (this.alive() && !this.seed) {
       const cursor = this.snapshot().cursor;
       const page = await this.api.workouts(cursor);
-      await this.update((s) => ({ ...page.workouts.reduce((n, w) => accept(n, w), s), cursor: page.next }));
+      await this.update(
+        (s) => ({ ...page.workouts.reduce((n, w) => accept(n, w), s), cursor: page.next }),
+        false,
+        page.workouts.map((w) => w.id),
+      );
       if (!page.has_more || page.next <= cursor) return;
     }
   }
@@ -318,7 +394,7 @@ export class SelfStore {
           );
         } else if (kind === 'pending') {
           const ack = await sendWorkout(this.api, s, id);
-          await this.update(ack);
+          await this.update(ack, false, [id]);
         } else if (kind === 'daysPending') {
           const d = s.daysPending[id];
           if (d) await this.api.day(d);
@@ -354,17 +430,21 @@ export class SelfStore {
   }
   async switchWorkout(target: Workout | string, now = Date.now()) {
     let change: { previous: Workout | null; next: Workout } | undefined;
-    const saved = await this.commit((s) => {
-      if (s.active && checked(s.active).length) return s;
-      let next: Workout;
-      if (typeof target === 'string') {
-        const w = s.workouts[target];
-        if (!w?.finished_at || w.workout_date !== workoutDate(new Date(now))) return s;
-        next = reopen(w, now, s.drafts[target]?.exercises);
-      } else next = target;
-      change = { previous: s.active, next };
-      return save(discard(s), next);
-    }, true);
+    const saved = await this.commit(
+      (s) => {
+        if (s.active && checked(s.active).length) return s;
+        let next: Workout;
+        if (typeof target === 'string') {
+          const w = s.workouts[target];
+          if (!w || w.workout_date !== workoutDate(new Date(now))) return s;
+          next = reopen(w, now, s.drafts[target]?.exercises);
+        } else next = target;
+        change = { previous: s.active, next };
+        return save(discard(s), next);
+      },
+      true,
+      [typeof target === 'string' ? target : target.id],
+    );
     return saved ? change : undefined;
   }
   async replace(w: Workout) {
@@ -374,30 +454,102 @@ export class SelfStore {
     return !!(await this.switchWorkout(id, now));
   }
   undoSwitch(next: Workout, draft: Workout) {
-    return this.update((s) => {
-      if (s.active?.id !== next.id || (next.original ? s.active !== next : checked(s.active).length > 0))
-        return s;
-      return save(discard(s), { ...draft, revision: draft.revision + 2 });
-    }, true);
+    return this.update(
+      (s) => {
+        if (s.active?.id !== next.id || (next.original ? s.active !== next : checked(s.active).length > 0))
+          return s;
+        return save(discard(s), { ...draft, revision: draft.revision + 2 });
+      },
+      true,
+      [],
+      (ok) => {
+        if (ok) this.failedInputs = new Set(this.inputsBeforeSwitch.get(draft));
+      },
+    );
   }
-  act(a: Action, now = Date.now()) {
-    return this.update((s) => (s.active ? save(s, edit(s.active, a, now)) : s), true);
+  act(a: Action, now = Date.now(), expected?: Workout) {
+    return this.editActive((w) => {
+      if (expected && w.id !== expected.id) return;
+      if (a.type === 'rest' && expected && (w.rest !== expected.rest || w.pausedAt !== null)) return;
+      return a;
+    }, now);
   }
-  async apply(target: Target, action: (i: number, j: number, w: Workout) => Action | undefined) {
+  // Track failed numeric edits across pad dismissal, unrelated edits and remounts.
+  private inputsBeforeSwitch = new WeakMap<Workout, Set<string>>();
+  private failedInputs = new Set<string>();
+  private failedField(id: string, key: number) {
+    return (['weight_kg', 'reps', 'rpe'] as const).find((field) =>
+      this.failedInputs.has(id + ':' + key + ':' + field),
+    );
+  }
+  private editActive(
+    action: (w: Workout) => Action | undefined | Promise<Action | undefined>,
+    now = Date.now(),
+    edited?: (after: Workout) => void,
+  ) {
+    let inputs: string[] = [];
+    return this.update(
+      async (s) => {
+        const w = s.active;
+        if (!w) return s;
+        const a = await action(w);
+        if (!a) return s;
+        if (a.type === 'addSet') {
+          const last = w.exercises[a.i]?.sets.at(-1);
+          if (last && this.failedField(w.id, last.key)) return s;
+        }
+        if ('j' in a) {
+          const row = w.exercises[a.i]?.sets[a.j];
+          if (!row) return s;
+          if ((a.type === 'check' || a.type === 'fill') && this.failedField(w.id, row.key)) return s;
+          if (a.type === 'set')
+            inputs = Object.keys(a.values)
+              .filter((k) => ['weight_kg', 'reps', 'rpe'].includes(k))
+              .map((k) => w.id + ':' + row.key + ':' + k);
+        }
+        const after = edit(w, a, now);
+        if (a.type === 'fill') {
+          const before = w.exercises[a.i].sets;
+          inputs = after.exercises[a.i].sets.flatMap((row, index) =>
+            row === before[index] ? [] : [w.id + ':' + row.key + ':' + a.field],
+          );
+        }
+        edited?.(after);
+        return after === w ? s : save(s, after);
+      },
+      true,
+      [],
+      (ok) => {
+        for (const key of inputs) {
+          if (ok) this.failedInputs.delete(key);
+          else this.failedInputs.add(key);
+        }
+      },
+    );
+  }
+  async apply(
+    target: Target,
+    action: (i: number, j: number, w: Workout) => Action | undefined | Promise<Action | undefined>,
+  ) {
     let result: { before: Workout; after: Workout; i: number; j: number } | undefined;
-    const saved = await this.commit((s) => {
-      const w = s.active;
-      if (!w || w.id !== target.workoutId) return s;
-      const i = w.exercises.findIndex((e) => e.exercise_id === target.exerciseId);
-      if (i < 0) return s;
-      const j = w.exercises[i].sets.findIndex((row) => row.key === target.key);
-      if (target.key !== undefined && j < 0) return s;
-      const a = action(i, j, w);
-      const after = a ? edit(w, a, Date.now()) : w;
-      result = { before: w, after, i, j };
-      return after === w ? s : save(s, after);
-    }, true);
-    return saved ? result : undefined;
+    await this.editActive(
+      (w) => {
+        if (w.id !== target.workoutId) return;
+        const i = w.exercises.findIndex((e) => e.exercise_id === target.exerciseId);
+        if (i < 0) return;
+        const j = w.exercises[i].sets.findIndex((row) => row.key === target.key);
+        if (target.key !== undefined && j < 0) return;
+        result = { before: w, after: w, i, j };
+        return action(i, j, w);
+      },
+      undefined,
+      (after) => {
+        if (result) result.after = after;
+      },
+    ).catch(() => {
+      result = undefined;
+    });
+    return this.alive() ? result : undefined;
   }
   undoRemoval(before: Workout, i: number, j?: number) {
     return this.update((s) => {
@@ -420,23 +572,60 @@ export class SelfStore {
       return save(s, { ...w, exercises, revision: w.revision + 1 });
     }, true);
   }
-  private restore(before: Workout, priorDraft?: State['drafts'][string]) {
-    return this.commit((s) => {
-      const current = local(s, before.id);
-      if (!current || (s.active && s.active.id !== before.id)) return s;
+  private async restore(before: Workout, completed: Workout, priorDraft?: State['drafts'][string]) {
+    let restored = false;
+    const saved = await this.commit((s) => {
+      const current = s.workouts[before.id];
+      if (s.active || current?.exercises !== completed.exercises) return s;
+      restored = true;
       const drafts = { ...s.drafts };
       delete drafts[before.id];
       if (priorDraft?.date === workoutDate()) drafts[before.id] = priorDraft;
-      return save({ ...s, drafts }, { ...before, revision: current.revision + 1 });
+      return save(
+        { ...s, drafts },
+        { ...before, reflection: current.reflection, revision: current.revision + 1 },
+      );
     }, true);
+    return saved && restored;
   }
-  async complete(now = Date.now(), always?: boolean) {
-    let result: (ReturnType<typeof finish> & { before: Workout; undo: () => Promise<boolean> }) | undefined;
+  async complete(
+    now = Date.now(),
+    always?: boolean,
+    request?: { id: string; confirmed: boolean; ask: () => void },
+  ) {
+    let result:
+      | (ReturnType<typeof finish> & {
+          failedField?: 'weight_kg' | 'reps';
+          before: Workout;
+          undo: () => Promise<boolean>;
+        })
+      | undefined;
     const saved = await this.commit((s) => {
-      if (!s.active) return s;
+      if (!s.active || (request && request.id !== s.active.id)) return s;
       const before = s.active;
+      if (
+        request &&
+        !request.confirmed &&
+        !s.always &&
+        before.exercises.some((e) => e.sets.some(uncheckedWorking))
+      ) {
+        request.ask();
+        return s;
+      }
       const previous = s.drafts[before.id];
-      result = { ...finish(before, now), before, undo: () => this.restore(before, previous) };
+      const undo = async () =>
+        result && 'workout' in result ? this.restore(before, result.workout, previous) : false;
+      for (const [i, move] of before.exercises.entries()) {
+        for (const [j, row] of move.sets.entries()) {
+          if (row.is_warmup && !row.completed_at) continue;
+          const field = this.failedField(before.id, row.key);
+          if (field) {
+            result = { before, undo, missing: [i, j], failedField: field === 'reps' ? field : 'weight_kg' };
+            return s;
+          }
+        }
+      }
+      result = { ...finish(before, now), before, undo };
       if (!('workout' in result)) return s;
       const { workout, draft } = result;
       const drafts = { ...s.drafts };
@@ -460,45 +649,69 @@ export class SelfStore {
       return w === s.active ? s : w ? save(s, w) : discard(s);
     }, true);
   }
-  discard() {
-    return this.commit(discard, true);
+  async discard(id?: string) {
+    let discarded = false;
+    const saved = await this.commit((s) => {
+      if (!s.active || (id && s.active.id !== id)) return s;
+      discarded = true;
+      return discard(s);
+    }, true);
+    return saved && discarded;
   }
   setAlways(always: boolean) {
     return this.update((s) => ({ ...s, always }));
   }
   reflect(id: string, field: keyof NonNullable<Workout['reflection']>, value: string) {
-    return this.update((s) => {
-      if (!s.workouts[id]) return s;
-      const workout = edit(s.workouts[id], { type: 'reflection', field, value }, Date.now());
-      const next = save(s, workout);
-      const cached = lists.get(s.workouts);
-      if (cached && cached.coached === s.coached)
-        lists.set(next.workouts, {
-          ...cached,
-          list: cached.list.map((item) => (item.id === id ? workout : item)),
-        });
-      return next;
-    }, true);
-  }
-  setDay(id: string, day: Day | null) {
-    return this.commit(
-      (s) =>
-        day && s.days.length >= DAY_LIMIT && !s.days.some((d) => d.id === id)
-          ? s
-          : {
-              ...s,
-              days: s.days
-                .filter((d) => d.id !== id)
-                .concat(day ? [day] : [])
-                .sort((a, b) => a.position - b.position),
-              daysPending: { ...s.daysPending, [id]: day },
+    return this.update(
+      (s) => {
+        if (!s.workouts[id]) return s;
+        const workout = edit(s.workouts[id], { type: 'reflection', field, value }, Date.now());
+        const workouts = withReflection(s.workouts, workout);
+        const cached = lists.get(s.workouts);
+        if (cached && cached.coached === s.coached && (reports.get(s.workouts)?.id ?? id) === id) {
+          let updated: Workout[] | undefined;
+          const training = cached.training;
+          lists.set(workouts, {
+            coached: s.coached,
+            training,
+            get list() {
+              return (updated ??= training.map((item) => (item.id === id ? workout : item)));
             },
+          });
+        }
+        return { ...s, workouts, pending: { ...s.pending, [id]: workout.revision } };
+      },
       true,
-    ).then((saved) => saved && (!day || this.snapshot().days.some((d) => d.id === id)));
+      [id],
+    );
+  }
+  async setDay(id: string, value: Day | null | ((s: State) => Day)) {
+    let accepted = false;
+    const saved = await this.commit((s) => {
+      if (value && s.days.length >= DAY_LIMIT && !s.days.some((d) => d.id === id)) return s;
+      const day = typeof value === 'function' ? value(s) : value;
+      accepted = true;
+      return {
+        ...s,
+        days: s.days
+          .filter((d) => d.id !== id)
+          .concat(day ? [day] : [])
+          .sort((a, b) => a.position - b.position),
+        daysPending: { ...s.daysPending, [id]: day },
+      };
+    }, true);
+    return accepted && saved;
   }
   setPR(lift: PrEntry['lift'], kg: number, at = new Date()) {
     return this.update((s) => {
-      const entry = manualEntry(s.entries, history(s), lift, kg, at.toISOString(), uuid.v4());
+      const entry = manualEntry(
+        s.entries,
+        s.active ? [s.active, ...history(s)] : history(s),
+        lift,
+        kg,
+        at.toISOString(),
+        uuid.v4(),
+      );
       return {
         ...s,
         entries: [...s.entries.filter((p) => p.id !== entry.id), entry],

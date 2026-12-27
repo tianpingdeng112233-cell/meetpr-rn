@@ -1,12 +1,12 @@
 import { DAY_LIMIT } from '../store';
 import { uuid } from 'expo-modules-core';
-import { autoName } from '../calculations';
+import { autoName, nameLimit } from '../calculations';
 import { ActionButton, Label, titleOf } from './common';
 import { useRouter } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
-import { View } from 'react-native';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { MeetPRMark, useColors } from '@/design';
+import { font, MeetPRMark, useColors } from '@/design';
 import { ExercisePicker } from '@/features/exercise-picker';
 import { t } from '@/i18n';
 import { useSelf } from '../context';
@@ -26,28 +26,40 @@ export function Picker({ intent, confirm, close }: Selection & { close?: () => v
   const [selected, select] = useState<readonly string[]>([]);
   const [name, rename] = useState<string>();
   const creating = intent === 'day';
+  const limit = nameLimit();
+  // The shared picker caps its editable title at 12. Use its empty title slot
+  // for the longer English input, leaving the close and feedback controls free.
+  const longTitle = creating && limit > 12;
   const suggested = autoName(selected.map((id) => catalog[id]).filter(Boolean), days.length + 1);
+  const saving = useRef(false);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   async function createDay(ids: readonly string[]) {
-    const used = new Set([
-      ...days.map((d) => d.name),
-      ...Object.values(workouts)
-        .concat(coached)
-        .map((w) => titleOf(w, catalog)),
-    ]);
-    const base = name?.trim() || suggested;
-    let title = base.slice(0, 12);
-    for (let n = 2; used.has(title); n++) {
-      const suffix = ' ' + n;
-      title = base.slice(0, 12 - suffix.length).trimEnd() + suffix;
-    }
+    if (!mounted.current || saving.current) return;
+    saving.current = true;
     const id = uuid.v4();
-    const saved = await store.setDay(id, {
-      id,
-      name: title,
-      position: (days.at(-1)?.position ?? -1) + 1,
-      exercise_ids: [...ids],
+    const saved = await store.setDay(id, ({ days, catalog, workouts, coached }) => {
+      const used = new Set([
+        ...days.map((d) => d.name),
+        ...Object.values(workouts)
+          .concat(coached)
+          .map((w) => titleOf(w, catalog)),
+      ]);
+      const base = name?.trim() || autoName(ids.map((key) => catalog[key]).filter(Boolean), days.length + 1);
+      let title = base.slice(0, limit);
+      for (let n = 2; used.has(title); n++) {
+        const suffix = ' ' + n;
+        title = base.slice(0, limit - suffix.length).trimEnd() + suffix;
+      }
+      return { id, name: title, position: (days.at(-1)?.position ?? -1) + 1, exercise_ids: [...ids] };
     });
-    if (saved) confirm([...ids]);
+    if (!saved) saving.current = false;
+    else if (mounted.current) confirm([...ids]);
   }
   const [status, setStatus] = useState<'loading' | 'failed' | 'ready'>('loading');
   function retry() {
@@ -87,8 +99,8 @@ export function Picker({ intent, confirm, close }: Selection & { close?: () => v
           if (!name?.trim()) rename(undefined);
         }}
         confirmDisabled={(creating && days.length >= DAY_LIMIT) || selected.length + blocked.length > 30}
-        onTitleChange={creating ? rename : undefined}
-        title={creating ? (name ?? suggested) : tab ? '' : t('picker.title')}
+        onTitleChange={creating && !longTitle ? rename : undefined}
+        title={longTitle ? '' : creating ? (name ?? suggested) : tab ? '' : t('picker.title')}
         searchPlaceholder={t('picker.search')}
         confirmLabel={(n) => t(creating ? 'picker.create' : adding ? 'picker.join' : 'picker.start', [n])}
         emptyLabel={t(creating ? 'picker.createEmpty' : 'picker.startEmpty')}
@@ -102,6 +114,23 @@ export function Picker({ intent, confirm, close }: Selection & { close?: () => v
           router.push({ pathname: '/profile/feedback', params: missing ? { missing } : { from: 'picker' } })
         }
       />
+      {longTitle && (
+        <SafeAreaView edges={['top']} style={{ position: 'absolute', top: 4, left: 102, right: 112 }}>
+          <TextInput
+            style={{
+              height: 44,
+              ...font.body(17, 'bold'),
+              textAlign: 'center',
+              color: c.textPrimary,
+              padding: 0,
+            }}
+            maxLength={limit}
+            selectTextOnFocus
+            value={name ?? suggested}
+            onChangeText={rename}
+          />
+        </SafeAreaView>
+      )}
       {/* In tab mode the picker leaves the close and title slots free. */}
       {tab && (
         <SafeAreaView

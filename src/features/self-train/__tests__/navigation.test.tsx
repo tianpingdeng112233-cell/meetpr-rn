@@ -8,6 +8,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SelfContext } from '../context';
 import { SelfStore } from '../store';
 import { demoState } from '../demo';
+import { start } from '../engine';
 import { RootNavigator } from '@/navigation/AppShell';
 const mockOutbox = jest.fn(() => () => {});
 jest.mock('@/features/chat/exercise-note-outbox', () => ({
@@ -30,7 +31,9 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 );
 jest.mock('react-native-compressor', () => ({}));
 jest.mock('react-native-video', () => 'Video');
+const mockNavigate = jest.fn();
 jest.mock('expo-router', () => ({
+  useRouter: () => ({ navigate: mockNavigate }),
   Stack: Object.assign(
     ({ layout, children }: any) => layout({ children, state: { index: 0, routes: [{ name: 'index' }] } }),
     {
@@ -47,6 +50,7 @@ afterEach(async () => {
   client.clear();
   jest.restoreAllMocks();
   mockOutbox.mockClear();
+  mockNavigate.mockClear();
   await AsyncStorage.clear();
 });
 async function render(role: 'self_train_student' | 'coached_student', accepted = false) {
@@ -93,4 +97,46 @@ test('P10 stale accepted cache cannot start queues after unbinding', async () =>
   });
   await render('coached_student', false);
   expect(mockOutbox).not.toHaveBeenCalled();
+});
+
+test('P11 production navigator consumes only the matching rest source and never resumes self on a coach tap', async () => {
+  let open!: () => void;
+  const native = {
+    consumeOpenRequest: jest.fn<() => unknown>().mockReturnValue(null),
+    addListener: (event: string, callback: () => void) => {
+      if (event === 'onOpenTraining') open = callback;
+      return { remove: jest.fn() };
+    },
+  };
+  const expo = jest.requireMock<typeof import('expo-modules-core')>('expo-modules-core');
+  const original = expo.requireOptionalNativeModule;
+  jest
+    .spyOn(expo, 'requireOptionalNativeModule')
+    .mockImplementation((name) => (name === 'RestTimerNotification' ? native : original(name)));
+  await render('coached_student', true);
+  await act(async () => {
+    await store.replace(start('mine', ['demo-0'], Date.now(), []));
+    await store.act({ type: 'pause' });
+  });
+  expect(open).toBeDefined();
+  async function tap(source: string, owner: string, workoutId?: string) {
+    native.consumeOpenRequest.mockReturnValueOnce({ source, owner, workoutId });
+    await act(async () => {
+      open();
+      await new Promise((r) => setTimeout(r, 60));
+    });
+  }
+  await tap('self', 'student', 'old');
+  await tap('coached', 'other');
+  expect(mockNavigate).not.toHaveBeenCalled();
+  await tap('self', 'student', 'mine');
+  expect(mockNavigate).toHaveBeenCalledWith('/(self-train)/self');
+  expect(store.snapshot().mode).toBe('self');
+  await act(async () => {
+    await store.act({ type: 'pause' });
+  });
+  await tap('coached', 'student');
+  expect(mockNavigate).toHaveBeenLastCalledWith('/(student)/training');
+  expect(store.snapshot().mode).toBe('coached');
+  expect(store.snapshot().active?.pausedAt).not.toBeNull();
 });

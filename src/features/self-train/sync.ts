@@ -81,17 +81,14 @@ export function accept(s: State, c: Change, force = false): State {
     pending = { ...s.pending };
   delete pending[c.id];
   delete workouts[c.id];
-  let active = s.active?.id === c.id ? null : s.active;
   if (!('deleted' in c)) {
     const w = fromWire(c);
-    if (w.finished_at) workouts[c.id] = w;
-    else if (!active && !old) active = w;
-    else if (w.exercises.some((e) => e.sets.length)) workouts[c.id] = w;
+    if (w.finished_at || w.exercises.some((e) => e.sets.length)) workouts[c.id] = w;
   }
   const deleted = 'deleted' in c ? { ...s.deleted, [c.id]: c.revision } : s.deleted;
   const drafts = { ...s.drafts };
   delete drafts[c.id];
-  return { ...s, active, pending, workouts, deleted, drafts };
+  return { ...s, pending, workouts, deleted, drafts };
 }
 export async function sendWorkout(api: typeof selfApi, s: State, id: string) {
   const w = local(s, id);

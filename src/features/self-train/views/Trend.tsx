@@ -22,7 +22,7 @@ export function Total({ list, open }: { list: Workout[]; open: () => void }) {
   const now = data.at(today);
   const previous = data.at(offsetDate(today, -28)).total;
   const start = offsetDate(today, -84);
-  const series = data.series('total').filter((p) => p.date > start);
+  const series = data.series('total', today).filter((p) => p.date > start);
   return (
     <Pressable
       testID="home-total"
@@ -111,7 +111,7 @@ export function Trend({
   const [key, setKey] = useState<Metric>(initial);
   const [index, select] = useState<number>();
   const data = useMemo(() => strength(list, catalog, entries, pr), [list, catalog, entries, pr]);
-  const series = useMemo(() => data.series(key), [data, key]);
+  const series = useMemo(() => data.series(key, today), [data, key, today]);
   const first = series[0];
   const selected = index !== undefined ? series[index] : undefined;
   const latest = series.at(-1);
@@ -197,7 +197,13 @@ export function Trend({
                   : t('self.trend.flat', [since])}
             </Label>
           )}
-          <Curve series={series} today={today} endDate={cleared} index={index} select={select} />
+          <Curve
+            series={series}
+            today={today}
+            endDate={pr ? cleared : latest?.date}
+            index={index}
+            select={select}
+          />
           {series.length < 2 && (
             <Label style={{ textAlign: 'center', paddingHorizontal: 14 }}>
               {first

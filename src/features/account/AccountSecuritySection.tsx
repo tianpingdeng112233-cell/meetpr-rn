@@ -58,6 +58,7 @@ function ChangePasswordSheet({ onClose }: { onClose: () => void }) {
   </ProfileModal>;
 }
 function DeleteAccountScreen({ onClose }: { onClose: () => void }) {
+  const [checking, setChecking] = useState(false);
   const [word, setWord] = useState('');
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
@@ -71,13 +72,13 @@ function DeleteAccountScreen({ onClose }: { onClose: () => void }) {
     catch { setError(true); }
     finally { submitting.current = false; setBusy(false); }
   };
-  return <ProfileModal title={t('student.accountSecuritySheets.copy003')} onClose={onClose} busy={busy}>
+  return <ProfileModal title={t('student.accountSecuritySheets.copy003')} onClose={onClose} busy={busy || checking}>
     <ProfileText>{t('student.accountSecuritySheets.copy005')}</ProfileText>
     {(['student.accountSecuritySheets.copy006', 'student.accountSecuritySheets.copy007', 'student.accountSecuritySheets.copy008', 'student.accountSecuritySheets.copy009'] as const).map((key) => <ProfileText key={key}>• {t(key)}</ProfileText>)}
-    <TextField label={t('student.accountSecuritySheets.copy010', [required])} value={word} onChangeText={setWord} autoCapitalize="none" autoCorrect={false} editable={!busy} />
+    <TextField label={t('student.accountSecuritySheets.copy010', [required])} value={word} onChangeText={setWord} autoCapitalize="none" autoCorrect={false} editable={!busy && !checking} />
     {error ? <ProfileText error>{t('student.accountSecurityViewModels.copy002')}</ProfileText> : null}
-    <PendingSetsSignOut onDelete={submit} Trigger={({ request }) =>
-      <AppButton variant="danger" label={t(busy ? 'student.accountSecuritySheets.copy011' : 'student.accountSecuritySheets.copy012')} disabled={word !== required || busy} onPress={request} />
+    <PendingSetsSignOut onDelete={submit} onChecking={setChecking} Trigger={({ request }) =>
+      <AppButton variant="danger" label={t(busy ? 'student.accountSecuritySheets.copy011' : 'student.accountSecuritySheets.copy012')} disabled={word !== required || busy || checking} onPress={request} />
     } />
   </ProfileModal>;
 }

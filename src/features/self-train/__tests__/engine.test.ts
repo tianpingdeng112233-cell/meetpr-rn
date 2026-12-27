@@ -46,7 +46,8 @@ test('fill skips warmups and checked rows, completion validates, keeps blank dra
   w = edit(w, { type: 'fill', field: 'reps', i: 0, j: 1, direction: 1 }, now);
   const result = finish(w, now);
   if (!('workout' in result)) throw Error();
-  expect(result.filled).toBe(3);
+  expect(result.filled).toBe(2);
+  expect(result.workout.exercises[0].sets.some((s) => s.is_warmup)).toBe(false);
   const again = reopen(result.workout, now + 3600000, result.draft);
   expect(again.exercises).toHaveLength(2);
   expect(elapsed(again, now + 3605000)).toBe(5);
@@ -85,4 +86,27 @@ test('P22 editing prefilled weight does not mark reps as edited', () => {
   const row = edit(begin(), { type: 'set', i: 0, j: 1, values: { weight_kg: 200 } }, now).exercises[0]
     .sets[1];
   expect(row.edited).toEqual({ weight_kg: true });
+});
+
+test('P8 wire resume never deducts the gap from a previous tick on finish or foreground', () => {
+  const wire = samples.evening.response;
+  const end = now + 20 * 60000;
+  const stamp = new Date(end).toISOString();
+  const remote = fromWire({
+    ...wire,
+    started_at: new Date(now).toISOString(),
+    ended_at: stamp,
+    finished_at: stamp,
+    paused_seconds: 120,
+    exercises: wire.exercises.map((e) => ({
+      ...e,
+      sets: e.sets.map((s) => ({ ...s, completed_at: stamp })),
+    })),
+  });
+  const resumed = reopen(remote, end + 7200000);
+  const done = finish(resumed, end + 7200000);
+  if (!('workout' in done)) throw Error();
+  expect(durationMinutes(done.workout)).toBe(18);
+  expect(durationMinutes(foreground(resumed, now + 86400000)!)).toBe(18);
+  expect(elapsed(resumed, end + 7200000)).toBe(1080);
 });

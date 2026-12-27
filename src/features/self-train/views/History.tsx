@@ -249,7 +249,7 @@ export function Day({ items, date, back, open, locked, begin, resume, start, reo
   const last = items.at(-1);
   const compact = !back;
   const multi = items.length > 1;
-  const continuing = last?.finished_at && !last.coached && date === today;
+  const continuing = last && !last.coached && date === today;
   function repeat(w: Workout) {
     if (w.id === active?.id) return resume();
     if (continuing) return reopen(w.id);

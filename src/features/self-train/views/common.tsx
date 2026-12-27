@@ -125,7 +125,8 @@ export function dateText(date: string, weekday = false) {
 export const exerciseTitle = (catalog: Catalog, id: string) =>
   catalog[id] ? exerciseDisplayName(catalog[id]) : '—';
 export function titleOf(w: Workout, catalog: Catalog) {
-  return w.name || autoName(w.exercises.map((e) => catalog[e.exercise_id]).filter(Boolean));
+  if (w.nameSource !== 'automatic' && w.name) return w.name;
+  return autoName(w.exercises.map((e) => catalog[e.exercise_id]).filter(Boolean));
 }
 export function progress(w: Workout) {
   const sets = w.exercises.flatMap((e) => e.sets).filter((s) => !s.is_warmup);
