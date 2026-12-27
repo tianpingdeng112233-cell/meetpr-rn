@@ -1,5 +1,7 @@
 # PARITY — 1:1 复刻台账
 
+> **2026-12-27 · TodayWorkout · spec 111 Android 修订 · T1 / P1**　待机轻点休息圆环打开设置，计时中轻点展开倒计时，结束态轻点回待机。按住松手同轻点，移动超过 8pt 只拖动。仅处方组打勾后按 spec 107 自动计时。已看标记和休息设置沿用原值。[测试与待验项](docs/journal/2026-12-27-111-tap-to-open-android.md)
+
 > **2026-12-26 · Android 132 返修 · T1，#361 已合并，已随 CN32 于 2026-12-26 发布**　周条拖动在任意高度均可落位或翻周，拿起后不足 300 毫秒的竖向快划取消。[定向验证](docs/journal/2026-12-26-132-any-height-android.md)
 > **2026-12-26 · Android 112 修订 · T1 / P1，#359 已合并，已随 CN32 于 2026-12-26 发布**　全天一览编辑重量、次数和强度时都显示 RPE / RIR 快选。「✓ 完成」先结算，只对还没有结果的处方组走行首圆圈入口。360 宽度实屏、三语长动作名、深浅色截图、真机重连及覆盖升级待验。[测试与待验项](docs/journal/2026-12-26-112-always-on-effort-done-android.md)
 > **2026-12-26 · Android 139 · T2 / P1，#362 已合并，已随 CN32 于 2026-12-26 发布**　有热身的训练日显示入口与全屏清单，完成后先按账号保存、后台补发。旧计划沿用原摘要，手动热身组、训练进度与休息计时不变。含 20 项深蹲与 13 项卧推演示。旧日完成请求返回 403 `NOT_PLAN_STUDENT` 或 404 时按原计划同周同星期查找新日。无匹配或详情 403 / 404 则丢弃，其他完成请求 403 保留重试。409 `WARMUP_NOT_AVAILABLE`、`PLAN_NOT_ACTIVE`、`PLAN_DAY_REST` 丢弃并刷新。首轮全量 3730 项通过，返修后 139 定向 45 项、tsc、lint 通过。[逐项证据、演示入口与待验项](docs/journal/2026-12-26-139-android.md)
@@ -197,7 +199,7 @@
 | Onboarding | 🔨 | 已纳入 W3 集成基线；按 Global 轨实装，完整模拟器验收仍待补。 |
 | Bind | 🔨 | 已纳入 W3 集成基线；按 Global 轨实装，完整模拟器验收仍待补。 |
 | Dashboard(含 e1RM 图) | ✅ | W1-f v2(#20):推进制游标日 W#D# 大字 + 周进度条/周历格(序数身份)+ 已完成/撤销/下一节/周期完成 action + 吸底 Start training 交棒 dayID;模拟器已走查完成→撤销闭环;旧注:定向返修收敛:e1RM 自 1970 且沿用 plan 默认 scope/catalog×profile 仅降级主项解析,不连坐周计划与资料区独立重试;Growth 入口已接入;build 22 修复 Dashboard 旧路由；W3-v(Dashboard/训练)：展示层按 202e95db 修正，视觉对照 pass 待 AVD 截图验收（ADB listener 被 sandbox 拒绝）；lint/tsc/65 suites·400 tests 通过 |
-| TodayWorkout | ✅ | W1-d v2(#20):选中态 dayID、completed/current/upcoming 三态与序列提示、hero list/recording 两态、六形态强度 + % 三锚、长按结算 HoldToComplete、DayCompletionBanner、页头 = MeetPR 标 + W#D#;模拟器已走查记组→结算→撤销;旧注:周/月日历、计划×日志草稿、组卡/录入、RPE 建议/RIR、休息计时、回顾/PR、视频 stub;定向返修已收 raw/competition metadata seam、未解析跳过 e1RM、per-day 回顾隔离、e1RM 活更新、04:00 切点重校验及 tab 埋点;待模拟器走查对齐；W3-v(Dashboard/训练)：展示层按 202e95db 修正，视觉对照 pass 待 AVD 截图验收（ADB listener 被 sandbox 拒绝）；lint/tsc/65 suites·400 tests 通过；W3-v:顶部当前周周历条已对齐 iOS 顺序；W3-v:庆祝页/回顾页/休息条对齐 iOS;动效按 082 静态（待 AVD 截图验收） |
+| TodayWorkout | ✅ | [2026-12-27 · spec 111 圆环轻点打开，计时仅由打勾触发](docs/journal/2026-12-27-111-tap-to-open-android.md)；W1-d v2(#20):选中态 dayID、completed/current/upcoming 三态与序列提示、hero list/recording 两态、六形态强度 + % 三锚、长按结算 HoldToComplete、DayCompletionBanner、页头 = MeetPR 标 + W#D#;模拟器已走查记组→结算→撤销;旧注:周/月日历、计划×日志草稿、组卡/录入、RPE 建议/RIR、休息计时、回顾/PR、视频 stub;定向返修已收 raw/competition metadata seam、未解析跳过 e1RM、per-day 回顾隔离、e1RM 活更新、04:00 切点重校验及 tab 埋点;待模拟器走查对齐；W3-v(Dashboard/训练)：展示层按 202e95db 修正，视觉对照 pass 待 AVD 截图验收（ADB listener 被 sandbox 拒绝）；lint/tsc/65 suites·400 tests 通过；W3-v:顶部当前周周历条已对齐 iOS 顺序；W3-v:庆祝页/回顾页/休息条对齐 iOS;动效按 082 静态（待 AVD 截图验收） |
 | SetEntrySheet | 🔨 | W3-v 视觉对齐:杠铃 PlateVisual 无阴影;返回用 Android 箭头。单套 numberStepper/页内 NumberPad、RPE 意图锁/气泡、视频四态描边动作与固定 footer；持久化/视频管线/建议引擎零改动；lint/tsc/68 suites·411 tests 通过，无 ADB，待模拟器截图验收 |
 | WeekOverview → TrainingCalendarView | ✅ | W1-d v2(#20):周/月日历下线,改「计划汇总」周编排列表(Completed n / m sessions,本周默认展开,序数格子 + 教练推荐日期) |
 | Readiness | 🔨 | W1-d;训练 tab opt-in 两步 sheet、per-day skip、心形完成态(页头按钮组第二位);W3-v 对齐 iOS 无卡五圆形制;修正肌群线值 quads→quad 等;网格最小宽 92/gap 4,393pt 三列;已实装,待 Android AVD 截图验收 |

@@ -11,7 +11,8 @@
   "training.explainer.rpe.footer": {
     "估不准": "估不準"
   },
-  "training.restRing.holdToReopen": {
+  "training.restRing.tapToReopen": {
+    "点击": "點擊",
     "打开": "打開"
   }
 }

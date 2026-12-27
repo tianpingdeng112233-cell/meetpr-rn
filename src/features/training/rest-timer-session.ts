@@ -44,7 +44,7 @@ export class RestTimerSession {
     this.listeners.forEach((listener) => listener(next));
   }
   private body = "";
-  private triggerSetId?: string;
+  private triggerSetId: string | null = null;
   private endAt: number | null = null;
   private total = 0;
   private doneAt: number | null = null;
@@ -67,9 +67,9 @@ export class RestTimerSession {
   }
   start(
     seconds: number,
-    body = "",
-    context: Omit<StudentProps<"timer">, "stage"> = {},
-    triggerSetId?: string,
+    body: string,
+    context: Omit<StudentProps<"timer">, "stage">,
+    triggerSetId: string,
   ) {
     if (this.endAt !== null) this.stop();
     this.triggerSetId = triggerSetId;
@@ -86,14 +86,13 @@ export class RestTimerSession {
     this.endAt = this.now() + this.total * 1_000;
     this.doneAt = null;
     // A zero-second check still sounds at expiry, but the check already vibrated.
-    this.zeroSecondCheck = triggerSetId !== undefined && this.total === 0;
-    this.lastRemaining =
-      triggerSetId && this.total > 0 ? this.total : this.total + 1;
+    this.zeroSecondCheck = this.total === 0;
+    this.lastRemaining = Math.max(1, this.total);
     this.sync();
     this.publish();
   }
   close() {
-    this.triggerSetId = undefined;
+    this.triggerSetId = null;
     this.endAt = null;
     this.doneAt = null;
     if (this.permitted) this.notifications.hide();

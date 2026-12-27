@@ -348,7 +348,7 @@ export function RestTimerSettingsScreen({
                 color: colors.videoReviewedText,
               }}
             >
-              {t("training.restRing.holdToReopen")}
+              {t("training.restRing.tapToReopen")}
             </Text>
           </View>
         )}

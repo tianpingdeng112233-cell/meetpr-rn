@@ -1,0 +1,114 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>休息圆环 · 点击打开</title>
+<style>
+:root{--bg:#F5F6F8;--card:#fff;--disk:#F4F4F5;--raised:#EEF0F3;--line:#E5E7EB;--strong:#D1D5DB;--t1:#111827;--t2:#4B5563;--t3:#5C6371;--gold:#D97706;--on:#fff;--goldsoft:rgba(217,119,6,.14);--ok:#15803D;--bad:#C53030;--fin:#FBF8F1;--fint:#8A3F05;--cta:#111827;--desk:#dcdce2;--deskt:#111}
+.dark{--bg:#0A0A0C;--card:#141416;--disk:#1A1A1D;--raised:#232327;--line:#262629;--strong:#2E2E32;--t1:#EDEDED;--t2:#C8C8CC;--t3:#A1A1A6;--gold:#F5A623;--on:#141414;--goldsoft:rgba(245,166,35,.14);--ok:#5E9E78;--bad:#D9534F;--fin:#17120A;--fint:#FFD98A;--cta:#3A3A40;--desk:#1f1f23;--deskt:#eee}
+*{box-sizing:border-box;margin:0;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+body{background:var(--desk);color:var(--deskt);font:15px/1.35 -apple-system,"PingFang SC",sans-serif;min-height:100vh;padding:20px 16px 36px}
+header{display:flex;gap:10px;justify-content:center;align-items:center;margin-bottom:20px;flex-wrap:wrap}
+h1{font-size:18px;margin-right:10px}
+header button{border:1px solid currentColor;background:none;color:inherit;border-radius:18px;padding:7px 14px;font:inherit;font-size:13px;cursor:pointer}
+header button:disabled{opacity:.35;cursor:default}
+.ph{position:relative;width:402px;height:874px;margin:0 auto;background:var(--bg);color:var(--t1);border-radius:46px;overflow:hidden;box-shadow:0 0 0 9px #1c1c1e,0 24px 50px rgba(0,0,0,.35)}
+.st{display:flex;justify-content:space-between;padding:18px 32px 0;font-weight:600}
+.pg{padding:14px 20px}
+.w{font-size:28px;font-weight:800}
+.pill{font-size:12px;font-weight:600;color:var(--gold);background:var(--goldsoft);border-radius:12px;padding:4px 10px;margin-left:8px;vertical-align:5px}
+.days{display:flex;justify-content:space-between;margin:16px 8px 18px;text-align:center;font-size:12px;color:var(--t3)}
+.days b{display:grid;place-items:center;width:40px;height:40px;border-radius:50%;margin-top:6px;font-weight:600;font-size:15px}
+.days .d b{background:var(--goldsoft);color:var(--t1)}.days .n{color:var(--gold)}.days .n b{box-shadow:0 0 0 2px var(--gold)}
+.ex{border-left:3px solid var(--goldsoft);padding-left:12px;margin-top:14px}
+.ex h3{display:flex;justify-content:space-between;align-items:center;font-size:18px;font-weight:600;height:32px}
+.ex h3 u{width:30px;height:30px;border-radius:50%;border:1.5px solid var(--t3)}
+.sets{background:var(--card);border-radius:14px;margin-top:8px;border:1px solid var(--line)}
+.r{display:grid;grid-template-columns:50px 1fr 52px 72px 50px;align-items:center;height:50px;border-top:1px solid var(--line);font-size:15px;font-weight:600}
+.r:first-child{border:0}.r small{font-size:12px;font-weight:400;color:var(--t3)}
+.r i{font-style:normal;width:28px;height:28px;border-radius:50%;border:1.5px solid var(--t3);display:grid;place-items:center;font-size:12px;margin-left:10px;cursor:pointer;color:var(--t2)}
+.r i.ok{background:var(--ok);border-color:var(--ok);color:#fff}.r i.bad{background:var(--bad);border-color:var(--bad);color:#fff}
+.r em{font-style:normal;margin-left:10px;width:28px;text-align:center;color:var(--gold)}
+.r .cam{width:36px;height:36px;border-radius:50%;background:var(--raised);display:grid;place-items:center;color:var(--t2)}
+.add{color:var(--gold);font-size:14px;font-weight:600;padding:12px 2px 0}
+.fin{position:absolute;left:20px;right:20px;bottom:96px;height:52px;border-radius:26px;border:1.5px solid var(--gold);background:var(--fin);color:var(--fint);display:grid;place-items:center;font-weight:600}
+.tab{position:absolute;left:0;right:0;bottom:0;height:82px;border-top:1px solid var(--line);background:var(--bg);display:flex;justify-content:space-around;padding-top:18px;font-size:12px;color:var(--t3)}.tab b{color:var(--gold)}
+.ring{position:absolute;left:310px;top:638px;width:76px;height:76px;border-radius:50%;background:var(--raised);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font:700 14px ui-monospace,Menlo,monospace;color:var(--t1);cursor:pointer;touch-action:none;transition:transform .12s}
+.ring:active{transform:scale(1.06)}
+.ring.snap{transition:left .2s,top .2s}
+.ring .face{color:var(--gold);line-height:0}
+.ring.idle{box-shadow:inset 0 0 0 1.5px var(--gold)}.ring.idle .prog,.ring.done .face,.ring.run .face{display:none}
+.ring.run{font-size:20px}.ring.done{font:700 15px/1.2 -apple-system,"PingFang SC";text-align:center}
+.prog{position:absolute;inset:0;transform:rotate(-90deg)}.prog circle{fill:none}
+.last{color:var(--gold)!important}
+.mask{position:absolute;inset:0;z-index:2;background:rgba(0,0,0,.6);display:none}
+.set .mask,.cd .mask{display:block}
+.disk{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border-radius:50%;background:var(--disk);display:none;flex-direction:column;align-items:center}
+.sd{width:340px;height:340px;border:1px solid var(--strong);justify-content:center;gap:14px}.set .sd{display:flex}
+.first .sd{top:420px}
+.sd>b{font-size:14px;color:var(--t2)}
+.wh{display:flex;gap:16px}.wh div{width:112px;text-align:center;font-size:13px;color:var(--t2)}
+.wh p{height:34px;display:grid;place-items:center;font:16px ui-monospace,Menlo,monospace;color:var(--t3);cursor:pointer}
+.wh p.s{background:var(--raised);border-radius:17px;font-size:22px;font-weight:700;color:var(--t1)}
+.sw{display:flex;gap:40px;text-align:center;font-size:11px;color:var(--t2)}.sw div{cursor:pointer}
+.sw span{display:grid;place-items:center;width:48px;height:48px;border-radius:50%;background:var(--gold);color:var(--on);margin:0 auto 6px}
+.sw .off span{background:var(--raised);color:var(--t2);box-shadow:inset 0 0 0 1px var(--strong)}
+.cdk{width:280px;height:280px;padding-top:14px}.cd .cdk{display:flex}
+.gear{width:44px;height:44px;display:grid;place-items:center;color:var(--t2);cursor:pointer;z-index:1}
+.cdk small{font-size:12px;color:var(--t2);height:28px;display:grid;place-items:center}
+.cdk .big{font:700 60px/76px ui-monospace,Menlo,monospace}
+.btns{display:flex;gap:12px;margin-top:8px;z-index:1}.btns a{width:56px;height:56px;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:600;background:var(--raised);box-shadow:inset 0 0 0 1px var(--strong);cursor:pointer}
+.btns a.m{background:var(--cta);color:#fff;box-shadow:none}
+.tip{display:none;position:absolute;left:0;right:0;top:calc(50% + 156px);text-align:center;font-size:12px;color:#fff}.cd .tip{display:block}
+.hint{display:none;position:absolute;z-index:3;right:112px;top:665px;color:#fff;font-weight:500}.first .hint{display:block}
+.first .ring{z-index:3;pointer-events:none}
+.first .ring:before{content:"";position:absolute;inset:-2px;border-radius:50%;border:2px solid var(--gold);animation:p 1.8s ease-out infinite}
+@keyframes p{0%{transform:scale(1);opacity:.9}100%{transform:scale(1.45);opacity:0}}
+@media(prefers-reduced-motion:reduce){.first .ring:before{animation:none}}
+</style></head><body>
+<header><h1>休息圆环 · 点击打开</h1><button id="re">重看首次打开</button><button id="ff" disabled>快进到最后 10 秒</button><button id="th">浅色 / 深色</button></header>
+<div class="ph" id="p">
+<div class="st"><span>9:41</span><span>100%</span></div>
+<div class="pg"><span class="w">W1</span><span class="pill">整个周期 ›</span><div class="days" id="days"></div>
+<b>今天 · 1 个动作</b>
+<div class="ex"><h3>硬拉<u></u></h3><div class="sets" id="sets"></div><div class="add">＋ 加一组</div></div></div>
+<div class="fin">完成今日训练</div><div class="tab"><b>训练</b><span>教练</span><span>成长</span><span>我的</span></div>
+<div class="mask" id="mask">
+<div class="disk sd"><b>休息设置</b><div class="wh"><div>主项<section id="w1" data-v="180"></section></div><div>辅助项<section id="w2" data-v="60"></section></div></div><div class="sw" id="sw"></div></div>
+<div class="disk cdk"><svg class="prog" width="280" height="280"><circle cx="140" cy="140" r="136" stroke="var(--strong)" stroke-width="8"/><circle class="arc" cx="140" cy="140" r="136" stroke="var(--gold)" stroke-width="8" stroke-linecap="round" pathLength="100" stroke-dasharray="100 100"/></svg>
+<div class="gear" id="gear"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M5.5 18.5l2.1-2.1M16.4 7.6l2.1-2.1" stroke-linecap="round"/><circle cx="12" cy="12" r="6.6"/></svg></div>
+<small id="ctx"></small><div class="big" id="big"></div><div class="btns"><a data-d="-15">-15s</a><a class="m" data-d="0">结束</a><a data-d="15">+15s</a></div></div>
+<div class="tip">点空白处收起，倒计时继续</div></div>
+<div class="hint">点击可再次打开</div>
+<div class="ring idle" id="ring"><svg class="prog" width="76" height="76"><circle cx="38" cy="38" r="35.5" stroke="var(--strong)" stroke-width="5"/><circle class="arc" cx="38" cy="38" r="35.5" stroke="var(--gold)" stroke-width="5" stroke-linecap="round" pathLength="100" stroke-dasharray="100 100"/></svg><span class="face"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="13" r="8"/><path d="M12 13 9 9.5M12 5v2"/></svg></span><span id="lab"></span></div>
+</div>
+<script>
+const $=i=>document.getElementById(i),p=$('p'),ring=$('ring'),f=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0')
+const cam='<span class="cam"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 11 6-3v8l-6-3"/></svg></span>'
+const vib='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="8" y="4" width="8" height="16" rx="2"/><path d="M4 9v6M20 9v6"/></svg>',snd='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4h3l5 4V6L7 10zM16 9a4 4 0 0 1 0 6"/></svg>'
+$('days').innerHTML=[['周一',21],['周二',22,'d'],['周三',23,'d'],['周四',24,'d n'],['周五',25,'d'],['周六',26,'d'],['周日',27,'d']].map(d=>`<span class="${d[2]||''}">${d[0]}<b>${d[1]}</b></span>`).join('')
+$('sets').innerHTML=`<div class="r"><em>热</em><span>100 <small>kg</small></span><span>× 5</span><span></span><span></span></div>`+[1,2,3].map(i=>`<div class="r"><i data-n="${i}">${i}</i><span>175 <small>kg</small></span><span>× 3</span><small>RPE 8.5</small>${cam}</div>`).join('')+`<div class="r"><em>4</em><span>150 <small>kg</small></span><span>× 5</span><small>RPE 7</small>${cam}</div>`
+$('sw').innerHTML=[[vib,'震动'],[snd,'提示音']].map(([s,n])=>`<div data-n="${n}"><span>${s}</span><label>${n} · 开</label></div>`).join('')
+$('sw').querySelectorAll('div').forEach(d=>d.onclick=()=>d.querySelector('label').textContent=d.dataset.n+(d.classList.toggle('off')?' · 关':' · 开'))
+let phase='idle',left=0,total=0,by=null,t
+const show=v=>{p.classList.remove('set','cd','first');v&&p.classList.add(...v.split(' '))}
+const draw=()=>{ring.className='ring '+phase;const run=phase==='run';$('lab').innerHTML=phase==='done'?'休息<br>结束':f(run?left:+$('w1').dataset.v)
+$('lab').className=run&&left<=10?'last':'';$('big').className='big'+(left<=10?' last':'');$('big').textContent=f(left);$('ctx').textContent=`硬拉 · 休息 ${f(total)}`
+document.querySelectorAll('.arc').forEach(a=>a.style.strokeDashoffset=phase==='done'?0:100-100*Math.min(1,left/(total||1)));$('ff').disabled=!run||left<=10}
+const idle=()=>{clearInterval(t);phase='idle';by=null;p.classList.remove('cd');draw()}
+const done=()=>{clearInterval(t);phase='done';p.classList.remove('cd');draw();t=setTimeout(idle,3000)}
+const start=id=>{clearInterval(t);clearTimeout(t);by=id;left=total=+$('w1').dataset.v;phase='run';draw();t=setInterval(()=>{if(--left<=0)done();else draw()},1000)}
+const wheel=w=>{const v=+w.dataset.v;w.innerHTML=[-15,0,15].map(d=>`<p class="${d?'':'s'}" data-d="${d}">${v+d<30||v+d>600?'':f(v+d)}</p>`).join('')}
+const move=(w,d)=>{const v=+w.dataset.v+d;if(v<30||v>600)return;w.dataset.v=v;wheel(w);draw()}
+;[$('w1'),$('w2')].forEach(w=>{wheel(w);w.onclick=e=>move(w,+e.target.dataset.d||0);w.onwheel=e=>{e.preventDefault();move(w,e.deltaY>0?15:-15)}})
+$('mask').onclick=e=>{if(!e.target.closest('.disk'))show('')}
+$('gear').onclick=()=>show('set')
+document.querySelectorAll('.btns a').forEach(a=>a.onclick=()=>{const d=+a.dataset.d;if(!d)return idle();left=Math.min(900,Math.max(0,left+d));left?draw():done()})
+const tap=()=>phase==='run'?show('cd'):phase==='done'?(clearTimeout(t),idle()):show('set')
+let d0
+ring.onpointerdown=e=>{ring.setPointerCapture(e.pointerId);d0={x:e.clientX,y:e.clientY,l:ring.offsetLeft,t:ring.offsetTop,drag:false}}
+ring.onpointermove=e=>{if(!d0)return;const x=e.clientX-d0.x,y=e.clientY-d0.y;if(Math.hypot(x,y)>8)d0.drag=true;if(d0.drag){ring.style.left=Math.min(310,Math.max(16,d0.l+x))+'px';ring.style.top=Math.min(638,Math.max(130,d0.t+y))+'px'}}
+ring.onpointerup=()=>{const d=d0;d0=null;if(!d)return;if(!d.drag)return tap();ring.classList.add('snap');ring.style.left=(ring.offsetLeft+38<201?16:310)+'px';setTimeout(()=>ring.classList.remove('snap'),220)}
+ring.onpointercancel=()=>d0=null;ring.oncontextmenu=e=>e.preventDefault()
+document.querySelectorAll('.r i').forEach(i=>i.onclick=()=>{const s=i.className;i.className=s===''?'ok':s==='ok'?'bad':'';i.textContent={'':i.dataset.n,ok:'✓',bad:'✕'}[i.className];if(i.className==='ok')start(i);else if(!i.className&&by===i)idle()})
+$('re').onclick=()=>{ring.style.left=ring.style.top='';idle();show('set first')}
+$('ff').onclick=()=>{left=11;draw()}
+$('th').onclick=()=>document.body.classList.toggle('dark')
+draw();show('set first')
+</script></body></html>
