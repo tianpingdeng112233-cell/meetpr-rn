@@ -1,5 +1,5 @@
 import { afterEach, expect, jest, test } from '@jest/globals';
-import { TextInput } from 'react-native';
+import { Text, TextInput } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { setLocaleOverride, t } from '@/i18n';
 import { ExercisePicker, type PickerExercise } from '..';
@@ -72,4 +72,20 @@ test('failure can retry and the sheet can leave a category with zero matches wit
   expect(tree.root.findByProps({ testID: 'category-all' }).props.accessibilityState.selected).toBe(true);
   press('picker-confirm');
   expect(props.onConfirm).toHaveBeenCalledWith(['0']);
+});
+
+test('an editable title shows a pencil and a derived name, and a header replaces the bar', () => {
+  setLocaleOverride('zh');
+  const rename = jest.fn();
+  const props = { exercises: rows.slice(0, 3), title: '', searchPlaceholder: '搜索', confirmLabel: String,
+    emptyLabel: '请选择', onConfirm: jest.fn(), onFeedback: jest.fn(), onClose: jest.fn() };
+  const icons = (name: string) => tree.root.findAll(node => (node.type as unknown) === 'Icon' && node.props.name === name);
+  act(() => { tree = create(<ExercisePicker {...props} onTitleChange={rename} titlePlaceholder="背日" />); });
+  const field = tree.root.findAllByType(TextInput).find(input => input.props.testID === 'picker-title')!;
+  expect([field.props.placeholder, field.props.accessibilityLabel, icons('edit-2').length]).toEqual(['背日', '背日', 1]);
+  act(() => field.props.onChangeText('拉的一天'));
+  expect(rename).toHaveBeenCalledWith('拉的一天');
+  act(() => tree.update(<ExercisePicker {...props} title="选择" header={<Text>动作</Text>} />));
+  expect(tree.root.findAllByProps({ children: '动作' }).length).toBeGreaterThan(0);
+  expect([icons('message-square').length, icons('edit-2').length]).toEqual([0, 0]);
 });
