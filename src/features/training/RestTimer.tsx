@@ -49,18 +49,20 @@ const POSITION_KEY = "meetpr.rest-ring.position.v1";
 const RING = 76;
 const EDGE = 16;
 type Position = { side: "left" | "right"; y: number | null };
-type RestTarget = {
-  exerciseName: string;
+type RestContext = {
   dayId?: string;
   exerciseId?: string;
-  prescribed?: number | null;
   accessory: boolean;
+};
+type RestTarget = RestContext & {
+  exerciseName: string;
+  prescribed?: number | null;
 };
 export type RestTimerHandle = {
   startForSet(target: RestTarget, setId: string): void;
   clearSet(setId: string): void;
 };
-type Props = RestTarget & {
+type Props = Omit<RestTarget, "exerciseName"> & {
   ref?: Ref<RestTimerHandle>;
   studentId: string;
   visible: boolean;
@@ -71,7 +73,7 @@ type Props = RestTarget & {
   completionSignal?: number;
 };
 
-function timerContext({ dayId, exerciseId, accessory }: RestTarget) {
+function timerContext({ dayId, exerciseId, accessory }: RestContext) {
   return {
     plan_day_id: dayId,
     exercise_id: exerciseId,
@@ -125,7 +127,8 @@ function ProgressRing({
 export function RestTimer({
   ref,
   studentId,
-  exerciseName, dayId, exerciseId,
+  dayId,
+  exerciseId,
   prescribed,
   accessory,
   visible,
@@ -174,8 +177,6 @@ export function RestTimer({
   );
   const [snapshot, setSnapshot] = useState(() => session.snapshot());
   const [scale] = useState(() => new Animated.Value(1));
-  const pressedAt = useRef<number | null>(null);
-  const held = useRef(false);
   const dragging = useRef(false);
   const origin = useRef({ x: 0, y: 0 });
   const maxY = Math.max(top, area.height - bottom - 12 - RING);
@@ -200,7 +201,6 @@ export function RestTimer({
         Math.hypot(gesture.dx, gesture.dy) > 8,
       onPanResponderGrant: () => {
         dragging.current = true;
-        held.current = true;
         origin.current = {
           x: liveGeometry.current.x,
           y: liveGeometry.current.y,
@@ -315,12 +315,11 @@ export function RestTimer({
     session.completeToday();
   }, [completionSignal, session]);
 
-  const standby = { exerciseName, dayId, exerciseId, prescribed, accessory };
-  const context = timerContext(standby);
+  const context = timerContext({ dayId, exerciseId, accessory });
   const start = useCallback(
-    (target: RestTarget, setId?: string) => {
+    (target: RestTarget, setId: string) => {
       if (!preference) {
-        if (setId) pendingCheck.current = { target, setId };
+        pendingCheck.current = { target, setId };
         return;
       }
       pendingCheck.current = null;
@@ -355,22 +354,22 @@ export function RestTimer({
     setSettings("manual");
   };
   const press = () => {
-    if (
-      held.current ||
-      dragging.current ||
-      (pressedAt.current !== null && Date.now() - pressedAt.current > 250)
-    )
-      return;
+    if (dragging.current) return;
     if (!preference) {
       setLoadError(false);
       setLoadAttempt((attempt) => attempt + 1);
       return;
     }
     session.tick();
-    const state = session.snapshot();
-    if (state.phase === "running") { studentAction("timer", { ...context, stage: "open" }); setExpanded(true); }
-    else if (state.phase === "done") session.close();
-    else start(standby);
+    const { phase } = session.snapshot();
+    if (phase === "running") {
+      studentAction("timer", { ...context, stage: "open" });
+      setExpanded(true);
+    } else if (phase === "done") {
+      session.close();
+    } else {
+      openSettings();
+    }
     setSnapshot(session.snapshot());
   };
   const adjust = (delta: number) => {
@@ -456,39 +455,18 @@ export function RestTimer({
                         ? "training.restRing.expand"
                         : done
                           ? "student.restTimerOverlay.copy003"
-                          : "training.restRing.start",
+                          : "training.restRing.settings",
                     )
               }
-              accessibilityHint={t("training.restRing.hint")}
               accessibilityValue={{
                 text: durationText(running ? snapshot.remaining : duration),
               }}
-              delayLongPress={500}
               onPress={press}
               onPressIn={() => {
-                pressedAt.current = Date.now();
-                held.current = false;
                 dragging.current = false;
-                Animated.timing(scale, {
-                  toValue: 1.06,
-                  duration: 500,
-                  useNativeDriver: true,
-                }).start();
+                scale.setValue(1.06);
               }}
               onPressOut={resetScale}
-              onLongPress={() => {
-                if (dragging.current || !preference) return;
-                held.current = true;
-                Vibration.vibrate(30);
-                openSettings();
-              }}
-              accessibilityActions={[
-                { name: "longpress", label: t("training.restRing.settings") },
-              ]}
-              onAccessibilityAction={(event) => {
-                if (event.nativeEvent.actionName === "longpress")
-                  openSettings();
-              }}
               style={{
                 width: RING,
                 height: RING,

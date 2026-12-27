@@ -38,6 +38,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { MeetWeightStrip } from '../MeetWeightStrip';
 import { TrainingWeekStrip } from '../TrainingWeekStrip';
 import * as trainingConstants from '../constants';
+import { RestTimer, type RestTimerHandle } from '../RestTimer';
 import * as restNotifications from '../rest-timer-notification';
 import { AllDayBody } from '../AllDayBody';
 import { StudentExercisePicker } from '../StudentExercisePicker';
@@ -135,10 +136,12 @@ beforeEach(() => {
   });
 });
 
+// The polling deadline must still expire when a test freezes the countdown clock.
+const realNow = Date.now;
 const waitForWorkout = async (ready: () => boolean) => {
-  const deadline = Date.now() + 2000;
+  const deadline = realNow() + 2000;
   while (!ready()) {
-    if (Date.now() >= deadline) throw new Error('Workout did not reach expected state');
+    if (realNow() >= deadline) throw new Error('Workout did not reach expected state');
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
   }
 };
@@ -250,7 +253,12 @@ const expectRest = (time: string) => {
   expect(ring().props.accessibilityLabel).toBe(t('training.restRing.expand'));
   expect(ring().props.accessibilityValue.text).toBe(time);
 };
-const expectIdle = () => expect(ring().props.accessibilityLabel).toBe(t('training.restRing.start'));
+const expectIdle = () => expect(ring().props.accessibilityLabel).toBe(t('training.restRing.settings'));
+
+// Drive the countdown interval explicitly while query callbacks and polling still run.
+const installRestClock = () => jest.useFakeTimers({
+  doNotFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'nextTick', 'queueMicrotask'],
+});
 
 const mountRestSets = async (type: string, rests: (number | null | Partial<PlanSet>)[]) => {
   AppState.currentState = 'active';
@@ -285,11 +293,12 @@ test.each<[string, number | null, string]>([
   ['accessory', 135, '2:15'],
   ['main_lift', 10, '0:10'],
 ])('107 checking %s with coach rest %s starts the checked set only', async (type, rest, time) => {
+  installRestClock();
   const [check] = await mountRestSets(type, [rest, 75]);
   const events = recordHaptics();
   await check();
   expectRest(time);
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 240)); });
+  act(() => jest.advanceTimersByTime(200));
   expect(events).toEqual([[15]]);
 });
 
@@ -298,16 +307,15 @@ test('107/129 zero-second auto rest sounds once without a second vibration', asy
   const events = recordHaptics();
   const sound = jest.spyOn(restNotifications, 'playRestCompletionSound');
   await check();
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 240)); });
-  expect(ring().props.accessibilityLabel).toBe(t('student.restTimerOverlay.copy003'));
+  await waitForWorkout(() => ring()?.props.accessibilityLabel === t('student.restTimerOverlay.copy003'));
   expect(sound).toHaveBeenCalledTimes(1);
   expect(events).toEqual([[15]]);
   await pressControl('rest-ring');
   expectIdle();
   await pressControl('rest-ring');
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 240)); });
-  expect(sound).toHaveBeenCalledTimes(2);
-  expect(events).toEqual([[15], [80]]);
+  expect(copy()).toContain(t('training.restRing.settings'));
+  expect(sound).toHaveBeenCalledTimes(1);
+  expect(events).toEqual([[15]]);
 });
 
 test('107 a coach warmup never starts rest while working sets remain', async () => {
@@ -368,7 +376,7 @@ const switchStudentDuringSave = async (check: () => Promise<void>) => {
   await act(async () => {
     useSessionStore.setState({ user: { ...useSessionStore.getState().user!, id: other } });
   });
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+  await waitForWorkout(() => ring()?.props.accessibilityLabel === t('training.restRing.settings'));
   return () => act(async () => release());
 };
 
@@ -379,18 +387,26 @@ test('107 a late save cannot start rest for a different signed-in student', asyn
   expectIdle();
 });
 
-test('107 a late last check cannot stop another student’s manual rest', async () => {
-  const [last] = await mountRestSets('main_lift', [60]);
+test('107 a late last check cannot stop another student’s checked set rest', async () => {
+  const [first, last] = await mountRestSets('main_lift', [60, 90]);
+  await first();
   const finishSave = await switchStudentDuringSave(last);
-  await pressControl('rest-ring');
-  expectRest('1:00');
-  await finishSave();
+  try {
+    // The old save holds the serial queue. Deliver the new student's saved-check
+    // signal directly so the old completion arrives while their rest is running.
+    const timer: RestTimerHandle = renderer.root.findByType(RestTimer).props.ref.current;
+    const row = sheetRows()[0];
+    act(() => timer.startForSet({ exerciseName: 'Lift', accessory: false, prescribed: row.planSet.rest_seconds }, row.stableSetId));
+    expectRest('1:00');
+  } finally {
+    await finishSave();
+  }
   expectRest('1:00');
 });
 
 test('107 the next check uses the new duration saved from the ring', async () => {
   const [check] = await mountRestSets('variation', [null, null]);
-  await act(async () => ring().props.onLongPress());
+  await pressControl('rest-ring');
   const main = renderer.root.findAll(node => node.props.accessibilityRole === 'adjustable' && node.props.accessibilityValue.now === 210)[0];
   await act(async () => main.props.onAccessibilityAction({ nativeEvent: { actionName: 'increment' } }));
   await pressControl('rest-settings-dismiss');
@@ -399,13 +415,12 @@ test('107 the next check uses the new duration saved from the ring', async () =>
 });
 
 test('107 another set restarts from full duration and only clearing its own result stops it', async () => {
-  const now = jest.spyOn(Date, 'now').mockReturnValue(Date.now());
+  installRestClock();
   const [first, second] = await mountRestSets('main_lift', [45, 105, null]);
   const events = recordHaptics();
   await first();
   expectRest('0:45');
-  now.mockReturnValue(Date.now() + 1000);
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 240)); });
+  act(() => jest.advanceTimersByTime(1_000));
   expectRest('0:44');
   await second();
   expectRest('1:45');
@@ -423,7 +438,7 @@ test('107 another set restarts from full duration and only clearing its own resu
   expect(events).toEqual([]);
 });
 
-test('107/129 auto rest follows each top and back-off set, then manual rest uses the last check', async () => {
+test('107/129 auto rest follows each top and back-off set, then standby displays the last checked duration', async () => {
   const backoff = {
     set_type: 'backoff', load_mode: 'free_weight', top_set_drop_kg: '10', target_value: null, rest_seconds: 90,
   } as const;
@@ -436,18 +451,18 @@ test('107/129 auto rest follows each top and back-off set, then manual rest uses
   await pressControl('rest-ring');
   await press(t('training.restRing.end'));
   expectIdle();
-  await pressControl('rest-ring');
-  expectRest('1:30');
+  expect(ring().props.accessibilityValue.text).toBe('1:30');
 });
 
-test('107 clearing a failed result leaves a manually started rest running', async () => {
+test('107 clearing a failed result after ending rest allows a fresh check to restart it', async () => {
   const [check] = await mountRestSets('accessory', [60, null]);
   await check();
   await check();
   await pressControl('rest-ring');
   await press(t('training.restRing.end'));
   expectIdle();
-  await pressControl('rest-ring');
+  await check();
+  expectIdle();
   await check();
   expectRest('1:00');
 });
@@ -457,7 +472,7 @@ test('107 the last check closes the previous rest and stays idle after the rewar
   await first();
   expectRest('0:45');
   await last();
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 520)); });
+  await waitForWorkout(() => renderer.root.findAllByType(WorkoutCompletionFlowView).length > 0);
   const reward = renderer.root.findByType(WorkoutCompletionFlowView);
   await act(async () => reward.props.onFinish({ goal: '', achieved: '', improve: '' }));
   expectIdle();

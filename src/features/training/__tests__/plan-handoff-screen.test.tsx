@@ -24,6 +24,7 @@ import { VideoPlayback } from '../video-upload/VideoPlayback';
 import { AllDayBody } from '../AllDayBody';
 import { TrainingWeekStrip } from '../TrainingWeekStrip';
 import { resumePlanNotices } from '../use-plan-notice';
+import { RestTimer, type RestTimerHandle } from '../RestTimer';
 import { TodayWorkoutView } from '../TodayWorkoutView';
 import { planKeys, type PlanDetail } from '@/api/domains/plans';
 import { setLocaleOverride, t } from '@/i18n';
@@ -870,18 +871,33 @@ test('134C5 finishing again after a cancelled finish still accepts what is alrea
   expect(JSON.parse((await AsyncStorage.getItem(receiptKey('again')))!).received).toMatchObject({ [upcoming.id]: [1, 1, 0] });
 });
 
+// Deliver the saved-check signal in isolation. Editing a result here would
+// acknowledge the new publication and independently block notices during training.
+function startCheckedRest() {
+  const timer: RestTimerHandle = renderer.root.findByType(RestTimer).props.ref.current;
+  const row = renderer.root.findByType(AllDayBody).props.sheet.exercises[0].rows[0];
+  act(() => timer.startForSet({ exerciseName: 'Bench', accessory: false, prescribed: row.planSet.rest_seconds }, row.stableSetId));
+}
+
+async function waitForNotice() {
+  const deadline = Date.now() + 2_000;
+  while (!copy().includes('Accept plan')) {
+    if (Date.now() >= deadline) throw new Error('Plan notice did not appear');
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  }
+}
+
 test('134 rest timer blocks a newly published plan until it stops', async () => {
-  const fixture = noticeFixture('rest');
-  servedPlan = { ...servedPlan, date_window: undefined };
+  const fixture = twoSetNotice('rest');
   await openNotices();
   await press('Accept plan');
-  await press('Start rest');
+  startCheckedRest();
   fixture.next = true;
   await reloadPlans();
   expect(copy()).not.toContain('Accept plan');
   await press('Expand rest timer');
   await press('End');
-  await settle();
+  await waitForNotice();
   expect(copy()).toContain('Accept plan');
 });
 
@@ -1062,7 +1078,8 @@ test('134 traditional Chinese half-week receipt and compact layout for eight ses
 });
 
 test('134 a publication arriving during an open date intro waits for the next safe entry', async () => {
-  const fixture = noticeFixture('busy-intro');
+  const fixture = twoSetNotice('busy-intro');
+  servedPlan = { ...servedPlan, date_window: { from: plan.start_date, to: null } };
   await AsyncStorage.setItem(receiptKey('busy-intro'), noticeRecord(w1));
   await openNotices();
   expect(copy()).toContain('You can move training days');
@@ -1073,10 +1090,10 @@ test('134 a publication arriving during an open date intro waits for the next sa
   await press('Got it');
   await settle();
   expect(copy()).not.toContain('Accept plan');
-  await press('Start rest');
+  startCheckedRest();
   await press('Expand rest timer');
   await press('End');
-  await settle();
+  await waitForNotice();
   expect(copy()).toContain('Accept plan');
 });
 

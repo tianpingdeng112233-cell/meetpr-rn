@@ -42,10 +42,10 @@ test('a timer records effective deltas, foreground expiry and workout interrupti
   const events = capture();
   let ms = 0;
   const timer = new RestTimerSession({show:()=>{},hide:()=>{},consumeState:()=>({skipped:false,endAtEpochMs:null})},()=>ms);
-  timer.start(120,'private',{kind:'main',preset_sec:180});
+  timer.start(120,'private',{kind:'main',preset_sec:180},'set-1');
   timer.adjust(15); timer.adjust(-15);
   ms=120000; timer.tick(); timer.tick(); timer.close();
-  timer.start(60,'private',{kind:'accessory',preset_sec:60}); timer.completeToday();
+  timer.start(60,'private',{kind:'accessory',preset_sec:60},'set-2'); timer.completeToday();
   expect(events.map(e=>e.stage)).toEqual(['start','add','subtract','elapsed','start','workout_end']);
   expect(events[0]).toMatchObject({kind:'main',preset_sec:180,start_sec:120});
   expect(JSON.stringify(events)).not.toContain('private');

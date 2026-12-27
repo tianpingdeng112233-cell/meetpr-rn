@@ -7,9 +7,11 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { setLocaleOverride, t } from "@/i18n";
 import { firstSettingsOffset, RestTimerSettingsScreen } from "@/features/settings/RestTimerSettingsScreen";
 import { defaultRestPreference } from "@/features/settings/rest-timer";
-import { readRestPreference, writeRestPreference } from "@/features/settings/storage";
-import { RestTimer } from "../RestTimer";
-import { RestRingIntroduction } from "../rest-timer-session";
+import { readRestPreference } from "@/features/settings/storage";
+import { createRef } from "react";
+import { RestTimer, type RestTimerHandle } from "../RestTimer";
+import * as analytics from "@/analytics/student-action";
+import { RestRingIntroduction, RestTimerSession } from "../rest-timer-session";
 import { StartupOverlayContext } from "@/navigation/startup-overlay";
 
 jest.mock("@react-native-async-storage/async-storage", () =>
@@ -74,10 +76,10 @@ const copy = () =>
   renderer.root.findAllByType(Text).map((node) => node.props.children);
 
 test("the first settings cue uses the approved wording in all three languages", () => {
-  const key = "training.restRing.holdToReopen";
-  expect(t(key, [], "en")).toBe("Hold to reopen");
-  expect(t(key, [], "zh")).toBe("长按可再次打开");
-  expect(t(key, [], "zh-Hant")).toBe("長按可再次打開");
+  const key = "training.restRing.tapToReopen";
+  expect(t(key, [], "en")).toBe("Tap to reopen");
+  expect(t(key, [], "zh")).toBe("点击可再次打开");
+  expect(t(key, [], "zh-Hant")).toBe("點擊可再次打開");
 });
 
 const insets = { top: 24, bottom: 24, left: 0, right: 0 };
@@ -120,15 +122,17 @@ const showSettings = () => act(async () => {
   renderer.root.findByType(Modal).props.onShow?.();
 });
 const expectIdleRingOnly = (duration = "3:00") => {
-  expect(ring().props.accessibilityHint).toBe(t("training.restRing.hint"));
+  expect(ring().props.accessibilityLabel).toBe("Rest settings");
+  expect(ring().props.accessibilityValue.text).toBe(duration);
+  expect(ring().props.accessibilityHint).toBeUndefined();
+  expect(ring().props.accessibilityActions).toBeUndefined();
   expect(copy()).toContain(duration);
   expect(copy()).not.toContain(t("training.restRing.settings"));
-  expect(copy()).not.toContain(t("training.restRing.hint"));
-  expect(copy()).not.toContain("Hold to reopen");
+  expect(copy()).not.toContain("Tap to reopen");
 };
 
 const view = (id: string) => renderer.root.findAllByType(View).find(node => node.props.testID === id)!;
-const cueText = () => renderer.root.findAllByType(Text).find(node => node.props.children === "Hold to reopen")!;
+const cueText = () => renderer.root.findAllByType(Text).find(node => node.props.children === "Tap to reopen")!;
 
 async function showFirstSettings(x = 16, y = 406, reduced = true) {
   jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(reduced);
@@ -166,9 +170,9 @@ test("only the first disk exposes the real ring and its readable cue; a tap over
   await act(async () => backdrop.props.onPress({ nativeEvent: { locationX: 54, locationY: 444 } }));
   expect((await readRestPreference("new")).sound).toBe(false);
   expectIdleRingOnly();
-  await act(async () => ring().props.onLongPress());
+  await act(async () => ring().props.onPress());
   expect(copy()).toContain("Rest settings");
-  expect(copy()).not.toContain("Hold to reopen");
+  expect(copy()).not.toContain("Tap to reopen");
   expect(StyleSheet.flatten(view("rest-settings-disc").props.style).top ?? 0).toBe(0);
 });
 
@@ -273,7 +277,6 @@ test("app-shell notice blocks first settings until all shell and training overla
   expect((await RestRingIntroduction.load("new-student")).snapshot().settings).toBe(true);
   await act(async () => { renderer.update(screen(false, false)); });
   expect(copy()).toContain(t("training.restRing.settings"));
-  expect(copy()).not.toContain(t("training.restRing.hint"));
   await showSettings();
   const backdrop = renderer.root.findAll(node => node.props.testID === "rest-settings-dismiss" && node.props.onPress)[0];
   await act(async () => backdrop.props.onPress());
@@ -308,7 +311,7 @@ test("foregrounding skips the untouched intro and preserves a manually opened se
   act(() => appStateChanged("background"));
   act(() => appStateChanged("active"));
   expectIdleRingOnly();
-  await act(async () => ring().props.onLongPress());
+  await act(async () => ring().props.onPress());
   act(() => appStateChanged("background"));
   act(() => appStateChanged("active"));
   expect(copy()).toContain(t("training.restRing.settings"));
@@ -340,30 +343,51 @@ test("upgrading after seeing only the settings disk keeps saved preferences and 
     version: 2, settingsSeen: true, hintSeen: false,
   }));
   const saved = { main: 210, accessory: 90, vibration: false, sound: false };
-  await writeRestPreference("returning", saved);
+  await AsyncStorage.setItem("meetpr.rest-timer.v3.returning", JSON.stringify(saved));
+  jest.mocked(AsyncStorage.setItem).mockClear();
   await act(async () => {
     renderer = create(<RestTimer {...props} studentId="returning" />);
   });
   expectIdleRingOnly("3:30");
   expect(await readRestPreference("returning")).toEqual(saved);
+  expect(AsyncStorage.setItem).not.toHaveBeenCalled();
+  await act(async () => ring().props.onPress());
+  expect(renderer.root.findByType(RestTimerSettingsScreen).props.initial).toEqual(saved);
+  expect(view("rest-settings-cue")).toBeUndefined();
 });
 
-test("tap idle ring starts the displayed duration without a visible hint", async () => {
-  await act(async () => {
-    renderer = create(<RestTimer {...props} />);
-  });
-  expectIdleRingOnly();
-  await act(async () => ring().props.onPress());
-  act(() => jest.advanceTimersByTime(1_000));
-  expect(copy()).toContain("2:59");
-  expect(copy()).not.toContain(t("training.restRing.hint"));
+const dismissSettings = () => act(async () => {
+  renderer.root.findAll(node => node.props.testID === "rest-settings-dismiss" && node.props.onPress)[0].props.onPress();
 });
+
+test("tap idle ring opens ordinary settings without starting, notifying or vibrating", async () => {
+  await act(async () => { renderer = create(<RestTimer {...props} />); });
+  const start = jest.spyOn(RestTimerSession.prototype, "start");
+  const vibrate = jest.spyOn(Vibration, "vibrate");
+  const action = jest.spyOn(analytics, "studentAction");
+  jest.clearAllMocks();
+  await act(async () => ring().props.onPress());
+  expect(start).not.toHaveBeenCalled();
+  expect(action).toHaveBeenCalledTimes(1);
+  expect(action).toHaveBeenCalledWith("timer", expect.objectContaining({ stage: "open" }));
+  expect(copy()).toContain("Rest settings");
+  expect(view("rest-settings-cue")).toBeUndefined();
+  act(() => jest.advanceTimersByTime(1_000));
+  expect(ring().props.accessibilityValue.text).toBe("3:00");
+  for (const call of Object.values(mockNative)) expect(call).not.toHaveBeenCalled();
+  expect(vibrate).not.toHaveBeenCalled();
+  await dismissSettings();
+  expectIdleRingOnly();
+});
+
+async function mountCheckedSet() {
+  const ref = createRef<RestTimerHandle>();
+  await act(async () => { renderer = create(<RestTimer {...props} ref={ref} />); });
+  act(() => ref.current!.startForSet(props, "bench-1"));
+}
 
 test("tap running ring expands controls; background +15 and tab changes retain the same rest", async () => {
-  await act(async () => {
-    renderer = create(<RestTimer {...props} />);
-  });
-  await act(async () => ring().props.onPress());
+  await mountCheckedSet();
   await act(async () =>
     renderer.update(<RestTimer {...props} visible={false} />),
   );
@@ -388,30 +412,69 @@ test("tap running ring expands controls; background +15 and tab changes retain t
   const gear = renderer.root.findAll(node => node.props.accessibilityLabel === "Rest settings" && node.props.onPress)[0];
   await act(async () => gear.props.onPress());
   expect(copy()).toContain("Rest settings");
-  expect(copy()).not.toContain("Hold to reopen");
+  expect(copy()).not.toContain("Tap to reopen");
+  act(() => jest.advanceTimersByTime(30_000));
+  await dismissSettings();
+  expect(ring().props.accessibilityLabel).toBe("Expand rest timer");
+  expect(ring().props.accessibilityValue.text).toBe("2:15");
 });
 
-test("long press opens settings with haptic feedback without starting or pausing the timer", async () => {
-  const vibrate = jest.spyOn(Vibration, "vibrate").mockImplementation(() => {});
-  await act(async () => {
-    renderer = create(<RestTimer {...props} />);
+test.each(["idle", "running"])("holding the %s ring only opens once on release", async phase => {
+  if (phase === "running") await mountCheckedSet();
+  else await act(async () => { renderer = create(<RestTimer {...props} />); });
+  const vibrate = jest.spyOn(Vibration, "vibrate");
+  const action = jest.spyOn(analytics, "studentAction");
+  const event = { persist: jest.fn(), currentTarget: { measure: jest.fn() }, nativeEvent: { pageX: 30, pageY: 30 } };
+  act(() => { view("rest-ring").props.onResponderGrant(event); });
+  act(() => jest.advanceTimersByTime(1_000));
+  expect(renderer.root.findAllByType(Modal).length).toBe(0);
+  expect(action).not.toHaveBeenCalled();
+  act(() => view("rest-ring").props.onResponderRelease(event));
+  expect(vibrate).not.toHaveBeenCalled();
+  expect(action).toHaveBeenCalledTimes(1);
+  expect(action).toHaveBeenCalledWith("timer", expect.objectContaining({ stage: "open" }));
+  expect(copy()).toContain(phase === "running" ? "+15s" : "Rest settings");
+  expect(ring().props.accessibilityValue.text).toBe(phase === "running" ? "2:59" : "3:00");
+});
+
+test("dragging beyond 8pt docks the ring without opening or starting a rest", async () => {
+  await act(async () => { renderer = create(<RestTimer {...props} />); });
+  const start = jest.spyOn(RestTimerSession.prototype, "start");
+  const pan = view("rest-ring-anchor").props;
+  const move = (time: number, previousPageX: number, currentPageX: number) => ({
+    touchHistory: {
+      numberActiveTouches: 1, indexOfSingleActiveTouch: 0, mostRecentTimeStamp: time,
+      touchBank: [{
+        touchActive: true, currentTimeStamp: time, previousTimeStamp: time - 1,
+        previousPageX, currentPageX, previousPageY: 100, currentPageY: 100,
+      }],
+    },
   });
-  await act(async () => ring().props.onLongPress());
-  expect(copy()).toContain(t("training.restRing.settings"));
-  expect(vibrate).toHaveBeenCalledWith(30);
-  const backdrop = () =>
-    renderer.root.findAll(
-      (node) =>
-        node.props.testID === "rest-settings-dismiss" && node.props.onPress,
-    )[0];
-  await act(async () => backdrop().props.onPress());
-  await act(async () => {
-    ring().props.onPressIn();
+  const x = pan.style.left + 38;
+  act(() => ring().props.onPressIn());
+  expect(pan.onMoveShouldSetResponderCapture(move(1, x, x - 8))).toBe(false);
+  const capture = move(2, x - 8, x - 9);
+  expect(pan.onMoveShouldSetResponderCapture(capture)).toBe(true);
+  act(() => {
+    pan.onResponderGrant(capture);
+    pan.onResponderMove(move(3, x - 9, 54));
+    pan.onResponderRelease();
     ring().props.onPress();
   });
-  act(() => jest.advanceTimersByTime(1_000));
-  await act(async () => ring().props.onLongPress());
-  act(() => jest.advanceTimersByTime(30_000));
-  await act(async () => backdrop().props.onPress());
-  expect(copy()).toContain("2:29");
+  expectIdleRingOnly();
+  expect(start).not.toHaveBeenCalled();
+  expect(view("rest-ring-anchor").props.style.left).toBe(16);
+  act(() => renderer.unmount());
+  await act(async () => { renderer = create(<RestTimer {...props} />); });
+  expect(view("rest-ring-anchor").props.style.left).toBe(16);
+});
+
+test("tap retries a failed settings read before opening the disk", async () => {
+  jest.mocked(AsyncStorage.getItem).mockRejectedValueOnce(new Error("storage busy"));
+  await act(async () => { renderer = create(<RestTimer {...props} />); });
+  expect(ring().props.accessibilityLabel).toBe(t("training.restRing.loadError"));
+  await act(async () => ring().props.onPress());
+  expectIdleRingOnly();
+  await act(async () => ring().props.onPress());
+  expect(copy()).toContain("Rest settings");
 });

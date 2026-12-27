@@ -7,7 +7,6 @@ function setup() {
   const native = {
     show: jest.fn(),
     hide: jest.fn(),
-    alert: jest.fn(),
     consumeState: jest.fn(
       (): { endAtEpochMs: number | null; skipped: boolean } => ({
         endAtEpochMs: null,
@@ -25,10 +24,10 @@ function setup() {
   };
 }
 
-test("manual start runs to done, then returns to idle after three seconds or a tap", () => {
+test("a checked set runs to done, then returns to idle after three seconds or a tap", () => {
   const { session, at } = setup();
   expect(session.snapshot().phase).toBe("idle");
-  session.start(30, "Bench");
+  session.start(30, "Bench", {}, "bench-1");
   expect(session.snapshot()).toMatchObject({
     phase: "running",
     remaining: 30,
@@ -41,7 +40,7 @@ test("manual start runs to done, then returns to idle after three seconds or a t
   at(34_000);
   session.tick();
   expect(session.snapshot().phase).toBe("idle");
-  session.start(1);
+  session.start(1, "Bench", {}, "bench-1");
   at(35_000);
   session.tick();
   session.close();
@@ -50,7 +49,7 @@ test("manual start runs to done, then returns to idle after three seconds or a t
 
 test("restarting cancels the previous notification before scheduling the new rest", () => {
   const { session, native, at } = setup();
-  session.start(30, "Bench");
+  session.start(30, "Bench", {}, "bench-1");
   session.setActive(false, true);
   at(11_000);
   session.start(75, "Row", {}, "row-1");
@@ -92,31 +91,39 @@ test.each(["running", "done"])(
     expect(native.hide).toHaveBeenCalledTimes(2);
     expect(session.snapshot().phase).toBe("idle");
     expect(session.tick()).toEqual({ vibration: false, sound: false });
-    session.start(45);
-    session.clearSet("b");
-    expect(session.remainingSeconds()).toBe(45);
   },
 );
 
 test("±15 clamps to 0/900, stop and finishing today cancel silently", () => {
   const { session, native, at } = setup();
   session.setActive(true, true);
-  session.start(895);
+  session.start(895, "Bench", {}, "bench-1");
   session.adjust(15);
   expect(session.remainingSeconds()).toBe(900);
   session.adjust(-15);
   expect(session.remainingSeconds()).toBe(885);
-  session.start(10);
+  session.start(10, "Bench", {}, "bench-2");
   session.adjust(-15);
   expect(session.remainingSeconds()).toBe(0);
   session.close();
   expect(session.snapshot().phase).toBe("idle");
-  session.start(180);
+  session.start(180, "Bench", {}, "bench-3");
   session.completeToday();
   at(200_000);
   expect(session.tick()).toEqual({ vibration: false, sound: false });
   expect(session.snapshot().phase).toBe("idle");
   expect(native.hide).toHaveBeenCalled();
+});
+
+test("zero prescribed seconds sound once without repeating the check vibration", () => {
+  const { session } = setup();
+  session.start(0, "Bench", {}, "bench-1");
+  expect(session.tick()).toEqual({ vibration: false, sound: true });
+  expect(session.snapshot().phase).toBe("done");
+  expect(session.tick()).toEqual({ vibration: false, sound: false });
+  session.start(10, "Bench", {}, "bench-2");
+  session.adjust(-15);
+  expect(session.tick()).toEqual({ vibration: true, sound: true });
 });
 
 test("a short coach rest keeps check feedback alone until the first second elapses", () => {
@@ -135,7 +142,7 @@ test("last ten seconds vibrate once per second, then completion respects each sw
     for (const sound of [false, true]) {
       const { session, at } = setup();
       session.setAlerts({ vibration, sound });
-      session.start(12);
+      session.start(12, "Bench", {}, "bench-1");
       at(2_000);
       expect(session.tick()).toEqual({ vibration: false, sound: false });
       for (let second = 10; second >= 1; second--) {
@@ -151,7 +158,7 @@ test("last ten seconds vibrate once per second, then completion respects each sw
 
 test("background owns expiry; foreground reconciles +15 without replaying alerts", () => {
   const { session, native, at } = setup();
-  session.start(30, "Bench");
+  session.start(30, "Bench", {}, "bench-1");
   session.setActive(false, true);
   expect(native.show).toHaveBeenCalledWith(31_000, "Bench", {
     vibration: true,
@@ -173,7 +180,7 @@ test("background owns expiry; foreground reconciles +15 without replaying alerts
 
 test("skip from notification clears the timer and denied permission never publishes", () => {
   const { session, native, at } = setup();
-  session.start(120);
+  session.start(120, "Bench", {}, "bench-1");
   session.setActive(false, false);
   at(31_000);
   session.setActive(true, false);
