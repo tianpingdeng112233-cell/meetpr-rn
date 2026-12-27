@@ -10,13 +10,13 @@ import { StartupOverlayContext } from '@/navigation/startup-overlay';
 import type { CalendarPage } from '@/domain/plan/week-strip';
 import { weekDateLabel, weekMoveLabel } from './week-date-label';
 import { HistoryPickerDemo } from './HistoryPickerDemo';
-import type { TrainingIntro, WeekDateSession } from './week-dates';
+import type { HistoryIntroResult, TrainingIntro, WeekDateSession } from './week-dates';
 
 // A new account session or a remounted training tab does not start a new app launch.
 export const trainingIntroLaunch = { shown: false };
 
 export function useTrainingIntro(session: WeekDateSession, eligible: boolean, defer: boolean,
-  canMove: boolean, returning: boolean | undefined) {
+  canMove: boolean, returning: HistoryIntroResult | undefined) {
   const blocked = useContext(StartupOverlayContext);
   const [keyboard, setKeyboard] = useState(() => Keyboard.isVisible());
   const [show, setShow] = useState<TrainingIntro>();
@@ -33,7 +33,7 @@ export function useTrainingIntro(session: WeekDateSession, eligible: boolean, de
   useEffect(() => {
     if (show || trainingIntroLaunch.shown) return;
     let active = true;
-    void session.introduce({ safe, defer, shown: trainingIntroLaunch.shown, canMove, returning: !!returning }).then(key => {
+    void session.introduce({ safe, defer, shown: trainingIntroLaunch.shown, canMove, returning: returning === true }).then(key => {
       if (!active || !key || trainingIntroLaunch.shown) return;
       trainingIntroLaunch.shown = true;
       setShow(key);

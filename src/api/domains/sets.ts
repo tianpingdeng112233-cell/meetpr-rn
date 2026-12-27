@@ -51,6 +51,7 @@ export const SetLogUpsertResponseSchema = z.object({
 });
 
 export const SetLogSchema = z.object({
+  plan_session_id: UuidSchema.nullish(),
   plan_week_number: z.number().int().nullish(),
   plan_day_number: z.number().int().nullish(),
   // Missing on old servers. Explicit null means the server found no ready attachment.

@@ -1586,9 +1586,11 @@ export function TodayWorkoutView() {
       planQuery.isSuccess && planQuery.fetchStatus === 'idle' ? planQuery.data : undefined,
     eligible: safeForIntro,
   });
+  const calendarToday = localDateText(clockNow);
   const returning = bond?.status === 'accepted' && !bond.ended_at && binding.isSuccess && !binding.isFetching &&
-    historyQuery.isFetchedAfterMount && historyQuery.isSuccess && historyQuery.fetchStatus === 'idle' && syncReadyOwner === studentId
-    ? historyQuery.data.logs.some(row => row.student_id === studentId) || syncSnapshot.pending.some(entry => !entry.remove)
+    historyQuery.isFetchedAfterMount && historyQuery.fetchStatus === 'idle'
+    ? historyQuery.isError ? 'failed' : historyQuery.data?.logs.some(row =>
+      row.student_id === studentId && row.logged_date < calendarToday)
     : undefined;
   const intro = useTrainingIntro(dates, safeForIntro && !binding.isPending, planNotice.deferIntro, canMove, returning);
   const backToCurrent = () => {

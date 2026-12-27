@@ -167,3 +167,19 @@ test('141 snapshot wins, former coach numbers split a date and include matching 
   expect(sessions[1].exercises.map(ex => [ex.added, ex.notes])).toEqual([[false, []], [true, []]]);
   expect(sessions.map(item => item.volume)).toEqual([500, 1000, 500, 500]);
 });
+
+test('fix1 same-date W1D1 sessions split by plan_session_id and keep their own added sets', () => {
+  const numbered = { plan_week_number: 1, plan_day_number: 1 };
+  const logs = [
+    log({ ...numbered, plan_session_id: 'first' }),
+    log({ ...numbered, id: 'second', plan_session_id: 'second', plan_exercise_id: 'other' }),
+    log({ id: 'added', plan_session_id: 'first', plan_exercise_id: null, exercise_id: 'row', adhoc: true }),
+    log({ ...numbered, id: 'legacy', plan_session_id: null }),
+    log({ ...numbered, id: 'later', plan_session_id: 'second', logged_date: '2026-09-10' }),
+  ];
+  const model = buildCalendar({ plans: [], logs, exerciseNames: names }, '2026-09-09');
+  expect(model.sessions.map(s => [s.date, s.code, s.exercises.flatMap(e => e.sets.map(row => row.log?.id))])).toEqual([
+    ['2026-09-09', 'W1D1', ['log', 'added']], ['2026-09-09', 'W1D1', ['second']],
+    ['2026-09-09', 'W1D1', ['legacy']], ['2026-09-10', 'W1D1', ['later']],
+  ]);
+});

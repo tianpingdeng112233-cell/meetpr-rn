@@ -14,6 +14,7 @@ export type CalendarSet = {
   status: 'complete' | 'missed' | 'pending' | 'filled' | 'imported';
   weight: string;
   target?: string;
+  pendingLoad?: string;
   reps: string;
   effort: string;
   originalRpe?: string;
@@ -56,6 +57,11 @@ function decimal(raw: string | null, max: number) {
 
 type SetOrigin = 'added' | 'planned' | 'standalone';
 
+function summaryLabels() {
+  return { bodyweight: t('loadTypes.bodyweight'), freeWeight: t('loadTypes.freeWeight'),
+    topSet: t('training.allDay.topSet'), unrecorded: '—' };
+}
+
 function setRow(id: string, index: number, origin: SetOrigin, plan?: PlanSet, log?: SetLog): CalendarSet {
   const prescription = plan && decodePrescription(plan);
   const kg = prescription?.weightKg;
@@ -74,6 +80,8 @@ function setRow(id: string, index: number, origin: SetOrigin, plan?: PlanSet, lo
   return {
     stableId: plan?.id ?? (origin === 'standalone' ? 'history:' + log?.id : (origin === 'added' ? 'added:' : 'extra:') + id + ':' + index),
     log, extra: origin === 'planned' && !plan, target,
+    // The grid and list need individual loads before compressing adjacent equal sets.
+    pendingLoad: plan && !log && !filled ? summarizeExercise([plan], [], [], { labels: summaryLabels() })[0].load : undefined,
     status: filled ? 'filled' : !recorded ? 'pending' : imported ? 'imported' : success && !short ? 'complete' : 'missed',
     weight: recorded ? log.weight_kg == null ? '—' : String(Number(log.weight_kg)) : target ?? '—',
     reps, effort: recorded ? log.actual_rir != null ? 'RIR ' + log.actual_rir : log.rpe == null ? '—' : String(Number(log.rpe))
@@ -120,8 +128,7 @@ function exerciseRows(day: PlanDay | undefined, logs: SetLog[], names: ReadonlyM
     const summary = summarizeExercise(plan.filter(item => item.set_type !== 'warmup'),
       sets.flatMap((row, index) => row.log && row.status !== 'filled' ? [{ ...row.log, set_index: index,
         reps: row.status === 'missed' && row.plannedReps ? row.plannedReps : row.log.reps }] : []), [], {
-        labels: { bodyweight: t('loadTypes.bodyweight'), freeWeight: t('loadTypes.freeWeight'),
-          topSet: t('training.allDay.topSet'), unrecorded: '—' },
+        labels: summaryLabels(),
       }).map(segment => ({ reps: segment.setsReps, weight: segment.intensityOnly && segment.load === '—' ? segment.effort : segment.load }));
     const notes = [historyTempoLine(group.plan), group.plan?.notes, ...plan.map(coachNoteWithoutDropHint)].filter((note): note is string =>
       Boolean(note),
@@ -169,11 +176,11 @@ export function buildCalendar(source: Pick<GrowthLoaded, 'plans' | 'logs' | 'exe
   for (const log of [...source.logs].sort((a, b) => Date.parse(a.logged_at) - Date.parse(b.logged_at))) {
     if (log.is_warmup || log.set_index < 0 || log.reps < 0) continue;
     const actual = { ...log, weight_kg: decimal(log.weight_kg, 9999.99), rpe: decimal(log.rpe, 10) };
-    const owner = owners.get(log.plan_exercise_id ?? '') ?? log.plan_day_id;
+    const owner = owners.get(log.plan_exercise_id ?? '') ?? log.plan_session_id ?? log.plan_day_id;
     if (owner && records.has(owner)) records.get(owner)!.push(actual);
     else {
       loose.push(actual);
-      if (!owner) unknownOwnerDates.add(log.logged_date);
+      if (!owner && (log.plan_week_number == null || log.plan_day_number == null)) unknownOwnerDates.add(log.logged_date);
     }
   }
   const sessions: Session[] = [];
@@ -189,10 +196,12 @@ export function buildCalendar(source: Pick<GrowthLoaded, 'plans' | 'logs' | 'exe
   for (const log of loose) {
     const code = log.plan_week_number != null && log.plan_day_number != null
       ? 'W' + log.plan_week_number + 'D' + log.plan_day_number : '';
-    const owner = code || (unknownOwnerDates.has(log.logged_date) ? '' : log.plan_day_id);
+    const owner = log.plan_session_id ?? (code || (unknownOwnerDates.has(log.logged_date) ? '' : log.plan_day_id));
     const key = owner ? log.logged_date + ':' + owner : log.logged_date;
-    if (!history.has(key)) history.set(key, { code, logs: [] });
-    history.get(key)!.logs.push(log);
+    const group = history.get(key) ?? { code, logs: [] };
+    group.code ||= code;
+    group.logs.push(log);
+    history.set(key, group);
   }
   for (const [id, { code, logs }] of history) {
     sessions.push(session(id, undefined, logs[0].logged_date, code, logs, source.exerciseNames));

@@ -1594,3 +1594,52 @@ test('141 returning athlete sees history after dates were seen, dismisses once, 
   expect(jest.mocked(authenticatedRequest).mock.calls.some(([path, options]) =>
     path === '/me/intros/student_history_picker' && options?.method === 'PUT')).toBe(true);
 });
+
+test('fix1 only today’s records mark history seen without opening the intro', async () => {
+  jest.useFakeTimers({ doNotFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'nextTick', 'queueMicrotask'] });
+  jest.setSystemTime(new Date(2026, 8, 7, 12));
+  const fixture = noticeFixture('today-only');
+  fixture.history = [{ student_id: studentId, logged_date: '2026-09-07', logged_at: '2026-09-07T09:00:00Z',
+    plan_day_id: 'earlier', completed: true }];
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path === '/me/intros') return { seen: ['student_week_dates'] } as never;
+    if (path === '/me/intros/student_history_picker') return undefined as never;
+    return original(path, options);
+  });
+  await AsyncStorage.setItem('meetpr.rest-ring.intro.v1.' + studentId, '{"settingsSeen":true}');
+  await act(async () => { renderer = create(<QueryClientProvider client={client}><TodayWorkoutView /></QueryClientProvider>); });
+  const key = 'training.history-picker.v1.' + studentId;
+  const title = 'New History and exercise picker';
+  const deadline = jest.getRealSystemTime() + 2000;
+  while (!copy().includes(title) && await AsyncStorage.getItem(key) !== 'seen' && jest.getRealSystemTime() < deadline) {
+    await act(async () => { await new Promise(resolve => setImmediate(resolve)); });
+  }
+  expect([copy().includes(title), await AsyncStorage.getItem(key)]).toEqual([false, 'seen']);
+});
+
+test('fix1 video recovery during receipt storage waits for the disk id', async () => {
+  const { queue } = accountSetSync(studentId);
+  await queue.ready;
+  const key = 'training.set-sync.v1.' + studentId;
+  const storage = jest.mocked(AsyncStorage.setItem);
+  const write = storage.getMockImplementation()!;
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  let start!: () => void;
+  const saving = new Promise<void>(resolve => { start = resolve; });
+  storage.mockImplementationOnce(write).mockImplementationOnce(async (k, value) => {
+    if (k === key && JSON.parse(value).confirmed.video) { start(); await blocked; }
+    await write(k, value);
+  });
+  const exercise = plan.days[0].exercises[0];
+  await queue.enqueue({ stableSetId: 'video', dayId: exercise.plan_day_id, exerciseId: exercise.exercise_id,
+    loggedDate: '2026-09-07', request: { plan_exercise_id: exercise.id, set_index: 0, weight_kg: '80', reps: 5, completed: true } });
+  await saving;
+  const recovery = ensureVideoSet(studentId, 'video').then(async id =>
+    [id, JSON.parse((await AsyncStorage.getItem(key))!).confirmed.video?.log.id]);
+  await new Promise(resolve => setImmediate(resolve));
+  release();
+  const id = '90000000-0000-4000-8000-000000000000';
+  expect(await recovery).toEqual([id, id]);
+});

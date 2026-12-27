@@ -251,3 +251,25 @@ test('141 failed list chip retries only its original set and leaves the selected
     expect(renderer.root.findByProps({ testID: 'list-day' })).toBeDefined();
   } finally { resetVideoUploadStoreForTests(); }
 });
+
+test('fix1 pending grid and list retain distinct ranges, top-set drops and references', async () => {
+  const ref = { ref_row_key: 'top', ref_set_number: 1 };
+  const sets = [
+    set({ load_mode: 'weight_range', weight_low: '100', weight_high: '110' }),
+    set({ load_mode: 'weight_range', weight_low: '110', weight_high: '120' }),
+    set({ load_mode: 'free_weight', top_set_drop_kg: '10' }),
+    set({ ...ref, load_mode: 'free_weight', top_set_drop_kg: '5' }),
+    set({ ...ref, load_mode: 'pct', pct_anchor: 'top_set', target_pct: '92' }),
+  ].map((row, i) => ({ ...row, id: String(i), set_number: i + 1 }));
+  const pending = plan([day('day', { exercises: [{ ...workout.days[0].exercises[0], sets }] })]);
+  jest.mocked(plansRepository.list).mockResolvedValue({ plans: [pending] });
+  jest.spyOn(plansRepository, 'detail').mockResolvedValue(pending);
+  await render(<TrainingHistoryScreen />, () => renderer.root.findAllByType(WorkoutCalendar).length > 0);
+  await month(); await mode('detail');
+  const label = renderer.root.findByProps({ testID: 'move-2026-09-07-0-0' }).props.accessibilityLabel;
+  await mode('list');
+  const loads = ['100–110', '110–120', 'Top set −10', '−5', '92%'];
+  expect([label.split(', ').slice(1), texts()]).toEqual([
+    loads.map(load => '1×5 ' + load), expect.arrayContaining(loads),
+  ]);
+});

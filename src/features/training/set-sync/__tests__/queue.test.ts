@@ -465,3 +465,70 @@ test('141 twelve added exercises keep selection order through reverse logging, r
   expect(restored.pending()).toHaveLength(0);
   s.stop();
 });
+
+function gate() {
+  let open!: () => void;
+  const reached = new Promise<void>(resolve => { open = resolve; });
+  return { open, reached };
+}
+
+const added = { stableSetId: 'added', kind: 'added', exercise: { plan_day_id: 'day', exercise_id: 'curl' } } as import('../../model').WorkoutSetDraft;
+
+test.each([true, false])('fix1 re-login retains a concurrent set when batch succeeds=%s', async success => {
+  const s = setup(); s.offline();
+  const q = s.create(); await q.ready;
+  const started = gate(), release = gate(), edited = gate();
+  const write = s.storage.setItem;
+  jest.spyOn(s.storage, 'setItem').mockImplementationOnce(async (key, value) => {
+    started.open(); await release.reached;
+    if (!success) throw new Error('full');
+    await write(key, value);
+  });
+  const batch = q.saveDraftBatch([added]);
+  await started.reached;
+  q.subscribe(() => { if (q.pending().length) edited.open(); });
+  const edit = q.enqueue(input());
+  await edited.reached;
+  q.dispose();
+  const fresh = s.create();
+  release.open();
+  if (success) await batch;
+  else await expect(batch).rejects.toThrow('full');
+  await Promise.all([fresh.ready, edit]);
+  expect(fresh.pending().map(row => row.stableSetId)).toEqual(['one']);
+  expect(fresh.snapshot().drafts?.added).toEqual(success ? added : undefined);
+  s.stop();
+});
+
+test.each([false, true])('fix1 batch completion waits for durable video receipt, first write fails=%s', async fails => {
+  const s = setup();
+  const sending = gate(), reply = gate(), batchStarted = gate(), finishBatch = gate(), saving = gate(), finishReceipt = gate();
+  s.send.mockImplementationOnce(async () => {
+    sending.open(); await reply.reached;
+    return { id: 'server-one', logged_at: '2026-11-05T12:00:00Z' };
+  });
+  const q = s.create(); await q.ready; await q.enqueue(input()); await sending.reached;
+  const write = s.storage.setItem;
+  let attempts = 0;
+  s.storage.setItem = async (key, value) => {
+    if (JSON.parse(value).confirmed.one) {
+      if (++attempts === 1 && fails) throw new Error('full');
+      saving.open(); await finishReceipt.reached;
+    }
+    else { batchStarted.open(); await finishBatch.reached; }
+    await write(key, value);
+  };
+  const waiting = q.waitForSet('one').then(async id => {
+    const disk = JSON.parse((await s.storage.getItem('training.set-sync.v1.alice'))!);
+    return [id, disk.confirmed.one?.log.id];
+  });
+  const batch = q.saveDraftBatch([added]); await batchStarted.reached;
+  reply.open();
+  await s.send.mock.results[0].value;
+  expect(q.snapshot().confirmed.one.log.id).toBe('server-one');
+  finishBatch.open(); await batch; await saving.reached;
+  finishReceipt.open();
+  expect(await waiting).toEqual(['server-one', 'server-one']);
+  expect(attempts).toBe(fails ? 2 : 1);
+  s.stop();
+});

@@ -102,7 +102,9 @@ export async function uploadRoute(route: string, method: string, body: unknown, 
       return { status: 200, payload: upload.attachment };
     }
     if (action === 'url' && method === 'GET' && upload.ready && !upload.localUri) {
-      const uri = Image.resolveAssetSource(require('../../modules/training-video/android/src/test/resources/base.mp4')).uri;
+      const clip = process.env.EXPO_PUBLIC_DEMO_MODE === '1' ? require('../../modules/training-video/android/src/test/resources/base.mp4') : null;
+      if (clip == null) return { status: 409, payload: { error: 'ATTACHMENT_NOT_READY' } };
+      const uri = Image.resolveAssetSource(clip).uri;
       // Metro supplies a URL. An installed Android package supplies a raw resource name.
       if (uri.includes('://')) upload.localUri = uri;
       else {

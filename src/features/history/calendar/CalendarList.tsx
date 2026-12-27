@@ -61,6 +61,7 @@ export function SessionChooser({ date, day, open, close }: Props & { day: Calend
 }
 
 export function displayLoad(row: CalendarSet) {
+  if (row.pendingLoad && row.pendingLoad !== '—') return row.pendingLoad;
   const bodyweight = t('loadTypes.bodyweight');
   if (row.target?.startsWith(bodyweight) && row.log) return bodyweight + (Number(row.weight) > 0 ? '+' + row.weight : '');
   if (row.weight !== '—') return row.weight;

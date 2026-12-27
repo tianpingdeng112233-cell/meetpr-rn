@@ -1,3 +1,5 @@
+import { bindKeys } from '@/api/domains/bind';
+import * as FileSystem from 'expo-file-system/legacy';
 import { beforeEach, afterEach, expect, jest, test } from '@jest/globals';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -5,7 +7,7 @@ import { act } from 'react-test-renderer';
 import { button, render, renderer, texts } from '../test-support/progress-screen';
 import { ApiError } from '@/api/client';
 import { readHistoryLogs, saveHistoryLogs } from '../history-cache';
-import { feedbackRepository, planKeys, plansRepository, setsRepository, type SetLog } from '@/api/domains';
+import { exercisesRepository, feedbackRepository, planKeys, plansRepository, setsRepository, type SetLog } from '@/api/domains';
 import * as workoutSnapshot from '@/features/training/set-sync/workout-snapshot';
 import { videosRepository } from '@/api/domains/videos';
 import { day, plan, set } from '@/domain/plan/test-fixtures';
@@ -16,6 +18,7 @@ import { EMPTY_VIDEO_UPLOAD } from '@/features/training/video-upload/model';
 import { resetVideoUploadStoreForTests, useVideoUploadStore } from '@/features/training/video-upload/store';
 import { ShellHistoryPage } from '../ShellHistoryPage';
 import { TrainingHistoryScreen } from '../TrainingHistoryScreen';
+import { buildCalendar } from '../calendar/calendar-model';
 import { TrainingCalendar } from '../calendar/TrainingCalendar';
 
 jest.mock('expo-file-system/legacy', () => {
@@ -127,11 +130,11 @@ test('unbound daily history opens each camera when planned sets lack day IDs and
 test('141 offline cold start restores own numbered and legacy logs without coach snapshots', async () => {
   const uuid = (n: number) => '60000000-0000-4000-8000-00000000000' + n;
   const legacy = { ...record, id: uuid(1), student_id: uuid(2), plan_exercise_id: uuid(3), exercise_id: uuid(4) };
-  await saveHistoryLogs(uuid(2), [legacy, { ...legacy, id: uuid(5), plan_week_number: 7, plan_day_number: 2 },
+  await saveHistoryLogs(uuid(2), [legacy, { ...legacy, id: uuid(5), plan_session_id: uuid(7), plan_week_number: 7, plan_day_number: 2 },
     { ...legacy, id: uuid(6), plan_week_number: null, plan_day_number: null }, { ...legacy, student_id: uuid(9) }]);
   const restored = await readHistoryLogs(uuid(2));
   expect(restored).toHaveLength(3);
-  expect(restored?.[1]).toMatchObject({ plan_week_number: 7, plan_day_number: 2 });
+  expect(restored?.[1]).toMatchObject({ plan_session_id: uuid(7), plan_week_number: 7, plan_day_number: 2 });
   expect(restored?.[0].plan_week_number).toBeUndefined();
   expect(await readHistoryLogs(uuid(9))).toBeUndefined();
 });
@@ -150,12 +153,64 @@ test('141 unbound cold screen renders cached codes and legacy labels without loa
     .mockResolvedValue({ plan: old, logs, exercises: [], profile: null } as Awaited<ReturnType<typeof workoutSnapshot.readWorkoutSnapshot>>);
   jest.mocked(setsRepository.range).mockRejectedValue(new ApiError('network', 'offline'));
   try {
-    await render(<UnboundWithCache />);
-    for (let i = 0; i < 6; i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+    await render(<UnboundWithCache />, () => texts().includes('W7D2'));
     expect(snapshot).toHaveBeenCalled();
     expect(jest.mocked(setsRepository.range).mock.calls.length).toBeLessThanOrEqual(2);
     expect(texts()).toEqual(expect.arrayContaining(['W7D2', t('student.calendar.complete')]));
     expect(plansRepository.list).not.toHaveBeenCalled();
     expect(renderer.root.findByType(TrainingCalendar).props.data.plans).toEqual([]);
   } finally { snapshot.mockRestore(); }
+});
+
+test.each([false, true])('fix1 bound offline start restores day codes, status and names from the workout, history file saved=%s', async saved => {
+  if (saved) await saveHistoryLogs(record.student_id, [record]);
+  const offline = new ApiError('network', 'offline');
+  jest.mocked(setsRepository.range).mockRejectedValue(offline);
+  jest.mocked(plansRepository.list).mockRejectedValue(offline);
+  jest.mocked(exercisesRepository.list).mockRejectedValue(offline);
+  jest.spyOn(workoutSnapshot, 'readWorkoutSnapshot').mockResolvedValue({
+    plan: old, logs: [record], exercises: [{ id: 'bench', name: 'Bench', name_en: 'Cached bench' }], profile: null,
+  } as Awaited<ReturnType<typeof workoutSnapshot.readWorkoutSnapshot>>);
+  await render(<TrainingHistoryScreen />, () => renderer.root.findAllByType(TrainingCalendar).length > 0);
+  const data = renderer.root.findByType(TrainingCalendar).props.data;
+  const sessions = buildCalendar(data, record.logged_date).sessions;
+  expect(sessions.map(row => [row.code, row.status])).toEqual([['W1D1', 'active'], ['W1D2', 'pending']]);
+  expect(sessions[0].exercises[0].name).toBe('Cached bench');
+});
+
+test('fix1 shared history serializes and writes once across observers and retries a failed write', async () => {
+  const id = 'shared';
+  const toJSON = jest.fn(() => ({ ...record, student_id: id }));
+  const logs = [{ ...record, student_id: id, toJSON }];
+  const write = jest.spyOn(FileSystem, 'writeAsStringAsync');
+  await Promise.all([saveHistoryLogs(id, logs), saveHistoryLogs(id, logs)]);
+  await saveHistoryLogs(id, logs);
+  expect([toJSON.mock.calls.length, write.mock.calls.length]).toEqual([1, 1]);
+  const next = [{ ...record, student_id: id, reps: 8 }];
+  write.mockRejectedValueOnce(new Error('full'));
+  await expect(saveHistoryLogs(id, next)).rejects.toThrow('full');
+  await saveHistoryLogs(id, next);
+  expect(write).toHaveBeenCalledTimes(3);
+  expect(JSON.parse(write.mock.calls[2][1])).toEqual(next);
+});
+
+test('fix1 offline upgrade after changing coach keeps logs without the former plan', async () => {
+  function ReboundHistory() {
+    const client = useQueryClient();
+    useState(() => client.setQueryData(bindKeys.mine, {
+      bind_request: { status: 'accepted', student_id: 'student', coach_id: 'new', ended_at: null },
+    }));
+    return <TrainingHistoryScreen />;
+  }
+  const offline = new ApiError('network', 'offline');
+  jest.mocked(setsRepository.range).mockRejectedValue(offline);
+  jest.mocked(plansRepository.list).mockRejectedValue(offline);
+  const saved = { ...record, plan_day_id: null, is_warmup: false };
+  jest.spyOn(workoutSnapshot, 'readWorkoutSnapshot').mockResolvedValue({
+    plan: { ...old, coach_id: 'previous' }, logs: [saved], exercises: [], profile: null,
+  });
+  await render(<ReboundHistory />, () => renderer.root.findAllByType(TrainingCalendar).length > 0);
+  const data = renderer.root.findByType(TrainingCalendar).props.data;
+  expect(data.logs).toEqual([saved]);
+  expect(data.plans.map((item: typeof old) => item.coach_id)).toEqual([]);
 });

@@ -21,14 +21,28 @@ const storage = isDemoMode() ? memoryStorage : {
 const keyFor = (id: string) => 'training.history-logs.v1.' + id;
 const schema = z.array(SetLogSchema.extend({ syntheticLoggedAt: z.boolean().optional() }));
 
+// Query observers share immutable arrays. Keep only the latest write per owner
+// and let the history go when the query cache releases it.
+const latest = new Map<string, WeakMap<readonly SetLog[], Promise<void>>>();
+
 // Workout snapshots filter scope=all down to a single plan. Keep only the account’s logs here.
 export function saveHistoryLogs(id: string, logs: readonly SetLog[]) {
   const key = keyFor(id);
-  return storageQueue(storage, key).enqueue(() =>
+  const previous = latest.get(key)?.get(logs);
+  if (previous) return previous;
+  const write = storageQueue(storage, key).enqueue(() =>
     storage.setItem(key, JSON.stringify(logs.filter(log => log.student_id === id))));
+  latest.set(key, new WeakMap([[logs, write]]));
+  void write.catch(() => {
+    if (latest.get(key)?.get(logs) === write) latest.delete(key);
+  });
+  return write;
 }
 
-export async function readHistoryLogs(id: string) {
+type Workout = NonNullable<Awaited<ReturnType<typeof readWorkoutSnapshot>>>;
+type CachedHistory = { logs: SetLog[]; plan?: Workout['plan']; exercises?: Workout['exercises'] };
+
+async function readHistory(id: string): Promise<CachedHistory | undefined> {
   const key = keyFor(id);
   const history = await storageQueue(storage, key).enqueue(async () => {
     const raw = await storage.getItem(key);
@@ -36,24 +50,32 @@ export async function readHistoryLogs(id: string) {
     const result = schema.safeParse(JSON.parse(raw));
     if (result.success && result.data.every(log => log.student_id === id)) return result.data;
   }).catch(() => undefined);
-  if (history || isDemoMode()) return history;
-  // An offline upgrade can have only the previous workout snapshot. Do not expose that plan or notes.
-  return (await readWorkoutSnapshot(id).catch(() => null))?.logs;
+  // The workout snapshot still holds the current plan and names. Callers decide whether the plan may be shown.
+  const workout = isDemoMode() ? undefined : (await readWorkoutSnapshot(id).catch(() => null)) ?? undefined;
+  return history ? { plan: workout?.plan, exercises: workout?.exercises, logs: history } : workout;
+}
+
+export async function readHistoryLogs(id: string) {
+  return (await readHistory(id))?.logs;
 }
 
 export function useHistoryCache(id: string, fresh: readonly SetLog[] | undefined, offline: boolean) {
-  const [saved, setSaved] = useState<{ owner: string; logs: SetLog[] }>();
+  return useHistorySnapshot(id, fresh, offline)?.logs;
+}
+
+export function useHistorySnapshot(id: string, fresh: readonly SetLog[] | undefined, offline: boolean) {
+  const [saved, setSaved] = useState<{ owner: string; history: CachedHistory }>();
   useEffect(() => {
     if (id && fresh) void saveHistoryLogs(id, fresh).catch(() => {});
   }, [id, fresh]);
   useEffect(() => {
     if (!offline || !id || fresh) return;
     let active = true;
-    void readHistoryLogs(id).then(logs => { if (active && logs) setSaved({ owner: id, logs }); });
+    void readHistory(id).then(history => { if (active && history) setSaved({ owner: id, history }); });
     return () => { active = false; };
   }, [id, fresh, offline]);
   // Mounting the calendar subscribes to the same query again. Keep the shell open during its retry.
-  return !fresh && saved?.owner === id ? saved.logs : undefined;
+  return !fresh && saved?.owner === id ? saved.history : undefined;
 }
 
 export function historyOffline(query: { fetchStatus: string; error: unknown }) {

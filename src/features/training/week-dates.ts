@@ -57,6 +57,7 @@ function applyResult(plan: PlanDetail, result: TrainingDates): PlanDetail {
 
 const intros = ['student_week_dates', 'student_history_picker'] as const;
 export type TrainingIntro = typeof intros[number];
+export type HistoryIntroResult = boolean | 'failed';
 export type IntroEligibility = { safe: boolean; defer: boolean; shown: boolean; canMove: boolean; returning: boolean };
 
 export function nextTrainingIntro({ safe, defer, shown, canMove, returning, seen }: IntroEligibility & { seen: readonly string[] }): TrainingIntro | undefined {
@@ -95,17 +96,18 @@ export class WeekDateSession {
     return key === 'student_week_dates' ? this.key + '.intro' : 'training.history-picker.v1.' + this.owner;
   }
   private acknowledged = new Set<TrainingIntro>();
-  private checkedHistory = false;
+  private firstHistory?: HistoryIntroResult;
 
-  async rememberHistory(returning: boolean) {
-    if (this.checkedHistory || !this.active()) return;
-    this.checkedHistory = true;
-    if (!returning && !await storage.getItem(this.introKey('student_history_picker')).catch(() => 'unknown')) {
+  async rememberHistory(returning: HistoryIntroResult) {
+    if (this.firstHistory !== undefined || !this.active()) return;
+    this.firstHistory = returning;
+    if (returning === false && !await storage.getItem(this.introKey('student_history_picker')).catch(() => 'unknown')) {
       await this.acknowledge('student_history_picker');
     }
   }
 
   async introduce(input: IntroEligibility) {
+    if (this.firstHistory === 'failed' || this.firstHistory === false) input = { ...input, returning: false };
     if (!nextTrainingIntro({ ...input, seen: [...this.acknowledged] })) return;
     try {
       const local = await Promise.all(intros.map(key => storage.getItem(this.introKey(key))));

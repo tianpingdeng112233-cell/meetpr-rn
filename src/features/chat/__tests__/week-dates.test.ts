@@ -313,3 +313,14 @@ test('141 new student is marked seen even if a plan notice defers the history in
   expect(put).toHaveBeenCalledTimes(1);
   expect(await session.introduce({ ...eligible, returning: true, canMove: false })).toBeUndefined();
 });
+
+test('fix1 failed first history query neither shows nor acknowledges on a later refresh', async () => {
+  const session = new WeekDateSession('student', client);
+  jest.spyOn(plansRepository, 'seenIntros').mockResolvedValue({ seen: ['student_week_dates'] });
+  const put = jest.spyOn(plansRepository, 'acknowledgeHistoryPicker').mockResolvedValue(undefined);
+  await session.rememberHistory('failed');
+  await session.rememberHistory(false);
+  expect(await session.introduce({ ...eligible, returning: true, canMove: false })).toBeUndefined();
+  expect(put).not.toHaveBeenCalled();
+  expect(await AsyncStorage.getItem('training.history-picker.v1.student')).toBeNull();
+});

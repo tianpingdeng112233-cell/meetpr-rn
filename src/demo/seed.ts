@@ -1,4 +1,3 @@
-import { seedCoachedHistory } from './coached-history';
 import type { BodyWeightRecord } from '@/api/domains/body-weights';
 import type { User } from '@/api/auth';
 import type { Exercise } from '@/api/domains/exercises';
@@ -234,8 +233,11 @@ export function buildDemoSeed(today: string, { coachedHistoryDemo = false } = {}
     const squat = day.exercises.some(row => row.is_main_lift && row.exercise_id === exercises[0].id);
     day.warmup = { keys: ['general', squat ? 'squat' : 'bench'], done_at: i < index ? day.completed_at ?? timestamp : null };
   }
+  // Expo folds this branch before Metro collects the history fixtures.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const history: typeof import('./coached-history') | undefined = process.env.EXPO_PUBLIC_DEMO_MODE === '1' ? require('./coached-history') : undefined;
   const coachedHistory = coachedHistoryDemo && !finishLater && !notice && !rpeRange && !weekDates
-    ? seedCoachedHistory(plan, logs, exercises, id, d => offsetDate(today, d - 27)) : undefined;
+    ? history?.seedCoachedHistory(plan, logs, exercises, id, d => offsetDate(today, d - 27)) : undefined;
   if (coachedHistory === 'unbound') { binding.status = 'cancelled'; binding.ended_at = timestamp; }
   return { coachedHistory, user, coach, profile, grant, exercises, plan, upcoming, logs, binding, feedback, conversation, messages, bodyWeights, notice, finishLater };
 }

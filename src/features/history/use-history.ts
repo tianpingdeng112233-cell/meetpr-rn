@@ -1,4 +1,5 @@
-import { historyOffline, useHistoryCache } from './history-cache';
+import { historyOffline, useHistorySnapshot } from './history-cache';
+import { bindKeys, type MineBindRequestResponse } from '@/api/domains/bind';
 import { useUnboundShell } from '@/navigation/unbound-shell';
 import { gymDayToday } from '@/domain/plan/workout-date-policy';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -73,20 +74,26 @@ export function useHistoryViewModel(
   const exerciseQuery = useExerciseCatalog(Boolean(studentId));
   const profileQuery = useOnboardingProfile(studentId);
   const offline = !includeWeeks && historyOffline(logsQuery);
-  const cached = useHistoryCache(studentId, logsQuery.data?.logs, offline);
-  const logs = useMemo(() => logsQuery.data?.logs.filter(log => log.student_id === studentId) ?? cached ?? [],
+  const cached = useHistorySnapshot(studentId, logsQuery.data?.logs, offline);
+  // BindGate seeds this account's live or offline binding before entering the tabs.
+  const binding = queryClient.getQueryData<MineBindRequestResponse>(bindKeys.mine);
+  const coach = binding?.bind_request;
+  const sameCoach = !binding || (coach?.student_id === studentId && coach.status === 'accepted' &&
+    !coach.ended_at && (!cached?.plan?.coach_id || coach.coach_id === cached.plan.coach_id));
+  const legacy = !shell && offline && sameCoach ? cached : undefined;
+  const logs = useMemo(() => logsQuery.data?.logs.filter(log => log.student_id === studentId) ?? cached?.logs ?? [],
     [logsQuery.data?.logs, studentId, cached]);
   const feedback = useFeedbackInboxViewModel(shell ? '' : studentId);
   const [prEvents, setPREvents] = useState<PRBreakthroughEvent[]>([]);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const planDetails = useMemo(
-    () => detailQueries.flatMap(query => query.data?.trainee_id === studentId ? [query.data] : []),
-    [detailQueries, studentId],
+    () => legacy?.plan && !plansQuery.data ? [legacy.plan] : detailQueries.flatMap(query => query.data?.trainee_id === studentId ? [query.data] : []),
+    [detailQueries, studentId, legacy, plansQuery.data],
   );
   const exerciseIndex = useMemo(
-    () => buildExerciseIndex(exerciseQuery.data?.exercises ?? []),
-    [exerciseQuery.data?.exercises],
+    () => buildExerciseIndex(exerciseQuery.data?.exercises ?? cached?.exercises ?? []),
+    [exerciseQuery.data?.exercises, cached],
   );
   const familyByExerciseId = useMemo(
     () =>
