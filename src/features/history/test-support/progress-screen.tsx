@@ -18,7 +18,7 @@ jest.mock('expo-router', () => ({ useLocalSearchParams: () => mockParams(), useR
 jest.mock('@/analytics', () => ({ AnalyticsScreen: {}, AnalyticsEvent: { ProgressViewed: 'ProgressViewed' }, screen: jest.fn(), track: jest.fn() }));
 
 export let renderer: ReactTestRenderer;
-let client: QueryClient;
+export let client: QueryClient;
 export const textOf = (node: { children: readonly unknown[] }): string => node.children.map(child => typeof child === 'string' ? child : child && typeof child === 'object' && 'children' in child ? textOf(child as { children: unknown[] }) : '').join('');
 export const texts = () => renderer.root.findAllByType(Text).map(textOf);
 export const buttons = () => renderer.root.findAll(node => node.props.accessibilityRole === 'button', { deep: false });

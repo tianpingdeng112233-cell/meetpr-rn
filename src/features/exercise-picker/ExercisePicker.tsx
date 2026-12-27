@@ -1,6 +1,6 @@
 import Feather from '@expo/vector-icons/Feather';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ActivityIndicator, FlatList, Keyboard, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, FlatList, Keyboard, KeyboardAvoidingView, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import { useColors } from '@/design/theme';
@@ -121,7 +121,7 @@ export function ExercisePicker(props: ExercisePickerProps) {
   }
   const filtered = !!(filters.pattern || filters.equipment);
   const title = { ...font.body(17, 'bold'), color: c.textPrimary, textAlign: 'center' as const };
-  return <SafeAreaView edges={bottomInset == null ? ['top', 'bottom'] : ['top']} style={{ flex: 1, backgroundColor: c.bgBase }}>
+  return <SafeAreaView edges={bottomInset == null ? ['top', 'bottom'] : ['top']} style={{ flex: 1, backgroundColor: c.bgBase }}><KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
     {props.header ?? <View style={[s.row, { marginHorizontal: 14, marginTop: 4, marginBottom: 12 }]}>
       <View style={{ width: 88 }}>
         {onClose && <Pressable accessibilityLabel={t('history.close')} accessibilityRole="button" onPress={onClose}
@@ -186,7 +186,7 @@ export function ExercisePicker(props: ExercisePickerProps) {
         if (!result.items.length && result.total) select('all');
         show(false);
       }} />}
-  </SafeAreaView>;
+  </KeyboardAvoidingView></SafeAreaView>;
 }
 
 const s = StyleSheet.create({

@@ -62,17 +62,26 @@ function Entry({ entry, mode, id, width, scale, fallback }: {
   </>;
 }
 
+// Building a formatter is slow, and a grid mounts twenty rows at once.
+const formats = new Map<string, Intl.DateTimeFormat>();
+function fullDate(locale: string) {
+  const known = formats.get(locale) ?? new Intl.DateTimeFormat(locale, { dateStyle: 'full' });
+  formats.set(locale, known);
+  return known;
+}
+
 export const WeekRow = memo(function WeekRow({ week, mode, days, today, width, scale, selected, select }: {
   week: Week; mode: CalendarMode; days: CalendarDays; today: string; width: number; scale: number;
   selected?: string; select?: (date: string) => void;
 }) {
   const c = useColors();
   const compact = mode === 'list';
-  const format = new Intl.DateTimeFormat(getLocale(), { dateStyle: 'full' });
+  const format = fullDate(getLocale());
   return <View style={[s.week, { flex: compact ? undefined : 1, minHeight: compact ? 51 : undefined,
     borderTopWidth: 1, borderColor: compact ? c.borderHairline : c.calendarLine }]}>
     {week.map((date, column) => {
-      if (!date) return <View key={column} style={{ flex: 1 }} />;
+      // Same padding as a day, or the days beside it drift off their columns.
+      if (!date) return <View key={column} style={{ flex: 1, paddingHorizontal: 1 }} />;
       const entries = days[date]?.entries ?? [];
       const action = select ? () => select(date) : days[date]?.onPress;
       const now = date === today, filled = compact ? selected === date : now;

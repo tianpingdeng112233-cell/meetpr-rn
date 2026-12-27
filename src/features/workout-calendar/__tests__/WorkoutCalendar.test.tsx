@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { fireGestureHandler, getByGestureTestId } from 'react-native-gesture-handler/jest-utils';
-import { Dimensions, Text } from 'react-native';
+import { Dimensions, StyleSheet, Text } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { setLocaleOverride } from '@/i18n';
 import { WorkoutCalendar, type WorkoutCalendarProps } from '..';
@@ -94,4 +94,12 @@ test('pinch crosses zoom thresholds and horizontal list swipes change month', as
   press('mode-list');
   act(() => fireGestureHandler(getByGestureTestId('calendar-swipe'), [{ translationX: 0 }, { translationX: -85 }]));
   expect(texts()).toContain('2027-01-01');
+});
+
+test('days in a short week keep the columns of a full week', async () => {
+  await render(base);
+  let row = tree.root.findAllByProps({ testID: 'day-2026-12-31' })[0];
+  while (row.children.length !== 7) row = row.parent!;
+  const cells = row.children.map(cell => StyleSheet.flatten((cell as typeof row).props.style));
+  expect(cells.map(cell => [cell.flex, cell.paddingHorizontal])).toEqual(Array(7).fill([1, 1]));
 });

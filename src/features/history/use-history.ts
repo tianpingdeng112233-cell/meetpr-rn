@@ -2,7 +2,7 @@ import { historyOffline, useHistorySnapshot } from './history-cache';
 import { bindKeys, type MineBindRequestResponse } from '@/api/domains/bind';
 import { useUnboundShell } from '@/navigation/unbound-shell';
 import { gymDayToday } from '@/domain/plan/workout-date-policy';
-import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueries, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
@@ -13,6 +13,7 @@ import {
   useOnboardingProfile,
   usePlans,
   useSetLogs,
+  type PlanDetail,
 } from '@/api/domains';
 import type { LiftFamily, PRBreakthroughEvent } from '@/domain/e1rm';
 import {
@@ -32,6 +33,14 @@ import {
 } from './model';
 import type { GrowthState } from './types';
 import { loadGrowthHistory } from './history-points';
+
+// Query results are a new array on every render. Keep only what the page reads, so the shared
+// parts stay identical and the history is not computed again.
+function combineDetails(results: UseQueryResult<PlanDetail>[]) {
+  const failed = results.find(query => query.isError);
+  return { plans: results.map(query => query.data), isPending: results.some(query => query.isPending),
+    isError: Boolean(failed), error: failed?.error ?? null };
+}
 
 export type HistoryViewModel = {
   recordCount?: number;
@@ -59,12 +68,13 @@ export function useHistoryViewModel(
     () => shell ? [] : (plansQuery.data?.plans ?? []).filter(plan => plan.trainee_id === studentId && plan.status !== 'draft').map(plan => plan.id),
     [plansQuery.data?.plans, shell, studentId],
   );
-  const detailQueries = useQueries({
+  const details = useQueries({
     queries: planIds.map((planId) => ({
       queryKey: planKeys.detail(planId),
       queryFn: () => plansRepository.detail(planId),
       enabled: Boolean(studentId),
     })),
+    combine: combineDetails,
   });
   const logsQuery = useSetLogs(
     studentId,
@@ -88,8 +98,8 @@ export function useHistoryViewModel(
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const planDetails = useMemo(
-    () => legacy?.plan && !plansQuery.data ? [legacy.plan] : detailQueries.flatMap(query => query.data?.trainee_id === studentId ? [query.data] : []),
-    [detailQueries, studentId, legacy, plansQuery.data],
+    () => legacy?.plan && !plansQuery.data ? [legacy.plan] : details.plans.flatMap(plan => plan?.trainee_id === studentId ? [plan] : []),
+    [details.plans, studentId, legacy, plansQuery.data],
   );
   const exerciseIndex = useMemo(
     () => buildExerciseIndex(exerciseQuery.data?.exercises ?? cached?.exercises ?? []),
@@ -104,19 +114,22 @@ export function useHistoryViewModel(
   const pointsQuery = useQuery({
     queryKey: ['growth-source-points', studentId, logsQuery.dataUpdatedAt, exerciseQuery.dataUpdatedAt, profileQuery.dataUpdatedAt],
     queryFn: () => loadGrowthHistory(trainingE1RMRepository, studentId, logs, familyByExerciseId),
+    // Every refetch changes the key. Keep this student's last points instead of going back to loading.
+    placeholderData: (previous, query) => query?.queryKey[1] === studentId ? previous : undefined,
     enabled: Boolean(studentId) && logsQuery.isSuccess && exerciseQuery.isSuccess && profileQuery.isSuccess,
   });
 
   const loadPRs = useCallback(async () => {
     if (!studentId) return;
-    setPREvents(await trainingE1RMRepository.unacknowledgedPRs(studentId).catch(() => []));
+    const events = await trainingE1RMRepository.unacknowledgedPRs(studentId).catch(() => []);
+    setPREvents(previous => previous.length || events.length ? events : previous);
   }, [studentId]);
 
   useEffect(() => {
     if (!studentId) return;
     let active = true;
     void trainingE1RMRepository.unacknowledgedPRs(studentId).catch(() => []).then((events) => {
-      if (active) setPREvents(events);
+      if (active) setPREvents(previous => previous.length || events.length ? events : previous);
     });
     return () => {
       active = false;
@@ -132,7 +145,7 @@ export function useHistoryViewModel(
         profileQuery.refetch(),
         shell ? undefined : plansQuery.refetch(),
         shell ? undefined : feedback.reload(),
-        ...detailQueries.map((query) => query.refetch()),
+        ...planIds.map(id => queryClient.refetchQueries({ queryKey: planKeys.detail(id), exact: true })),
       ]);
       const freshExerciseIndex = buildExerciseIndex(
         exercisesResult.data?.exercises ?? exerciseQuery.data?.exercises ?? [],
@@ -156,7 +169,7 @@ export function useHistoryViewModel(
       setIsRefreshing(false);
     }
   }, [
-    detailQueries,
+    planIds,
     exerciseQuery,
     feedback,
     shell,
@@ -186,8 +199,7 @@ export function useHistoryViewModel(
       exerciseQuery.isPending ||
       profileQuery.isPending ||
       (!shell && feedback.isLoading) ||
-      detailQueries.some((query) => query.isPending);
-    const errorQuery = detailQueries.find((query) => query.isError);
+      details.isPending;
     const offlineHistory = offline && (cached || logsQuery.data);
     const withoutPlan = !includeWeeks && logs.length > 0;
     if (!offlineHistory && (
@@ -197,7 +209,7 @@ export function useHistoryViewModel(
       exerciseQuery.isError ||
       profileQuery.isError ||
       (!shell && feedback.isError) ||
-      (!withoutPlan && errorQuery)
+      (!withoutPlan && details.isError)
     )) {
       return {
         status: 'error',
@@ -207,7 +219,7 @@ export function useHistoryViewModel(
           logsQuery.error ??
           exerciseQuery.error ??
           profileQuery.error ??
-          errorQuery?.error ??
+          details.error ??
           new Error(t('student.trainingHistoryView.copy022')),
       };
     }
@@ -240,7 +252,7 @@ export function useHistoryViewModel(
       prEvents,
     };
   }, [
-    detailQueries,
+    details,
     exerciseIndex,
     exerciseQuery.error,
     exerciseQuery.isError,

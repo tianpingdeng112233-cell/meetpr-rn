@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import { act } from 'react-test-renderer';
-import { button, render, renderer, texts } from '../test-support/progress-screen';
+import { button, client, render, renderer, texts } from '../test-support/progress-screen';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { resolveColors } from '@/design';
 import { plansRepository, setsRepository, type SetLog } from '@/api/domains';
@@ -10,6 +10,9 @@ import { day, plan, set } from '@/domain/plan/test-fixtures';
 import { setLocaleOverride, t } from '@/i18n';
 import { importedBaselineFixture } from '../fixtures/imported-baseline';
 import { trainingE1RMRepository } from '@/features/training/storage';
+import { displayLoad } from '../calendar/CalendarList';
+import type { CalendarSet } from '../calendar/calendar-model';
+import { useStudentTabsStore } from '@/features/student-tabs';
 import * as historyModel from '../model';
 import { TrainingHistoryScreen } from '../TrainingHistoryScreen';
 import { VideoPlayback } from '@/features/training/video-upload/VideoPlayback';
@@ -272,4 +275,47 @@ test('fix1 pending grid and list retain distinct ranges, top-set drops and refer
   expect([label.split(', ').slice(1), texts()]).toEqual([
     loads.map(load => '1×5 ' + load), expect.arrayContaining(loads),
   ]);
+});
+
+test('a recorded set without a weight shows bodyweight only when the coach asked for it', () => {
+  setLocaleOverride('zh');
+  const load = (values: Partial<CalendarSet>) => displayLoad({ log: { weight_kg: null }, weight: '—', effort: '—', ...values } as CalendarSet);
+  expect(load({ target: '自重', effort: '8' })).toBe('自重');
+  expect(load({ target: '自重', weight: '10' })).toBe('自重+10');
+  expect(load({ effort: '8' })).toBe('RPE 8');
+  expect(load({ effort: 'RIR 2' })).toBe('RIR 2');
+  expect(load({})).toBe('—');
+});
+
+test('a background refresh keeps the calendar on screen and does not recompute unchanged history', async () => {
+  await launch();
+  await tap('calendar-mode');
+  await tap('mode-list');
+  const curves = jest.spyOn(historyModel, 'buildGrowthCurves');
+  const seen: boolean[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  jest.mocked(trainingE1RMRepository.historySnapshot).mockImplementation(async () => { await gate; return { points: [], revision: 0 }; });
+  await act(async () => { useStudentTabsStore.setState(state => ({ importedHistoryRefreshToken: state.importedHistoryRefreshToken + 1 })); });
+  for (let i = 0; i < 5; i++) {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 5)); });
+    seen.push(renderer.root.findAllByType(WorkoutCalendar).length === 1);
+  }
+  release();
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+  expect(seen).toEqual(Array(5).fill(true));
+  expect(curves.mock.calls.length).toBeLessThanOrEqual(1);
+});
+
+test('records fetched again in the background do not send an open calendar back to loading', async () => {
+  await launch();
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  jest.mocked(trainingE1RMRepository.historySnapshot).mockImplementation(async () => { await gate; return { points: [], revision: 0 }; });
+  jest.setSystemTime(new Date(2026, 9, 7, 12, 1));
+  await act(async () => { void client.invalidateQueries({ predicate: query => query.queryKey[0] !== 'growth-source-points' }); await new Promise(resolve => setTimeout(resolve, 20)); });
+  expect(renderer.root.findAllByType(WorkoutCalendar)).toHaveLength(1);
+  release();
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+  expect(renderer.root.findAllByType(WorkoutCalendar)).toHaveLength(1);
 });

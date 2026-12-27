@@ -66,7 +66,7 @@ export function displayLoad(row: CalendarSet) {
   if (row.target?.startsWith(bodyweight) && row.log) return bodyweight + (Number(row.weight) > 0 ? '+' + row.weight : '');
   if (row.weight !== '—') return row.weight;
   if (row.effort !== '—') return row.effort.startsWith('RIR') ? row.effort : 'RPE ' + row.effort;
-  return row.log?.weight_kg === null ? bodyweight : row.weight;
+  return row.weight;
 }
 
 function SetChip({ row, name, imported }: { row: CalendarSet; name: string; imported: boolean }) {
