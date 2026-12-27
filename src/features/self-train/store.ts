@@ -33,6 +33,7 @@ function save(s: State, w: Workout): State {
 function discard(s: State) {
   const w = s.active;
   if (!w) return s;
+  if (w.original) return save(s, { ...w.original, revision: w.revision + 1 });
   return { ...s, active: null, pending: { ...s.pending, [w.id]: w.revision + 1 } };
 }
 
@@ -118,31 +119,60 @@ export class SelfStore {
       await this.update((s) => (generation !== this.generation || s.modePending ? s : profile(s, p)));
     } catch (error) {
       if ((error as { status?: number }).status === 404)
-        await this.update((s) => ({ ...s, mode: 'coached', choice: false, modePending: false, available: false }));
+        await this.update((s) => ({
+          ...s,
+          mode: 'coached',
+          choice: false,
+          modePending: false,
+          available: false,
+        }));
     }
   }
-  async refreshData() {
-    if (this.seed || !this.alive()) return;
-    await Promise.allSettled([
-      this.pull(),
-      this.api
+  private catalogRequest?: Promise<void>;
+  private catalogFailed = false;
+  private logsRequest?: Promise<void>;
+  private lastLogsAt = -Infinity;
+
+  loadCatalog(retry = false) {
+    if (this.seed || !this.alive()) return Promise.resolve();
+    if (!this.catalogRequest || (retry && this.catalogFailed)) {
+      this.catalogFailed = false;
+      this.catalogRequest = this.api
         .catalog()
         .then(({ exercises }) =>
           this.update((s) => ({
             ...s,
             catalog: { ...s.catalog, ...Object.fromEntries(exercises.map((e) => [e.id, e])) },
           })),
-        ),
-      this.api.logs(this.owner).then(({ logs }) => this.update((s) => ({ ...s, coached: coachedHistory(logs) }))),
-    ]);
+        )
+        .catch((error) => {
+          this.catalogFailed = true;
+          throw error;
+        });
+    }
+    return this.catalogRequest;
   }
-  async refresh() {
+  async refreshData(foreground = false) {
+    if (this.seed || !this.alive()) return;
+    if (!this.logsRequest && (!foreground || Date.now() - this.lastLogsAt >= 600000)) {
+      this.lastLogsAt = Date.now();
+      this.logsRequest = this.api
+        .logs(this.owner)
+        .then(({ logs }) => this.update((s) => ({ ...s, coached: coachedHistory(logs) })))
+        .finally(() => {
+          this.logsRequest = undefined;
+        });
+    }
+    await Promise.allSettled([this.pull(), this.loadCatalog(), this.logsRequest]);
+  }
+  async refresh(reason: 'foreground' | 'pull' = 'pull') {
     await this.ready;
     await this.reconcile();
     void this.flush();
+    const previous = this.snapshot().mode;
     await this.refreshMode();
     if (this.snapshot().mode === 'self') {
-      await this.refreshData();
+      await this.refreshData(reason === 'foreground' && previous === 'self');
       await this.reconcile();
     }
   }
@@ -169,21 +199,36 @@ export class SelfStore {
       });
     return this.sending;
   }
+  // Only the rejected payload is parked, never its replacement. Do not persist across launches.
+  private rejected = new Map<string, unknown>();
+  private nextRequest(s: State) {
+    if (s.modePending && this.rejected.get('mode') !== s.mode)
+      return { kind: 'mode', id: '', key: 'mode', payload: s.mode } as const;
+    for (const kind of ['pending', 'daysPending', 'prPending'] as const) {
+      for (const id of Object.keys(s[kind])) {
+        const key = kind + ':' + id;
+        const payload = s[kind][id];
+        if (this.rejected.get(key) !== payload) return { kind, id, key, payload };
+      }
+    }
+  }
   private async drain() {
     await this.chain;
     while (this.alive() && !this.seed) {
       const s = this.snapshot();
-      if (!pendingCount(s)) return;
+      const task = this.nextRequest(s);
+      if (!task) return;
+      const { kind, id, key, payload } = task;
       try {
-        if (s.modePending) {
+        if (kind === 'mode') {
           const p = await this.api.mode(s.mode);
           this.generation++;
           await this.update((n) => (n.mode !== s.mode ? n : profile({ ...n, modePending: false }, p)));
-        } else if (Object.keys(s.pending).length) {
-          const ack = await sendWorkout(this.api, s, Object.keys(s.pending)[0]);
+        } else if (kind === 'pending') {
+          const ack = await sendWorkout(this.api, s, id);
           await this.update(ack);
-        } else if (Object.keys(s.daysPending).length) {
-          const [id, d] = Object.entries(s.daysPending)[0];
+        } else if (kind === 'daysPending') {
+          const d = s.daysPending[id];
           if (d) await this.api.day(d);
           else await this.api.removeDay(id);
           await this.update((n) => {
@@ -192,7 +237,7 @@ export class SelfStore {
             return { ...n, daysPending };
           });
         } else {
-          const [id, p] = Object.entries(s.prPending)[0];
+          const p = s.prPending[id];
           await this.api.pr(p);
           await this.update((n) => {
             const prPending = { ...n.prPending };
@@ -200,8 +245,14 @@ export class SelfStore {
             return { ...n, prPending };
           });
         }
+        this.rejected.delete(key);
         this.backoff = 1000;
-      } catch {
+      } catch (error) {
+        const status = (error as { status?: number })?.status;
+        if (status === 400 || status === 404 || status === 422) {
+          this.rejected.set(key, payload);
+          continue;
+        }
         this.schedule(this.backoff);
         this.backoff = Math.min(60000, this.backoff * 2);
         return;
@@ -220,6 +271,12 @@ export class SelfStore {
   async continue(id: string, now = Date.now()) {
     const w = this.snapshot().workouts[id];
     return !!w && w.workout_date === workoutDate(new Date(now)) && this.replace(reopen(w, now));
+  }
+  undoContinue(continued: Workout, draft: Workout) {
+    return this.update((s) => {
+      if (s.active !== continued || !continued.original) return s;
+      return save(discard(s), { ...draft, revision: draft.revision + 2 });
+    }, true);
   }
   act(a: Action, now = Date.now()) {
     return this.update((s) => (s.active ? save(s, edit(s.active, a, now)) : s), true);

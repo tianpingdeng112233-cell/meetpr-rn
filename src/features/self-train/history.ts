@@ -18,7 +18,7 @@ export function coachedHistory(logs: SetLog[]) {
   for (const log of [...logs].sort(
     (a, b) => Date.parse(a.logged_at) - Date.parse(b.logged_at) || a.set_index - b.set_index,
   )) {
-    if (!log.completed || log.assumed || log.filled_by) continue;
+    if ((!log.completed && !log.failed) || log.assumed || log.filled_by) continue;
     const date = log.logged_date;
     let w = days.get(date);
     if (!w) {
@@ -58,7 +58,9 @@ export function prLift(e?: Exercise): LiftFamily | null {
   }
 }
 function eventTime(w: Workout, s: Row) {
-  return w.backfilled || w.coached ? new Date(w.workout_date + 'T23:59:59.999').toISOString() : s.completed_at!;
+  return w.backfilled || w.coached
+    ? new Date(w.workout_date + 'T23:59:59.999').toISOString()
+    : s.completed_at!;
 }
 export const successful = (s: Row) => !!s.completed_at && !s.is_warmup && !!s.reps && !!s.weight_kg;
 export function records(workouts: Workout[], catalog: Catalog, entries: PrEntry[], lift: LiftFamily) {
@@ -116,6 +118,21 @@ export function brokenPR(move: Move, prior: Workout[], catalog: Catalog, entries
       );
   return !!before && move.sets.some((s) => successful(s) && s.weight_kg! > before);
 }
+export function competitionFamily(e?: Exercise) {
+  if (!e) return null;
+  const stance = e.competition_stance;
+  return resolveCompetitionLiftFamily(
+    {
+      mainLiftFamily: e.main_lift_family,
+      isCompetitionLift: e.is_competition_lift,
+      competitionStance:
+        stance === 'low_bar' || stance === 'high_bar' || stance === 'conventional' || stance === 'sumo'
+          ? stance
+          : null,
+    },
+    null,
+  );
+}
 export function estimates(workouts: Workout[], catalog: Catalog) {
   const points: LiftPoints = { squat: [], bench: [], deadlift: [] };
   const candidates: { date: string; at: string; family: LiftFamily; value: number }[] = [];
@@ -123,18 +140,7 @@ export function estimates(workouts: Workout[], catalog: Catalog) {
     for (const move of w.exercises) {
       const e = catalog[move.exercise_id];
       if (!e) continue;
-      const stance = e.competition_stance;
-      const family = resolveCompetitionLiftFamily(
-        {
-          mainLiftFamily: e.main_lift_family,
-          isCompetitionLift: e.is_competition_lift,
-          competitionStance:
-            stance === 'low_bar' || stance === 'high_bar' || stance === 'conventional' || stance === 'sumo'
-              ? stance
-              : null,
-        },
-        null,
-      );
+      const family = competitionFamily(e);
       if (!family) continue;
       for (const s of move.sets.filter(successful)) {
         const value = estimate({ family, weight: s.weight_kg!, reps: s.reps!, rpe: s.rpe, failed: false });

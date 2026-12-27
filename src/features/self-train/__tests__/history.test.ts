@@ -1,3 +1,4 @@
+import { periodStats } from '../metrics';
 import { expect, test } from '@jest/globals';
 import samples from '../../../../specs/140-self-train/contract-samples.json';
 import type { Exercise } from '@/api/domains/exercises';
@@ -43,4 +44,61 @@ test('manual PR reuses same-day id until next training, variants only affect e1R
   const high = { ...squat, name: '高杠深蹲', competition_stance: 'high_bar' };
   expect(prLift(high)).toBeNull();
   expect(estimates([w], { [id]: high }).squat).toHaveLength(1);
+});
+
+test('failed coach set without completed counts once, excluding system fills', () => {
+  const failed = {
+    exercise_id: id,
+    logged_date: '2026-01-02',
+    logged_at: '2026-01-02T09:00:00Z',
+    failed: true,
+    completed: false,
+    weight_kg: '190',
+    reps: 1,
+    rpe: null,
+  } as SetLog;
+  const rows = coachedHistory([failed, { ...failed, assumed: true }, { ...failed, filled_by: 'silent' }]);
+  expect(rows[0]?.exercises[0].sets).toEqual([expect.objectContaining({ reps: 0, weight_kg: 190 })]);
+  expect(records(rows, catalog, [], 'squat').current).toBeNull();
+  expect(estimates(rows, catalog).squat).toEqual([]);
+});
+
+test('CSV keeps columns, quotes names and appends checked self rows once including backfill and failures', () => {
+  const draft = fromWire(samples.evening.response);
+  const csv = trainingLogCSV([], new Map([[id, { name: 'A, "B"', name_en: null }]]), [
+    { ...w, coached: true },
+    { ...w, backfilled: true },
+    draft,
+  ]);
+  expect(csv.split('\n')[0]).toBe(
+    'date,exercise,exercise_en,set_index,weight_kg,reps,rpe,completed,failed,adhoc',
+  );
+  expect(csv.split('\n')).toHaveLength(5);
+  expect(csv).toContain('2026-01-02,"A, ""B""",,3,190,0,10,true,true,true');
+});
+
+test('stats use the same rolling e1RM as the chart, clip weeks and exclude untimed sessions from averages', () => {
+  const list = [w, { ...w, backfilled: true, workout_date: '2026-01-05' }];
+  const stats = periodStats(
+    list,
+    {
+      squat: [
+        ['2025-12-21', 150],
+        ['2026-01-02', 145],
+        ['2026-01-05', 140],
+      ],
+      bench: [],
+      deadlift: [],
+    },
+    '2026-01',
+    false,
+    '2026-01-06',
+  );
+  expect(stats.changes[0]).toEqual({ key: 'squat', first: 150, last: 150 });
+  expect(stats.rows.map((r) => [r.period, r.count])).toEqual([
+    ['1–4', 1],
+    ['5–11', 1],
+  ]);
+  expect(stats.average).toBe(stats.rows[0].average);
+  expect(stats.rows[1].average).toBeNull();
 });

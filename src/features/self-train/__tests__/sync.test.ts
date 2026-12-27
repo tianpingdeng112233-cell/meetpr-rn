@@ -71,7 +71,10 @@ test('incremental pages, active 409 rebases, finished 409 adopts server and tomb
   expect(store.snapshot().active?.id).toBe(w.id);
   await store.act({ type: 'name', name: 'new' });
   remote.put
-    .mockRejectedValueOnce({ status: 409, envelope: { current: { ...samples.evening.response, revision: 9 } } })
+    .mockRejectedValueOnce({
+      status: 409,
+      envelope: { current: { ...samples.evening.response, revision: 9 } },
+    })
     .mockResolvedValue(samples.evening.response);
   await store.flush();
   expect(remote.put).toHaveBeenLastCalledWith(w.id, expect.objectContaining({ revision: 10, name: 'new' }));
@@ -184,3 +187,133 @@ test('checks are invisible before durable write and restart recovers the deadlin
   expect(remote.put).toHaveBeenCalledWith(w.id, expect.objectContaining({ revision: 3 }));
   restored.stop();
 });
+
+test.each(['discard', 'replace'])(
+  'continue then %s restores the original after restart without deleting it',
+  async (action) => {
+    const remote = api();
+    const original = fromWire(samples.morning.response);
+    const now = Date.parse(original.finished_at!) + 60000;
+    remote.workouts.mockResolvedValue({ workouts: [samples.morning.response], next: 1, has_more: false });
+    remote.put.mockResolvedValue(samples.morning.response);
+    const store = new SelfStore('resume', disk, remote);
+    await store.ready;
+    await store.pull();
+    expect(await store.continue(original.id, now)).toBe(true);
+    await store.act({ type: 'name', name: 'changed' }, now);
+    await store.act({ type: 'remove', i: 0 }, now);
+    await store.flush();
+    const revision = store.snapshot().active!.revision;
+    store.stop();
+    const restored = new SelfStore('resume', disk, remote);
+    await restored.ready;
+    if (action === 'replace') await restored.replace(w);
+    else await restored.discard();
+    await restored.flush();
+    expect(restored.snapshot().workouts[original.id]).toEqual({ ...original, revision: revision + 1 });
+    expect(remote.remove).not.toHaveBeenCalled();
+    expect(remote.put).toHaveBeenCalledWith(
+      original.id,
+      expect.objectContaining({ finished_at: original.finished_at, revision: revision + 1 }),
+    );
+    restored.stop();
+  },
+);
+
+test('400/404/422 skip rejected mode, workout, day and PR until change or restart', async () => {
+  const remote = {
+    ...api(),
+    day: jest.fn<typeof selfApi.day>().mockRejectedValue({ status: 404 }),
+    pr: jest
+      .fn<typeof selfApi.pr>()
+      .mockRejectedValueOnce({ status: 422 })
+      .mockImplementation(async (p) => p),
+  };
+  remote.mode.mockRejectedValue({ status: 400 });
+  remote.put.mockRejectedValueOnce({ status: 422 }).mockResolvedValue(samples.evening.response);
+  const store = new SelfStore('skip', disk, remote);
+  await store.ready;
+  const day = SelfStateSchema.parse(samples.mode.response).days[0];
+  await store.replace(w);
+  await store.setDay(day.id, day);
+  await store.setPR('bench', 90);
+  await store.setPR('squat', 100);
+  await store.choose('coached');
+  await store.flush();
+  await store.flush();
+  expect(remote.pr).toHaveBeenCalledTimes(2);
+  expect(remote.day).toHaveBeenCalledTimes(1);
+  expect(remote.mode).toHaveBeenCalledTimes(1);
+  expect(remote.put).toHaveBeenCalledTimes(1);
+  expect(Object.keys(store.snapshot().prPending)).toHaveLength(1);
+  await store.act({ type: 'name', name: 'updated' });
+  await store.flush();
+  expect(remote.put).toHaveBeenCalledTimes(2);
+  expect(store.snapshot().pending).toEqual({});
+  store.stop();
+  const restarted = new SelfStore('skip', disk, remote);
+  await restarted.ready;
+  await restarted.flush();
+  expect(remote.mode).toHaveBeenCalledTimes(2);
+  expect(remote.day).toHaveBeenCalledTimes(2);
+  expect(remote.pr).toHaveBeenCalledTimes(3);
+  restarted.stop();
+});
+
+test('foreground throttles logs for ten minutes, entry and pull refresh them, catalog once per launch', async () => {
+  const remote = api();
+  remote.state.mockResolvedValue(SelfStateSchema.parse(samples.mode.response));
+  remote.workouts.mockResolvedValue({ workouts: [], next: 0, has_more: false });
+  const store = new SelfStore('throttle', disk, remote);
+  await store.ready;
+  const now = Date.now();
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+  try {
+    await store.refresh('foreground');
+    clock.mockReturnValue(now + 599999);
+    await store.refresh('foreground');
+    expect(remote.logs).toHaveBeenCalledTimes(1);
+    clock.mockReturnValue(now + 600000);
+    await store.refresh('foreground');
+    expect(remote.logs).toHaveBeenCalledTimes(2);
+    await store.refresh();
+    expect(remote.logs).toHaveBeenCalledTimes(3);
+    await store.choose('self');
+    await store.flush();
+    expect(remote.logs).toHaveBeenCalledTimes(4);
+    expect(remote.catalog).toHaveBeenCalledTimes(1);
+    expect(remote.workouts).toHaveBeenCalledTimes(5);
+  } finally {
+    store.stop();
+    clock.mockRestore();
+  }
+});
+
+test.each([429, 503])(
+  '%i backs off while 400 skips only one workout and delivers the next',
+  async (status) => {
+    const remote = api();
+    remote.put
+      .mockRejectedValueOnce({ status })
+      .mockRejectedValueOnce({ status: 400 })
+      .mockResolvedValue(samples.evening.response);
+    const store = new SelfStore('two', disk, remote);
+    await store.ready;
+    await store.replace(fromWire(samples.morning.response));
+    await store.replace(w);
+    jest.useFakeTimers();
+    try {
+      await store.flush();
+      await jest.advanceTimersByTimeAsync(999);
+      expect(remote.put).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(1);
+      await store.flush();
+      expect(remote.put).toHaveBeenCalledTimes(3);
+      expect(remote.put).toHaveBeenLastCalledWith(w.id, expect.anything());
+      expect(Object.keys(store.snapshot().pending)).toEqual([samples.morning.response.id]);
+    } finally {
+      store.stop();
+      jest.useRealTimers();
+    }
+  },
+);

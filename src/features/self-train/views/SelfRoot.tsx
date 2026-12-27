@@ -9,15 +9,20 @@ import { useSelf } from '../context';
 import { checked, start } from '../engine';
 import { history } from '../store';
 import { Choice } from './Mode';
-import { Shell, type OpenPicker, type Begin } from './Shell';
+import { Shell, type Tab, type Begin } from './Shell';
 import { Label, layout, titleOf, type Notice } from './common';
 import { Training } from './Training';
 import { Completion } from './Completion';
 
-export function SelfRoot({ openPicker }: { openPicker?: OpenPicker } = {}) {
+import { Picker, type Selection } from './Picker';
+
+export function SelfRoot() {
+  const [picker, pick] = useState<Selection>();
+  const openPicker = (intent: Selection['intent'], confirm: Selection['confirm']) =>
+    pick({ intent, confirm });
   const { state: s, store } = useSelf();
   const c = useColors();
-  const [tab, setTab] = useState<'home' | 'history' | 'profile'>('home');
+  const [tab, setTab] = useState<Tab>('home');
   const [screen, show] = useState<'tabs' | 'workout' | 'reward' | 'review'>('tabs');
   const [result, setResult] = useState('');
   const [notice, notify] = useState<Notice>();
@@ -48,13 +53,17 @@ export function SelfRoot({ openPicker }: { openPicker?: OpenPicker } = {}) {
   }, [notice]);
   useEffect(() => {
     const listener = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (picker) {
+        pick(undefined);
+        return true;
+      }
       if (screen === 'workout' && w) return false;
       if (screen === 'tabs' && tab === 'home') return false;
       home();
       return true;
     });
     return () => listener.remove();
-  }, [screen, w, tab, home]);
+  }, [screen, w, tab, home, picker]);
   const begin: Begin = async (ids, name, dayId, past, repeat) => {
     const next = start(uuid.v4(), ids, Date.now(), repeat ? [repeat] : history(s), name, past, dayId);
     if (!(await store.replace(next))) return;
@@ -66,6 +75,17 @@ export function SelfRoot({ openPicker }: { openPicker?: OpenPicker } = {}) {
         undo: () => void store.replace(w, true),
       });
   };
+  async function reopen(id: string) {
+    const draft = store.snapshot().active;
+    if (!(await store.continue(id))) return;
+    const continued = store.snapshot().active;
+    if (draft && continued)
+      notify({
+        message: t('self.home.switched', [titleOf(continued, s.catalog)]),
+        undo: () => store.undoContinue(continued, draft),
+      });
+    show('workout');
+  }
   const move = w?.exercises.find((e) => e.sets.some((s) => !s.completed_at)) ?? w?.exercises.at(-1);
   if (s.choice)
     return (
@@ -74,8 +94,21 @@ export function SelfRoot({ openPicker }: { openPicker?: OpenPicker } = {}) {
       </Screen>
     );
   return (
-    <Screen>
-      {screen === 'workout' && w ? (
+    <Screen
+      edges={
+        picker ? [] : screen === 'tabs' && (tab === 'exercises' || tab === 'history') ? ['bottom'] : undefined
+      }
+    >
+      {picker ? (
+        <Picker
+          {...picker}
+          close={() => pick(undefined)}
+          confirm={(ids) => {
+            pick(undefined);
+            return picker.confirm(ids);
+          }}
+        />
+      ) : screen === 'workout' && w ? (
         <Training
           key={w.id}
           w={w}
@@ -102,13 +135,21 @@ export function SelfRoot({ openPicker }: { openPicker?: OpenPicker } = {}) {
       ) : (screen === 'reward' || screen === 'review') && done ? (
         <Completion w={done} review={screen === 'review'} report={() => show('review')} home={home} />
       ) : (
-        <Shell tab={tab} setTab={setTab} begin={begin} openPicker={openPicker} resume={resume} />
+        <Shell
+          reopen={reopen}
+          notify={notify}
+          tab={tab}
+          setTab={setTab}
+          begin={begin}
+          openPicker={openPicker}
+          resume={resume}
+        />
       )}
       {w && !w.backfilled && (
         <RestTimer
           key={w.id}
           studentId={store.owner}
-          visible={screen === 'workout' && !busy}
+          visible={screen === 'workout' && !!w.exercises.length && !busy && !picker}
           accessory={!!move && !s.catalog[move.exercise_id]?.main_lift_family}
           savedRest={w.pausedAt !== null ? null : w.rest}
           onDeadline={(deadline) => {

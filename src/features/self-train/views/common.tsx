@@ -2,7 +2,7 @@ import Icon from '@expo/vector-icons/MaterialCommunityIcons';
 import { useEffect, useState, type ReactNode, type ComponentProps } from 'react';
 import { View, Text, Pressable, StyleSheet, type TextStyle, type ViewStyle } from 'react-native';
 import { font, useColors } from '@/design';
-import { exerciseDisplayName, getLocale } from '@/i18n';
+import { exerciseDisplayName, getLocale, t } from '@/i18n';
 import { autoName } from '../calculations';
 import type { Catalog } from '../history';
 import type { Workout } from '../engine';
@@ -31,6 +31,7 @@ export function Label({
   color,
   style,
   lines,
+  fit,
 }: {
   children: ReactNode;
   size?: number;
@@ -39,11 +40,13 @@ export function Label({
   color?: string;
   style?: TextStyle;
   lines?: number;
+  fit?: boolean;
 }) {
   const c = useColors();
   return (
     <Text
-      numberOfLines={lines}
+      numberOfLines={fit ? 1 : lines}
+      adjustsFontSizeToFit={fit}
       style={[
         mono ? font.mono(size, bold ? 'bold' : 'medium') : font.body(size, bold ? 'bold' : 'regular'),
         { color: color ?? c.textPrimary, flexShrink: 1 },
@@ -130,3 +133,47 @@ export function progress(w: Workout) {
   return { done, all: sets.length, width: `${(100 * done) / Math.max(1, sets.length)}%` as const };
 }
 export type Notice = { message: string; switching?: boolean; undo?: () => void };
+
+export function PageHeader({
+  title,
+  subtitle,
+  back,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  back: () => void;
+  children?: ReactNode;
+}) {
+  const c = useColors();
+  return (
+    <View style={[layout.row, { paddingHorizontal: 14, paddingVertical: 8 }]}>
+      <Pressable
+        testID="page-back"
+        accessibilityRole="button"
+        accessibilityLabel={t('meet.back')}
+        onPress={back}
+        style={[
+          layout.middle,
+          { width: 44, height: 44, borderRadius: 22, backgroundColor: c.surfaceCard, elevation: 2 },
+        ]}
+      >
+        <Icon name="chevron-left" size={22} color={c.textPrimary} />
+      </Pressable>
+      <View style={[layout.middle, { flex: 1 }]}>
+        <View style={[layout.row, { gap: 0 }]}>
+          <Label size={17} bold style={{ textAlign: 'center' }}>
+            {title}
+          </Label>
+          {children}
+        </View>
+        {!!subtitle && (
+          <Label size={13} color={c.textSecondary}>
+            {subtitle}
+          </Label>
+        )}
+      </View>
+      <View style={{ width: 44 }} />
+    </View>
+  );
+}

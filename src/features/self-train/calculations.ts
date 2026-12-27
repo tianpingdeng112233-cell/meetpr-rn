@@ -4,7 +4,8 @@ import type { LiftFamily } from '@/domain/e1rm/types';
 import { mondayOf, offsetDate } from '@/domain/plan/week-strip';
 import { gymDayToday as workoutDate, localDateText } from '@/domain/plan/workout-date-policy';
 import { getLocale, t } from '@/i18n';
-import { exerciseTags } from '../training/exercise-picker';
+import { exerciseCategory } from '../exercise-picker/model';
+import { categoryName } from '../exercise-picker/labels';
 export { workoutDate };
 
 type NamedExercise = { main_lift_family: string | null; muscle_groups: string[] | null };
@@ -14,20 +15,29 @@ export function autoName(exercises: NamedExercise[], n = 1) {
   if (families.length === 3) return t('self.dayName.sbd');
   const labels = families.map((f) => t(`self.dayName.${f}`));
   if (!labels.length) {
-    const tag =
-      exerciseTags({
-        main_lift_family: null,
-        exercise_type: 'accessory',
-        muscle_groups: exercises[0].muscle_groups?.slice(0, 1) ?? null,
-      })[1] ?? 'other';
-    labels.push(t(`student.added.tag.${tag}`));
+    const tag = exerciseCategory({
+      id: '',
+      name: '',
+      name_en: null,
+      main_lift_family: null,
+      muscle_groups: exercises[0].muscle_groups,
+      exercise_type: 'accessory',
+      is_competition_lift: false,
+      equipment: null,
+      movement_pattern: null,
+      competition_stance: null,
+      created_by_coach_id: null,
+    });
+    labels.push(tag ? categoryName(tag) : t('student.added.tag.other'));
   }
   return t('self.dayName.suffix', [labels.join(getLocale() === 'en' ? ' + ' : '')]);
 }
 
 type Numbers = { weight_kg: number | null; reps: number | null; is_warmup?: boolean; rpe?: number | null };
 export function topSet<T extends Numbers>(sets: T[]) {
-  return sets.slice().sort((a, b) => (b.weight_kg ?? 0) - (a.weight_kg ?? 0) || (b.reps ?? 0) - (a.reps ?? 0))[0];
+  return sets
+    .slice()
+    .sort((a, b) => (b.weight_kg ?? 0) - (a.weight_kg ?? 0) || (b.reps ?? 0) - (a.reps ?? 0))[0];
 }
 export function setSummary(sets: Numbers[]) {
   const best = topSet(sets);
@@ -60,18 +70,34 @@ export function estimate(s: {
     s.family === 'deadlift' ? E1RM_POLICY.maximumEligibleDeadliftReps : E1RM_POLICY.maximumEligibleReps;
   return s.failed || s.reps > limit ? null : calculateE1RM(s.weight, s.reps, s.rpe);
 }
-export type LiftPoints = Record<LiftFamily, (string | number)[][]>;
+export type LiftPoints = Record<LiftFamily, (string | number | null)[][]>;
 export function rolling(points: LiftPoints, date: string) {
   const from = offsetDate(date, -E1RM_POLICY.rollingWindowDays);
   function peak(f: LiftFamily) {
     let best = 0;
-    for (const [d, w] of points[f]) if (d > from && d <= date) best = Math.max(best, Number(w));
+    // Daily points are chronological. Find the end, then scan only the 28-day window.
+    const series = points[f];
+    let lo = 0,
+      hi = series.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (String(series[mid][0]) <= date) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let i = lo - 1; i >= 0 && String(series[i][0]) > from; i--)
+      best = Math.max(best, Number(series[i][1]));
     return best || null;
   }
   const squat = peak('squat'),
     bench = peak('bench'),
     deadlift = peak('deadlift');
-  return { date, squat, bench, deadlift, total: squat && bench && deadlift ? squat + bench + deadlift : null };
+  return {
+    date,
+    squat,
+    bench,
+    deadlift,
+    total: squat && bench && deadlift ? squat + bench + deadlift : null,
+  };
 }
 export function totals(sets: Numbers[]) {
   let volume = 0,
@@ -117,7 +143,8 @@ export function minutes({
 }
 export function expired(start: string, lastTick: string | null, now: Date) {
   return (
-    workoutDate(new Date(start)) < workoutDate(now) && now.getTime() - Date.parse(lastTick ?? start) >= 4 * 3600000
+    workoutDate(new Date(start)) < workoutDate(now) &&
+    now.getTime() - Date.parse(lastTick ?? start) >= 4 * 3600000
   );
 }
 export function weekStreak(dates: string[], today: string) {

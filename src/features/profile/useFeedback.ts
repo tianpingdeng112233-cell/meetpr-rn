@@ -2,8 +2,8 @@ import { t } from '@/i18n';
 import { useEffect, useRef, useState } from 'react';
 import { feedbackCategories, submitFeedback } from '@/api/domains/student-feedback';
 
-export function useFeedback(onSent: () => void, missing?: string) {
-  const [category, setCategory] = useState<typeof feedbackCategories[number]>(missing ? 'catalog' : 'usage');
+export function useFeedback(onSent: () => void, missing?: string, fromPicker = false) {
+  const [category, setCategory] = useState<typeof feedbackCategories[number] | undefined>(missing ? 'catalog' : fromPicker ? undefined : 'usage');
   const [message, setMessage] = useState(missing ? t('self.feedback.missing', [missing]).slice(0, 500) : '');
   const [screenshots, setScreenshots] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
@@ -16,7 +16,7 @@ export function useFeedback(onSent: () => void, missing?: string) {
   }, []);
 
   async function submit() {
-    if (!message.trim() || locked.current) return;
+    if (!category || !message.trim() || locked.current) return;
     locked.current = true;
     setPending(true);
     setFailed(false);

@@ -66,3 +66,17 @@ test('missing exercise opens catalog and submits Android multipart feedback', as
     await act(async () => tree?.unmount());
   }
 });
+
+test('picker feedback without missing query waits for a category', async () => {
+  let form!: ReturnType<typeof useFeedback>, tree!: ReactTestRenderer;
+  function Probe() {
+    form = useFeedback(jest.fn(), undefined, true);
+    return null;
+  }
+  await act(async () => {
+    tree = create(<Probe />);
+  });
+  expect(form.category).toBeUndefined();
+  expect(form.message).toBe('');
+  await act(async () => tree.unmount());
+});

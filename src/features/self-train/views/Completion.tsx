@@ -1,3 +1,4 @@
+import { Help } from '@/features/glossary';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, TextInput, View } from 'react-native';
 import { font, useColors, GradientFill } from '@/design';
@@ -114,14 +115,21 @@ export function Completion({
                 {t('self.workout.sets', [sum.setCount])}
               </Label>
               <Label size={13}>
-                {sum.failed ? t('self.reward.failed', [sum.failed]) : t('self.reward.exercises', [moves.length])}
+                {sum.failed
+                  ? t('self.reward.failed', [sum.failed])
+                  : t('self.reward.exercises', [moves.length])}
               </Label>
             </View>
           </View>
           <Label size={14} mono style={{ textAlign: 'center' }}>
             {summary}
           </Label>
-          <ActionButton id="report" title={t('self.reward.report')} onPress={report} style={{ minWidth: 176 }} />
+          <ActionButton
+            id="report"
+            title={t('self.reward.report')}
+            onPress={report}
+            style={{ minWidth: 176 }}
+          />
           <Pressable onPress={home} style={[layout.middle, { minHeight: 44 }]}>
             <Label>{t('self.reward.done')}</Label>
           </Pressable>
@@ -154,9 +162,12 @@ export function Completion({
               { color: c.finishBase, offset: 1 },
             ]}
           />
-          <Label size={13} bold color={c.finishInk}>
-            {t('self.review.volume')}
-          </Label>
+          <View style={layout.row}>
+            <Label size={13} bold color={c.finishInk}>
+              {t('self.review.volume')}
+            </Label>
+            <Help kind="volume" />
+          </View>
           <Label size={34} mono bold>
             {sum.volume} <Label size={15}>kg</Label>
           </Label>

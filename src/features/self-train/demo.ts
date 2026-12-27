@@ -20,20 +20,40 @@ export function demoState(persona: 'new' | 'regular' | 'coached', today = workou
     [t('self.exercise.6', [], 'zh'), t('self.exercise.6', [], 'en')],
     [t('self.exercise.7', [], 'zh'), t('self.exercise.7', [], 'en'), 'bench'],
     [t('self.exercise.8', [], 'zh'), t('self.exercise.8', [], 'en')],
-  ].map(([name, name_en, family], index): Exercise => ({
-    id: 'demo-' + index,
-    name,
-    name_en,
-    exercise_type: index < 3 ? 'main_lift' : family ? 'main_lift_variation' : 'accessory',
-    main_lift_family: (family ?? null) as Exercise['main_lift_family'],
-    is_competition_lift: index < 3,
-    competition_stance: index === 2 ? 'conventional' : null,
-    muscle_groups: null,
-    movement_pattern: null,
-    equipment: null,
-    created_by_coach_id: null,
-    created_at: new Date().toISOString(),
-  }));
+  ].map(
+    ([name, name_en, family], index): Exercise => ({
+      id: 'demo-' + index,
+      name,
+      name_en,
+      exercise_type: index < 3 ? 'main_lift' : family ? 'main_lift_variation' : 'accessory',
+      main_lift_family: (family ?? null) as Exercise['main_lift_family'],
+      is_competition_lift: index < 3,
+      competition_stance: index === 2 ? 'conventional' : null,
+      muscle_groups: [
+        ['quad', 'chest', 'hamstring', 'back', 'chest', 'quad', 'triceps', 'triceps', 'hamstring'][index],
+      ],
+      movement_pattern: [
+        [
+          'squat',
+          'horizontal_push',
+          'hip_hinge',
+          'horizontal_pull',
+          'horizontal_push',
+          'squat',
+          'other',
+          'horizontal_push',
+          'other',
+        ][index],
+      ],
+      equipment: [
+        ['barbell', 'barbell', 'barbell', 'barbell', 'dumbbell', 'machine', 'cable', 'barbell', 'machine'][
+          index
+        ],
+      ],
+      created_by_coach_id: null,
+      created_at: new Date().toISOString(),
+    }),
+  );
   state.catalog = Object.fromEntries(exercises.map((e) => [e.id, e]));
   if (persona === 'new') {
     state.days = [[0, 1], [2]].map((ids, position) => ({

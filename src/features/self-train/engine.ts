@@ -18,6 +18,7 @@ export type Workout = Omit<WireWorkout, 'sync_seq' | 'exercises'> & {
   coached?: boolean;
   pausedAtCheck?: number;
   dayId?: string;
+  original?: Workout;
 };
 export type Action =
   | { type: 'name'; name: string | null }
@@ -97,7 +98,12 @@ export function prefill(ids: string[], history: Workout[]) {
     const sets = last
       ? last.sets
           .slice(0, 50)
-          .map((s) => ({ ...blank(key++), is_warmup: s.is_warmup, weight_kg: s.weight_kg, reps: s.reps || null }))
+          .map((s) => ({
+            ...blank(key++),
+            is_warmup: s.is_warmup,
+            weight_kg: s.weight_kg,
+            reps: s.reps || null,
+          }))
       : [blank(key++)];
     return { exercise_id, note: null, sets };
   });
@@ -134,8 +140,9 @@ export function start(
 export function elapsed(w: Workout, now: number) {
   return Math.max(
     0,
-    Math.floor(((w.ended_at ? Date.parse(w.ended_at) : (w.pausedAt ?? now)) - Date.parse(w.started_at)) / 1000) -
-      w.paused_seconds,
+    Math.floor(
+      ((w.ended_at ? Date.parse(w.ended_at) : (w.pausedAt ?? now)) - Date.parse(w.started_at)) / 1000,
+    ) - w.paused_seconds,
   );
 }
 export function durationMinutes(w: Workout) {
@@ -243,6 +250,7 @@ function complete(source: Workout, now: number, automatic = false) {
   const tick = Date.parse(lastCheck(w)!);
   const end = automatic ? tick : endTime(tick / 1000, now / 1000) * 1000;
   if (end < now) w.paused_seconds = w.pausedAtCheck ?? w.paused_seconds;
+  delete w.original;
   w.finished_at = new Date(now).toISOString();
   w.ended_at = new Date(end).toISOString();
   w.rest = null;
@@ -275,7 +283,7 @@ export function foreground(w: Workout, now: number) {
 }
 export function reopen(w: Workout, now: number) {
   const result = edit(
-    { ...w, pausedAt: Date.parse(w.ended_at!), finished_at: null, ended_at: null },
+    { ...w, original: w, pausedAt: Date.parse(w.ended_at!), finished_at: null, ended_at: null },
     { type: 'resume' },
     now,
   );

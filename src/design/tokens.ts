@@ -46,6 +46,8 @@ export const palette = {
   goldMuted: { light: '#B8935A', dark: '#B8935A' },
   goldGradientStart: { light: '#D97706', dark: '#E08F0F' },
   goldGradientEnd: { light: '#F5B93C', dark: '#FFC93C' },
+  selfLive: { light: '#FFF6E3', dark: '#32230E' },
+  selfTrained: { light: '#FEF3C7', dark: '#563A0E' },
   selfAction: { light: '#FFF1D2', dark: '#422D0C' },
   finishBase: { light: '#FBF8F1', dark: '#17120A' },
   finishInk: { light: '#8A3F05', dark: '#FFD98A' },

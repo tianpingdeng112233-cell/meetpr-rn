@@ -43,7 +43,7 @@ function Account({ owner, children }: PropsWithChildren<{ owner: string }>) {
   });
   useEffect(() => {
     let active = true;
-    const refresh = () => void store.refresh().catch(() => undefined);
+    const refresh = () => void store.refresh('foreground').catch(() => undefined);
     const unsubscribe = onInvitation(
       () =>
         void store.ready.then(() => {

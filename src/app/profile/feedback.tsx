@@ -14,11 +14,11 @@ import { t } from '@/i18n';
 export default function FeedbackPage() {
   const router = useRouter();
   const colors = useColors();
-  const { missing } = useLocalSearchParams<{missing?: string}>();
+  const { missing, from } = useLocalSearchParams<{ missing?: string; from?: string }>();
   const form = useFeedback(() => {
     router.back();
     ToastAndroid.show(t('compliance.sent'), ToastAndroid.LONG);
-  }, missing);
+  }, missing, from === 'picker');
   const pickingRef = useRef(false);
   const [picking, setPicking] = useState(false);
   const remaining = 3 - form.screenshots.length;
@@ -70,6 +70,6 @@ export default function FeedbackPage() {
       {form.failed && <Text accessibilityRole="alert" style={{ ...font.body(14), color: colors.danger }}>{t('compliance.failed')}</Text>}
     </ScrollView>
     <View style={{ padding: spacing.base }}><AppButton label={t('compliance.submit')} loading={form.pending}
-      disabled={!form.message.trim() || picking} onPress={() => void form.submit()} /></View>
+      disabled={!form.category || !form.message.trim() || picking} onPress={() => void form.submit()} /></View>
   </KeyboardAvoidingView></Screen>;
 }

@@ -1,7 +1,9 @@
+import { workoutDate } from '../calculations';
+import { offsetDate } from '@/domain/plan/week-strip';
 import { test, expect, jest, afterEach, beforeEach } from '@jest/globals';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { Text } from 'react-native';
-import { setLocaleOverride } from '@/i18n';
+import { Dimensions, Text } from 'react-native';
+import { setLocaleOverride, t } from '@/i18n';
 import { SelfStore } from '../store';
 import { demoState } from '../demo';
 import { SelfContext } from '../context';
@@ -9,16 +11,20 @@ import { SelfRoot } from '../views/SelfRoot';
 import { start } from '../engine';
 import { ThemeProvider } from '@/design';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { ExercisePicker } from '@/features/exercise-picker';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'),
 );
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn() }) }));
+const mockPush = jest.fn();
+jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush }) }));
 jest.mock('react-native-compressor', () => ({}));
 jest.mock('react-native-video', () => 'Video');
 jest.mock('@expo/vector-icons/MaterialCommunityIcons', () => 'Icon');
+jest.mock('@expo/vector-icons/Feather', () => 'Icon');
 let store: SelfStore, tree: ReactTestRenderer;
 beforeEach(async () => {
+  jest.useFakeTimers({ now: new Date('2026-12-27T12:00:00') });
   setLocaleOverride('zh');
   await AsyncStorage.clear();
   store = new SelfStore('demo', AsyncStorage, undefined, demoState('new'));
@@ -27,6 +33,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => tree?.unmount());
   store.stop();
+  jest.useRealTimers();
   setLocaleOverride();
 });
 async function mount() {
@@ -73,7 +80,9 @@ test('choice → home → workout → keyboard → check → medal → review �
   expect(texts()).toContain('训练反思');
   await press('home');
   await press('tab-history');
+  await press('day-' + workoutDate());
   expect(texts()).toContain('接着练');
+  await press('page-back');
   await press('tab-profile');
   expect(texts()).toContain('训练模式');
 });
@@ -156,12 +165,14 @@ test('repeat uses selected workout including coached warmups, not a newer sessio
   await store.ready;
   await mount();
   await press('tab-history');
+  await press('day-' + store.snapshot().workouts.demo18.workout_date);
   await press('repeat-demo18');
   const sets = () => store.snapshot().active!.exercises[0].sets;
   expect(sets().map((r) => r.weight_kg)).toEqual([100, 165, 165, 165]);
   expect(sets().every((r) => !r.completed_at && r.rpe === null)).toBe(true);
   await press('collapse');
   await press('tab-history');
+  await press('day-' + store.snapshot().coached.find((w) => w.id === 'demo11')!.workout_date);
   await press('repeat-demo11');
   expect(sets()[0].is_warmup).toBe(true);
   expect(sets()[1].weight_kg).toBe(160);
@@ -169,7 +180,7 @@ test('repeat uses selected workout including coached warmups, not a newer sessio
 
 test('two finished workouts on one day stay distinct and continue reopens only the latest', async () => {
   await store.choose('self');
-  const now = Date.parse('2026-12-26T12:00:00');
+  const now = Date.parse(workoutDate() + 'T12:00:00');
   for (const [id, time] of [
     ['first', now],
     ['second', now + 60000],
@@ -181,6 +192,7 @@ test('two finished workouts on one day stay distinct and continue reopens only t
   expect(Object.keys(store.snapshot().workouts)).toHaveLength(2);
   await mount();
   await press('tab-history');
+  await press('day-' + store.snapshot().workouts.second.workout_date);
   expect(tree.root.findAllByProps({ testID: 'repeat-first' })).toHaveLength(0);
   expect(tree.root.findAllByProps({ testID: 'repeat-second' }).length).toBeGreaterThan(0);
   expect(await store.continue('second', now + 86400000)).toBe(false);
@@ -189,4 +201,332 @@ test('two finished workouts on one day stay distinct and continue reopens only t
   });
   expect(store.snapshot().active?.paused_seconds).toBe(50);
   expect(Object.keys(store.snapshot().workouts)).toEqual(['first']);
+});
+
+test('center starts the selected exercises, add blocks duplicates, exercises tab joins active', async () => {
+  await store.choose('self');
+  await mount();
+  await press('center');
+  expect(store.snapshot().active).toBeNull();
+  await press('exercise-demo-1');
+  await press('exercise-demo-0');
+  await press('picker-confirm');
+  expect(store.snapshot().active?.exercises.map((e) => e.exercise_id)).toEqual(['demo-1', 'demo-0']);
+  await press('add-exercise');
+  expect(texts()).toContain('已加');
+  await press('exercise-demo-2');
+  await press('picker-confirm');
+  await press('collapse');
+  await press('tab-exercises');
+  await press('exercise-demo-3');
+  await press('picker-confirm');
+  expect(store.snapshot().active?.exercises.map((e) => e.exercise_id)).toEqual([
+    'demo-1',
+    'demo-0',
+    'demo-2',
+    'demo-3',
+  ]);
+});
+
+test('new day follows selection, avoids duplicate names, delete and undo preserve position', async () => {
+  await store.choose('self');
+  await mount();
+  await press('new-day');
+  await press('exercise-demo-2');
+  await press('picker-confirm');
+  const created = store.snapshot().days[2];
+  expect(created).toMatchObject({ name: '硬拉日 2', exercise_ids: ['demo-2'] });
+  expect(store.snapshot().active).toBeNull();
+  await act(async () =>
+    tree.root
+      .findByProps({ testID: 'day-row-' + created.id })
+      .props.onAccessibilityAction({ nativeEvent: { actionName: 'delete' } }),
+  );
+  expect(store.snapshot().days).toHaveLength(2);
+  await press('undo');
+  expect(store.snapshot().days[2]).toEqual(created);
+});
+
+test('calendar empty, past picker, future disabled and history list failure', async () => {
+  await store.choose('self');
+  await mount();
+  await press('tab-history');
+  expect(texts()).toContain('还没有训练记录');
+  const today = workoutDate();
+  const past = offsetDate(today, -1);
+  expect(tree.root.findByProps({ testID: 'day-' + offsetDate(today, 1) }).props.onPress).toBeUndefined();
+
+  await press('day-' + past);
+  await press('log-past');
+  await press('exercise-demo-0');
+  await press('picker-confirm');
+  expect(store.snapshot().active?.workout_date).toBe(past);
+  await act(async () => {
+    await store.discard();
+  });
+  await act(async () => {
+    await store.replace(start('failed', ['demo-0'], Date.now(), []));
+    await store.act({ type: 'set', i: 0, j: 0, values: { reps: 0, weight_kg: 150 } });
+    await store.complete();
+  });
+  await press('calendar-mode');
+  await press('mode-list');
+  expect(texts()).toContain('150');
+  expect(texts()).toContain('接着练');
+});
+
+test('stats by month, year and empty month, chart follows finger and returns to latest', async () => {
+  store.stop();
+  store = new SelfStore('stats', AsyncStorage, undefined, demoState('regular', '2026-12-27'));
+  await store.ready;
+  await mount();
+  await press('tab-history');
+  await press('stats');
+  await press('help-volume');
+  expect(texts()).toContain('热身组不算');
+  await press('help-close');
+  expect(texts()).toContain('每周明细');
+  await press('year');
+  expect(texts()).toContain('每月明细');
+  expect(texts()).toContain('78');
+  await press('month');
+  await press('stats-period');
+  await press('stats-month-1');
+  expect(texts()).toContain('这个月没有训练');
+  await press('stats-period');
+  await press('stats-month-12');
+  await press('see-chart');
+  const chart = () => tree.root.findByProps({ testID: 'trend-chart' }).props;
+  const latest = texts();
+  await act(async () => chart().onResponderGrant({ nativeEvent: { locationX: 0 } }));
+  expect(texts()).not.toEqual(latest);
+  await act(async () => chart().onResponderRelease());
+  expect(texts()).toEqual(latest);
+  await press('trend-bench');
+  expect(texts()).toContain('最好成绩');
+});
+
+test('profile PR adds from 20, edits on blur, steps and clears, calculator and export available', async () => {
+  await store.choose('self');
+  await mount();
+  await press('tab-profile');
+  expect(texts()).toContain('导出数据');
+  await press('profile-bench');
+  const input = () => tree.root.findByProps({ testID: 'pr-bench' }).props;
+  expect(input().autoFocus).toBe(true);
+  await press('plus-bench');
+  expect(input().value).toBe('20');
+  await press('minus-bench');
+  expect(input().value).toBe('17.5');
+  await act(async () => input().onChangeText('87.5'));
+  await act(async () => input().onBlur());
+  expect(store.snapshot().entries[0].weight_kg).toBe(87.5);
+  expect(texts()).toContain('下次破 PR 就有曲线');
+  await act(async () => input().onChangeText(''));
+  await act(async () => input().onBlur());
+  expect(input().value).toBe('');
+  expect(texts()).toContain('还没有卧推 PR');
+  expect(texts()).toContain('e1RM 换算');
+});
+
+test('four explainers, all 17 terms and return to the live RPE keyboard', async () => {
+  await store.choose('self');
+  await mount();
+  await press('help-e1rm');
+  expect(texts()).toContain('极限大约 116 kg');
+  await press('help-close');
+  await press('tab-profile');
+  await press('help-pr');
+  expect(texts()).toContain('新 PR');
+  await press('help-close');
+  await press('profile-terms');
+  const entries = tree.root.findAll(
+    (node) => node.props.accessibilityRole === 'header' && node.type === Text,
+  );
+  expect(entries).toHaveLength(17);
+  expect(texts()).not.toContain('self.terms.');
+  await press('page-back');
+  await press('tab-home');
+  await press('play-day0');
+  await press('reps-0');
+  await press('help-rpe');
+  expect(texts()).toContain(t('training.explainer.rpe.title'));
+  await press('all-terms');
+  expect(texts()).toContain('英文缩写');
+  await press('page-back');
+  await press('effort-preset-8');
+  expect(store.snapshot().active?.exercises[0].sets[0].rpe).toBe(8);
+});
+
+test.each(['en', 'zh-Hant'] as const)(
+  '%s dark large text, no days, no exercises, no stats and single e1RM',
+  async (locale) => {
+    setLocaleOverride(locale);
+    await AsyncStorage.setItem('meetpr.appearance', 'dark');
+    const dimensions = jest.spyOn(Dimensions, 'get');
+    dimensions.mockReturnValue({ width: 360, height: 740, fontScale: 2, scale: 3 });
+    try {
+      await store.choose('self');
+      await store.setDay('day0', null);
+      await store.setDay('day1', null);
+      await mount();
+      expect(texts()).toContain(t('self.home.noDays'));
+      await press('home-total');
+      expect(texts()).toContain(t('self.trend.e1rmTotalEmpty'));
+      await press('page-back');
+      await press('tab-history');
+      await press('stats');
+      expect(texts()).toContain(t('self.history.empty'));
+      await press('page-back');
+      await press('tab-profile');
+      expect(texts()).toContain(t('self.trend.fill'));
+      await press('center');
+      await press('exercise-demo-0');
+      await press('picker-confirm');
+      await act(async () => store.act({ type: 'remove', i: 0 }));
+      expect(texts()).toContain(t('self.workout.noExercise'));
+      expect(tree.root.findAllByProps({ testID: 'finish' })).toHaveLength(0);
+      await press('add-exercise');
+      await press('exercise-demo-0');
+      await press('picker-confirm');
+      await act(async () => {
+        await store.act({ type: 'set', i: 0, j: 0, values: { weight_kg: 100, reps: 5 } });
+        await store.complete();
+      });
+      await press('tab-home');
+      await press('home-total');
+      await press('trend-squat');
+      expect(texts()).toContain(t('self.trend.e1rmOne'));
+    } finally {
+      dimensions.mockRestore();
+    }
+  },
+);
+
+test('restore empty list mode with no button for a future date', async () => {
+  await store.choose('self');
+  await AsyncStorage.setItem('self.140.calendar.demo', 'list');
+  await mount();
+  await press('tab-history');
+  await press('day-2026-12-28');
+  expect(texts()).toContain('没有训练');
+  expect(texts()).not.toContain('开始训练');
+  expect(texts()).not.toContain('补记这天');
+});
+
+test('return from PR commits the input even without native blur', async () => {
+  await store.choose('self');
+  await mount();
+  await press('tab-profile');
+  await press('profile-squat');
+  await act(async () => tree.root.findByProps({ testID: 'pr-squat' }).props.onChangeText('115'));
+  await press('page-back');
+  expect(store.snapshot().entries[0]?.weight_kg).toBe(115);
+});
+
+test('continue can undo replacing an unchecked draft without erasing the completed workout', async () => {
+  await store.choose('self');
+  await store.replace(start('previous', ['demo-0'], Date.now(), []));
+  await store.act({ type: 'set', i: 0, j: 0, values: { reps: 3 } });
+  await store.complete();
+  await store.replace(start('draft', ['demo-1'], Date.now(), []));
+  await store.act({ type: 'set', i: 0, j: 0, values: { reps: 7 } });
+  await mount();
+  await press('tab-history');
+  await press('day-' + workoutDate());
+  await press('repeat-previous');
+  await press('undo');
+  expect(store.snapshot().active?.exercises[0].sets[0].reps).toBe(7);
+  expect(store.snapshot().workouts.previous.finished_at).toBeTruthy();
+});
+
+test('e1RM page keeps most recent valid record when the home window expires', async () => {
+  await store.choose('self');
+  await store.replace(start('old', ['demo-0'], Date.now(), [], null, '2026-05-01'));
+  await store.act({ type: 'set', i: 0, j: 0, values: { reps: 1, weight_kg: 121, rpe: 10 } });
+  await store.complete();
+  await mount();
+  await press('home-total');
+  await press('trend-squat');
+  expect(texts()).toContain('121.0');
+});
+
+test('picker with a partial catalog can explicitly retry a failed load', async () => {
+  await store.choose('self');
+  const load = jest
+    .spyOn(store, 'loadCatalog')
+    .mockRejectedValueOnce(Error('offline'))
+    .mockResolvedValue(undefined);
+  await mount();
+  await press('center');
+  expect(texts()).toContain('竞技深蹲');
+  await press('retry-catalog');
+  expect(load).toHaveBeenLastCalledWith(true);
+});
+
+test('demo picker includes equipment, movement and accessory category for automatic day names', async () => {
+  await store.choose('self');
+  await mount();
+  await press('new-day');
+  await press('category-back');
+  await press('exercise-demo-3');
+  expect(texts()).toContain('水平拉');
+  await press('picker-confirm');
+  expect(store.snapshot().days.at(-1)?.name).toBe('背日');
+});
+
+test('exercise tab has its own wordmark, feedback is blank unless reporting a missing search, profile links open existing routes', async () => {
+  await store.choose('self');
+  await mount();
+  await press('tab-exercises');
+  expect(tree.root.findAllByProps({ testID: 'exercise-wordmark' }).length).toBeGreaterThan(0);
+  const picker = tree.root.findByType(ExercisePicker);
+  picker.props.onFeedback();
+  expect(mockPush).toHaveBeenCalledWith({ pathname: '/profile/feedback', params: { from: 'picker' } });
+  picker.props.onFeedback('Zercher');
+  expect(mockPush).toHaveBeenLastCalledWith({
+    pathname: '/profile/feedback',
+    params: { missing: 'Zercher' },
+  });
+  await press('tab-profile');
+  for (const [tool, route] of [
+    ['bodyWeight', '/progress/body-weight'],
+    ['meets', '/progress/meets'],
+    ['convert', '/progress/calculator'],
+    ['rpeTable', '/progress/rpe-table'],
+    ['settings', '/profile/settings'],
+  ]) {
+    await press('profile-' + tool);
+    expect(mockPush).toHaveBeenLastCalledWith(route);
+  }
+});
+test('PR scrubbing restores the latest manual value and stats have an empty year', async () => {
+  await store.choose('self');
+  await store.setPR('bench', 100, new Date('2026-12-23T12:00:00'));
+  await store.setPR('bench', 110, new Date('2026-12-26T12:00:00'));
+  await store.replace(start('prev', ['demo-0'], Date.now(), []));
+  await store.act({ type: 'set', i: 0, j: 0, values: { reps: 3, weight_kg: 50 } });
+  await store.complete();
+  await mount();
+  await press('tab-profile');
+  await press('profile-pr');
+  expect(texts()).toContain(t('self.trend.prTotalEmpty'));
+  await press('trend-bench');
+  const chart = () => tree.root.findByProps({ testID: 'trend-chart' }).props;
+  const latest = texts();
+  await act(async () => chart().onResponderMove({ nativeEvent: { locationX: 0 } }));
+  expect(texts()).toContain('100');
+  expect(texts()).not.toEqual(latest);
+  await act(async () => chart().onResponderRelease());
+  expect(texts()).toEqual(latest);
+  await press('page-back');
+  await press('tab-history');
+  await press('stats');
+  await press('year');
+  await press('stats-period');
+  await act(async () =>
+    tree.root.findByProps({ accessibilityLabel: t('history.previousYear') }).props.onPress(),
+  );
+  await press('stats-month-12');
+  expect(texts()).toContain(t('self.stats.emptyYear'));
 });

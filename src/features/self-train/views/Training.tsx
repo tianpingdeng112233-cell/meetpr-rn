@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Help } from '@/features/glossary';
+import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   BackHandler,
   Keyboard,
   Modal,
-  PanResponder,
   Pressable,
   ScrollView,
   TextInput,
@@ -14,7 +14,6 @@ import {
 import { font, useColors, GradientFill } from '@/design';
 import { NumberPad } from '@/design/NumberPad';
 import { t } from '@/i18n';
-import { EffortHelpButton } from '@/features/training/EffortHelpButton';
 import { effortExplainerFor } from '@/features/training/effort-explainer';
 import { allowRecorder } from '@/features/permissions/recording-permission';
 import { CameraRecorder } from '@/features/training/video-upload/CameraRecorder';
@@ -38,6 +37,7 @@ import {
   useNow,
   type Notice,
 } from './common';
+import { Swipe } from './Swipe';
 import type { OpenPicker } from './Shell';
 
 type Field = 'weight_kg' | 'reps';
@@ -47,112 +47,9 @@ type Props = {
   collapse: () => void;
   finished: (id: string, before: Workout, filled: number) => void;
   notify: (notice: Notice) => void;
-  openPicker?: OpenPicker;
+  openPicker: OpenPicker;
   busy: (value: boolean) => void;
 };
-function Swipe({
-  children,
-  label,
-  remove,
-  move,
-  dragging,
-  toggle,
-}: {
-  toggle?: () => void;
-  children: ReactNode;
-  label: string;
-  remove: () => void;
-  move?: (offset: number) => void;
-  dragging?: (value: boolean) => void;
-}) {
-  const c = useColors();
-  const [open, set] = useState(false);
-  const [offset, shift] = useState(0);
-  const [gesture] = useState(() => {
-    let held = false;
-    let moving = false;
-    let finishDrag: ((offset: number) => void) | undefined;
-    let endDrag: (() => void) | undefined;
-    const stop = () => {
-      moving = false;
-      held = false;
-      endDrag?.();
-      endDrag = undefined;
-      shift(0);
-    };
-    return {
-      begin(onMove: (offset: number) => void, onEnd: () => void) {
-        held = true;
-        finishDrag = onMove;
-        endDrag = onEnd;
-      },
-      release() {
-        if (held && !moving) stop();
-      },
-      pan: PanResponder.create({
-        onMoveShouldSetPanResponderCapture: (_, g) =>
-          held || (Math.abs(g.dx) > 10 && Math.abs(g.dx) > Math.abs(g.dy)),
-        onPanResponderGrant: () => {
-          moving = true;
-        },
-        onPanResponderMove: (_, g) => {
-          if (held) shift(g.dy);
-          else set(g.dx < 0);
-        },
-        onPanResponderRelease: (_, g) => {
-          if (held) finishDrag?.(Math.round(g.dy / 90));
-          stop();
-        },
-        onPanResponderTerminate: stop,
-      }),
-    };
-  });
-  return (
-    <View {...gesture.pan.panHandlers} style={{ zIndex: offset ? 4 : 0, transform: [{ translateY: offset }] }}>
-      {open && (
-        <Pressable
-          onPress={() => {
-            set(false);
-            remove();
-          }}
-          style={[
-            layout.middle,
-            {
-              position: 'absolute',
-              right: 0,
-              top: 5,
-              width: 70,
-              minHeight: 40,
-              borderRadius: 20,
-              backgroundColor: c.dangerFill,
-            },
-          ]}
-        >
-          <Label bold color={c.inkOnCTAFill}>
-            {label}
-          </Label>
-        </Pressable>
-      )}
-      <View style={{ marginRight: open ? 76 : 0, backgroundColor: c.surfaceCard }}>
-        {move ? (
-          <Pressable
-            accessibilityRole="button"
-            onPress={toggle}
-            onLongPress={() => {
-              gesture.begin(move, () => dragging?.(false));
-              dragging?.(true);
-            }}
-            onTouchEnd={gesture.release}
-          >
-            {children}
-          </Pressable>
-        ) : (
-          children
-        )}
-      </View>
-    </View>
-  );
-}
 function NumericField({
   field,
   s,
@@ -167,6 +64,7 @@ function NumericField({
   text?: string;
 }) {
   const c = useColors();
+  const { fontScale } = useWindowDimensions();
   const weight = field === 'weight_kg';
   const title = weight ? (s.rpe ? 'RPE ' + s.rpe : s.completed_at ? '' : 'RPE') : t('self.workout.reps');
   const chip = (label: string, bottom = false) => (
@@ -174,8 +72,8 @@ function NumericField({
       style={{
         position: 'absolute',
         right: bottom ? 12 : undefined,
-        top: bottom ? undefined : -8,
-        bottom: bottom ? -8 : undefined,
+        top: bottom ? undefined : -8 * fontScale,
+        bottom: bottom ? -8 * fontScale : undefined,
         backgroundColor: !bottom && weight && s.rpe ? c.goldCTA : active ? c.selfAction : c.surfaceRaised,
         borderRadius: 10,
         paddingHorizontal: 7,
@@ -183,6 +81,7 @@ function NumericField({
     >
       <Label
         size={10}
+        fit
         bold
         color={!bottom && weight && s.rpe ? c.inkOnGold : active ? c.finishInk : c.textSecondary}
       >
@@ -200,7 +99,7 @@ function NumericField({
         layout.middle,
         {
           flex: weight ? 1.45 : 1,
-          minHeight: 42,
+          minHeight: 42 * Math.max(1, fontScale),
           borderColor: active ? c.gold500 : c.borderStrong,
           borderWidth: 1.2,
           borderRadius: 10,
@@ -210,6 +109,7 @@ function NumericField({
       <Label
         bold={Boolean(s.completed_at || s.edited)}
         size={18}
+        fit
         mono
         color={s.completed_at || s.edited ? c.textPrimary : c.textMuted}
       >
@@ -232,7 +132,7 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
   const { store, state } = useSelf();
   const { catalog } = state;
   const c = useColors();
-  const { height } = useWindowDimensions();
+  const { height, fontScale } = useWindowDimensions();
   const [open, expand] = useState(0);
   const [focus, select] = useState<Focus>();
   const [input, setInput] = useState<string>();
@@ -425,7 +325,11 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
           gap: 12,
         }}
       >
-        {!w.exercises.length && <Label>{t('self.workout.noExercise')}</Label>}
+        {!w.exercises.length && (
+          <Label color={c.textSecondary} style={{ textAlign: 'center', paddingVertical: 24 }}>
+            {t('self.workout.noExercise')}
+          </Label>
+        )}
         {w.exercises.map((e, i) => {
           const name = exerciseTitle(catalog, e.exercise_id);
           const last = historyFor(list, e.exercise_id)[0];
@@ -512,7 +416,7 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
                           : c.textSecondary;
                       return (
                         <Swipe key={s.key} label={t('self.home.delete')} remove={() => remove(i, j)}>
-                          <View style={[layout.row, { gap: 8, paddingVertical: 7 }]}>
+                          <View style={[layout.row, { gap: 8, paddingVertical: 7 * Math.max(1, fontScale) }]}>
                             <Pressable
                               accessibilityRole="checkbox"
                               accessibilityLabel={
@@ -570,7 +474,11 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
                                 },
                               ]}
                             >
-                              <Icon name="video-outline" size={26} color={s.saved ? c.success : c.setCameraIcon} />
+                              <Icon
+                                name="video-outline"
+                                size={26}
+                                color={s.saved ? c.success : c.setCameraIcon}
+                              />
                             </Pressable>
                           </View>
                         </Swipe>
@@ -610,19 +518,15 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
             </View>
           );
         })}
-        {openPicker && (
-          <ActionButton
-            title={t('self.workout.addExercise')}
-            icon="plus"
-            onPress={() =>
-              openPicker(
-                'add',
-                (ids) => void store.act({ type: 'add', moves: prefill(ids, list) }),
-                w.exercises.map((e) => e.exercise_id),
-              )
-            }
-          />
-        )}
+        <ActionButton
+          id="add-exercise"
+          style={w.exercises.length ? { backgroundColor: c.surfaceCard } : undefined}
+          title={t('self.workout.addExercise')}
+          icon="plus"
+          onPress={() =>
+            openPicker('add', (ids) => void store.act({ type: 'add', moves: prefill(ids, list) }))
+          }
+        />
       </ScrollView>
       {focus && selected ? (
         <ScrollView style={{ maxHeight: height * 0.62, flexGrow: 0 }} keyboardShouldPersistTaps="handled">
@@ -659,7 +563,7 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
                 <Label size={14} bold>
                   RPE
                 </Label>
-                <EffortHelpButton kind="rpe" inline />
+                <Help kind="rpe" />
                 <Label size={12} color={selected.rpe ? c.goldText : c.textMuted}>
                   {desc ? t(desc.copy) : selected.rpe ? String(selected.rpe) : t('self.workout.optional')}
                 </Label>
@@ -689,36 +593,46 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
           />
         </ScrollView>
       ) : (
-        <View
-          style={{ padding: 14, borderTopWidth: 1, borderColor: c.borderDefault, backgroundColor: c.surfaceCard }}
-        >
-          <Pressable
-            testID="finish"
-            accessibilityRole="button"
-            onPress={() => {
-              if (missing && !state.always) ask(true);
-              else void complete();
+        !!w.exercises.length && (
+          <View
+            style={{
+              padding: 14,
+              borderTopWidth: 1,
+              borderColor: c.borderDefault,
+              backgroundColor: c.surfaceCard,
             }}
-            style={[layout.button, { overflow: 'hidden', borderColor: c.gold500, backgroundColor: c.finishBase }]}
           >
-            <View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: p.width }}>
-              <GradientFill
-                direction="horizontal"
-                stops={[
-                  { color: c.finishStart, offset: 0 },
-                  { color: c.finishEnd, offset: 1 },
-                ]}
-              />
-            </View>
-            <Icon name="check-circle-outline" color={c.finishInk} size={20} />
-            <Label size={17} bold color={c.finishInk}>
-              {t(w.backfilled ? 'self.workout.finishPast' : 'self.workout.finish')}
-            </Label>
-            <Label size={13} mono bold color={c.finishInk}>
-              {p.done}/{p.all}
-            </Label>
-          </Pressable>
-        </View>
+            <Pressable
+              testID="finish"
+              accessibilityRole="button"
+              onPress={() => {
+                if (missing && !state.always) ask(true);
+                else void complete();
+              }}
+              style={[
+                layout.button,
+                { overflow: 'hidden', borderColor: c.gold500, backgroundColor: c.finishBase },
+              ]}
+            >
+              <View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: p.width }}>
+                <GradientFill
+                  direction="horizontal"
+                  stops={[
+                    { color: c.finishStart, offset: 0 },
+                    { color: c.finishEnd, offset: 1 },
+                  ]}
+                />
+              </View>
+              <Icon name="check-circle-outline" color={c.finishInk} size={20} />
+              <Label size={17} bold color={c.finishInk}>
+                {t(w.backfilled ? 'self.workout.finishPast' : 'self.workout.finish')}
+              </Label>
+              <Label size={13} mono bold color={c.finishInk}>
+                {p.done}/{p.all}
+              </Label>
+            </Pressable>
+          </View>
+        )
       )}
       {dialog && (
         <Modal transparent onRequestClose={() => ask(false)}>
@@ -733,7 +647,11 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
                 onPress={() => setAlways(!always)}
                 style={[layout.row, { minHeight: 44 }]}
               >
-                <Icon name={always ? 'checkbox-marked' : 'checkbox-blank-outline'} size={22} color={c.goldText} />
+                <Icon
+                  name={always ? 'checkbox-marked' : 'checkbox-blank-outline'}
+                  size={22}
+                  color={c.goldText}
+                />
                 <Label size={14}>{t('self.finish.always')}</Label>
               </Pressable>
               <View style={layout.row}>
@@ -762,13 +680,22 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
                 <Label bold size={18} style={{ flex: 1 }}>
                   {exerciseTitle(catalog, showHistory)}
                 </Label>
-                <ActionButton title={t('self.workout.complete')} secondary onPress={() => setHistory(undefined)} />
+                <ActionButton
+                  title={t('self.workout.complete')}
+                  secondary
+                  onPress={() => setHistory(undefined)}
+                />
               </View>
               <ScrollView>
                 {historyRows.map((x, k) => (
                   <View
                     key={k}
-                    style={{ gap: 10, paddingVertical: 14, borderBottomWidth: 1, borderColor: c.borderDefault }}
+                    style={{
+                      gap: 10,
+                      paddingVertical: 14,
+                      borderBottomWidth: 1,
+                      borderColor: c.borderDefault,
+                    }}
                   >
                     <Label bold>{dateText(x.date)}</Label>
                     <View style={[layout.row, { flexWrap: 'wrap' }]}>
