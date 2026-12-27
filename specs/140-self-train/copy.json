@@ -1,0 +1,1181 @@
+{
+ "strings": {
+  "mode.question": {
+   "zh": "有教练带你吗？",
+   "en": "Do you have a coach?"
+  },
+  "mode.coach": {
+   "zh": "有教练",
+   "en": "Yes, I have a coach"
+  },
+  "mode.coachHint": {
+   "zh": "照教练排的计划练",
+   "en": "Train the plan your coach writes"
+  },
+  "mode.self": {
+   "zh": "没有，我自己练",
+   "en": "No, I train on my own"
+  },
+  "mode.selfHint": {
+   "zh": "自己选动作，记下每一组",
+   "en": "Pick your exercises and log every set"
+  },
+  "mode.rowTitle": {
+   "zh": "训练模式",
+   "en": "Training mode"
+  },
+  "mode.nameCoach": {
+   "zh": "跟教练",
+   "en": "With a coach"
+  },
+  "mode.nameSelf": {
+   "zh": "自己练",
+   "en": "On my own"
+  },
+  "tab.home": {
+   "zh": "首页",
+   "en": "Home"
+  },
+  "tab.exercises": {
+   "zh": "动作",
+   "en": "Exercises"
+  },
+  "tab.history": {
+   "zh": "历史",
+   "en": "History"
+  },
+  "tab.profile": {
+   "zh": "我的",
+   "en": "Me"
+  },
+  "tab.start": {
+   "zh": "开始训练",
+   "en": "Start workout"
+  },
+  "tab.pause": {
+   "zh": "暂停",
+   "en": "Pause"
+  },
+  "tab.resume": {
+   "zh": "继续",
+   "en": "Resume"
+  },
+  "home.today": {
+   "zh": "今天",
+   "en": "Today"
+  },
+  "home.weekCount": {
+   "zh": "本周练了 {n} 次",
+   "en": "{n} workouts this week"
+  },
+  "home.days": {
+   "zh": "训练日",
+   "en": "Workout days"
+  },
+  "home.newDay": {
+   "zh": "新建训练日",
+   "en": "New workout day"
+  },
+  "home.noDays": {
+   "zh": "还没有训练日",
+   "en": "No workout days yet"
+  },
+  "home.daysAgo": {
+   "zh": "{n} 天前",
+   "en": "{n} days ago"
+  },
+  "home.active": {
+   "zh": "正在练",
+   "en": "In progress"
+  },
+  "home.paused": {
+   "zh": "已暂停",
+   "en": "Paused"
+  },
+  "home.total": {
+   "zh": "三项 e1RM 合计",
+   "en": "e1RM total"
+  },
+  "home.last4w": {
+   "zh": "近 4 周",
+   "en": "Last 4 weeks"
+  },
+  "home.deleted": {
+   "zh": "已删除 {name}",
+   "en": "Deleted {name}"
+  },
+  "home.undo": {
+   "zh": "撤销",
+   "en": "Undo"
+  },
+  "home.delete": {
+   "zh": "删除",
+   "en": "Delete"
+  },
+  "home.live": {
+   "zh": "正在训练",
+   "en": "Working out"
+  },
+  "home.back": {
+   "zh": "回到训练",
+   "en": "Back to workout"
+  },
+  "home.rest": {
+   "zh": "休息 {t}",
+   "en": "Rest {t}"
+  },
+  "home.sets": {
+   "zh": "{done}/{all} 组",
+   "en": "{done}/{all} sets"
+  },
+  "home.switched": {
+   "zh": "已换成 {name}",
+   "en": "Switched to {name}"
+  },
+  "dayName.suffix": {
+   "zh": "{x}日",
+   "en": "{x} Day"
+  },
+  "dayName.squat": {
+   "zh": "深蹲",
+   "en": "Squat"
+  },
+  "dayName.bench": {
+   "zh": "卧推",
+   "en": "Bench"
+  },
+  "dayName.deadlift": {
+   "zh": "硬拉",
+   "en": "Deadlift"
+  },
+  "dayName.sbd": {
+   "zh": "三项日",
+   "en": "SBD Day"
+  },
+  "dayName.numbered": {
+   "zh": "训练日 {n}",
+   "en": "Workout {n}"
+  },
+  "picker.title": {
+   "zh": "选动作",
+   "en": "Choose exercises"
+  },
+  "picker.search": {
+   "zh": "搜索动作",
+   "en": "Search exercises"
+  },
+  "picker.filter": {
+   "zh": "筛选",
+   "en": "Filter"
+  },
+  "picker.count": {
+   "zh": "共 {n} 个动作",
+   "en": "{n} exercises"
+  },
+  "picker.frequent": {
+   "zh": "常练",
+   "en": "Frequent"
+  },
+  "picker.all": {
+   "zh": "全部动作",
+   "en": "All exercises"
+  },
+  "picker.secLifts": {
+   "zh": "比赛三项 · 按项",
+   "en": "Competition lifts"
+  },
+  "picker.secLower": {
+   "zh": "辅助 · 下肢",
+   "en": "Accessory · Lower"
+  },
+  "picker.secPush": {
+   "zh": "辅助 · 上肢推",
+   "en": "Accessory · Push"
+  },
+  "picker.secPull": {
+   "zh": "辅助 · 上肢拉",
+   "en": "Accessory · Pull"
+  },
+  "picker.secCore": {
+   "zh": "辅助 · 核心 / 其他",
+   "en": "Accessory · Core / Other"
+  },
+  "picker.timesDone": {
+   "zh": "练过 {n} 次",
+   "en": "Done {n} times"
+  },
+  "picker.added": {
+   "zh": "已加",
+   "en": "Added"
+  },
+  "picker.start": {
+   "zh": "开始 · {n} 个动作",
+   "en": "Start · {n} exercises"
+  },
+  "picker.join": {
+   "zh": "加入 · {n} 个动作",
+   "en": "Add · {n} exercises"
+  },
+  "picker.startEmpty": {
+   "zh": "选好动作再开始",
+   "en": "Choose exercises to start"
+  },
+  "picker.create": {
+   "zh": "建好 · {n} 个动作",
+   "en": "Create · {n} exercises"
+  },
+  "picker.createEmpty": {
+   "zh": "选好动作再建",
+   "en": "Choose exercises to create"
+  },
+  "picker.none": {
+   "zh": "没有「{q}」",
+   "en": "No match for “{q}”"
+  },
+  "picker.tellUs": {
+   "zh": "告诉我们缺这个",
+   "en": "Tell us it’s missing"
+  },
+  "picker.noneFiltered": {
+   "zh": "没有符合的动作",
+   "en": "No matching exercises"
+  },
+  "picker.clearFilter": {
+   "zh": "清掉筛选",
+   "en": "Clear filters"
+  },
+  "picker.reset": {
+   "zh": "重置",
+   "en": "Reset"
+  },
+  "picker.done": {
+   "zh": "完成",
+   "en": "Done"
+  },
+  "picker.equipment": {
+   "zh": "器械",
+   "en": "Equipment"
+  },
+  "picker.allEquipment": {
+   "zh": "全部器械",
+   "en": "All equipment"
+  },
+  "picker.pattern": {
+   "zh": "动作模式",
+   "en": "Movement"
+  },
+  "picker.allPatterns": {
+   "zh": "全部模式",
+   "en": "All movements"
+  },
+  "picker.show": {
+   "zh": "显示 {n} 个动作",
+   "en": "Show {n} exercises"
+  },
+  "picker.elsewhere": {
+   "zh": "这一类没有，看全部 {n} 个",
+   "en": "None here, see all {n}"
+  },
+  "workout.sets": {
+   "zh": "{n} 组",
+   "en": "{n} sets"
+  },
+  "workout.last": {
+   "zh": "上次 {date}",
+   "en": "Last {date}"
+  },
+  "workout.note": {
+   "zh": "备注",
+   "en": "Note"
+  },
+  "workout.addSet": {
+   "zh": "加一组",
+   "en": "Add set"
+  },
+  "workout.history": {
+   "zh": "动作历史",
+   "en": "History"
+  },
+  "workout.addExercise": {
+   "zh": "加动作",
+   "en": "Add exercise"
+  },
+  "workout.noExercise": {
+   "zh": "还没有动作",
+   "en": "No exercises yet"
+  },
+  "workout.notLogged": {
+   "zh": "还没记",
+   "en": "Nothing logged yet"
+  },
+  "workout.warmupMark": {
+   "zh": "热",
+   "en": "W"
+  },
+  "workout.kg": {
+   "zh": "kg",
+   "en": "kg"
+  },
+  "workout.reps": {
+   "zh": "次",
+   "en": "reps"
+  },
+  "workout.optional": {
+   "zh": "选填",
+   "en": "Optional"
+  },
+  "workout.toWarmup": {
+   "zh": "改成热身组",
+   "en": "Make warm-up"
+  },
+  "workout.toWorking": {
+   "zh": "改成正式组",
+   "en": "Make working set"
+  },
+  "workout.fillUp": {
+   "zh": "一键改 向上",
+   "en": "Fill up"
+  },
+  "workout.fillDown": {
+   "zh": "一键改 向下",
+   "en": "Fill down"
+  },
+  "workout.complete": {
+   "zh": "完成",
+   "en": "Done"
+  },
+  "workout.setN": {
+   "zh": "第 {n} 组",
+   "en": "Set {n}"
+  },
+  "workout.warmupSet": {
+   "zh": "热身组",
+   "en": "Warm-up"
+  },
+  "workout.remove": {
+   "zh": "移除",
+   "en": "Remove"
+  },
+  "workout.removed": {
+   "zh": "已移除 {name}",
+   "en": "Removed {name}"
+  },
+  "workout.setDeleted": {
+   "zh": "已删除这一组",
+   "en": "Set deleted"
+  },
+  "workout.finish": {
+   "zh": "完成今日训练",
+   "en": "Finish workout"
+  },
+  "workout.finishPast": {
+   "zh": "完成训练",
+   "en": "Finish workout"
+  },
+  "workout.discard": {
+   "zh": "放弃这次训练",
+   "en": "Discard workout"
+  },
+  "workout.cancel": {
+   "zh": "取消",
+   "en": "Cancel"
+  },
+  "workout.discarded": {
+   "zh": "这次训练没有保存",
+   "en": "Workout not saved"
+  },
+  "workout.fillReps": {
+   "zh": "这组还没填次数",
+   "en": "Enter reps for this set"
+  },
+  "workout.filled": {
+   "zh": "已勾上其余 {n} 组",
+   "en": "Checked off {n} more sets"
+  },
+  "workout.savedVideo": {
+   "zh": "已存到相册",
+   "en": "Saved to Photos"
+  },
+  "workout.retake": {
+   "zh": "重拍",
+   "en": "Retake"
+  },
+  "workout.saveVideo": {
+   "zh": "存到相册",
+   "en": "Save to Photos"
+  },
+  "workout.bodyweight": {
+   "zh": "自重",
+   "en": "Bodyweight"
+  },
+  "workout.sameSets": {
+   "zh": "{n}×{r}　{w} kg",
+   "en": "{n}×{r}  {w} kg"
+  },
+  "workout.mixedSets": {
+   "zh": "{n} 组　最重 {w} kg × {r}",
+   "en": "{n} sets  top {w} kg × {r}"
+  },
+  "finish.title": {
+   "zh": "还有 {n} 组没打勾",
+   "en": "{n} sets not checked off"
+  },
+  "finish.always": {
+   "zh": "以后都默认全部完成",
+   "en": "Always complete all from now on"
+  },
+  "finish.keepGoing": {
+   "zh": "继续训练",
+   "en": "Keep training"
+  },
+  "finish.completeAll": {
+   "zh": "全部完成",
+   "en": "Complete all"
+  },
+  "reward.today": {
+   "zh": "今日训练完成",
+   "en": "Workout complete"
+  },
+  "reward.past": {
+   "zh": "已补记",
+   "en": "Workout logged"
+  },
+  "reward.nth": {
+   "zh": "本周第 {n} 练",
+   "en": "Workout {n} this week"
+  },
+  "reward.exercises": {
+   "zh": "{n} 个动作",
+   "en": "{n} exercises"
+  },
+  "reward.failed": {
+   "zh": "{n} 组失败",
+   "en": "{n} failed"
+  },
+  "reward.reps": {
+   "zh": "{n} 次",
+   "en": "{n} reps"
+  },
+  "reward.pr": {
+   "zh": "{lift} PR {w} kg",
+   "en": "{lift} PR {w} kg"
+  },
+  "reward.report": {
+   "zh": "查看详细报告",
+   "en": "See full report"
+  },
+  "reward.done": {
+   "zh": "完成",
+   "en": "Done"
+  },
+  "reward.autoClose": {
+   "zh": "{n} 秒后自动关闭",
+   "en": "Closes in {n} s"
+  },
+  "review.title": {
+   "zh": "训练回顾",
+   "en": "Workout review"
+  },
+  "review.volume": {
+   "zh": "总容量",
+   "en": "Total volume"
+  },
+  "review.exercises": {
+   "zh": "动作",
+   "en": "Exercises"
+  },
+  "review.sets": {
+   "zh": "组数",
+   "en": "Sets"
+  },
+  "review.reps": {
+   "zh": "总次数",
+   "en": "Total reps"
+  },
+  "review.avgRpe": {
+   "zh": "平均 RPE",
+   "en": "Avg RPE"
+  },
+  "review.minutes": {
+   "zh": "{n} 分钟",
+   "en": "{n} min"
+  },
+  "review.performance": {
+   "zh": "动作表现",
+   "en": "Performance"
+  },
+  "review.top": {
+   "zh": "最重组 {w}kg × {r}",
+   "en": "Top set {w}kg × {r}"
+  },
+  "review.onlyWarmup": {
+   "zh": "只做了热身",
+   "en": "Warm-up only"
+  },
+  "review.vsLast": {
+   "zh": "比上次 {d} kg",
+   "en": "{d} kg vs last"
+  },
+  "review.moreReps": {
+   "zh": "比上次多 {n} 次",
+   "en": "{n} more reps than last"
+  },
+  "review.reflect": {
+   "zh": "训练反思",
+   "en": "Reflection"
+  },
+  "review.goal": {
+   "zh": "本次目标",
+   "en": "Goal"
+  },
+  "review.goalHint": {
+   "zh": "这次训练你想达成什么？",
+   "en": "What did you want from this session?"
+  },
+  "review.achieved": {
+   "zh": "做到了什么",
+   "en": "What went well"
+  },
+  "review.achievedHint": {
+   "zh": "这次训练有哪些收获？",
+   "en": "What did you get out of it?"
+  },
+  "review.improve": {
+   "zh": "可以更好",
+   "en": "What to improve"
+  },
+  "review.improveHint": {
+   "zh": "哪里还能做得更好？",
+   "en": "What could be better?"
+  },
+  "review.close": {
+   "zh": "完成 · 回到首页",
+   "en": "Done · Back to Home"
+  },
+  "history.names": {
+   "zh": "名字",
+   "en": "Names"
+  },
+  "history.moves": {
+   "zh": "动作",
+   "en": "Exercises"
+  },
+  "history.detail": {
+   "zh": "详细",
+   "en": "Details"
+  },
+  "history.list": {
+   "zh": "列表",
+   "en": "List"
+  },
+  "history.stats": {
+   "zh": "统计",
+   "en": "Stats"
+  },
+  "history.today": {
+   "zh": "今天",
+   "en": "Today"
+  },
+  "history.empty": {
+   "zh": "还没有训练记录",
+   "en": "No workouts yet"
+  },
+  "history.start": {
+   "zh": "开始训练",
+   "en": "Start workout"
+  },
+  "history.noneThatDay": {
+   "zh": "没有训练",
+   "en": "No workout"
+  },
+  "history.logDay": {
+   "zh": "补记这天",
+   "en": "Log this day"
+  },
+  "history.close": {
+   "zh": "关闭",
+   "en": "Close"
+  },
+  "history.coachTag": {
+   "zh": "跟教练",
+   "en": "With a coach"
+  },
+  "history.again": {
+   "zh": "再练一次",
+   "en": "Do it again"
+  },
+  "history.resume": {
+   "zh": "接着练",
+   "en": "Keep going"
+  },
+  "history.resumeNamed": {
+   "zh": "接着练{name}",
+   "en": "Continue {name}"
+  },
+  "history.multi": {
+   "zh": "{n} 次训练",
+   "en": "{n} workouts"
+  },
+  "history.setsShort": {
+   "zh": "{n}组",
+   "en": "{n} sets"
+  },
+  "stats.title": {
+   "zh": "训练统计",
+   "en": "Stats"
+  },
+  "stats.month": {
+   "zh": "月",
+   "en": "Month"
+  },
+  "stats.year": {
+   "zh": "年",
+   "en": "Year"
+  },
+  "stats.volume": {
+   "zh": "训练容量",
+   "en": "Volume"
+  },
+  "stats.count": {
+   "zh": "训练次数",
+   "en": "Workouts"
+  },
+  "stats.times": {
+   "zh": "次",
+   "en": ""
+  },
+  "stats.avgTime": {
+   "zh": "平均时长",
+   "en": "Avg duration"
+  },
+  "stats.min": {
+   "zh": "分钟",
+   "en": "min"
+  },
+  "stats.e1rmChange": {
+   "zh": "e1RM 变化",
+   "en": "e1RM change"
+  },
+  "stats.curve": {
+   "zh": "看曲线",
+   "en": "See chart"
+  },
+  "stats.lift": {
+   "zh": "主项",
+   "en": "Lift"
+  },
+  "stats.first": {
+   "zh": "首次",
+   "en": "First"
+  },
+  "stats.lastV": {
+   "zh": "末次",
+   "en": "Last"
+  },
+  "stats.change": {
+   "zh": "变化 kg",
+   "en": "Change kg"
+  },
+  "stats.total": {
+   "zh": "三项合计",
+   "en": "Total"
+  },
+  "stats.weekly": {
+   "zh": "每周明细",
+   "en": "By week"
+  },
+  "stats.monthly": {
+   "zh": "每月明细",
+   "en": "By month"
+  },
+  "stats.date": {
+   "zh": "日期",
+   "en": "Date"
+  },
+  "stats.volumeKg": {
+   "zh": "容量 kg",
+   "en": "Volume kg"
+  },
+  "stats.emptyMonth": {
+   "zh": "这个月没有训练",
+   "en": "No workouts this month"
+  },
+  "stats.emptyYear": {
+   "zh": "这一年没有训练",
+   "en": "No workouts this year"
+  },
+  "trend.total": {
+   "zh": "合计",
+   "en": "Total"
+  },
+  "trend.since": {
+   "zh": "{date}至今 {d} kg",
+   "en": "{d} kg since {date}"
+  },
+  "trend.flat": {
+   "zh": "{date}至今 没变",
+   "en": "No change since {date}"
+  },
+  "trend.best": {
+   "zh": "最好成绩",
+   "en": "Best sets"
+  },
+  "trend.repsN": {
+   "zh": "{n} 次",
+   "en": "{n} reps"
+  },
+  "trend.notYet": {
+   "zh": "还没练",
+   "en": "Not yet"
+  },
+  "trend.prTotalEmpty": {
+   "zh": "三项都填了就有合计",
+   "en": "Fill in all three to see your total"
+  },
+  "trend.e1rmTotalEmpty": {
+   "zh": "三项都练过就有合计",
+   "en": "Train all three to see your total"
+  },
+  "trend.prEmpty": {
+   "zh": "还没有{lift} PR",
+   "en": "No {lift} PR yet"
+  },
+  "trend.e1rmEmpty": {
+   "zh": "还没练过{lift}",
+   "en": "No {lift} logged yet"
+  },
+  "trend.prOne": {
+   "zh": "下次破 PR 就有曲线",
+   "en": "Your next PR starts the chart"
+  },
+  "trend.e1rmOne": {
+   "zh": "再练一次就有曲线",
+   "en": "One more session starts the chart"
+  },
+  "trend.fill": {
+   "zh": "填写",
+   "en": "Add"
+  },
+  "trend.convert": {
+   "zh": "e1RM 换算",
+   "en": "e1RM calculator"
+  },
+  "profile.workouts": {
+   "zh": "训练次数",
+   "en": "Workouts"
+  },
+  "profile.weeks": {
+   "zh": "连续周数",
+   "en": "Week streak"
+  },
+  "profile.weight": {
+   "zh": "总重量 kg",
+   "en": "Total kg"
+  },
+  "profile.feedback": {
+   "zh": "反馈",
+   "en": "Feedback"
+  },
+  "profile.bodyWeight": {
+   "zh": "体重",
+   "en": "Body weight"
+  },
+  "profile.meets": {
+   "zh": "比赛成绩",
+   "en": "Meet results"
+  },
+  "profile.rpeTable": {
+   "zh": "RPE 对照表",
+   "en": "RPE chart"
+  },
+  "profile.export": {
+   "zh": "导出数据",
+   "en": "Export data"
+  },
+  "profile.settings": {
+   "zh": "设置",
+   "en": "Settings"
+  },
+  "profile.terms": {
+   "zh": "名词解释",
+   "en": "Glossary"
+  },
+  "feedback.catalog": {
+   "zh": "动作库",
+   "en": "Exercise library"
+  },
+  "feedback.catalogHint": {
+   "zh": "哪个动作？缺了，还是写错了",
+   "en": "Which exercise? Missing or wrong?"
+  },
+  "feedback.missing": {
+   "zh": "缺少动作：{q}",
+   "en": "Missing exercise: {q}"
+  },
+  "help.allTerms": {
+   "zh": "看全部名词",
+   "en": "See full glossary"
+  },
+  "help.e1rm.title": {
+   "zh": "e1RM · 估算出来的极限",
+   "en": "e1RM · Your estimated max"
+  },
+  "help.e1rm.sub": {
+   "zh": "例：100 kg 做到做不动为止",
+   "en": "Example: 100 kg to failure"
+  },
+  "help.e1rm.row": {
+   "zh": "极限大约 {w} kg",
+   "en": "Max is about {w} kg"
+  },
+  "help.e1rm.foot": {
+   "zh": "会有偏差，只做参考",
+   "en": "An estimate, for reference only"
+  },
+  "help.pr.title": {
+   "zh": "PR · 个人最好成绩",
+   "en": "PR · Personal record"
+  },
+  "help.pr.sub": {
+   "zh": "你真正做起来过的最大重量",
+   "en": "The most you have actually lifted"
+  },
+  "help.pr.before": {
+   "zh": "以前",
+   "en": "Before"
+  },
+  "help.pr.beforeV": {
+   "zh": "最重蹲过 140 kg",
+   "en": "Best squat 140 kg"
+  },
+  "help.pr.now": {
+   "zh": "今天",
+   "en": "Today"
+  },
+  "help.pr.nowV": {
+   "zh": "蹲起来 142.5 kg",
+   "en": "Squatted 142.5 kg"
+  },
+  "help.pr.new": {
+   "zh": "新 PR",
+   "en": "New PR"
+  },
+  "help.pr.newV": {
+   "zh": "142.5 kg",
+   "en": "142.5 kg"
+  },
+  "help.pr.foot": {
+   "zh": "会从记录里自动更新，也可以自己改",
+   "en": "Updates from your log, or edit it yourself"
+  },
+  "help.volume.title": {
+   "zh": "容量 · 一共举了多重",
+   "en": "Volume · Total weight lifted"
+  },
+  "help.volume.sub": {
+   "zh": "重量 × 次数，全部加起来",
+   "en": "Weight × reps, added up"
+  },
+  "help.volume.one": {
+   "zh": "1 组",
+   "en": "1 set"
+  },
+  "help.volume.oneV": {
+   "zh": "100 kg × 5 次 = 500 kg",
+   "en": "100 kg × 5 reps = 500 kg"
+  },
+  "help.volume.four": {
+   "zh": "4 组",
+   "en": "4 sets"
+  },
+  "help.volume.fourV": {
+   "zh": "500 kg × 4 = 2000 kg",
+   "en": "500 kg × 4 = 2000 kg"
+  },
+  "help.volume.foot": {
+   "zh": "热身组不算",
+   "en": "Warm-ups don’t count"
+  }
+ },
+ "terms": [
+  {
+   "title": {
+    "zh": "英文缩写",
+    "en": "Abbreviations"
+   },
+   "items": [
+    {
+     "name": {
+      "zh": "RPE",
+      "en": "RPE"
+     },
+     "full": {
+      "zh": "Rating of Perceived Exertion · 自觉用力程度",
+      "en": "Rating of Perceived Exertion"
+     },
+     "text": {
+      "zh": "这组有多吃力，满分 10，越高越吃力。",
+      "en": "How hard a set felt, out of 10."
+     },
+     "example": {
+      "zh": "10 是做不动了，9 是还剩 1 次，8 是还剩 2 次。估不准没关系，选最接近的就行。",
+      "en": "10 is all you had, 9 is 1 rep left, 8 is 2 reps left. Not sure? Pick the closest."
+     }
+    },
+    {
+     "name": {
+      "zh": "1RM",
+      "en": "1RM"
+     },
+     "full": {
+      "zh": "One-Repetition Maximum · 单次最大重量",
+      "en": "One-Repetition Maximum"
+     },
+     "text": {
+      "zh": "只能做起来 1 次的最大重量，也就是你的极限。",
+      "en": "The most weight you can lift once."
+     },
+     "example": {
+      "zh": "最重能蹲 150 kg，蹲 1 次，深蹲 1RM 就是 150。",
+      "en": "If you can squat 150 kg for 1 rep, your squat 1RM is 150."
+     }
+    },
+    {
+     "name": {
+      "zh": "e1RM",
+      "en": "e1RM"
+     },
+     "full": {
+      "zh": "Estimated One-Repetition Maximum · 估算的单次最大重量",
+      "en": "Estimated One-Repetition Maximum"
+     },
+     "text": {
+      "zh": "根据你平时做的组，估算出来的极限。",
+      "en": "Your max, estimated from your regular sets."
+     },
+     "example": {
+      "zh": "会有偏差，只做参考。",
+      "en": "An estimate, for reference only."
+     }
+    },
+    {
+     "name": {
+      "zh": "PR",
+      "en": "PR"
+     },
+     "full": {
+      "zh": "Personal Record · 个人最好成绩",
+      "en": "Personal Record"
+     },
+     "text": {
+      "zh": "你真正做起来过的最大重量。",
+      "en": "The most weight you have actually lifted."
+     },
+     "example": {
+      "zh": "以前最重蹲 140，今天蹲了 142.5，就是新的 PR。App 会从记录里自动更新，也可以自己改。",
+      "en": "Your best squat was 140 and today you hit 142.5: that’s a new PR. It updates from your log, or edit it yourself."
+     }
+    }
+   ]
+  },
+  {
+   "title": {
+    "zh": "记录训练",
+    "en": "Logging"
+   },
+   "items": [
+    {
+     "name": {
+      "zh": "组和次",
+      "en": "Sets and reps"
+     },
+     "full": null,
+     "text": {
+      "zh": "一口气连着做完，叫一组；一组里做了几下，就是几次。",
+      "en": "A set is done in one go; reps are how many lifts are in it."
+     },
+     "example": {
+      "zh": "4×5 就是做 4 组，每组 5 次。",
+      "en": "4×5 means 4 sets of 5 reps."
+     }
+    },
+    {
+     "name": {
+      "zh": "热身组",
+      "en": "Warm-up set"
+     },
+     "full": null,
+     "text": {
+      "zh": "正式练之前，用轻一点的重量先做几组。",
+      "en": "Lighter sets before the real work."
+     },
+     "example": {
+      "zh": "不算进组数和容量。",
+      "en": "Not counted in sets or volume."
+     }
+    },
+    {
+     "name": {
+      "zh": "正式组",
+      "en": "Working set"
+     },
+     "full": null,
+     "text": {
+      "zh": "真正算数的训练组。",
+      "en": "The sets that count."
+     },
+     "example": {
+      "zh": "1、2、3 这些带数字的就是。",
+      "en": "The numbered ones: 1, 2, 3."
+     }
+    },
+    {
+     "name": {
+      "zh": "重量",
+      "en": "Weight"
+     },
+     "full": null,
+     "text": {
+      "zh": "杠铃动作要把杆的重量也算进去。",
+      "en": "For barbell lifts, include the bar."
+     },
+     "example": {
+      "zh": "标准杠铃杆是 20 kg，两边各挂一片 20，就写 60。",
+      "en": "A standard bar is 20 kg. With one 20 on each side, log 60."
+     }
+    },
+    {
+     "name": {
+      "zh": "容量",
+      "en": "Volume"
+     },
+     "full": null,
+     "text": {
+      "zh": "每组的重量乘次数，全部加起来。",
+      "en": "Weight times reps for every set, added up."
+     },
+     "example": {
+      "zh": "100 kg 做 5 次是 500 kg，做 4 组就是 2000 kg。",
+      "en": "100 kg for 5 reps is 500 kg; 4 sets make 2000 kg."
+     }
+    },
+    {
+     "name": {
+      "zh": "训练日",
+      "en": "Workout day"
+     },
+     "full": null,
+     "text": {
+      "zh": "把一次要练的动作存在一起，起个名字，下次点一下就能开始。",
+      "en": "A saved group of exercises with a name, ready to start in one tap."
+     },
+     "example": {
+      "zh": "深蹲卧推日里有深蹲和卧推。",
+      "en": "Squat Bench Day has squat and bench."
+     }
+    }
+   ]
+  },
+  {
+   "title": {
+    "zh": "动作",
+    "en": "Exercises"
+   },
+   "items": [
+    {
+     "name": {
+      "zh": "三大项",
+      "en": "The big three"
+     },
+     "full": null,
+     "text": {
+      "zh": "力量举比赛比的三个动作：深蹲、卧推、硬拉。",
+      "en": "The three powerlifting lifts: squat, bench press and deadlift."
+     },
+     "example": null
+    },
+    {
+     "name": {
+      "zh": "三项合计",
+      "en": "Total"
+     },
+     "full": null,
+     "text": {
+      "zh": "深蹲、卧推、硬拉的最大重量加在一起。",
+      "en": "Your best squat, bench and deadlift added together."
+     },
+     "example": {
+      "zh": "140 + 95 + 170 = 405 kg。",
+      "en": "140 + 95 + 170 = 405 kg."
+     }
+    },
+    {
+     "name": {
+      "zh": "深蹲族、卧推族、硬拉族",
+      "en": "Squat, bench and deadlift families"
+     },
+     "full": null,
+     "text": {
+      "zh": "这个动作，加上它的各种变化做法。",
+      "en": "The lift plus all its variations."
+     },
+     "example": {
+      "zh": "暂停深蹲、前蹲都在深蹲族里。",
+      "en": "Paused squats and front squats are in the squat family."
+     }
+    },
+    {
+     "name": {
+      "zh": "辅助动作",
+      "en": "Accessories"
+     },
+     "full": null,
+     "text": {
+      "zh": "三大项以外的动作，用来练到更多肌肉、补弱的地方。",
+      "en": "Everything outside the big three, for more muscle and weak points."
+     },
+     "example": {
+      "zh": "腿举、划船、弯举。",
+      "en": "Leg press, rows, curls."
+     }
+    },
+    {
+     "name": {
+      "zh": "竞技深蹲、竞技卧推",
+      "en": "Competition squat and bench"
+     },
+     "full": null,
+     "text": {
+      "zh": "按比赛标准做的深蹲和卧推。",
+      "en": "Squat and bench done to competition standard."
+     },
+     "example": null
+    },
+    {
+     "name": {
+      "zh": "传统硬拉",
+      "en": "Conventional deadlift"
+     },
+     "full": null,
+     "text": {
+      "zh": "双脚大约与髋同宽，手握在腿的外侧。",
+      "en": "Feet about hip-width, hands outside your legs."
+     },
+     "example": null
+    },
+    {
+     "name": {
+      "zh": "相扑硬拉",
+      "en": "Sumo deadlift"
+     },
+     "full": null,
+     "text": {
+      "zh": "双脚站得很宽，手握在两腿中间。",
+      "en": "Wide stance, hands between your legs."
+     },
+     "example": null
+    }
+   ]
+  }
+ ]
+}
