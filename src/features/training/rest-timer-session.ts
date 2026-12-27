@@ -91,6 +91,25 @@ export class RestTimerSession {
     this.sync();
     this.publish();
   }
+  /** Restore a locally owned timer without starting a second rest or emitting a plan event. */
+  restore(saved: { end: number; total: number; body: string; trigger: number } | null) {
+    if (!saved || saved.end <= this.now()) {
+      if (this.endAt !== null) this.close();
+      return;
+    }
+    if (this.endAt === saved.end && this.triggerSetId === String(saved.trigger)) return;
+    this.endAt = saved.end;
+    this.triggerSetId = String(saved.trigger);
+    this.body = saved.body;
+    this.total = saved.total;
+    this.doneAt = null;
+    this.lastRemaining = this.remainingSeconds();
+    this.sync();
+    this.publish();
+  }
+  deadline() {
+    return this.endAt === null ? null : { end: this.endAt, total: this.total };
+  }
   close() {
     this.triggerSetId = null;
     this.endAt = null;

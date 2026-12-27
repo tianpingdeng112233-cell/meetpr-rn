@@ -1,3 +1,5 @@
+import { SelfSession } from '@/features/self-train/Session';
+import { useSelfRoute } from '@/features/self-train/context';
 import { PermissionNoticeHost } from '@/features/permissions/PermissionNotice';
 import { useQueryClient } from '@tanstack/react-query';
 import { WebPageModal } from '@/navigation/WebPageModal';
@@ -43,7 +45,7 @@ import { PlanNotificationSession } from '@/features/notifications/PlanNotificati
 import { TrainingReminderSession } from '@/features/settings/TrainingReminderSession';
 import { AndroidUpdateSession } from '@/features/updates/AndroidUpdateSession';
 import { LaunchSplash } from '@/features/launch/LaunchSplash';
-import { useLaunchReady } from '@/features/launch/launch-ready';
+import { useLaunchReady, useReportBindGateLaunchState } from '@/features/launch/launch-ready';
 import { QueryProvider } from '@/api/query';
 import { canUseCoachApp, isStudentRole } from '@/api/auth';
 import { useSessionStore } from '@/api/session';
@@ -70,6 +72,7 @@ function RootNavigator() {
   const user = useSessionStore((state) => state.user);
   const bootstrapped = useSessionStore((state) => state.bootstrapped);
 
+  const route = useSelfRoute();
   const isCoach = status === 'authenticated' && canUseCoachApp(user?.role);
   const isStudent = bootstrapped && status === 'authenticated' && isStudentRole(user?.role);
 
@@ -95,7 +98,12 @@ function RootNavigator() {
         <Stack.Screen name="(coach)" />
       </Stack.Protected>
       <Stack.Protected guard={isStudent}>
-        <Stack.Screen name="(student)" />
+        <Stack.Protected guard={route === 'self'}>
+          <Stack.Screen name="(self-train)" />
+        </Stack.Protected>
+        <Stack.Protected guard={route !== 'self' && route !== 'loading'}>
+          <Stack.Screen name="(student)" />
+        </Stack.Protected>
         <Stack.Screen name="training-history" />
         <Stack.Screen name="profile/about" />
         <Stack.Screen name="profile/health" />
@@ -150,7 +158,13 @@ function StudentNavigation({ children }: PropsWithChildren) {
   return <>{!shell && <LiveSessions />}{children}</>;
 }
 
+function SelfNavigation({ children }: PropsWithChildren) {
+  useReportBindGateLaunchState(false);
+  return <><LiveSessions />{children}</>;
+}
+
 function NavigationLayout({ children }: PropsWithChildren) {
+  const route = useSelfRoute();
   const client = useQueryClient();
   const user = useSessionStore(state => state.user);
   const authenticated = useSessionStore(state => state.bootstrapped && state.status === 'authenticated');
@@ -165,6 +179,8 @@ function NavigationLayout({ children }: PropsWithChildren) {
     return () => listener.remove();
   }, [client, owner]);
   if (!authenticated || !user) return children;
+  if (route === 'loading') return null;
+  if (route === 'self') return <SelfNavigation key={user.id}>{children}</SelfNavigation>;
   const content = <StudentNavigation key={user.id}>{children}</StudentNavigation>;
   return user.role === 'coached_student'
     ? <BindGate key={user.id} studentId={user.id} client={client}>{content}</BindGate> : content;
@@ -258,10 +274,9 @@ function ThemedRoot({ reportLaunch, skipSplash }: LaunchProps) {
       <QueryProvider>
         <StatusBar style={scheme === 'light' ? 'dark' : 'light'} />
         <StartupOverlayContext.Provider value={!splashGone || !privacyChecked || privacyNoticeVisible || updateBlocked}>
-          <BadgeCaptureHost><RootNavigator /></BadgeCaptureHost>
+          <SelfSession><BadgeCaptureHost><RootNavigator /></BadgeCaptureHost><PermissionNotices /></SelfSession>
         </StartupOverlayContext.Provider>
         <TrainingReminderSession />
-        <PermissionNotices />
         <Toast />
         {BUILD_TRACK === 'global' && <PrivacyNoticeSheet
           onConfirmed={() => setNoticeRequired(false)}

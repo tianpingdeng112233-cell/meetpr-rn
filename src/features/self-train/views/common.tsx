@@ -1,0 +1,132 @@
+import Icon from '@expo/vector-icons/MaterialCommunityIcons';
+import { useEffect, useState, type ReactNode, type ComponentProps } from 'react';
+import { View, Text, Pressable, StyleSheet, type TextStyle, type ViewStyle } from 'react-native';
+import { font, useColors } from '@/design';
+import { exerciseDisplayName, getLocale } from '@/i18n';
+import { autoName } from '../calculations';
+import type { Catalog } from '../history';
+import type { Workout } from '../engine';
+export { Icon };
+export const layout = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  page: { padding: 18, gap: 12, paddingBottom: 30 },
+  middle: { alignItems: 'center', justifyContent: 'center' },
+  button: {
+    minHeight: 52,
+    borderWidth: 1.3,
+    borderRadius: 28,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 7,
+  },
+});
+export function Label({
+  children,
+  size = 15,
+  bold,
+  mono,
+  color,
+  style,
+  lines,
+}: {
+  children: ReactNode;
+  size?: number;
+  bold?: boolean;
+  mono?: boolean;
+  color?: string;
+  style?: TextStyle;
+  lines?: number;
+}) {
+  const c = useColors();
+  return (
+    <Text
+      numberOfLines={lines}
+      style={[
+        mono ? font.mono(size, bold ? 'bold' : 'medium') : font.body(size, bold ? 'bold' : 'regular'),
+        { color: color ?? c.textPrimary, flexShrink: 1 },
+        style,
+      ]}
+    >
+      {children}
+    </Text>
+  );
+}
+export function Panel({ children, style }: { children: ReactNode; style?: ViewStyle }) {
+  const c = useColors();
+  return (
+    <View style={[{ backgroundColor: c.surfaceCard, borderRadius: 16, padding: 16, gap: 8 }, style]}>
+      {children}
+    </View>
+  );
+}
+export function ActionButton({
+  title,
+  onPress,
+  id,
+  icon,
+  secondary,
+  style,
+  disabled,
+}: {
+  title: string;
+  onPress: () => void;
+  id?: string;
+  icon?: ComponentProps<typeof Icon>['name'];
+  secondary?: boolean;
+  style?: ViewStyle;
+  disabled?: boolean;
+}) {
+  const c = useColors();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      disabled={disabled}
+      accessibilityLabel={title}
+      testID={id}
+      onPress={onPress}
+      style={({ pressed }) => [
+        layout.button,
+        {
+          opacity: disabled ? 0.45 : pressed ? 0.72 : 1,
+          borderColor: secondary ? c.borderDefault : c.gold500,
+          backgroundColor: secondary ? c.surfaceCard : c.selfAction,
+        },
+        style,
+      ]}
+    >
+      {icon && <Icon name={icon} size={20} color={c.finishInk} />}
+      <Label size={16} bold color={secondary ? c.textPrimary : c.finishInk} style={{ textAlign: 'center' }}>
+        {title}
+      </Label>
+    </Pressable>
+  );
+}
+export function useNow() {
+  const [now, set] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => set(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}
+export function dateText(date: string, weekday = false) {
+  return new Date(date + 'T12:00:00').toLocaleDateString(getLocale(), {
+    month: 'short',
+    day: 'numeric',
+    weekday: weekday ? 'short' : undefined,
+  });
+}
+export const exerciseTitle = (catalog: Catalog, id: string) =>
+  catalog[id] ? exerciseDisplayName(catalog[id]) : '—';
+export function titleOf(w: Workout, catalog: Catalog) {
+  return w.name || autoName(w.exercises.map((e) => catalog[e.exercise_id]).filter(Boolean));
+}
+export function progress(w: Workout) {
+  const sets = w.exercises.flatMap((e) => e.sets).filter((s) => !s.is_warmup);
+  const done = sets.filter((s) => s.completed_at).length;
+  return { done, all: sets.length, width: `${(100 * done) / Math.max(1, sets.length)}%` as const };
+}
+export type Notice = { message: string; switching?: boolean; undo?: () => void };

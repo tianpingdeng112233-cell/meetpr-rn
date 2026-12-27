@@ -1,5 +1,5 @@
 import * as ImagePicker from 'expo-image-picker';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useRef, useState } from 'react';
 import { Image, KeyboardAvoidingView, ScrollView, Text, TextInput, ToastAndroid, View } from 'react-native';
 import { feedbackCategories } from '@/api/domains/student-feedback';
@@ -14,10 +14,11 @@ import { t } from '@/i18n';
 export default function FeedbackPage() {
   const router = useRouter();
   const colors = useColors();
+  const { missing } = useLocalSearchParams<{missing?: string}>();
   const form = useFeedback(() => {
     router.back();
     ToastAndroid.show(t('compliance.sent'), ToastAndroid.LONG);
-  });
+  }, missing);
   const pickingRef = useRef(false);
   const [picking, setPicking] = useState(false);
   const remaining = 3 - form.screenshots.length;
@@ -40,13 +41,13 @@ export default function FeedbackPage() {
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: spacing.pageHorizontal, gap: spacing.md }}>
       <SettingsSectionTitle>{t('compliance.type')}</SettingsSectionTitle>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-        {feedbackCategories.map(category => <PreferenceChip key={category} disabled={form.pending} label={t(`compliance.${category}`)}
+        {feedbackCategories.map(category => <PreferenceChip key={category} disabled={form.pending} label={category === 'catalog' ? t('self.feedback.catalog') : t(`compliance.${category}`)}
           selected={category === form.category} onPress={() => form.setCategory(category)} />)}
       </View>
       <SettingsSectionTitle>{t('compliance.description')}</SettingsSectionTitle>
       <MyProfileGroupCard><View style={{ padding: spacing.base }}>
         <TextInput multiline maxLength={500} editable={!form.pending} value={form.message} onChangeText={form.setMessage}
-          accessibilityLabel={t('compliance.description')} placeholder={t('compliance.placeholder')} placeholderTextColor={colors.textMuted}
+          accessibilityLabel={t('compliance.description')} placeholder={t(form.category === 'catalog' ? 'self.feedback.catalogHint' : 'compliance.placeholder')} placeholderTextColor={colors.textMuted}
           style={{ minHeight: 108, textAlignVertical: 'top', ...font.body(16), color: colors.textPrimary }} />
         <Text style={{ textAlign: 'right', ...font.mono(12), color: colors.textMuted }}>{form.message.length} / 500</Text>
       </View></MyProfileGroupCard>

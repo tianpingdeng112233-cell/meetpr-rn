@@ -11,6 +11,7 @@ import { font, radius, spacing } from './tokens';
 
 type NumberPadProps = {
   header?: (text: string) => ReactNode;
+  commitTestID?: string;
   disabled?: boolean;
   field: NumberPadField;
   initialValue: string;
@@ -120,11 +121,11 @@ export const NumberPad = forwardRef<NumberPadHandle, NumberPadProps>(function Nu
       </View>
       <View ref={panel} onLayout={onPanelLayout ? () => panel.current?.measureInWindow((_x, top, _width, height) => onPanelLayout(top, height)) : undefined}
         style={{ padding: 16, paddingBottom: 22, gap: 12, backgroundColor: colors.surfaceCard, borderTopLeftRadius: radius.modal, borderTopRightRadius: radius.modal }}>
-        <View style={{ flexDirection: 'row', alignItems: 'baseline' }}>
+        {props.header ? props.header(text) : <View style={{ flexDirection: 'row', alignItems: 'baseline' }}>
           <Text style={{ ...font.body(14, 'semibold'), color: colors.textPrimary, marginRight: 'auto', paddingRight: 16 }}>{effortKind}</Text>
           <Text numberOfLines={1} ellipsizeMode="tail" style={{ ...font.body(12), color: colors.textSecondary, flexShrink: 1 }}>{props.exerciseName}</Text>
           <Text numberOfLines={1} style={{ ...font.body(12), color: colors.textSecondary, flexShrink: 0 }}>{contextText}</Text>
-        </View>
+        </View>}
         <View style={{ flexDirection: 'row', gap: 3 }}>
           {(props.effortKind === 'rir' ? [0, 1, 2, 3, 4, 5] : [6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10]).map(value => {
             const selected = !!props.effortText && Number(props.effortText) === value;
@@ -141,7 +142,7 @@ export const NumberPad = forwardRef<NumberPadHandle, NumberPadProps>(function Nu
             {functionKey(t('training.pad.addSet'), props.onAddSet, undefined, props.addSetDisabled)}
             {functionKey(t('training.pad.fillUp'), () => props.onFill('up'), t('training.pad.up'))}
             {functionKey(t('training.pad.fillDown'), () => props.onFill('down'), t('training.pad.down'))}
-            <Pressable accessibilityRole="button" accessibilityLabel={commitTitle} onPress={props.onCommit}
+            <Pressable accessibilityRole="button" testID={props.commitTestID} accessibilityLabel={commitTitle} onPress={props.onCommit}
               style={{ height: 52, borderRadius: radius.control, backgroundColor: colors.success, alignItems: 'center', justifyContent: 'center' }}>
               <Text style={{ ...font.body(14, 'semibold'), color: colors.inkOnCTAFill }}>{`✓ ${commitTitle}`}</Text>
             </Pressable>

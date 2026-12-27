@@ -1,5 +1,6 @@
+import { SelfContext } from '@/features/self-train/context';
 import { UnbindCoachRow } from './UnbindCoachRow';
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, ToastAndroid } from 'react-native';
 import { File, Paths } from 'expo-file-system';
 import { BUILD_TRACK } from '@/config/build-track';
@@ -76,22 +77,25 @@ function DeleteAccountScreen({ onClose }: { onClose: () => void }) {
     <AppButton variant="danger" label={t(busy ? 'student.accountSecuritySheets.copy011' : 'student.accountSecuritySheets.copy012')} disabled={word !== required || busy} onPress={() => void submit()} />
   </ProfileModal>;
 }
-function ExportDataSheet({ studentId, onClose }: { studentId: string; onClose: () => void }) {
+export function ExportDataSheet({ studentId, onClose }: { studentId: string; onClose: () => void }) {
+  const self = useContext(SelfContext);
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [attempt, setAttempt] = useState(0);
   const [sharing, setSharing] = useState(false);
   const file = useRef<File | null>(null);
   useEffect(() => {
     let active = true;
-    void Promise.all([setsRepository.range(studentId, { from: '1970-01-01', to: '9999-12-31', scope: 'all' }), exercisesRepository.list()]).then(([{ logs }, { exercises }]) => {
+    void Promise.all([setsRepository.range(studentId, { from: '1970-01-01', to: '9999-12-31', scope: 'all' }), exercisesRepository.list(), self?.snapshot().available ? self.pull() : undefined]).then(([{ logs }, { exercises }]) => {
       if (!active || useSessionStore.getState().user?.id !== studentId) return;
       const output = new File(Paths.cache, csvFileName());
       output.create({ overwrite: true });
-      output.write(trainingLogCSV(logs, new Map(exercises.map((exercise) => [exercise.id, exercise]))));
+      const data = self?.snapshot();
+      const names = new Map([...Object.values(data?.catalog ?? {}), ...exercises].map(exercise => [exercise.id, exercise]));
+      output.write(trainingLogCSV(logs, names, data ? [...Object.values(data.workouts), ...(data.active ? [data.active] : [])] : []));
       file.current = output; setState('ready');
     }).catch(() => { if (active) setState('failed'); });
     return () => { active = false; if (file.current?.exists) file.current.delete(); file.current = null; };
-  }, [studentId, attempt]);
+  }, [studentId, attempt, self]);
   const share = async () => {
     if (!file.current || sharing) return;
     setSharing(true);

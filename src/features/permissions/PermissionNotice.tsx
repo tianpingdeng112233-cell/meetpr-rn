@@ -1,3 +1,4 @@
+import { useSelfRoute } from '@/features/self-train/context';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useEffect, type ComponentProps } from 'react';
 import { AppState, Modal, Text, View } from 'react-native';
@@ -11,6 +12,7 @@ const icons: Record<PermissionNoticeKind, ComponentProps<typeof MaterialCommunit
 };
 
 export function PermissionNoticeHost() {
+  const route = useSelfRoute();
   const notice = useNotice(state => state.notice);
   const colors = useColors();
   useEffect(() => {
@@ -26,7 +28,7 @@ export function PermissionNoticeHost() {
         <View style={{ flexDirection: 'row', gap: spacing.xs }}>{icons[notice.kind].map(icon =>
           <MaterialCommunityIcons key={icon} name={icon} size={28} color={colors.gold500} />)}</View>
         <Text accessibilityRole="header" style={{ ...font.body(20, 'bold'), color: colors.textPrimary }}>{t(`compliance.${notice.kind}.title`)}</Text>
-        <Text style={{ ...font.body(15), color: colors.textSecondary }}>{t(`compliance.${notice.kind}.body`)}</Text>
+        <Text style={{ ...font.body(15), color: colors.textSecondary }}>{notice.kind === 'record' && route === 'self' ? t('self.record.body') : t(`compliance.${notice.kind}.body`)}</Text>
         <AppButton label={t('compliance.continue')} onPress={() => notice.finish(true)} />
         <AppButton label={t('compliance.later')} variant="secondary" onPress={() => notice.finish(false)} />
       </View>

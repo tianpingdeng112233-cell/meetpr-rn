@@ -71,6 +71,8 @@ type Props = Omit<RestTarget, "exerciseName"> & {
   top?: number;
   bottom?: number;
   completionSignal?: number;
+  savedRest?: Parameters<RestTimerSession["restore"]>[0];
+  onDeadline?: (deadline: ReturnType<RestTimerSession["deadline"]>) => void;
 };
 
 function timerContext({ dayId, exerciseId, accessory }: RestContext) {
@@ -136,7 +138,7 @@ export function RestTimer({
   onBusyChange,
   top = 0,
   bottom = 94,
-  completionSignal = 0,
+  completionSignal = 0, savedRest, onDeadline,
 }: Props) {
   const shellBlocked = useContext(StartupOverlayContext);
   const available = visible && !startupBlocked && !shellBlocked;
@@ -175,6 +177,8 @@ export function RestTimer({
   const [session] = useState(
     () => new RestTimerSession(restTimerNotifications),
   );
+  const deadlineListener = useRef(onDeadline);
+  useEffect(() => { deadlineListener.current = onDeadline; }, [onDeadline]);
   const [snapshot, setSnapshot] = useState(() => session.snapshot());
   const [scale] = useState(() => new Animated.Value(1));
   const dragging = useRef(false);
@@ -293,7 +297,9 @@ export function RestTimer({
     };
     const change = (state: string) => {
       setAppActive(state === "active");
+      const previous = session.deadline();
       session.setActive(state === "active", restNotificationPermission());
+      if (previous?.end !== session.deadline()?.end) deadlineListener.current?.(session.deadline());
       update();
     };
     change(AppState.currentState ?? "active");
@@ -315,6 +321,9 @@ export function RestTimer({
     session.completeToday();
   }, [completionSignal, session]);
 
+  useEffect(() => {
+    if (savedRest !== undefined) session.restore(savedRest);
+  }, [session, savedRest]);
   const context = timerContext({ dayId, exerciseId, accessory });
   const start = useCallback(
     (target: RestTarget, setId: string) => {
@@ -374,10 +383,12 @@ export function RestTimer({
   };
   const adjust = (delta: number) => {
     session.adjust(delta);
+    onDeadline?.(session.deadline());
     setSnapshot(session.snapshot());
   };
   const stop = () => {
     session.stop();
+    onDeadline?.(null);
     setSnapshot(session.snapshot());
     setExpanded(false);
   };

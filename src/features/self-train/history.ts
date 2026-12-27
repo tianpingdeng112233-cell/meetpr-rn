@@ -1,0 +1,154 @@
+import type { Exercise } from '@/api/domains/exercises';
+import type { SetLog } from '@/api/domains/sets';
+import type { PrEntry } from '@/api/domains/self-train';
+import { resolveCompetitionLiftFamily } from '@/domain/e1rm/competition-lift-resolver';
+import { E1RM_POLICY } from '@/domain/e1rm/constants';
+import type { LiftFamily } from '@/domain/e1rm/types';
+import { localDateText } from '@/domain/plan/workout-date-policy';
+import { t, canonicalExerciseName } from '@/i18n';
+import { estimate, replay, rolling, type LiftPoints, type PrEvent } from './calculations';
+import { checked, start, type Workout, type Row, type Move } from './engine';
+
+export type Catalog = Record<string, Exercise>;
+export function newest(a: Workout, b: Workout) {
+  return b.workout_date.localeCompare(a.workout_date) || Date.parse(b.started_at) - Date.parse(a.started_at);
+}
+export function coachedHistory(logs: SetLog[]) {
+  const days = new Map<string, Workout>();
+  for (const log of [...logs].sort(
+    (a, b) => Date.parse(a.logged_at) - Date.parse(b.logged_at) || a.set_index - b.set_index,
+  )) {
+    if (!log.completed || log.assumed || log.filled_by) continue;
+    const date = log.logged_date;
+    let w = days.get(date);
+    if (!w) {
+      w = start('coach-' + date, [], Date.parse(log.logged_at), []);
+      w.coached = true;
+      w.workout_date = date;
+      days.set(date, w);
+    }
+    w.finished_at = w.ended_at = log.logged_at;
+    let exercise = w.exercises.find((e) => e.exercise_id === log.exercise_id);
+    if (!exercise) {
+      exercise = { exercise_id: log.exercise_id, note: null, sets: [] };
+      w.exercises.push(exercise);
+    }
+    exercise.sets.push({
+      key: w.nextKey++,
+      is_warmup: !!log.is_warmup,
+      weight_kg: log.weight_kg === null ? null : Number(log.weight_kg),
+      reps: log.failed ? 0 : log.reps,
+      rpe: log.rpe === null ? null : Number(log.rpe),
+      completed_at: log.logged_at,
+    });
+  }
+  return [...days.values()].sort(newest);
+}
+export function prLift(e?: Exercise): LiftFamily | null {
+  if (!e || e.created_by_coach_id) return null;
+  switch (canonicalExerciseName(e)) {
+    case t('self.exercise.0', [], 'zh'):
+      return 'squat';
+    case t('self.exercise.1', [], 'zh'):
+      return 'bench';
+    case t('self.exercise.2', [], 'zh'):
+      return 'deadlift';
+    default:
+      return null;
+  }
+}
+function eventTime(w: Workout, s: Row) {
+  return w.backfilled || w.coached ? new Date(w.workout_date + 'T23:59:59.999').toISOString() : s.completed_at!;
+}
+export const successful = (s: Row) => !!s.completed_at && !s.is_warmup && !!s.reps && !!s.weight_kg;
+export function records(workouts: Workout[], catalog: Catalog, entries: PrEntry[], lift: LiftFamily) {
+  const events: PrEvent[] = entries
+    .filter((p) => p.lift === lift)
+    .map((p) => ({ manual: p.weight_kg, date: p.entry_date, at: p.recorded_at }));
+  for (const w of workouts)
+    for (const e of w.exercises)
+      if (prLift(catalog[e.exercise_id]) === lift)
+        for (const s of e.sets.filter(successful))
+          events.push({ at: eventTime(w, s), date: w.workout_date, record: s.weight_kg! });
+  return replay(events);
+}
+export function manualEntry(
+  entries: PrEntry[],
+  workouts: Workout[],
+  lift: LiftFamily,
+  kg: number,
+  at: string,
+  id: string,
+): PrEntry {
+  const date = localDateText(new Date(at));
+  const previous = entries
+    .filter((p) => p.lift === lift && p.entry_date === date)
+    .sort((a, b) => Date.parse(b.recorded_at) - Date.parse(a.recorded_at))[0];
+  const reuse =
+    previous &&
+    !workouts.some((w) =>
+      checked(w).some((s) => {
+        const time = Date.parse(eventTime(w, s));
+        return time > Date.parse(previous.recorded_at) && time <= Date.parse(at);
+      }),
+    );
+  return {
+    id: reuse ? previous.id : id,
+    lift,
+    weight_kg: Math.min(999, Math.max(0, kg)),
+    recorded_at: at,
+    entry_date: date,
+  };
+}
+export function brokenPR(move: Move, prior: Workout[], catalog: Catalog, entries: PrEntry[]) {
+  const exercise = catalog[move.exercise_id];
+  if (!exercise?.main_lift_family) return false;
+  const lift = prLift(exercise);
+  const before = lift
+    ? records(prior, catalog, entries, lift).current
+    : Math.max(
+        0,
+        ...prior.flatMap((w) =>
+          w.exercises
+            .filter((e) => e.exercise_id === exercise.id)
+            .flatMap((e) => e.sets.filter(successful).map((s) => s.weight_kg!)),
+        ),
+      );
+  return !!before && move.sets.some((s) => successful(s) && s.weight_kg! > before);
+}
+export function estimates(workouts: Workout[], catalog: Catalog) {
+  const points: LiftPoints = { squat: [], bench: [], deadlift: [] };
+  const candidates: { date: string; at: string; family: LiftFamily; value: number }[] = [];
+  for (const w of workouts)
+    for (const move of w.exercises) {
+      const e = catalog[move.exercise_id];
+      if (!e) continue;
+      const stance = e.competition_stance;
+      const family = resolveCompetitionLiftFamily(
+        {
+          mainLiftFamily: e.main_lift_family,
+          isCompetitionLift: e.is_competition_lift,
+          competitionStance:
+            stance === 'low_bar' || stance === 'high_bar' || stance === 'conventional' || stance === 'sumo'
+              ? stance
+              : null,
+        },
+        null,
+      );
+      if (!family) continue;
+      for (const s of move.sets.filter(successful)) {
+        const value = estimate({ family, weight: s.weight_kg!, reps: s.reps!, rpe: s.rpe, failed: false });
+        if (value) candidates.push({ date: w.workout_date, at: eventTime(w, s), family, value });
+      }
+    }
+  for (const { date, family, value } of candidates.sort(
+    (a, b) => a.date.localeCompare(b.date) || Date.parse(a.at) - Date.parse(b.at),
+  )) {
+    const best = rolling(points, date)[family];
+    if (best && value > best * (1 + E1RM_POLICY.softJump)) continue;
+    const last = points[family].at(-1);
+    if (last?.[0] === date) last[1] = Math.max(Number(last[1]), value);
+    else points[family].push([date, value]);
+  }
+  return points;
+}

@@ -1,3 +1,4 @@
+import { ModeRow } from '@/features/self-train/views/Mode';
 import { useUnboundShell, shellCoachName } from '@/navigation/unbound-shell';
 import { RefreshControl, ScrollView, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -37,6 +38,7 @@ export function MyProfileScreen({ editSection, onEditClose }: { editSection?: 'b
         highlighted={!profile.isError && injuryConsent(profile.data).status === 'pending'}
         value={profile.isError ? '' : profile.data === null ? t('student.myProfileV3Presentation.copy010') : values.health}
         onPress={() => router.push('/profile/health')} />}
+      <ModeRow />
       <ProgressMenuRow icon="tune-variant" title={t('student.rn.profile.settings')} value="" onPress={() => router.push('/profile/settings')} />
     </View>
     {profile.isError ? <Pressable accessibilityRole="button" onPress={() => void profile.refetch()}><ProfileText>{t('student.myProfileView.copy002')}</ProfileText></Pressable> : null}

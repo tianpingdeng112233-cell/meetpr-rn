@@ -1,3 +1,4 @@
+import { SelfContext, useSelfValue } from '@/features/self-train/context';
 import { useContext, useState } from 'react';
 import { Alert, Text, ToastAndroid, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -33,6 +34,8 @@ function SettingsSwitch({ label, on, disabled, onChange }: { label: string; on: 
 }
 function PreferenceRows({ studentId, trainingDays }: { studentId: string; trainingDays?: readonly string[] | null }) {
   const [page, setPage] = useState<'reminder' | null>(null);
+  const self = useContext(SelfContext);
+  const selfEnabled = useSelfValue(s => s.mode === 'self' ? !s.always : undefined);
   const finish = useFinishReminder(studentId);
   const weight = useDailyWeight(studentId);
   const colors = useColors();
@@ -50,8 +53,8 @@ function PreferenceRows({ studentId, trainingDays }: { studentId: string; traini
     <MyProfileDivider inset />
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 8 }}>
       <Text style={{ flex: 1, ...font.body(15, 'semibold'), color: colors.textPrimary }}>{t('training.finish.reminder')}</Text>
-      <SettingsSwitch label={t('training.finish.reminder')} on={finish.enabled} disabled={finish.loading || finish.save.isPending}
-        onChange={value => finish.save.mutate(value)} />
+      <SettingsSwitch label={t('training.finish.reminder')} on={selfEnabled ?? finish.enabled} disabled={selfEnabled === undefined && (finish.loading || finish.save.isPending)}
+        onChange={value => selfEnabled === undefined ? finish.save.mutate(value) : void self?.setAlways(!value)} />
     </View>
     {finish.save.isError && <Text accessibilityRole="alert" style={{ ...font.body(13), color: colors.danger }}>{t('student.myProfileViewModel.copy002')}</Text>}
     {page === 'reminder' ? <TrainingReminderSettingsScreen studentId={studentId} initial={reminder.settings} onClose={() => setPage(null)} /> : null}

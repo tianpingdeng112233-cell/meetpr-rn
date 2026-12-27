@@ -1,3 +1,5 @@
+import { useContext } from 'react';
+import { SelfContext, useSelfValue } from '@/features/self-train/context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useUnboundShell } from '@/navigation/unbound-shell';
 import { weekDatesFor } from '../week-dates';
@@ -38,9 +40,12 @@ function LiveSignOut({ studentId, ...props }: SignOutActionProps & { studentId: 
     upload={() => queue.sendNow(undefined, true)} />;
 }
 
-function SignOut({ studentId, count, checkPending, upload, Trigger, onSignOut }: SignOutActionProps & {
+function SignOut({ studentId, count: coachedCount, checkPending, upload, Trigger, onSignOut }: SignOutActionProps & {
   studentId: string; count: number; checkPending: () => Promise<boolean>; upload?: () => void;
 }) {
+  const self = useContext(SelfContext);
+  const selfCount = useSelfValue(s => Object.keys(s.pending).length) ?? 0;
+  const count = coachedCount + selfCount;
   const client = useQueryClient();
   const [visible, setVisible] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -68,12 +73,12 @@ function SignOut({ studentId, count, checkPending, upload, Trigger, onSignOut }:
   const cancel = () => { setUploading(false); setVisible(false); };
   const request = () => {
     if (loggingOut.current) return;
-    void checkPending().then(pending => { if (pending) setVisible(true); else return logout(); }).catch(() => setVisible(true));
+    void checkPending().then(pending => { if (pending || selfCount) setVisible(true); else return logout(); }).catch(() => setVisible(true));
   };
   return <>
     {Trigger ? <Trigger request={request} /> : <AppButton variant="secondary" icon="logout" label={t('student.myProfileView.copy013')} disabled={busy} onPress={request} />}
     {visible ? <PendingSetsDialog count={count} uploading={uploading} cancel={cancel} body={t('student.setSync.logoutBody')}
-      uploadLabel={t('student.setSync.uploadLogout')} onUpload={upload && (() => { setUploading(true); upload(); })} skip={() => void logout()} /> : null}
+      uploadLabel={t('student.setSync.uploadLogout')} onUpload={upload && (() => { setUploading(true); void self?.flush(); upload(); })} skip={() => void logout()} /> : null}
   </>;
 }
 

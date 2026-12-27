@@ -1,0 +1,100 @@
+import { expect, jest, test } from '@jest/globals';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { CameraView } from 'expo-camera';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { ThemeProvider } from '@/design';
+import { setLocaleOverride, t } from '@/i18n';
+import { saveReplayVideo, saveRecordingVideo } from '../../training/video-upload/gallery-save';
+import { deleteLocalVideo } from '../../training/video-upload/native';
+import { SelfStore } from '../store';
+import { SelfContext } from '../context';
+import { SelfRoot } from '../views/SelfRoot';
+import { demoState } from '../demo';
+
+jest.mock('@react-native-async-storage/async-storage', () =>
+  jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'),
+);
+jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn() }) }));
+jest.mock('react-native-video', () => 'Video');
+jest.mock('react-native-compressor', () => ({}));
+jest.mock('@expo/vector-icons/MaterialCommunityIcons', () => 'Icon');
+jest.mock('expo-keep-awake', () => ({
+  activateKeepAwakeAsync: async () => {},
+  deactivateKeepAwake: async () => {},
+}));
+jest.mock('expo-camera', () => {
+  const React = jest.requireActual<typeof import('react')>('react');
+  return {
+    Camera: {
+      getCameraPermissionsAsync: async () => ({ granted: true }),
+      getMicrophonePermissionsAsync: async () => ({ granted: true }),
+    },
+    CameraView: React.forwardRef(function CameraView(_, ref) {
+      React.useImperativeHandle(ref, () => ({
+        recordAsync: async () => ({ uri: 'file:///self.mp4' }),
+        stopRecording: jest.fn(),
+      }));
+      return null;
+    }),
+  };
+});
+jest.mock('../../training/video-upload/native', () => ({
+  deleteLocalVideo: jest.fn(),
+  localVideoSize: () => 100,
+}));
+jest.mock('../../training/video-upload/gallery-save', () => ({
+  galleryPermission: async () => true,
+  saveReplayVideo: jest.fn(async () => undefined),
+  saveRecordingVideo: jest.fn(),
+}));
+jest.mock('@/features/video-player/BadgeCaptureHost', () => ({ useBadgeCapture: () => jest.fn() }));
+test('warm-up recording uses only badge export, retake deletes the source and saving marks the row', async () => {
+  setLocaleOverride('zh');
+  const store = new SelfStore('cam', AsyncStorage, undefined, demoState('regular'));
+  await store.ready;
+  let tree!: ReactTestRenderer;
+  try {
+    await act(async () => {
+      tree = create(
+        <ThemeProvider>
+          <SelfContext.Provider value={store}>
+            <SelfRoot />
+          </SelfContext.Provider>
+        </ThemeProvider>,
+      );
+    });
+    const tap = async (id: string) =>
+      act(async () => {
+        await tree.root.findByProps({ testID: id }).props.onPress();
+      });
+    await tap('play-demo25');
+    await tap('camera-0');
+    const record = async () => {
+      await act(async () => tree.root.findByType(CameraView).props.onCameraReady());
+      await act(async () => {
+        tree.root
+          .findAll(
+            (x) => x.props.accessibilityLabel === t('student.cameraRecorderComponents.copy004') && x.props.onPress,
+          )[0]
+          .props.onPress();
+      });
+    };
+    await record();
+    await tap('self.workout.retake');
+    expect(deleteLocalVideo).toHaveBeenCalledWith('file:///self.mp4');
+    await record();
+    await tap('self.workout.saveVideo');
+    expect(saveReplayVideo).toHaveBeenCalledWith(
+      'file:///self.mp4',
+      expect.objectContaining({ weightKg: 100, reps: 5 }),
+      expect.any(Function),
+      expect.any(Function),
+    );
+    expect(saveRecordingVideo).not.toHaveBeenCalled();
+    expect(store.snapshot().active?.exercises[0].sets[0]).toMatchObject({ is_warmup: true, saved: true });
+  } finally {
+    await act(async () => tree?.unmount());
+    store.stop();
+    setLocaleOverride();
+  }
+});

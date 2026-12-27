@@ -13,7 +13,7 @@ import type { WorkoutCompletionPresentation } from './completion-presentation';
 const reviewDelay = 820;
 
 /** Medal geometry is shared by the animated and reduced-motion terminal frame. */
-function CelebrationMedal() {
+export function CelebrationMedal() {
   const colors = useColors();
   const id = useId();
   return (
