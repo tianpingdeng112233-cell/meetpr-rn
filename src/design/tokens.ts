@@ -4,6 +4,15 @@ import { fontNames } from './fonts';
 
 /** DesignSystem v3, iOS release/1.0 @ 202e95db. */
 export const palette = {
+  softGoldButton: { light: '#FFF1D2', dark: '#402E15' },
+  pickerMuted: { light: '#8A909B', dark: '#A1A1AA' },
+  pickerSelected: { light: '#FFFAF4', dark: '#2C2116' },
+  pickerTray: { light: '#FBF1E3', dark: '#362919' },
+  calendarLine: { light: '#E1E4E8', dark: '#343438' },
+  calendarLabel: { light: '#FCE3BD', dark: '#553716' },
+  calendarInk: { light: '#7C3A05', dark: '#FFE0AD' },
+  calendarMove: { light: '#F1F2F5', dark: '#232328' },
+  calendarOutline: { light: '#B9BEC7', dark: '#74747C' },
   rpeLit: { light: 'rgb(58,58,64)', dark: 'rgb(138,138,142)' },
   rpeUnlit: { light: 'rgb(209,211,214)', dark: 'rgb(44,44,46)' },
   rpeTickLabel: { light: 'rgb(82,82,82)', dark: 'rgb(82,82,82)' },
