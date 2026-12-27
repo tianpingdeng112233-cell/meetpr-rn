@@ -10,7 +10,7 @@ import { setLocaleOverride, t } from '@/i18n';
 import { day, set } from '@/domain/plan/test-fixtures';
 import type { Exercise } from '@/api/domains/exercises';
 import type { SetLog } from '@/api/domains/sets';
-import { synthesizeDrafts, addStudentExercise } from '../drafts';
+import { synthesizeDrafts, addStudentExercises } from '../drafts';
 import { AccessoryLogCard, column, type AccessoryEdits } from '../AccessoryLogCard';
 import { EffortToggleLabel } from '../EffortToggleLabel';
 import { WorkoutBody } from '../WorkoutBody';
@@ -246,7 +246,7 @@ test('inline completion vibrates once immediately; cancellation and disabled row
 
 test('student-added card records inline with a day-bound adhoc request and offers no video or complete-all', async () => {
   const save = jest.fn(async () => {});
-  const draft = addStudentExercise(planDay, 'curl', [])!;
+  const draft = addStudentExercises(planDay, ['curl'], [])![0];
   await act(async () => { renderer = create(<WorkoutBody exercises={[]} drafts={[draft]} editable recording startLoading={false} onStart={() => {}}
     suggestionForDraft={() => ({ suggestion: null, reason: null })} historyLogs={[]} onAccessorySave={save}
     studentId="student" onRecord={onRecord} onVideo={() => {}} onToggleComplete={() => {}} resolveExerciseMetadata={() => ({ name: 'Curl', rawFamily: null, competitionFamily: null, exerciseType: 'accessory' })} />); });
@@ -286,7 +286,7 @@ test('inline drafts survive switching cards and preserve values in both days', a
   function Cards() {
     const [selected, select] = useState('a'); switchDay = select;
     const [values, setValues] = useState<AccessoryEdits>({});
-    const draft = addStudentExercise(day(selected), 'curl', [])!;
+    const draft = addStudentExercises(day(selected), ['curl'], [])![0];
     return <AccessoryLogCard key={selected} drafts={[draft]} previousLogs={[]} unit="kg" studentId="student" onRecord={() => {}} inlineEdits={{ values, onChange: (id, value) => setValues(current => ({ ...current, [id]: value })) }} />;
   }
   await act(async () => { renderer = create(<Cards />); });

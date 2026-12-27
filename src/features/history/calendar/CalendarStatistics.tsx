@@ -48,7 +48,7 @@ export function CalendarStatistics({ studentId, model, data, date, scope, today,
   return <Screen>
     <PageBar title={t('student.calendar.statsHeading')} onBack={onBack} />
     <View style={[styles.between, { paddingHorizontal: 18, paddingVertical: 10 }]}>
-      <PeriodPicker stats date={period} scope={range} select={setPeriod} />
+      <PeriodPicker date={period} scope={range} select={setPeriod} />
       <ScopeSwitch scope={range} change={setRange} />
     </View>
     <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 13, paddingBottom: 20, gap: 12 }}>

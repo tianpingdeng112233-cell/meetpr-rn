@@ -1,3 +1,5 @@
+import { historySetRange } from '@/features/history/summary-model';
+import { historyOffline, useHistoryCache } from '@/features/history/history-cache';
 import { studentScope, studentAction } from '@/analytics/student-action';
 import { meetListKey } from '@/api/domains/meet-results';
 import { MeetReminder } from '@/features/meet-results/MeetEntries';
@@ -28,9 +30,9 @@ import { weekDateLabel } from './week-date-label';
 import { StartupOverlayContext } from '@/navigation/startup-overlay';
 import { PlanNoticeDialog } from './PlanNoticeDialog';
 import { resumePlanNotices, usePlanNotice } from './use-plan-notice';
-import { WeekDateIntro, WeekDatePill, useWeekDateIntro } from './WeekDateControls';
+import { TrainingIntroDialog, WeekDatePill, useTrainingIntro } from './WeekDateControls';
 import { mondayOf, trainingDateTargets, trainingWeekStrip, type CalendarPage } from '@/domain/plan/week-strip';
-import { dayRange, localDateText } from '@/domain/plan/workout-date-policy';
+import { localDateText } from '@/domain/plan/workout-date-policy';
 import { ExerciseNoteSheet } from '@/features/chat/ExerciseNoteSheet';
 import { StudentEmptyState } from './StudentEmptyState';
 import { studentEmptyState } from './student-empty-state';
@@ -53,7 +55,7 @@ import { isLocalSetId } from './set-sync/queue';
 import { onSyncedDayCompletion, useSetSync } from './set-sync/runtime';
 import { SetSyncCompletionControl } from './set-sync/SetSyncCompletionControl';
 import { logsForPlan, saveWorkoutSnapshot, useWorkoutSnapshot } from './set-sync/workout-snapshot';
-import { StudentExercisePicker } from './StudentExercisePicker';
+import { AddExercises } from './AddExercises';
 import { useReducedMotion } from '@/design/useReducedMotion';
 import { useFinishReminder } from '@/features/settings/finish-reminder';
 import { needsSetResult, setProgress } from './exercise-progress';
@@ -80,7 +82,7 @@ import { localNoon } from './quick-log';
 import { workoutCompletionPresentation, type CompletionReference } from './completion-presentation';
 import { DayCompletionBanner, FinishConfirmation, WorkoutCompletionFlowView, type WorkoutCompletionFlowPhase } from './CompletionControls';
 import { HISTORY_WEIGHT_PREFILL_ENABLED, TRAINING_LIMITS } from './constants';
-import { addExtraDraft, addWarmupDraft, addStudentExercise, addStudentSet, studentAddedDrafts, synthesizeDrafts } from './drafts';
+import { addExtraDraft, addWarmupDraft, addStudentExercises, addStudentSet, studentAddedDrafts, synthesizeDrafts } from './drafts';
 import { recordTrainingSetE1RM } from './e1rm-live';
 import { createExerciseMetadataResolver, exerciseTitle } from './exercise-metadata';
 import { LoadGeneration } from './load-generation';
@@ -402,13 +404,13 @@ export function TodayWorkoutView() {
 
   const reduced = useReducedMotion();
   // Undefined means the current visit is still loading. Null is an explicit collapse.
-  const [expansion, setExpansion] = useState<{ key: string; id?: string | null; provisional?: boolean; reveal?: { inset: number; animated: boolean } }>({ key: reviewKey });
+  const [expansion, setExpansion] = useState<{ key: string; id?: string | null; provisional?: boolean; reveal?: { inset: number; animated: boolean; alignTop?: boolean } }>({ key: reviewKey });
   if (expansion.key !== reviewKey) setExpansion({ key: reviewKey });
-  const expand = (id: string | null, reveal = false) => setExpansion(current => current.key === reviewKey
-    ? { key: reviewKey, id, reveal: reveal ? { inset: completionDockHeight, animated: !reduced } : undefined } : current);
+  const expand = (id: string | null, reveal: boolean | 'top' = false) => setExpansion(current => current.key === reviewKey
+    ? { key: reviewKey, id, reveal: reveal ? { alignTop: reveal === 'top', inset: completionDockHeight, animated: !reduced } : undefined } : current);
   useEffect(() => {
     if (!expansion.reveal || !expansion.id) return;
-    const { inset, animated } = expansion.reveal;
+    const { inset, animated, alignTop } = expansion.reveal;
     const title = exerciseTitles.current.get(expansion.id);
     const scroll = workoutScroll.current;
     const content = workoutContent.current;
@@ -423,7 +425,7 @@ export function TodayWorkoutView() {
       title.measureInWindow((_x, y, _width, height) => {
         if (!active || !height) return;
         viewport.measureInWindow((_left, top, _w, h) => {
-          if (!active || (y >= top && y + height <= top + h - inset)) return;
+          if (!active || (!alignTop && y >= top && y + height <= top + h - inset)) return;
           title.measureLayout(content, (_x, contentY) => {
             if (!active) return;
             if (userScrolling.current) afterScroll.current = schedule;
@@ -464,9 +466,13 @@ export function TodayWorkoutView() {
     reviewState.key === reviewKey && reviewState.status === 'loaded';
   const historyQuery = useSetLogs(
     studentId,
-    { from: '1970-01-01', to: localDateText(dayRange(today).end), scope: 'all' },
-    Boolean(plan),
+    historySetRange(clockNow),
+    Boolean(plan) || binding.data?.bind_request?.status === 'accepted',
   );
+  const savedHistory = useHistoryCache(studentId, historyQuery.data?.logs, historyOffline(historyQuery));
+  const pickerHistory = useMemo(() => pickerVisible
+    ? overlaySetLogs(historyQuery.data?.logs ?? savedHistory ?? serverLogs ?? [], syncSnapshot) : [],
+  [pickerVisible, historyQuery.data?.logs, savedHistory, serverLogs, syncSnapshot]);
   const upsert = useUpsertSetLog();
   const completion = useDayCompletion(plan?.id ?? '');
   const submitCompletion = completion.mutateAsync;
@@ -500,6 +506,12 @@ export function TodayWorkoutView() {
   const synthesizedIDs = new Set(synthesizedDrafts.map(draft => draft.stableSetId));
   synthesizedDrafts.push(...Object.values({ ...syncSnapshot.drafts, ...draftOverrides }).filter(draft => draft.kind && draft.exercise.plan_day_id === selectedDayID && !synthesizedIDs.has(draft.stableSetId) && (syncSnapshot.drafts?.[draft.stableSetId] || (!syncSnapshot.pending.some(entry => entry.stableSetId === draft.stableSetId && entry.remove) && !syncSnapshot.confirmed[draft.stableSetId]?.remove)) &&
     (draft.kind === 'added' || planDay?.exercises.some(exercise => exercise.id === draft.exercise.id))));
+  const order = selectedDayID && syncSnapshot.addedOrder?.[selectedDayID];
+  if (order) {
+    const positions = new Map(order.map((id, index) => [id, index]));
+    const position = (draft: WorkoutSetDraft) => draft.kind === 'added' ? positions.get(draft.exercise.exercise_id) ?? order.length : -1;
+    synthesizedDrafts.sort((a, b) => position(a) - position(b));
+  }
   const effortChoices = useEffortChoices(studentId, synthesizedDrafts.map(row => row.exercise.exercise_id));
   const rememberEffort = (row: WorkoutSetDraft) => effortChoices.remember(row.exercise.exercise_id, row.effortKind ?? 'rpe');
   const baseDrafts = synthesizedDrafts.map(draft => {
@@ -1574,7 +1586,11 @@ export function TodayWorkoutView() {
       planQuery.isSuccess && planQuery.fetchStatus === 'idle' ? planQuery.data : undefined,
     eligible: safeForIntro,
   });
-  const intro = useWeekDateIntro(dates, canMove && safeForIntro && !binding.isPending, planNotice.deferIntro);
+  const returning = bond?.status === 'accepted' && !bond.ended_at && binding.isSuccess && !binding.isFetching &&
+    historyQuery.isFetchedAfterMount && historyQuery.isSuccess && historyQuery.fetchStatus === 'idle' && syncReadyOwner === studentId
+    ? historyQuery.data.logs.some(row => row.student_id === studentId) || syncSnapshot.pending.some(entry => !entry.remove)
+    : undefined;
+  const intro = useTrainingIntro(dates, safeForIntro && !binding.isPending, planNotice.deferIntro, canMove, returning);
   const backToCurrent = () => {
     if (dayLocked) return;
     editor.close();
@@ -1699,7 +1715,7 @@ export function TodayWorkoutView() {
             dates.state.setState({ receipt: saved ? receipt : t('weekDates.localError') });
           });
         }} />}
-      {intro.visible && <WeekDateIntro dismiss={() => { planNotice.pauseAfterIntro(); intro.dismiss(); }} />}
+      {intro.visible && <TrainingIntroDialog history={intro.history} dismiss={() => { planNotice.pauseAfterIntro(); intro.dismiss(); }} />}
       {stickyCompletion && !editor.editing ? <View testID="workout-completion-dock"
         onLayout={event => setCompletionDockHeight(event.nativeEvent.layout.height)}
         style={{ position: 'absolute', left: 0, right: 0, bottom: 0,
@@ -1721,12 +1737,25 @@ export function TodayWorkoutView() {
       </View> : null}
       {noteRow && binding.data?.bind_request?.status === 'accepted' ? <ExerciseNoteSheet phase={phase} studentId={studentId} coachId={binding.data.bind_request.coach_id}
         reference={{ v: 1, exercise_name: exerciseTitle(resolveExerciseMetadata(noteRow.exercise.exercise_id)), day_date: noteRow.sourceLog?.logged_date ?? today, plan_day_id: noteRow.exercise.plan_day_id, plan_exercise_id: noteRow.kind === 'added' ? null : noteRow.exercise.id, exercise_id: noteRow.exercise.exercise_id }} onClose={() => setNoteRow(null)} /> : null}
-      {pickerVisible && editable && planDay ? <StudentExercisePicker planned={planDay.exercises.map(exercise => exercise.exercise_id)} added={liveDrafts.filter(draft => draft.kind === 'added').map(draft => draft.exercise.exercise_id)} onClose={() => setPickerVisible(false)} onSelect={exerciseId => {
-        if (availableLogs.some(log => log.adhoc && log.exercise_id === exerciseId && log.logged_date === today && log.plan_day_id && log.plan_day_id !== planDay.id)) { showToast(t('student.added.dayConflict')); return; }
-        if (rowsLocked.current) return;
-        const draft = addStudentExercise(planDay, exerciseId, liveDrafts);
-        if (draft) { setDraftOverrides(current => ({ ...current, [draft.stableSetId]: draft })); void setSyncQueue.saveDraft(draft); setPickerVisible(false); }
-      }} /> : null}
+      {pickerVisible && editable && planDay ? <AddExercises key={reviewKey} exercises={catalog}
+        loading={catalogPending} onRetry={catalogQuery.isError && !catalog.length ? () => void catalogQuery.refetch() : undefined}
+        history={pickerHistory} days={plan?.days}
+        planned={planDay.exercises.map(exercise => exercise.exercise_id)}
+        added={[...liveDrafts.filter(draft => draft.kind === 'added').map(draft => draft.exercise.exercise_id),
+          ...availableLogs.filter(log => log.adhoc && log.logged_date === today).map(log => log.exercise_id)]}
+        onClose={() => setPickerVisible(false)} onConfirm={async ids => {
+          if (rowsLocked.current) return;
+          const batch = addStudentExercises(planDay, ids, liveDrafts);
+          if (!batch || availableLogs.some(log => log.adhoc && ids.includes(log.exercise_id) && log.logged_date === today)) {
+            Alert.alert(t('student.added.alreadyAdded'));
+            return;
+          }
+          await setSyncQueue.saveDraftBatch(batch,
+            liveDrafts.filter(row => row.kind === 'added').map(row => row.exercise.exercise_id));
+          setPickerVisible(false);
+          setAdvance(undefined);
+          expand(batch[0].exercise.id, 'top');
+        }} /> : null}
       {!replay && completionPhase && !filling && reviewLoaded && planDay && plan ? (
         <WorkoutCompletionFlowView
           key={reviewKey}

@@ -1,3 +1,4 @@
+import { TrainingAddButton } from './TrainingAddButton';
 import { hasLiveWeight } from './suggestion-gating';
 import { allowsHistoricalWeight } from './accessory-history-weight';
 import { EffortHelpButton } from './EffortHelpButton';
@@ -267,10 +268,7 @@ export function AllDayBody({ warmupEntry, titleRef, keepNoteOpen, swipeOffer, on
             {note(highlighted ? 'open' : 'done')}
             {editable && added ? <Pressable style={{ minHeight: 48, justifyContent: 'center' }} onPress={() => onRemoveExercise(block.exercise)}><Text style={{ color: colors.danger }}>{t('student.added.remove')}</Text></Pressable> : null}
             {editable && !block.exercise.id.startsWith('added:') ? <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <Pressable accessibilityRole="button" accessibilityLabel={t(warmups.length >= 5 ? 'training.warmup.limit' : 'training.warmup.add')} disabled={warmups.length >= 5}
-                accessibilityState={{ disabled: warmups.length >= 5 }} onPress={() => onAddWarmup?.(block.exercise)} style={{ minHeight: 48, justifyContent: 'center' }}>
-                <Text style={{ ...font.body(13, 'semibold'), color: warmups.length >= 5 ? colors.textMuted : colors.goldText }}>{warmups.length >= 5 ? t('training.warmup.limit') : `＋ ${t('training.warmup.add')}`}</Text>
-              </Pressable>
+              <TrainingAddButton kind="warmup" disabled={warmups.length >= 5} onPress={() => onAddWarmup?.(block.exercise)} />
               {onNote && block.rows[0] ? <Pressable accessibilityRole="button" ref={entry=>noteEntry?.(block.rows[0],entry)} onLayout={measureNoteEntries} accessibilityLabel={t('training.allDay.note', [name])} onPress={() => onNote(block.rows[0])} style={{ alignItems: 'center', justifyContent: 'center', minWidth: 48, minHeight: 48 }}><MaterialCommunityIcons name="message-outline" size={16} color={colors.textSecondary} /></Pressable> : null}
             </View> : null}
             <GestureHandlerRootView style={{}}>
@@ -404,7 +402,7 @@ export function AllDayBody({ warmupEntry, titleRef, keepNoteOpen, swipeOffer, on
             </View>
             </GestureHandlerRootView>
             {editable ? <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <Pressable accessibilityRole="button" accessibilityLabel={`＋ ${t('student.added.addSet')}`} style={{ minHeight: 48, justifyContent: 'center' }} onPress={() => onAddSet(block.exercise)}><Text style={{ ...font.body(13, 'semibold'), color: colors.goldText }}>{`＋ ${t('student.added.addSet')}`}</Text></Pressable>
+              <TrainingAddButton kind="set" onPress={() => onAddSet(block.exercise)} />
               {onNote && block.rows[0] && block.exercise.id.startsWith('added:') ? <Pressable accessibilityRole="button" ref={entry=>noteEntry?.(block.rows[0],entry)} onLayout={measureNoteEntries} accessibilityLabel={t('training.allDay.note', [name])} onPress={() => onNote(block.rows[0])} style={{ alignItems: 'center', justifyContent: 'center', minWidth: 48, minHeight: 48 }}><MaterialCommunityIcons name="message-outline" size={16} color={colors.textSecondary} /></Pressable> : null}
             </View> : null}
           </> : null}
@@ -416,7 +414,7 @@ export function AllDayBody({ warmupEntry, titleRef, keepNoteOpen, swipeOffer, on
       </CompletedVideoGroup>;
     })}
     </View>
-    {editable ? <Pressable accessibilityRole="button" onPress={onAddExercise} style={{ minHeight: 48, justifyContent: 'center', alignItems: 'center' }}><Text style={{ color: colors.goldText, ...font.body(14) }}>{t('student.added.addExercise')}</Text></Pressable> : null}
+    {editable ? <TrainingAddButton kind="exercise" onPress={onAddExercise} /> : null}
 
   </>;
   return editable ? body : <CompletedVideoReplayProvider studentId={studentId} onVideoActivity={onVideoActivity}>{body}</CompletedVideoReplayProvider>;

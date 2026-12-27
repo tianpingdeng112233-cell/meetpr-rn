@@ -1,3 +1,5 @@
+import { cacheDirectory, copyAsync } from 'expo-file-system/legacy';
+import { Image } from 'react-native';
 import { UploadInitiateRequestSchema, type Attachment } from '@/api/domains/uploads';
 import { CreateVideoMarkerSchema, type VideoMarker } from '@/api/domains/video-markers';
 import type { SetLog } from '@/api/domains/sets';
@@ -53,6 +55,15 @@ export async function uploadDemoParts(fileUri: string, partUrls: readonly { part
   return results.sort((a, b) => a.part_number - b.part_number);
 }
 
+export function seedDemoVideos(logs: readonly SetLog[]) {
+  for (const { ready_video_id: id, id: set_log_id, logged_at, student_id } of logs) {
+    if (!id) continue;
+    uploads.set(id, { ready: true, attachment: { id, kind: 'set_video', owner_id: student_id, set_log_id, oss_key: 'demo/' + id,
+      filename: 'base.mp4', part_count: 1, content_type: 'video/mp4', size_bytes: 66897, actual_size_bytes: 66897, source_plan_id: null,
+      source_coach_id: null, is_unlinked_explicit: false, status: 'ready', created_at: logged_at, updated_at: logged_at } });
+  }
+}
+
 export function demoVideos(logs: readonly SetLog[], exercises: readonly Exercise[]) {
   return [...uploads.values()].filter(upload => upload.ready && upload.attachment.kind === 'set_video').map(({ attachment }) => {
     const log = logs.find(log => log.id === attachment.set_log_id);
@@ -65,7 +76,7 @@ export function demoVideos(logs: readonly SetLog[], exercises: readonly Exercise
 }
 
 /** Undefined means the method/path is not implemented; the caller emits its normal 404. */
-export function uploadRoute(route: string, method: string, body: unknown, studentId: string, coachId: string, nextId: () => string) {
+export async function uploadRoute(route: string, method: string, body: unknown, studentId: string, coachId: string, nextId: () => string) {
   const now = new Date().toISOString();
   if (route === '/uploads/initiate' && method === 'POST') {
     const input = UploadInitiateRequestSchema.parse(body);
@@ -89,6 +100,16 @@ export function uploadRoute(route: string, method: string, body: unknown, studen
       if (!upload.localUri) return { status: 409, payload: { error: 'ATTACHMENT_NOT_READY' } };
       upload.ready = true;
       return { status: 200, payload: upload.attachment };
+    }
+    if (action === 'url' && method === 'GET' && upload.ready && !upload.localUri) {
+      const uri = Image.resolveAssetSource(require('../../modules/training-video/android/src/test/resources/base.mp4')).uri;
+      // Metro supplies a URL. An installed Android package supplies a raw resource name.
+      if (uri.includes('://')) upload.localUri = uri;
+      else {
+        const to = cacheDirectory + 'demo-training.mp4';
+        await copyAsync({ from: uri, to });
+        upload.localUri = to;
+      }
     }
     if (action === 'url' && method === 'GET') return upload.ready && upload.localUri
       ? { status: 200, payload: { url: upload.localUri, expires_in: 900 } }

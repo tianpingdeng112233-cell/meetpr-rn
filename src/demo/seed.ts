@@ -1,3 +1,4 @@
+import { seedCoachedHistory } from './coached-history';
 import type { BodyWeightRecord } from '@/api/domains/body-weights';
 import type { User } from '@/api/auth';
 import type { Exercise } from '@/api/domains/exercises';
@@ -26,7 +27,7 @@ export type DemoMessage = {
 };
 
 /** Synthetic wire DTOs. Every date except the athlete's birthday follows the supplied local day. */
-export function buildDemoSeed(today: string) {
+export function buildDemoSeed(today: string, { coachedHistoryDemo = false } = {}) {
   let serial = 1;
   const id = () => demoId(serial++);
   const choice = process.env.EXPO_PUBLIC_DEMO_FINISH_LATER;
@@ -233,7 +234,10 @@ export function buildDemoSeed(today: string) {
     const squat = day.exercises.some(row => row.is_main_lift && row.exercise_id === exercises[0].id);
     day.warmup = { keys: ['general', squat ? 'squat' : 'bench'], done_at: i < index ? day.completed_at ?? timestamp : null };
   }
-  return { user, coach, profile, grant, exercises, plan, upcoming, logs, binding, feedback, conversation, messages, bodyWeights, notice, finishLater };
+  const coachedHistory = coachedHistoryDemo && !finishLater && !notice && !rpeRange && !weekDates
+    ? seedCoachedHistory(plan, logs, exercises, id, d => offsetDate(today, d - 27)) : undefined;
+  if (coachedHistory === 'unbound') { binding.status = 'cancelled'; binding.ended_at = timestamp; }
+  return { coachedHistory, user, coach, profile, grant, exercises, plan, upcoming, logs, binding, feedback, conversation, messages, bodyWeights, notice, finishLater };
 }
 
 // The prototype's W4 and W5. Keep actual training dates relative to the local 04:00 boundary.

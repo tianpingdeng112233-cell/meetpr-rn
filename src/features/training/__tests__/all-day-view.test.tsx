@@ -41,7 +41,7 @@ import * as trainingConstants from '../constants';
 import { RestTimer, type RestTimerHandle } from '../RestTimer';
 import * as restNotifications from '../rest-timer-notification';
 import { AllDayBody } from '../AllDayBody';
-import { StudentExercisePicker } from '../StudentExercisePicker';
+import { ExercisePicker } from '@/features/exercise-picker';
 import { FinishWorkoutButton } from '../FinishWorkoutButton';
 import { DayCompletionBanner, WorkoutCompletionFlowView } from '../CompletionControls';
 import { VideoAttachmentControls } from '../video-upload/VideoAttachmentControls';
@@ -647,11 +647,11 @@ test('acceptance 16: W2 can be edited, checked and completed while W1 remains un
   const pressText = async (label: string) => {
     await act(async () => renderer.root.findAll(node => node.props.onPress && node.findAllByType(Text).some(text => text.props.children === label))[0].props.onPress());
   };
-  await pressText(`＋ ${t('student.added.addSet')}`);
+  await pressText(t('student.added.addSet'));
   expect(renderer.root.findAllByType(VideoAttachmentControls)).toHaveLength(2);
   await pressText(t('student.added.addExercise'));
-  expect(renderer.root.findAllByType(StudentExercisePicker)).toHaveLength(1);
-  await act(async () => renderer.root.findByType(StudentExercisePicker).props.onClose());
+  expect(renderer.root.findAllByType(ExercisePicker)).toHaveLength(1);
+  await act(async () => renderer.root.findByType(ExercisePicker).props.onClose());
   await act(async () => renderer.root.findAll(node => node.props.onPress && String(node.props.accessibilityLabel).startsWith('Message coach ·'))[0].props.onPress());
   expect(renderer.root.findByType(ExerciseNoteSheet).props.reference.plan_day_id).toBe(dayId);
   await act(async () => renderer.root.findByType(ExerciseNoteSheet).props.onClose());
@@ -861,7 +861,7 @@ test('acceptance 14: free weight, RPE without history, and an empty added exerci
   ] }] }] };
   await mount();
   await act(async () => renderer.root.findByType(AllDayBody).props.onAddExercise());
-  await act(async () => renderer.root.findByType(StudentExercisePicker).props.onSelect('60000000-0000-4000-8000-000000000009'));
+  await act(async () => renderer.root.findByType(ExercisePicker).props.onConfirm(['60000000-0000-4000-8000-000000000009']));
   expect(copy()).not.toContain('Weight kg · Required');
   await tapFinish();
   const writes = jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path === '/sets/log').map(([, options]) => options?.body);
@@ -1555,9 +1555,10 @@ test('adding an empty exercise loads its previous choice into summary, row and e
   await writeEffortChoice(studentId, id, 'rir');
   await mount();
   await act(async () => renderer.root.findByType(AllDayBody).props.onAddExercise());
-  await act(async () => renderer.root.findByType(StudentExercisePicker).props.onSelect(id));
+  await act(async () => renderer.root.findByType(ExercisePicker).props.onConfirm([id]));
   const block = renderer.root.findByType(AllDayBody).props.sheet.exercises.at(-1);
   expect(block.rows[0].effortKind).toBe('rir');
+  await act(async () => renderer.root.findByType(AllDayBody).props.onExpand(null));
   const summary = renderer.root.findAllByProps({ testID: `all-day-effort-${block.exercise.id}-0` })[0];
   expect(String(summary.props.children).replace(/\u00a0/g, ' ')).toBe('RIR —');
   await act(async () => renderer.root.findByType(AllDayBody).props.onExpand(block.exercise.id));
@@ -1944,9 +1945,9 @@ test('TalkBack teaches the explicitly appended student exercise row and exposes 
   const body = () => renderer.root.findByType(AllDayBody);
   await mount();
   await act(async () => body().props.onAddExercise());
-  await act(async () => renderer.root.findByType(StudentExercisePicker).props.onSelect('60000000-0000-4000-8000-000000000009'));
+  await act(async () => renderer.root.findByType(ExercisePicker).props.onConfirm(['60000000-0000-4000-8000-000000000009']));
   const exercise = body().props.sheet.exercises.at(-1).exercise;
-  await act(async () => body().props.onExpand(exercise.id));
+  await expandExercise(exercise.id);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 340)); });
   expect(announce).not.toHaveBeenCalled();
   await press('＋ Add set');
@@ -3673,7 +3674,7 @@ test('134R11 an added exercise without prescriptions fills on the whole-exercise
   jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
   await mount();
   await act(async () => renderer.root.findByType(AllDayBody).props.onAddExercise());
-  await act(async () => renderer.root.findByType(StudentExercisePicker).props.onSelect('60000000-0000-4000-8000-000000000009'));
+  await act(async () => renderer.root.findByType(ExercisePicker).props.onConfirm(['60000000-0000-4000-8000-000000000009']));
   const id = renderer.root.findByType(AllDayBody).props.sheet.exercises.at(-1).exercise.id;
   expect(exerciseFill(id).height).toBe('0%');
   await pressControl('all-day-check-' + id);
@@ -4402,7 +4403,7 @@ async function revisitWithEmptyExercise() {
   const { first, second } = serveTwoExercises();
   await mount();
   await act(async () => renderer.root.findByType(AllDayBody).props.onAddExercise());
-  await act(async () => renderer.root.findByType(StudentExercisePicker).props.onSelect('60000000-0000-4000-8000-000000000009'));
+  await act(async () => renderer.root.findByType(ExercisePicker).props.onConfirm(['60000000-0000-4000-8000-000000000009']));
   const added = renderer.root.findByType(AllDayBody).props.sheet.exercises.at(-1).exercise.id;
   const old = pastWorkout();
   await act(async () => { await client.invalidateQueries(); await new Promise(resolve => setTimeout(resolve, 40)); });
@@ -4653,8 +4654,8 @@ test('135 mixed old rows limit edits, pad fill and video, redate the last result
   expect(control(result(1)).props.disabled).toBe(false);
   expect(renderer.root.findAllByType(VideoAttachmentControls)).toHaveLength(2);
   expect(copy()).not.toContain('Add exercise');
-  expect(copy()).not.toContain('＋ Add set');
-  expect(copy()).not.toContain('＋ Add warm-up set');
+  expect(renderer.root.findAllByProps({ testID: 'training-add-set' })).toHaveLength(0);
+  expect(renderer.root.findAllByProps({ testID: 'training-add-warmup' })).toHaveLength(0);
   await benchInput(1, 'weight');
   const pad = renderer.root.findByType(NumberPad);
   expect(pad.props.addSetDisabled).toBe(true);
@@ -5131,7 +5132,7 @@ test('137 R1 keypad add on a bodyweight exercise copies the load in lb and leave
   expect(renderer.root.findByType(NumberPad).props.initialValue).toBe('22');
   await pressPad('Hide keyboard');
   await act(async () => renderer.root.findByType(AllDayBody).props.onAddExercise());
-  await act(async () => renderer.root.findByType(StudentExercisePicker).props.onSelect('60000000-0000-4000-8000-000000000009'));
+  await act(async () => renderer.root.findByType(ExercisePicker).props.onConfirm(['60000000-0000-4000-8000-000000000009']));
   const added = renderer.root.findByType(AllDayBody).props.sheet.exercises.at(-1);
   await expandExercise(added.exercise.id);
   await press('Edit set 1');
@@ -6042,7 +6043,7 @@ test('139 legacy cache and pre-098 history keep the summary, pending set and man
   });
   await mount();
   expect(copy()).toContain(t('training.allDay.summary', [t('training.allDay.today'), 1]));
-  expect(copy()).toContain('＋ Add warm-up set');
+  expect(renderer.root.findByProps({ testID: 'training-add-warmup' }).props.accessibilityLabel).toBe('Add warm-up set');
   expect(renderer.root.findAllByProps({ testID: 'pre-warmup-entry' })).toHaveLength(0);
   expect(accountSetSync(studentId).queue.pending()[0]).toMatchObject({ stableSetId: pending.stableSetId, request: pending.request });
   servedPlan = { ...legacy, days: [{ ...history, warmup: null }, next], warmup_contents: warmupPlan().warmup_contents };
@@ -6126,4 +6127,39 @@ test('139 foreground retries a transient first read of pending warmups', async (
     expect(control('pre-warmup-entry').props.accessibilityLabel).toBe('Warm-up, 1 item, completed');
     expect(jest.mocked(authenticatedRequest).mock.calls.some(([path]) => path === warmupPath)).toBe(true);
   } finally { jest.mocked(AsyncStorage.getItem).mockImplementation(read); }
+});
+
+test('141 picker blocks planned and added exercises and opens the first of three in selection order', async () => {
+  await mount();
+  const body = () => renderer.root.findByType(AllDayBody).props;
+  const picker = () => renderer.root.findByType(ExercisePicker).props;
+  await act(async () => body().onAddExercise());
+  expect(picker().blocked[plan.days[0].exercises[0].exercise_id].message).toBe(t('student.added.inPlan'));
+  const ids = [9, 7, 8].map(n => '60000000-0000-4000-8000-00000000000' + n);
+  await act(async () => picker().onConfirm(ids));
+  const added = body().sheet.exercises.slice(-3);
+  expect(added.map((block: { exercise: { exercise_id: string } }) => block.exercise.exercise_id)).toEqual(ids);
+  expect(added.map((block: { collapsed: boolean }) => block.collapsed)).toEqual([false, true, true]);
+  await act(async () => body().onAddExercise());
+  expect(picker().blocked[ids[1]].subtitle).toBe(t('student.added.alreadyAdded'));
+  await act(async () => picker().onClose());
+  expect(body().sheet.exercises.slice(-3)).toEqual(added);
+});
+
+test('141 round buttons keep warmup, set and exercise actions on editable days', async () => {
+  await mount();
+  for (const [key, height] of [['warmup', 40], ['set', 40], ['exercise', 50]]) {
+    expect(StyleSheet.flatten(renderer.root.findByProps({ testID: 'training-add-' + key }).props.style)).toMatchObject({
+      minHeight: height, borderColor: resolveColors('light').gold500, backgroundColor: resolveColors('light').surfaceCard,
+    });
+  }
+});
+
+test('141 missing exercise feedback prefills only the search text and keeps the picker open', async () => {
+  await mount();
+  await act(async () => renderer.root.findByType(AllDayBody).props.onAddExercise());
+  await act(async () => renderer.root.findByType(ExercisePicker).props.onFeedback('curl $&'));
+  expect(renderer.root.findByProps({ accessibilityLabel: t('compliance.description') }).props.value).toBe(t('feedback.missing', ['curl $&']));
+  expect(renderer.root.findAllByProps({ label: t('compliance.usage'), selected: true })).toHaveLength(0);
+  expect(renderer.root.findByType(ExercisePicker)).toBeDefined();
 });

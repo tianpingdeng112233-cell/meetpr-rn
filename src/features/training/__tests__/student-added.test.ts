@@ -1,7 +1,7 @@
 import { expect, test } from '@jest/globals';
 import type { SetLog } from '@/api/domains/sets';
 import { day, set } from '@/domain/plan/test-fixtures';
-import { addExtraDraft, synthesizeDrafts, studentAddedDrafts, addStudentExercise, addStudentSet, studentAddedLogRequest } from '../drafts';
+import { addExtraDraft, synthesizeDrafts, studentAddedDrafts, addStudentExercises, addStudentSet, studentAddedLogRequest } from '../drafts';
 import { accessoryRows, rowsToCompleteAll, accessoryLogRequest } from '../accessory-quick-log';
 import { setProgressSegments, needsSetResult } from '../exercise-progress';
 
@@ -50,12 +50,15 @@ test('student-added cards hydrate by training day and pin every group to the fir
   expect(studentAddedDrafts('other', logs)).toHaveLength(1);
 });
 
-test('student-added exercise and set limits are ten and cannot duplicate a planned or already added exercise', () => {
-  let rows = studentAddedDrafts('day', []);
-  expect(addStudentExercise(selected, 'squat', rows)).toBeNull();
-  for (let i = 0; i < 10; i++) rows.push(addStudentExercise(selected, `accessory-${i}`, rows)!);
-  expect(addStudentExercise(selected, 'accessory-0', rows)).toBeNull();
-  expect(addStudentExercise(selected, 'eleventh', rows)).toBeNull();
+test('141 batch preserves selection order beyond ten exercises and rejects conflicts as a whole', () => {
+  const ids = Array.from({ length: 12 }, (_, i) => 'lift-' + (12 - i));
+  const rows = addStudentExercises(selected, ids, [])!;
+  expect(rows.map(row => row.exercise.exercise_id)).toEqual(ids);
+  expect(rows.every(row => row.kind === 'added' && row.weightText === '' && row.repsText === '' && row.setIndex === 0)).toBe(true);
+  for (const conflict of ['squat', 'lift-3', 'new']) {
+    expect(addStudentExercises(selected, ['new', conflict], rows)).toBeNull();
+  }
+  expect(rows).toHaveLength(12);
   for (let i = 1; i < 10; i++) rows.push(addStudentSet(rows[0].exercise, rows)!);
   expect(addStudentSet(rows[0].exercise, rows)).toBeNull();
 });

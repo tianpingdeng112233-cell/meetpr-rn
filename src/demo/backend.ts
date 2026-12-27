@@ -1,6 +1,6 @@
 import { memoryStorage } from './memory-storage';
 import { createUUID } from '@/analytics/uuid';
-import { demoVideoUrl, demoVideos, resetDemoUploads, uploadRoute } from './uploads';
+import { seedDemoVideos, demoVideoUrl, demoVideos, resetDemoUploads, uploadRoute } from './uploads';
 import { BodyWeightRecordSchema } from '@/api/domains/body-weights';
 import { z } from 'zod';
 import { ReadinessSubmitRequestSchema, type ReadinessCheckin } from '@/api/domains/readiness';
@@ -20,12 +20,16 @@ const intros = new Set<string>();
 let checkins: ReadinessCheckin[] = [];
 let serial = 100000;
 function seed(today: string) {
-  const data = buildDemoSeed(today);
+  const data = buildDemoSeed(today, { coachedHistoryDemo: true });
   const { notice, user, plan, binding } = data;
-  if (data.finishLater) {
+  if (data.coachedHistory) {
+    intros.add('student_week_dates');
+    seedDemoVideos(data.logs);
+  }
+  if (data.finishLater || data.coachedHistory) {
     void memoryStorage.setItem('meetpr.rest-ring.intro.v1.' + user.id, '{"settingsSeen":true}');
     void memoryStorage.setItem('meetpr.finish-reminder.v2.' + user.id, 'true');
-    const received = { [plan.id]: [5, 6, 3] };
+    const received = { [plan.id]: data.coachedHistory ? [plan.plan_weeks, 7, 3] : [5, 6, 3] };
     void memoryStorage.setItem('training.plan-notice.v1.' + user.id + '.' + binding.id,
       JSON.stringify({ received, known: received, trainedBefore: false }));
   } else if (notice) {
@@ -41,11 +45,11 @@ function seed(today: string) {
 }
 let state = seed(gymDayToday());
 export function resetDemoBackend(today = gymDayToday()): void {
-  state = seed(today);
   serial = 100000;
   intros.clear();
   checkins = [];
   resetDemoUploads();
+  state = seed(today);
 }
 
 function messageWire(message: DemoMessage) {
@@ -91,7 +95,8 @@ export async function demoResponse(path: string, options: ApiRequestOptions<unkn
   const now = new Date().toISOString();
   const student = `/students/${state.user.id}`;
   const hasInjuries = !!(state.profile.injury_notes || state.profile.injury_areas?.length);
-  const plans = state.finishLater || (state.notice && state.notice !== 'next') ? [state.plan] : [state.plan, state.upcoming];
+  const plans = state.coachedHistory ? (state.plan.days.length ? [state.plan] : []) :
+    state.finishLater || (state.notice && state.notice !== 'next') ? [state.plan] : [state.plan, state.upcoming];
   const nextRecorded = state.upcoming.days.some(day => state.logs.some(log => !log.filled_by && belongsToDay(log, day)));
   const current = plans.length > 1 && (nextRecorded || state.plan.days.every(day => day.completed_at)) ? state.upcoming : state.plan;
   let status = 200;
@@ -117,12 +122,12 @@ export async function demoResponse(path: string, options: ApiRequestOptions<unkn
   } else if (method === 'DELETE' && route === `/bind-requests/${state.binding.id}`) {
     state.binding.status = 'cancelled'; payload = {};
   }
-  else if (method === 'GET' && route === `${student}/plan-handoff`) payload = state.binding.status !== 'accepted' ? { current_plan_id: null, plans: [] } : {
+  else if (method === 'GET' && route === `${student}/plan-handoff`) payload = !plans.length || state.binding.status !== 'accepted' ? { current_plan_id: null, plans: [] } : {
     current_plan_id: current.id, plans: plans.map(plan => ({ ...plan, completed_training_days: plan.days.filter(day => day.completed_at).length, total_training_days: plan.days.length, handoff_status: plan.id === current.id ? 'current' : plan.id === state.upcoming.id ? 'upcoming' : 'past' })),
   };
   else if (method === 'GET' && route === '/me/intros') payload = { seen: [...intros] };
-  else if (method === 'PUT' && route === '/me/intros/student_week_dates') {
-    intros.add('student_week_dates');
+  else if (method === 'PUT' && ['/me/intros/student_week_dates', '/me/intros/student_history_picker'].includes(route)) {
+    intros.add(route.split('/').at(-1)!);
     status = 204;
   } else if (method === 'PUT' && route === `/plans/${state.plan.id}/training-dates`) {
     const plan = state.plan;
@@ -152,9 +157,19 @@ export async function demoResponse(path: string, options: ApiRequestOptions<unkn
         days: plan.days.map(day => ({ day_id: day.id, date: recommendedDate(plan, day), coach_date: day.coach_date ?? null })) };
     }
   }
-  else if (method === 'GET' && route === `${student}/plans`) payload = { plans: url.searchParams.get('include_all') === 'true' || current.id === state.upcoming.id ? plans : [state.plan] };
+  else if (method === 'GET' && route === `${student}/plans`) payload = { plans: !plans.length || url.searchParams.get('include_all') === 'true' || current.id === state.upcoming.id ? plans : [state.plan] };
   else if (method === 'GET' && plans.some(plan => route === `/plans/${plan.id}`)) payload = { ...plans.find(plan => route === `/plans/${plan.id}`), actual_completion_date_enabled: true };
-  else if (method === 'GET' && route === `${student}/sets`) payload = { logs: state.logs.filter(log => log.logged_date >= (url.searchParams.get('from') ?? '') && log.logged_date < (url.searchParams.get('to') ?? '9999')) };
+  else if (method === 'GET' && route === `${student}/sets`) {
+    const logs = state.logs.filter(log => log.logged_date >= (url.searchParams.get('from') ?? '') && log.logged_date < (url.searchParams.get('to') ?? '9999'));
+    payload = { logs: !state.coachedHistory ? logs : logs.map(log => {
+      const { plan_week_number, plan_day_number, ...rest } = log;
+      if (url.searchParams.get('scope') !== 'all') return rest;
+      if (plan_week_number && plan_day_number) return log;
+      const day = state.plan.days.find(day => belongsToDay(log, day));
+      return day ? { ...log, plan_week_number: day.week_number, plan_day_number: day.sort_order + 1 } : log;
+    }) };
+  }
+  else if (method === 'POST' && route === '/student/feedback') payload = { ok: true };
   else if (method === 'GET' && route === '/students/me/body-weights') payload = { records: state.bodyWeights };
   else if (['PUT', 'DELETE'].includes(method) && /^\/students\/me\/body-weights\/[^/]+$/.test(route)) {
     const date = z.iso.date().parse(route.split('/').at(-1));
@@ -303,7 +318,7 @@ export async function demoResponse(path: string, options: ApiRequestOptions<unkn
       payload = { my_last_read: state.conversation.my_last_read, unread_count: state.conversation.unread_count };
     }
   } else {
-    const upload = uploadRoute(route, method, options.body, state.user.id, state.coach.id, () => demoId(serial++));
+    const upload = await uploadRoute(route, method, options.body, state.user.id, state.coach.id, () => demoId(serial++));
     status = upload?.status ?? 404;
     payload = upload?.payload ?? { error: 'DEMO_ROUTE_NOT_FOUND' };
   }

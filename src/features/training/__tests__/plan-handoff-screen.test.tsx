@@ -34,6 +34,7 @@ import { AccessibilityInfo, Alert, AppState, Modal, ScrollView, Text, View } fro
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { FinishWorkoutButton } from '../FinishWorkoutButton';
 import { resetVideoUploadStoreForTests, useVideoUploadStore } from '../video-upload/store';
+import { trainingIntroLaunch } from '../WeekDateControls';
 import { VideoAttachmentControls } from '../video-upload/VideoAttachmentControls';
 import { BodyWeightSheet } from '@/features/history/BodyWeightSheet';
 import { writeDailyWeight } from '@/features/settings/daily-weight';
@@ -84,7 +85,9 @@ let servedPlan: PlanDetail;
 let failCompletion = false;
 let currentPlanID = plan.id;
 
+
 beforeEach(() => {
+  trainingIntroLaunch.shown = false;
   jest.mocked(authenticatedRequest).mockClear();
   setLocaleOverride('en');
   mockNavigate.mockClear();
@@ -1571,4 +1574,23 @@ test('135 filling a past cycle never completes it again or moves the next planâ€
   expect(copy()).toContain('Next block Â· 4 weeks');
   expect(renderer.root.findByType(TrainingWeekStrip).props.strip.selectedDay.id).toBe(upcoming.days[0].id);
   expect(jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path.endsWith('/complete'))).toEqual([]);
+});
+
+test('141 returning athlete sees history after dates were seen, dismisses once, and cannot chain intros', async () => {
+  const fixture = noticeFixture('history');
+  fixture.history = [{ student_id: studentId, logged_date: '2026-08-21', logged_at: '2026-08-21T16:00:00Z', plan_day_id: 'earlier', completed: true }];
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path === '/me/intros') return { seen: ['student_week_dates'] } as never;
+    if (path === '/me/intros/student_history_picker') return undefined as never;
+    return original(path, options);
+  });
+  await openNotices();
+  expect(copy()).toContain('New History and exercise picker');
+  expect(copy()).not.toContain('Accept plan');
+  await press('Got it');
+  await settle();
+  expect(copy()).not.toContain('New History and exercise picker');
+  expect(jest.mocked(authenticatedRequest).mock.calls.some(([path, options]) =>
+    path === '/me/intros/student_history_picker' && options?.method === 'PUT')).toBe(true);
 });

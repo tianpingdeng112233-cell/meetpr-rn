@@ -1,3 +1,4 @@
+import { historyOffline, useHistoryCache } from './history-cache';
 import { useUnboundShell } from '@/navigation/unbound-shell';
 import { gymDayToday } from '@/domain/plan/workout-date-policy';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -71,8 +72,10 @@ export function useHistoryViewModel(
   );
   const exerciseQuery = useExerciseCatalog(Boolean(studentId));
   const profileQuery = useOnboardingProfile(studentId);
-  const logs = useMemo(() => logsQuery.data?.logs.filter(log => log.student_id === studentId) ?? [],
-    [logsQuery.data?.logs, studentId]);
+  const offline = !includeWeeks && historyOffline(logsQuery);
+  const cached = useHistoryCache(studentId, logsQuery.data?.logs, offline);
+  const logs = useMemo(() => logsQuery.data?.logs.filter(log => log.student_id === studentId) ?? cached ?? [],
+    [logsQuery.data?.logs, studentId, cached]);
   const feedback = useFeedbackInboxViewModel(shell ? '' : studentId);
   const [prEvents, setPREvents] = useState<PRBreakthroughEvent[]>([]);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -178,15 +181,17 @@ export function useHistoryViewModel(
       (!shell && feedback.isLoading) ||
       detailQueries.some((query) => query.isPending);
     const errorQuery = detailQueries.find((query) => query.isError);
-    if (
+    const offlineHistory = offline && (cached || logsQuery.data);
+    const withoutPlan = !includeWeeks && logs.length > 0;
+    if (!offlineHistory && (
       pointsQuery.isError ||
-      (!shell && plansQuery.isError) ||
+      (!shell && !withoutPlan && plansQuery.isError) ||
       logsQuery.isError ||
       exerciseQuery.isError ||
       profileQuery.isError ||
       (!shell && feedback.isError) ||
-      errorQuery
-    ) {
+      (!withoutPlan && errorQuery)
+    )) {
       return {
         status: 'error',
         error:
@@ -199,7 +204,7 @@ export function useHistoryViewModel(
           new Error(t('student.trainingHistoryView.copy022')),
       };
     }
-    if (loading) return { status: 'loading' };
+    if (!offlineHistory && loading) return { status: 'loading' };
     const curves = buildGrowthCurves(logs, familyByExerciseId, now, pointsQuery.data);
     const familyByPlanExerciseId = new Map<string, LiftFamily>();
     for (const plan of planDetails) {
@@ -238,6 +243,7 @@ export function useHistoryViewModel(
     feedback,
     shell,
     logs,
+    offline, cached, logsQuery.data,
     logsQuery.error,
     logsQuery.isError,
     logsQuery.isPending,

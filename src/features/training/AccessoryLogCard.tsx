@@ -1,3 +1,4 @@
+import { TrainingAddButton } from './TrainingAddButton';
 import { EffortHelpButton } from './EffortHelpButton';
 import { EffortToggleLabel } from './EffortToggleLabel';
 import { useEffect, useRef, useState } from 'react';
@@ -242,7 +243,7 @@ export function AccessoryLogCard({ drafts, previousLogs, unit, studentId, onReco
       <MaterialCommunityIcons name="video-outline" size={spacing.base} color={colors.textSecondary} />
       <Text style={{ flex: 1, ...font.body(fontMetrics.size12), color: colors.textSecondary }}>{t('student.accessory.hint')}</Text>
     </View> : null}
-    {!readOnly && onAddSet ? <AppButton variant="link" label={t('student.added.addSet')} disabled={batchBusy || busyRows.size > 0 || (added ? rows.length : rows.filter(row => row.kind === 'extra').length) >= 10} onPress={onAddSet} /> : null}
+    {!readOnly && onAddSet ? <TrainingAddButton kind="set" disabled={batchBusy || busyRows.size > 0 || (added ? rows.length : rows.filter(row => row.kind === 'extra').length) >= 10} onPress={onAddSet} /> : null}
     {!readOnly && !added && rows.some(row => !row.kind && row.status === 'pending') ? <AppButton label={t('student.accessory.completeAll')} labelStyle={{ textAlign: 'center' }}  disabled={batchBusy} onPress={() => void completeAll()} /> : null}
     {active ? <Modal transparent visible animationType="none" onRequestClose={() => pad.current?.dismiss()}>
       <NumberPad ref={pad} key={`${rows[active.index].stableSetId}:${active.field}`} mode="accessory" field={active.kind}

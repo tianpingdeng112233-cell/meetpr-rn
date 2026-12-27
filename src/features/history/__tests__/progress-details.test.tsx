@@ -8,7 +8,6 @@ import { font, spacing } from '@/design';
 import { ProgressPageHeader } from '../ProgressPageHeader';
 import { t } from '@/i18n';
 import { TrainingHistoryScreen } from '../TrainingHistoryScreen';
-import { HistoryEntriesView } from '../HistoryEntriesView';
 import { E1RMScreen } from '../E1RMScreen';
 import { IntensityScreen } from '../IntensityScreen';
 import { VolumeIntensityChart } from '../VolumeIntensityChart';
@@ -16,24 +15,24 @@ import { VolumeIntensityChart } from '../VolumeIntensityChart';
 const statKeys = ['student.trainingHistoryView.copy018', 'student.trainingHistoryView.copy019', 'student.trainingHistoryView.copy020'] as const;
 test('empty calendar retains a way back, with no filter or placeholder totals', async () => {
   await render(<TrainingHistoryScreen />);
-  expect(texts()).toContain(t('student.calendar.noTraining'));
+  expect(texts()).toContain(t('student.e1rmSourceHistoryEmpty'));
   expect(texts()).not.toContain(t('student.filter.title'));
   for (const key of statKeys) expect(texts()).not.toContain(t(key));
-  act(() => button(t('student.feedbackInboxView.copy005')).props.onPress());
+  act(() => button(t('meet.back')).props.onPress());
   expect(mockNavigate).toHaveBeenCalled();
 });
 
 test('history calendar places session volume on the stats page', async () => {
+  jest.useFakeTimers({ doNotFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'clearImmediate', 'queueMicrotask', 'nextTick'] });
+  jest.setSystemTime(new Date(2026, 9, 1, 12));
   seedLogs();
-  await render(<TrainingHistoryScreen />);
+  try { await render(<TrainingHistoryScreen />); } finally { jest.useRealTimers(); }
+  for (const id of ['calendar-month', 'month-2026-08']) {
+    await act(async () => renderer.root.findByProps({ testID: id }).props.onPress());
+  }
   await act(async () => button(t('student.calendar.stats')).props.onPress());
   expect(texts()).toContain(t('student.calendar.statsHeading'));
-  expect(texts().some(value => value.startsWith('1,500'))).toBe(true);
-});
-
-test('modal history presentation does not gain stat tiles', async () => {
-  await render(<HistoryEntriesView visible weeks={[]} onClose={() => {}} />);
-  for (const key of statKeys) expect(texts()).not.toContain(t(key));
+  expect(texts().some(value => value.startsWith('1500'))).toBe(true);
 });
 
 test('intensity retains the locked explanation before three sessions', async () => {

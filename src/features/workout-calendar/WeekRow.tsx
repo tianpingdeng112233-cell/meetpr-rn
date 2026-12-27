@@ -49,7 +49,7 @@ function Entry({ entry, mode, id, width, scale, fallback }: {
       const segments = mode === 'detail' ? move.segments ?? [] : [];
       const size = moveSize(move, width, scale, mode);
       const ink = pending ? c.textMuted : c.textPrimary;
-      return <Pressable key={index} testID={`move-${id}-${index}`} accessibilityRole="button" disabled={!action}
+      return <Pressable key={index} testID={`move-${id}-${index}`} accessibilityRole="button" disabled={!action} accessibilityLabel={move.accessibilityLabel}
         feedback="none" onPress={action} style={{ borderRadius: 5, borderWidth: pending ? 1 : 0, borderColor: c.calendarLine,
           paddingHorizontal: pending ? 1 : 2, paddingVertical: pending ? 2 : 3, backgroundColor: pending ? c.surfaceCard : c.calendarMove }}>
         <Text numberOfLines={size.count} maxFontSizeMultiplier={1.3} style={[s.move, { color: ink, height: size.nameHeight }]}>{move.name}</Text>

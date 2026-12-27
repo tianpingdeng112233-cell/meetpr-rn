@@ -47,7 +47,7 @@ export type Session = {
   lastTime?: number;
 };
 export type CalendarDay = { sessions: Session[]; moved: Session[] };
-export type CalendarModel = { sessions: Session[]; days: Map<string, CalendarDay>; focus: string; excludedEstimateLogs: ReadonlySet<string> };
+export type CalendarModel = { sessions: Session[]; days: Map<string, CalendarDay>; excludedEstimateLogs: ReadonlySet<string> };
 
 function decimal(raw: string | null, max: number) {
   const value = Number(raw);
@@ -184,15 +184,19 @@ export function buildCalendar(source: Pick<GrowthLoaded, 'plans' | 'logs' | 'exe
       sessions.push(session(day.id, day, recommendedDate(plan, day), dayCode(day, plan.days), logs, source.exerciseNames));
     }
   }
-  // plan_day_id is supplied only for added exercises. Without the snapshot, a scheduled set cannot
-  // be matched to one of those owners. Present one date and keep owners on their individual exercises.
-  const history = new Map<string, SetLog[]>();
+  // Older servers only identify the day owner for added exercises.
+  const history = new Map<string, { code: string; logs: SetLog[] }>();
   for (const log of loose) {
-    const key = unknownOwnerDates.has(log.logged_date) ? log.logged_date : log.logged_date + ':' + log.plan_day_id;
-    if (!history.has(key)) history.set(key, []);
-    history.get(key)!.push(log);
+    const code = log.plan_week_number != null && log.plan_day_number != null
+      ? 'W' + log.plan_week_number + 'D' + log.plan_day_number : '';
+    const owner = code || (unknownOwnerDates.has(log.logged_date) ? '' : log.plan_day_id);
+    const key = owner ? log.logged_date + ':' + owner : log.logged_date;
+    if (!history.has(key)) history.set(key, { code, logs: [] });
+    history.get(key)!.logs.push(log);
   }
-  for (const [id, logs] of history) sessions.push(session(id, undefined, logs[0].logged_date, '', logs, source.exerciseNames));
+  for (const [id, { code, logs }] of history) {
+    sessions.push(session(id, undefined, logs[0].logged_date, code, logs, source.exerciseNames));
+  }
   sessions.sort((a, b) => Number(b.status === 'active') - Number(a.status === 'active') ||
     Math.abs(Date.parse(a.date) - Date.parse(today)) - Math.abs(Date.parse(b.date) - Date.parse(today)));
   const days = new Map<string, CalendarDay>();
@@ -214,5 +218,5 @@ export function buildCalendar(source: Pick<GrowthLoaded, 'plans' | 'logs' | 'exe
     entry(item.date).sessions.push(item);
     if (item.date !== item.planned) entry(item.planned).moved.push(item);
   }
-  return { sessions, days, excludedEstimateLogs, focus: sessions[0]?.date ?? today };
+  return { sessions, days, excludedEstimateLogs };
 }

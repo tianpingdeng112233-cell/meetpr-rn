@@ -7,7 +7,7 @@ import { planKeys, plansRepository } from '@/api/domains/plans';
 import { useSessionStore } from '@/api/session';
 import { day, plan } from '@/domain/plan/test-fixtures';
 import { setLocaleOverride } from '@/i18n';
-import { WeekDateSession } from '@/features/training/week-dates';
+import { WeekDateSession, nextTrainingIntro } from '@/features/training/week-dates';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
@@ -141,16 +141,18 @@ test('after PUT succeeded, a restart during chat sends the stored text without r
   expect(chatRepository.send).toHaveBeenCalledTimes(1);
 });
 
+const eligible = { safe: true, defer: false, shown: false, canMove: true, returning: false };
+
 test('intro stays hidden when unreadable, remembers acknowledgement locally and retries a failed write on restart', async () => {
   const get = jest.spyOn(plansRepository, 'seenIntros').mockRejectedValueOnce(new Error('offline'))
     .mockResolvedValueOnce({ seen: ['student_week_dates'] }).mockResolvedValue({ seen: [] });
   const put = jest.spyOn(plansRepository, 'acknowledgeWeekDates').mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined);
   const session = new WeekDateSession('student', client);
-  expect(await session.shouldIntroduce()).toBe(false);
-  expect(await session.shouldIntroduce()).toBe(false);
-  expect(await session.shouldIntroduce()).toBe(true);
+  expect(await session.introduce(eligible)).toBeUndefined();
+  expect(await session.introduce(eligible)).toBeUndefined();
+  expect(await session.introduce(eligible)).toBe('student_week_dates');
   await session.acknowledge();
-  expect(await session.shouldIntroduce()).toBe(false);
+  expect(await session.introduce(eligible)).toBeUndefined();
   const next = new WeekDateSession('student', client);
   await next.restore();
   expect(put).toHaveBeenCalledTimes(2);
@@ -279,4 +281,35 @@ test.each([false, true])('a CN28 week record resumes with its text and client ID
   if (!saved) expect(plansRepository.updateTrainingDates).toHaveBeenCalledWith('plan', [move]);
   expect(chatRepository.send).toHaveBeenCalledTimes(1);
   expect(chatRepository.send).toHaveBeenCalledWith('chat', 'stored text', 'prior-id');
+});
+
+test('141 introduction priority and safety allow only one per launch', () => {
+  const ready = { safe: true, defer: false, shown: false, canMove: true, returning: true, seen: [] as string[] };
+  expect(nextTrainingIntro(ready)).toBe('student_week_dates');
+  const second = { ...ready, seen: ['student_week_dates'] };
+  expect(nextTrainingIntro(second)).toBe('student_history_picker');
+  for (const block of [{ safe: false }, { defer: true }, { shown: true }, { returning: false }, { seen: [...second.seen, 'student_history_picker'] }]) {
+    expect(nextTrainingIntro({ ...second, ...block })).toBeUndefined();
+  }
+});
+
+test('141 history receipt survives old server rejection and retries on restart', async () => {
+  jest.spyOn(plansRepository, 'seenIntros').mockResolvedValue({ seen: ['student_week_dates'] });
+  const put = jest.spyOn(plansRepository, 'acknowledgeHistoryPicker')
+    .mockRejectedValueOnce(new ApiError('backend', 'unknown', { status: 400 })).mockResolvedValue(undefined);
+  const session = new WeekDateSession('student', client);
+  expect(await session.introduce({ ...eligible, returning: true })).toBe('student_history_picker');
+  await session.acknowledge('student_history_picker');
+  const next = new WeekDateSession('student', client);
+  await next.restore();
+  expect(await next.introduce({ ...eligible, returning: true })).toBeUndefined();
+  expect(put).toHaveBeenCalledTimes(2);
+});
+
+test('141 new student is marked seen even if a plan notice defers the history intro', async () => {
+  const put = jest.spyOn(plansRepository, 'acknowledgeHistoryPicker').mockResolvedValue(undefined);
+  const session = new WeekDateSession('student', client);
+  await session.rememberHistory(false);
+  expect(put).toHaveBeenCalledTimes(1);
+  expect(await session.introduce({ ...eligible, returning: true, canMove: false })).toBeUndefined();
 });

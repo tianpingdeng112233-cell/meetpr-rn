@@ -16,7 +16,7 @@ export type PendingSet = Omit<SetWrite, 'request'> & {
   awaitingCorrection?: true;
   status: 'pending' | 'failed'; attempts: number; retryAt: number;
 };
-export type SetSyncSnapshot = { originalWeights?: Readonly<Record<string, { weightText: string; loggedDate: string }>>; drafts?: Readonly<Record<string, WorkoutSetDraft>>; pending: readonly PendingSet[]; confirmed: Readonly<Record<string, PendingSet>> };
+export type SetSyncSnapshot = { addedOrder?: Readonly<Record<string, readonly string[]>>; originalWeights?: Readonly<Record<string, { weightText: string; loggedDate: string }>>; drafts?: Readonly<Record<string, WorkoutSetDraft>>; pending: readonly PendingSet[]; confirmed: Readonly<Record<string, PendingSet>> };
 export type SetSender = (entry: PendingSet, replaceRequest: (request: SetLogUpsertRequest) => Promise<void>) => Promise<SetLogUpsertResponse | void>;
 export type QueueDependencies = {
   storage: SyncStorage; send: SetSender; clock?: SyncClock;
@@ -156,7 +156,10 @@ export class SetSyncQueue {
     return true;
   }
   private emit() { this.listeners.forEach(listener => listener()); }
-  private persist() {
+  private batchWrite?: Promise<void>;
+  private persist(): Promise<void> {
+    // A concurrent receipt must include the batch iff its storage write succeeds.
+    if (this.batchWrite) return this.batchWrite.then(() => this.persist());
     // Every edit replaces the snapshot. A send waits on that exact write,
     // including when it is still in flight, without serializing it again.
     const snapshot = this.state;
@@ -211,6 +214,24 @@ export class SetSyncQueue {
       return;
     this.state = { ...this.state, originalWeights: { ...this.state.originalWeights, [stableSetId]: { weightText, loggedDate } } };
     this.emit(); await this.persist();
+  }
+  async saveDraftBatch(rows: readonly WorkoutSetDraft[], existing: readonly string[] = []) {
+    await this.ready;
+    if (this.disposed || this.batchWrite) throw new Error('Set sync unavailable');
+    const day = rows[0]?.exercise.plan_day_id;
+    if (!day || rows.some(row => row.kind !== 'added' || row.exercise.plan_day_id !== day)) throw new Error('Invalid exercise batch');
+    const additions = Object.fromEntries(rows.map(row => [row.stableSetId, row]));
+    // Recording a later exercise first retires its empty draft. Keep order independently of server timestamps.
+    const order = [...new Set([...existing, ...rows.map(row => row.exercise.exercise_id)])];
+    const addedOrder = { ...this.state.addedOrder, [day]: order };
+    const snapshot = { ...this.state, addedOrder, drafts: { ...this.state.drafts, ...additions } };
+    const write = this.writes.enqueue(() => this.deps.storage.setItem(this.key, JSON.stringify(snapshot)));
+    this.batchWrite = write.then(() => {
+      this.state = { ...this.state, addedOrder, drafts: { ...this.state.drafts, ...additions } };
+      this.batchWrite = undefined;
+      this.emit();
+    }, () => { this.batchWrite = undefined; });
+    await write;
   }
   async saveDraft(draft: WorkoutSetDraft) {
     await this.ready;

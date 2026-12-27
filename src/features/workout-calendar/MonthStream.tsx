@@ -14,7 +14,7 @@ import {
 
 type Props = {
   mode: GridMode; today: string; months: string[]; days: CalendarDays; scale: number;
-  destination: { month: string };
+  destination: { month: string; date?: string };
   report: (month: string, todayVisible: boolean) => void;
   switchMode: (mode: GridMode) => void;
 };
@@ -37,7 +37,7 @@ export function MonthStream({ mode, today, months, days, scale, destination, rep
   const { width, height } = size;
   const layout = useMemo(() => gridLayout(months, days, mode, width, scale), [months, days, mode, width, scale]);
   const scroll = useRef<ScrollView>(null);
-  const [center, setCenter] = useState(() => openingOffset(layout, destination.month, today, height));
+  const [center, setCenter] = useState(() => openingOffset(layout, destination.month, destination.date ?? today, height));
   const offset = useRef(center);
   const previous = useRef({ layout, destination, measured: false, mode });
   const [measured, setMeasured] = useState(false);
@@ -64,7 +64,7 @@ export function MonthStream({ mode, today, months, days, scale, destination, rep
     const last = previous.current;
     const zoom = last.mode !== mode;
     const jump = last.destination !== destination || last.measured !== measured;
-    const target = jump ? openingOffset(layout, destination.month, today, height)
+    const target = jump ? openingOffset(layout, destination.month, destination.date ?? today, height)
       : anchoredOffset(last.layout, layout, offset.current, focal.current ?? height / 2);
     focal.current = undefined;
     previous.current = { layout, destination, measured, mode };

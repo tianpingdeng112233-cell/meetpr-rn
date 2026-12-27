@@ -421,3 +421,47 @@ test('analytics runs only on durable result transitions and never invalidates a 
   expect(q.pending()).toHaveLength(0);
   s.stop();
 });
+
+test('141 batch is durable in one write or invisible, including after offline restart', async () => {
+  const s = setup(); s.offline();
+  const q = s.create(); await q.ready;
+  const batch = ['c', 'b', 'a'].map(stableSetId => ({ stableSetId, kind: 'added', exercise: { plan_day_id: 'day', exercise_id: stableSetId } } as import('../../model').WorkoutSetDraft));
+  const write = jest.spyOn(s.storage, 'setItem').mockRejectedValueOnce(new Error('full'));
+  const published: string[][] = [];
+  q.subscribe(() => published.push(Object.keys(q.snapshot().drafts ?? {})));
+  await expect(q.saveDraftBatch(batch)).rejects.toThrow('full');
+  expect(published).toEqual([]);
+  expect(q.snapshot().drafts).toBeUndefined();
+  await q.saveDraftBatch(batch);
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(published).toEqual([['c', 'b', 'a']]);
+  q.dispose();
+  const restored = s.create(); await restored.ready;
+  expect(Object.values(restored.snapshot().drafts!)).toEqual(batch);
+  s.stop();
+});
+
+test('141 twelve added exercises keep selection order through reverse logging, restart and reconnect', async () => {
+  const s = setup(); s.offline();
+  const q = s.create(); await q.ready;
+  const ids = Array.from({ length: 12 }, (_, i) => '90000000-0000-4000-8000-' + String(i).padStart(12, '0'));
+  const dayId = '70000000-0000-4000-8000-000000000000';
+  const batch = ids.map(id => ({ stableSetId: id, setIndex: 0, kind: 'added',
+    exercise: { id: 'added:' + dayId + ':' + id, exercise_id: id, plan_day_id: dayId } } as import('../../model').WorkoutSetDraft));
+  await q.saveDraftBatch(batch);
+  for (const exerciseId of [...ids].reverse()) {
+    const loggedDate = '2026-11-05';
+    await q.enqueue({ exerciseId, dayId, stableSetId: exerciseId, loggedDate, request: {
+      plan_day_id: dayId, exercise_id: exerciseId, logged_date: loggedDate, set_index: 0, weight_kg: '10', reps: 5, completed: true,
+    } });
+  }
+  q.dispose();
+  const restored = s.create(); await restored.ready;
+  expect(restored.snapshot().addedOrder?.[dayId]).toEqual(ids);
+  expect(Object.keys(restored.snapshot().drafts ?? {})).toHaveLength(0);
+  s.reconnect();
+  for (let i = 0; i < 12; i++) await flush();
+  expect(s.send.mock.calls.map(([entry]) => entry.exerciseId)).toEqual([...ids].reverse());
+  expect(restored.pending()).toHaveLength(0);
+  s.stop();
+});

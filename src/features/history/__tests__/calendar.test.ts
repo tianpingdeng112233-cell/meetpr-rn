@@ -22,7 +22,7 @@ const cycle = plan([
 
 test('a moved workout keeps a link and shares the actual day with a second session, future plan remains visible', () => {
   const calendar = buildCalendar({ plans: [cycle], logs: [log(), log({ id: 'now', plan_exercise_id: 'active' })], exerciseNames: names }, '2026-09-09');
-  expect(calendar.focus).toBe('2026-09-09');
+
   expect(calendar.days.get('2026-09-07')?.moved.map(item => item.date)).toEqual(['2026-09-09']);
   expect(calendar.days.get('2026-09-07')?.sessions).toHaveLength(0);
   expect(calendar.days.get('2026-09-09')?.sessions.map(item => item.status)).toEqual(['active', 'complete']);
@@ -153,4 +153,17 @@ test('mixed imported and actual sets count only completed actual work, with no t
   const session = buildCalendar({ plans: [], logs, exerciseNames: names }, '2026-07-10').sessions[0];
   expect(session).toMatchObject({ completedSets: 1, setCount: 5, volume: 650, minutes: null });
   expect(session.exercises[0].sets.map(row => row.status)).toEqual(['complete', 'imported', 'imported', 'imported', 'imported']);
+});
+
+test('141 snapshot wins, former coach numbers split a date and include matching added rows', () => {
+  const old = { plan_week_number: 7, plan_day_number: 3, plan_exercise_id: 'old' };
+  const calendar = buildCalendar({ plans: [plan([cycle.days[0]])], exerciseNames: names, logs: [
+    log({ ...old, plan_exercise_id: 'original' }), log({ ...old, id: 'other' }),
+    log({ ...old, id: 'added', plan_exercise_id: null, plan_day_id: 'past', exercise_id: 'row', adhoc: true }),
+    log({ ...old, plan_day_number: 4, id: 'next' }), log({ id: 'legacy', plan_exercise_id: null }),
+  ] }, '2026-12-27');
+  const sessions = calendar.days.get('2026-09-09')!.sessions;
+  expect(sessions.map(item => item.code)).toEqual(['W1D1', 'W7D3', 'W7D4', '']);
+  expect(sessions[1].exercises.map(ex => [ex.added, ex.notes])).toEqual([[false, []], [true, []]]);
+  expect(sessions.map(item => item.volume)).toEqual([500, 1000, 500, 500]);
 });

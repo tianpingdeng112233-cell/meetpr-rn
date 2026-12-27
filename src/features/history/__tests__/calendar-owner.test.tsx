@@ -1,9 +1,12 @@
-import { afterEach, expect, jest, test } from '@jest/globals';
+import { beforeEach, afterEach, expect, jest, test } from '@jest/globals';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { act } from 'react-test-renderer';
 import { button, render, renderer, texts } from '../test-support/progress-screen';
+import { ApiError } from '@/api/client';
+import { readHistoryLogs, saveHistoryLogs } from '../history-cache';
 import { feedbackRepository, planKeys, plansRepository, setsRepository, type SetLog } from '@/api/domains';
+import * as workoutSnapshot from '@/features/training/set-sync/workout-snapshot';
 import { videosRepository } from '@/api/domains/videos';
 import { day, plan, set } from '@/domain/plan/test-fixtures';
 import { t } from '@/i18n';
@@ -15,8 +18,21 @@ import { ShellHistoryPage } from '../ShellHistoryPage';
 import { TrainingHistoryScreen } from '../TrainingHistoryScreen';
 import { TrainingCalendar } from '../calendar/TrainingCalendar';
 
+jest.mock('expo-file-system/legacy', () => {
+  const files = new Map<string, string>();
+  return { cacheDirectory: 'file:///cache/',
+    readAsStringAsync: async (key: string) => files.get(key) ?? null,
+    writeAsStringAsync: async (key: string, value: string) => files.set(key, value),
+    moveAsync: async ({ from, to }: { from: string; to: string }) => { files.set(to, files.get(from)!); files.delete(from); },
+  };
+});
+
 jest.mock('react-native-video', () => 'Video');
-afterEach(() => resetVideoUploadStoreForTests());
+beforeEach(() => {
+  jest.useFakeTimers({ doNotFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'clearImmediate', 'queueMicrotask', 'nextTick'] });
+  jest.setSystemTime(new Date(2026, 8, 7, 12));
+});
+afterEach(() => { jest.useRealTimers(); resetVideoUploadStoreForTests(); });
 
 const record: SetLog = { id: 'myrow', student_id: 'student', plan_exercise_id: 'ex', exercise_id: 'bench', set_index: 0,
   weight_kg: '80', reps: 5, completed: true, assumed: false, failed: false, adhoc: false, rpe: '8',
@@ -55,8 +71,9 @@ test('unbound history skips cached plans and notes, loads only my sets and permi
   const data = renderer.root.findByType(TrainingCalendar).props.data;
   expect(data.plans).toEqual([]);
   expect(data.logs).toEqual([record]);
-  expect(texts()).toContain('1×5');
-  await act(async () => renderer.root.findByProps({ testID: 'calendar-exercise-ex' }).props.onPress());
+  expect(texts()).toContain(t('student.calendar.complete'));
+  await act(async () => renderer.root.findByProps({ testID: 'entry-2026-09-07-0' }).props.onPress());
+  await act(async () => renderer.root.findByProps({ testID: 'detail-ex' }).props.onPress());
   expect(texts()).not.toContain('private coach note');
   expect(texts()).not.toContain(t('student.videoAttachmentV3Controls.copy009'));
   expect(texts()).not.toContain(t('student.added.extra'));
@@ -76,7 +93,7 @@ test.each([2, 7, 23])('range at local hour %i ends on the next local date for th
     for (const [, range] of jest.mocked(setsRepository.range).mock.calls) {
       expect(range).toEqual({ from: '1970-01-01', to: '2026-09-08', scope: 'all' });
     }
-    expect(texts()).toContain('1×5');
+    expect(texts()).toContain(t('student.calendar.complete'));
   } finally {
     jest.useRealTimers();
   }
@@ -95,7 +112,7 @@ test('unbound daily history opens each camera when planned sets lack day IDs and
   })) });
   await render(<UnboundWithCache />);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
-  await act(async () => renderer.root.findByProps({ testID: 'calendar-date-' + record.logged_date }).props.onPress());
+  await act(async () => renderer.root.findByProps({ testID: 'day-' + record.logged_date }).props.onPress());
   for (const log of logs) {
     const exerciseId = log.plan_exercise_id ?? 'added:' + log.plan_day_id + ':squat';
     await act(async () => renderer.root.findByProps({ testID: 'detail-' + exerciseId }).props.onPress());
@@ -105,4 +122,40 @@ test('unbound daily history opens each camera when planned sets lack day IDs and
     await act(async () => player.props.onClose());
   }
   expect(plansRepository.list).not.toHaveBeenCalled();
+});
+
+test('141 offline cold start restores own numbered and legacy logs without coach snapshots', async () => {
+  const uuid = (n: number) => '60000000-0000-4000-8000-00000000000' + n;
+  const legacy = { ...record, id: uuid(1), student_id: uuid(2), plan_exercise_id: uuid(3), exercise_id: uuid(4) };
+  await saveHistoryLogs(uuid(2), [legacy, { ...legacy, id: uuid(5), plan_week_number: 7, plan_day_number: 2 },
+    { ...legacy, id: uuid(6), plan_week_number: null, plan_day_number: null }, { ...legacy, student_id: uuid(9) }]);
+  const restored = await readHistoryLogs(uuid(2));
+  expect(restored).toHaveLength(3);
+  expect(restored?.[1]).toMatchObject({ plan_week_number: 7, plan_day_number: 2 });
+  expect(restored?.[0].plan_week_number).toBeUndefined();
+  expect(await readHistoryLogs(uuid(9))).toBeUndefined();
+});
+
+test('141 upgrading offline falls back to only the current account’s previous workout logs', async () => {
+  const snapshot = jest.spyOn(workoutSnapshot, 'readWorkoutSnapshot').mockResolvedValue({ plan: old, logs: [record], exercises: [], profile: null } as Awaited<ReturnType<typeof workoutSnapshot.readWorkoutSnapshot>>);
+  try {
+    expect(await readHistoryLogs('student')).toEqual([record]);
+    expect(snapshot).toHaveBeenCalledWith('student');
+  } finally { snapshot.mockRestore(); }
+});
+
+test('141 unbound cold screen renders cached codes and legacy labels without loading plans', async () => {
+  const logs = [record, { ...record, id: 'second', plan_week_number: 7, plan_day_number: 2 }];
+  const snapshot = jest.spyOn(workoutSnapshot, 'readWorkoutSnapshot')
+    .mockResolvedValue({ plan: old, logs, exercises: [], profile: null } as Awaited<ReturnType<typeof workoutSnapshot.readWorkoutSnapshot>>);
+  jest.mocked(setsRepository.range).mockRejectedValue(new ApiError('network', 'offline'));
+  try {
+    await render(<UnboundWithCache />);
+    for (let i = 0; i < 6; i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+    expect(snapshot).toHaveBeenCalled();
+    expect(jest.mocked(setsRepository.range).mock.calls.length).toBeLessThanOrEqual(2);
+    expect(texts()).toEqual(expect.arrayContaining(['W7D2', t('student.calendar.complete')]));
+    expect(plansRepository.list).not.toHaveBeenCalled();
+    expect(renderer.root.findByType(TrainingCalendar).props.data.plans).toEqual([]);
+  } finally { snapshot.mockRestore(); }
 });

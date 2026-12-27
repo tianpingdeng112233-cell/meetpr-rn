@@ -1,4 +1,4 @@
-import { afterEach, expect, jest, test } from '@jest/globals';
+import { beforeEach, afterEach, expect, jest, test } from '@jest/globals';
 import { StyleSheet } from 'react-native';
 import { act } from 'react-test-renderer';
 import { render, renderer, button, texts } from '../test-support/progress-screen';
@@ -17,7 +17,11 @@ import { VideoPlayback } from '@/features/training/video-upload/VideoPlayback';
 import { EMPTY_VIDEO_UPLOAD } from '@/features/training/video-upload/model';
 import { resetVideoUploadStoreForTests, useVideoUploadStore } from '@/features/training/video-upload/store';
 
-afterEach(() => resetVideoUploadStoreForTests());
+beforeEach(() => {
+  jest.useFakeTimers({ doNotFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'clearImmediate', 'queueMicrotask', 'nextTick'] });
+  jest.setSystemTime(new Date(2026, 8, 9, 12));
+});
+afterEach(() => { jest.useRealTimers(); resetVideoUploadStoreForTests(); });
 
 jest.mock('react-native-video', () => 'Video');
 
@@ -57,7 +61,9 @@ test.each(['en', 'zh'] as const)('history renders student-added and extra record
   jest.mocked(setsRepository.range).mockImplementation(async (_student, range) => ({ logs: [prescribedLog,
     { ...prescribedLog, id: 'extra-bench', set_index: 2, weight_kg: '90' }, ...(range.scope === 'all' ? [addedLog] : [])] }));
   await render(<TrainingHistoryScreen />);
-  await openExercise('calendar-exercise-bench-plan');
+  await openExercise('calendar-mode');
+  await openExercise('mode-moves');
+  await openExercise('move-2026-09-09-0-0');
   expect(texts()).toContain(t('student.added.added'));
   expect(texts()).toContain(t('student.added.extra'));
   expect(texts()).toContain('90');
@@ -71,7 +77,9 @@ test('legacy history responses without plan_day_id keep prescribed records visib
   jest.spyOn(plansRepository, 'detail').mockResolvedValue(cycle);
   jest.mocked(setsRepository.range).mockResolvedValue({ logs: [prescribedLog] });
   await render(<TrainingHistoryScreen />);
-  await openExercise('calendar-exercise-bench-plan');
+  await openExercise('calendar-mode');
+  await openExercise('mode-moves');
+  await openExercise('move-2026-09-09-0-0');
   expect(texts()).toEqual(expect.arrayContaining(['2×5', '80', '1/2']));
   expect(texts().filter(value => value === '80')).toHaveLength(3);
   expect(texts()).not.toContain(t('student.added.added'));
@@ -85,7 +93,9 @@ test('history replays videos for prescribed, extra and student-added rows', asyn
   jest.mocked(setsRepository.range).mockResolvedValue({ logs });
   jest.spyOn(videosRepository, 'list').mockResolvedValue({ videos: logs.map((log, index) => ({ id: `video-${index}`, set_log_id: log.id, plan_exercise_id: log.plan_exercise_id, created_at: log.logged_at, logged_at: log.logged_at, exercise_name: null, set_index: log.set_index, weight_kg: log.weight_kg, reps: log.reps, content_type: 'video/mp4', size_bytes: 100, filename: null })) });
   await render(<TrainingHistoryScreen />);
-  await openExercise('calendar-exercise-bench-plan');
+  await openExercise('calendar-mode');
+  await openExercise('mode-moves');
+  await openExercise('move-2026-09-09-0-0');
   expect(playButtons()).toHaveLength(2);
   for (let i = 0; i < 3; i++) {
     if (i === 2) await openExercise('detail-added:day:squat');
@@ -116,7 +126,9 @@ test.each([
     plan_exercise_id: null, created_at: addedLog.logged_at, logged_at: addedLog.logged_at, exercise_name: null,
     set_index: 0, weight_kg: '80', reps: 5, content_type: 'video/mp4', size_bytes: 100, filename: null }] : [] });
   await render(<TrainingHistoryScreen />);
-  await openExercise('calendar-exercise-bench-plan');
+  await openExercise('calendar-mode');
+  await openExercise('mode-moves');
+  await openExercise('move-2026-09-09-0-0');
   const delivered = videoLogId && videoLogId !== 'added-squat';
   const states = renderer.root.findAllByType(SetVideoCamera).map(camera => camera.props.state);
   expect(states).toEqual([...(delivered ? ['delivered'] : []), ...(pending ? [pending === 'uploading' ? 'sending' : 'failed'] : [])]);
@@ -135,7 +147,9 @@ test.each(['bodyweight', 'free_weight'] as const)('056 history uses %s independe
   jest.spyOn(plansRepository, 'detail').mockResolvedValue(projected);
   jest.mocked(setsRepository.range).mockResolvedValue({ logs: [prescribedLog] });
   await render(<TrainingHistoryScreen />);
-  await openExercise('calendar-exercise-bench-plan');
+  await openExercise('calendar-mode');
+  await openExercise('mode-moves');
+  await openExercise('move-2026-09-09-0-0');
   expect(texts()).toContain('80'); // Actual records still win over a prescription.
   expect(texts().join(' ')).not.toContain('RPE 10');
   expect(texts()).toContain(load_mode === 'bodyweight' ? '自重' : '自选重量');
