@@ -1,21 +1,21 @@
 import { test, expect, jest, afterEach, beforeEach } from '@jest/globals';
 import * as preferences from '../../settings/storage';
 import { NumberPad } from '@/design/NumberPad';
-import { Path } from 'react-native-svg';
+import { Path, Text as SvgText } from 'react-native-svg';
 import { Curve } from '../views/Curve';
 import { Swipe } from '../views/Swipe';
 import { RestTimer } from '../../training/RestTimer';
 import { workoutDate } from '../calculations';
 import { offsetDate } from '@/domain/plan/week-strip';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { Alert, Dimensions, Text, TextInput } from 'react-native';
+import { Alert, Dimensions, StyleSheet, Text, TextInput, View } from 'react-native';
 import { setLocaleOverride, t } from '@/i18n';
 import { SelfStore } from '../store';
 import { demoState } from '../demo';
 import { SelfContext } from '../context';
 import { SelfRoot } from '../views/SelfRoot';
 import { start } from '../engine';
-import { ThemeProvider } from '@/design';
+import { colors, font, ThemeProvider } from '@/design';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ExercisePicker } from '@/features/exercise-picker';
 
@@ -59,6 +59,9 @@ const texts = () =>
     .map((n) => n.props.children)
     .flat()
     .join(' ');
+const screenText = (value: string) =>
+  tree.root.findAllByType(Text).find((node) => [node.props.children].flat().join('') === value)!;
+
 async function press(id: string) {
   await act(async () => {
     await tree.root.findByProps({ testID: id }).props.onPress();
@@ -73,6 +76,7 @@ test('choice → home → workout → keyboard → check → medal → review �
   expect(texts()).toContain('加一组');
   await press('check-0');
   expect(texts()).toContain('改成热身组');
+  await press('effort-preset-8');
   await act(async () => {
     tree.root.findByProps({ accessibilityLabel: '5' }).props.onPress();
   });
@@ -82,8 +86,10 @@ test('choice → home → workout → keyboard → check → medal → review �
   await press('finish');
   await press('complete-all');
   expect(texts()).toContain('今日训练完成');
+  expect(texts()).toContain('RPE 8.0');
   await press('report');
   expect(texts()).toContain('训练反思');
+  expect(screenText('8.0')).toBeDefined();
   await press('home');
   await press('tab-history');
   await press('day-' + workoutDate());
@@ -258,6 +264,12 @@ test('calendar empty, past picker, future disabled and history list failure', as
   await mount();
   await press('tab-history');
   expect(texts()).toContain('还没有训练记录');
+  const icon = tree.root.findByProps({ name: 'calendar-blank-outline' });
+  expect(StyleSheet.flatten(icon.parent!.props.style)).toMatchObject({
+    width: 44,
+    height: 44,
+    backgroundColor: colors.pickerTray,
+  });
   const today = workoutDate();
   const past = offsetDate(today, -1);
   expect(tree.root.findByProps({ testID: 'day-' + offsetDate(today, 1) }).props.onPress).toBeUndefined();
@@ -292,6 +304,9 @@ test('stats by month, year and empty month, chart follows finger and returns to 
   expect(texts()).toContain('热身组不算');
   await press('help-close');
   expect(texts()).toContain('每周明细');
+  expect(screenText('1–6日')).toBeDefined();
+  expect(screenText('次数')).toBeDefined();
+  expect(screenText('训练容量').props.numberOfLines).toBe(1);
   await press('year');
   expect(texts()).toContain('每月明细');
   expect(texts()).toContain('78');
@@ -487,7 +502,9 @@ test('exercise tab has its own wordmark, feedback is blank unless reporting a mi
   await press('tab-exercises');
   expect(tree.root.findAllByProps({ testID: 'exercise-wordmark' }).length).toBeGreaterThan(0);
   const picker = tree.root.findByType(ExercisePicker);
-  picker.props.onFeedback();
+  expect(picker.props.header).toBeTruthy();
+  expect(texts()).toContain('动作');
+  await press('exercise-feedback');
   expect(mockPush).toHaveBeenCalledWith({ pathname: '/profile/feedback', params: { from: 'picker' } });
   picker.props.onFeedback('Zercher');
   expect(mockPush).toHaveBeenLastCalledWith({
@@ -948,4 +965,123 @@ test('P17 draw about fourteen segments without losing intermediate drag targets'
       .props.onResponderMove({ nativeEvent: { locationX: 18 + 318 / 56 } }),
   );
   expect(select).toHaveBeenCalledWith(1);
+});
+
+test('home keeps saved days first and orders distinct history by oldest last workout', async () => {
+  store.stop();
+  const state = demoState('regular');
+  state.days = demoState('new').days;
+  store = new SelfStore('home-order', AsyncStorage, undefined, state);
+  await store.ready;
+  await mount();
+  const plays = tree.root.findAll((n) => typeof n.type === 'string' && n.props.testID?.startsWith('play-'));
+  expect(plays.map((n) => n.props.testID)).toEqual(['play-day0', 'play-day1', 'play-demo21', 'play-demo23']);
+});
+
+test.each<['zh' | 'en', string, string, string]>([
+  ['zh', '深蹲日', '深蹲卧推日', '卧推日'],
+  ['en', 'Squat Day', 'Squat & Bench Day', 'Bench Day'],
+])(
+  'new day in %s suggests a live name without overwriting user input',
+  async (locale, squat, both, bench) => {
+    setLocaleOverride(locale);
+    await store.choose('self');
+    await mount();
+    await press('new-day');
+    const title = () => tree.root.findByProps({ testID: 'picker-title' }).props;
+    await press('exercise-demo-0');
+    expect(title()).toMatchObject({ value: '', placeholder: squat });
+    await act(async () => title().onChangeText('   '));
+    await press('exercise-demo-1');
+    expect(title()).toMatchObject({ value: '', placeholder: both });
+    await act(async () => title().onChangeText('A'));
+    await press('exercise-demo-0');
+    expect(title().value).toBe('A');
+    await act(async () => title().onChangeText(''));
+    expect(title()).toMatchObject({ value: '', placeholder: bench });
+    await press('picker-confirm');
+    expect(store.snapshot().days.at(-1)?.name).toBe(bench);
+  },
+);
+
+test('training keeps the count right and distinguishes prefilled and committed numbers', async () => {
+  store.stop();
+  store = new SelfStore('training-layout', AsyncStorage, undefined, demoState('regular'));
+  await store.ready;
+  await mount();
+  await press('play-demo21');
+  const weight = () => tree.root.findByProps({ testID: 'weight_kg-0' }).findAllByType(Text)[0];
+  expect(StyleSheet.flatten(weight().props.style)).toMatchObject({
+    color: colors.pickerMuted,
+    fontFamily: font.mono(18).fontFamily,
+  });
+  expect(StyleSheet.flatten(screenText('0/7').props.style)).toMatchObject({ textAlign: 'right' });
+  await press('check-0');
+  expect(StyleSheet.flatten(weight().props.style)).toMatchObject({
+    color: colors.textPrimary,
+    fontFamily: font.mono(18, 'bold').fontFamily,
+  });
+});
+
+test('keyboard switches from optional exercise context to a gold RPE hint and set number', async () => {
+  await store.choose('self');
+  await mount();
+  await press('play-day0');
+  await press('reps-0');
+  const context = () =>
+    tree.root
+      .findByType(NumberPad)
+      .findAllByType(Text)
+      .map((node) => [node.props.children].flat().join(''));
+  expect(context()).toEqual(expect.arrayContaining(['RPE', '选填', '竞技深蹲 · 第 1 组', '改成热身组']));
+  for (const direction of ['向上', '向下']) {
+    const key = tree.root.findByProps({ accessibilityLabel: '一键改' + direction });
+    expect(key.findAllByType(Text).map((n) => n.props.children)).toEqual(['一键改', direction]);
+  }
+  await press('effort-preset-8');
+  expect(context()).toContain('第 1 组');
+  expect(context()).not.toContain('选填');
+  expect(context().join('')).not.toContain('竞技深蹲');
+  expect(StyleSheet.flatten(screenText(t('student.setEntryRpe.copy007')).props.style)).toMatchObject({
+    fontFamily: font.body(13, 'bold').fontFamily,
+    color: colors.goldText,
+  });
+  const chip = tree.root
+    .findByProps({ testID: 'weight_kg-0' })
+    .findAllByType(View)
+    .find((n) => n.findAllByType(Text).length === 1 && n.findByType(Text).props.children === 'RPE 8')!;
+  expect(StyleSheet.flatten(chip.props.style).backgroundColor).toBe(colors.gold500);
+  expect(StyleSheet.flatten(screenText('RPE 8').props.style).color).toBe(colors.inkOnCTAFill);
+  await press('effort-preset-8');
+  expect(context()).toContain('竞技深蹲 · 第 1 组');
+});
+
+test('PR and e1RM curve keeps a year label at the left edge clear of the next month', async () => {
+  const series = [
+    { date: '2026-01-01', value: 150 },
+    { date: '2026-06-27', value: 160 },
+  ];
+  await act(async () => {
+    tree = create(
+      <ThemeProvider>
+        <Curve series={series} today="2026-06-27" />
+      </ThemeProvider>,
+    );
+  });
+  const ticks = () =>
+    tree.root
+      .findAllByType(SvgText)
+      .map((node) => node.props)
+      .sort((a, b) => a.x - b.x);
+  expect(ticks()[0]).toMatchObject({ children: '2026年', x: 18, textAnchor: 'start' });
+  expect(ticks()[1].x - ticks()[0].x).toBeGreaterThanOrEqual(60);
+  await act(async () =>
+    tree.root.findByProps({ testID: 'trend-chart' }).props.onLayout({
+      nativeEvent: { layout: { width: 250 } },
+    }),
+  );
+  expect(ticks().length).toBeGreaterThanOrEqual(2);
+  for (const [i, tick] of ticks().entries()) {
+    if (i) expect(tick.x - ticks()[i - 1].x).toBeGreaterThanOrEqual(44);
+  }
 });

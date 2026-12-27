@@ -4,6 +4,10 @@ export function isDemoMode(): boolean {
 }
 
 export function selfDemo() {
+  // A persona alone is a development shortcut. Release demos must opt in.
+  if (process.env.EXPO_PUBLIC_DEMO_MODE !== '1' && (!__DEV__ || process.env.EXPO_PUBLIC_DEMO_MODE != null)) {
+    return null;
+  }
   const value = process.env.EXPO_PUBLIC_DEMO_SELF_TRAIN;
   return value === 'new' || value === 'regular' || value === 'coached' ? value : null;
 }

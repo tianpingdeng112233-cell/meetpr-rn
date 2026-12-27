@@ -65,18 +65,33 @@ export function Curve({
       )
     : monotonePath(lineSamples(positions));
   const marker = index === undefined ? positions.at(-1) : positions[index];
-  const ticks = [];
+  const ticks: { label: string; x: number; atStart: boolean }[] = [];
   if (!mini && !ghost) {
     const d = new Date(today + 'T00:00:00Z');
     d.setUTCDate(1);
-    const stride = Math.max(1, Math.ceil(span / 86400000 / 30 / Math.max(2, Math.floor(width / 54))));
-    while (d.getTime() >= from) {
-      const label = d.toLocaleDateString(getLocale(), {
+    const first = new Date(from);
+    const months =
+      (d.getUTCFullYear() - first.getUTCFullYear()) * 12 +
+      d.getUTCMonth() -
+      first.getUTCMonth() +
+      (first.getUTCDate() === 1 ? 1 : 0);
+    const capacity = Math.max(2, Math.min(6, Math.floor(width / 54)));
+    const stride = Math.max(1, Math.ceil(months / capacity));
+    // Keep the current month on the grid, then lay labels out from left to right.
+    let nextLabelX = left;
+    for (let offset = Math.floor((months - 1) / stride) * stride; offset >= 0; offset -= stride) {
+      const month = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - offset, 1));
+      const position = Math.min(right - 10, x(month.getTime()));
+      if (position < nextLabelX) continue;
+      const yearLabel = month.getUTCMonth() === 0;
+      const label = month.toLocaleDateString(getLocale(), {
         timeZone: 'UTC',
-        ...(d.getUTCMonth() ? { month: 'short' } : { year: 'numeric' }),
+        ...(yearLabel ? { year: 'numeric' } : { month: 'short' }),
       });
-      ticks.push({ label, x: x(d.getTime()) });
-      d.setUTCMonth(d.getUTCMonth() - stride);
+      const atStart = position < left + 12;
+      ticks.push({ label, x: position, atStart });
+      // An edge-aligned year extends farther right than a centered month.
+      nextLabelX = position + (atStart && yearLabel ? 64 : 44);
     }
   }
   function touch(e: GestureResponderEvent) {
@@ -122,9 +137,9 @@ export function Curve({
           <SvgText
             key={tick.x}
             y={192}
-            x={Math.max(26, Math.min(right - 8, tick.x))}
+            x={tick.x}
             fontSize={12}
-            textAnchor="middle"
+            textAnchor={tick.atStart ? 'start' : 'middle'}
             fill={c.textSecondary}
           >
             {tick.label}

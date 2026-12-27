@@ -1,0 +1,11 @@
+[
+  {"zh": "竞技深蹲", "en": "Competition Squat", "family": "squat"},
+  {"zh": "竞技卧推", "en": "Competition Bench Press", "family": "bench"},
+  {"zh": "传统硬拉", "en": "Conventional Deadlift", "family": "deadlift"},
+  {"zh": "杠铃划船", "en": "Barbell Row"},
+  {"zh": "上斜哑铃卧推", "en": "Incline Dumbbell Press"},
+  {"zh": "腿举", "en": "Leg Press"},
+  {"zh": "绳索三头下压", "en": "Triceps Pushdown"},
+  {"zh": "窄握卧推", "en": "Close-Grip Bench Press", "family": "bench"},
+  {"zh": "腿弯举", "en": "Leg Curl"}
+]

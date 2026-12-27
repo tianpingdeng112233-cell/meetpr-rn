@@ -163,7 +163,8 @@ export function Shell({ reopen, notify, tab, setTab, begin, resume, openPicker }
     }
     const rows = s.days.map((d) => ({ ...d, last: latest.get(d.name) }));
     const saved = new Set(rows.map((d) => d.name));
-    for (const [name, item] of latest) {
+    // History is newest first. Reverse only after keeping each name’s latest workout.
+    for (const [name, item] of [...latest].reverse()) {
       if (!saved.has(name) && (item.name || catalog[item.exercises[0]?.exercise_id]?.main_lift_family))
         rows.push({
           id: item.id,

@@ -24,7 +24,7 @@ import { resolveRestSeconds } from '@/features/training/policy';
 import { useSelf } from '../context';
 import { history, type Target } from '../store';
 import { elapsed, uncheckedWorking, historyFor, prefill, type Workout, type Row } from '../engine';
-import { autoName, nameLimit, setSummary } from '../calculations';
+import { nameLimit, setSummary } from '../calculations';
 import {
   ActionButton,
   Icon,
@@ -72,29 +72,37 @@ function NumericField({
   const c = useColors();
   const { fontScale } = useWindowDimensions();
   const weight = field === 'weight_kg';
+  const confirmed = s.completed_at || s.edited?.[field];
+  const filledRpe = weight && !!s.rpe;
   const title = weight ? (s.rpe ? 'RPE ' + s.rpe : s.completed_at ? '' : 'RPE') : t('self.workout.reps');
-  const chip = (label: string, bottom = false) => (
-    <View
-      style={{
-        position: 'absolute',
-        right: bottom ? 12 : undefined,
-        top: bottom ? undefined : -8 * fontScale,
-        bottom: bottom ? -8 * fontScale : undefined,
-        backgroundColor: !bottom && weight && s.rpe ? c.goldCTA : active ? c.selfAction : c.surfaceRaised,
-        borderRadius: 10,
-        paddingHorizontal: 7,
-      }}
-    >
-      <Label
-        size={10}
-        fit
-        bold
-        color={!bottom && weight && s.rpe ? c.inkOnGold : active ? c.finishInk : c.textSecondary}
+  const chip = (label: string, bottom = false) => {
+    const rated = filledRpe && !bottom;
+    const backgroundColor = rated
+      ? active
+        ? c.gold500
+        : c.calendarLabel
+      : active
+        ? c.selfAction
+        : c.surfaceRaised;
+    const color = rated && active ? c.inkOnCTAFill : rated || active ? c.finishInk : c.textSecondary;
+    return (
+      <View
+        style={{
+          position: 'absolute',
+          right: bottom ? 12 : undefined,
+          top: bottom ? undefined : -8 * fontScale,
+          bottom: bottom ? -8 * fontScale : undefined,
+          backgroundColor,
+          borderRadius: 10,
+          paddingHorizontal: 7,
+        }}
       >
-        {label}
-      </Label>
-    </View>
-  );
+        <Label size={11} fit bold color={color}>
+          {label}
+        </Label>
+      </View>
+    );
+  };
   return (
     <Pressable
       testID={field + '-' + s.key}
@@ -113,11 +121,9 @@ function NumericField({
       ]}
     >
       <Label
-        bold={Boolean(s.completed_at || s.edited?.[field])}
-        size={18}
         fit
-        mono
-        color={s.completed_at || s.edited?.[field] ? c.textPrimary : c.textMuted}
+        style={font.mono(18, confirmed ? 'bold' : 'regular')}
+        color={confirmed ? c.textPrimary : c.pickerMuted}
       >
         {text ?? s[field] ?? ''}
       </Label>
@@ -281,7 +287,7 @@ export function Training({ w, collapse, finished, notify, openPicker, busy, onEx
           <Icon name="chevron-down" size={24} color={c.textPrimary} />
         </Pressable>
         <View style={{ flex: 1, alignItems: 'center' }}>
-          <View style={layout.row}>
+          <View style={[layout.row, { gap: 5 }]}>
             <TextInput
               maxLength={nameLimit()}
               selectTextOnFocus
@@ -292,21 +298,22 @@ export function Training({ w, collapse, finished, notify, openPicker, busy, onEx
               }}
               onBlur={() => setEditingName(false)}
               defaultValue={currentName}
-              placeholder={autoName(w.exercises.map((e) => catalog[e.exercise_id]).filter(Boolean))}
+              placeholder={w.name ? undefined : currentName}
               placeholderTextColor={c.textMuted}
               style={{
                 ...font.body(17, 'bold'),
                 color: c.textPrimary,
                 textAlign: 'center',
-                padding: 3,
-                minWidth: 72,
+                paddingVertical: 3,
+                paddingHorizontal: 0,
+                minWidth: 34,
                 flexShrink: 1,
               }}
               onChangeText={(name) =>
                 void store.act({ type: 'name', name }, Date.now(), w).catch(() => undefined)
               }
             />
-            <Icon name="pencil-outline" size={14} color={c.textSecondary} />
+            <Icon name="pencil-outline" size={13} color={c.textMuted} />
           </View>
           <Timer w={w} />
         </View>
@@ -603,19 +610,29 @@ export function Training({ w, collapse, finished, notify, openPicker, busy, onEx
             }
             onCommit={() => check(focus, true)}
             header={() => (
-              <View style={[layout.row, { gap: 4, flexWrap: 'wrap' }]}>
-                <Label size={14} bold>
-                  RPE
-                </Label>
-                <Help kind="rpe" />
-                <Label size={12} color={selected.rpe ? c.goldText : c.textMuted}>
-                  {desc
-                    ? t(desc.copy)
-                    : selected.rpe
-                      ? t(RIR_KEYS[selected.rpe as keyof typeof RIR_KEYS])
-                      : t('self.workout.optional')}
-                </Label>
-                <Label size={12} lines={1} style={{ flex: 1 }}>
+              <View style={[layout.row, { gap: 10, flexWrap: 'wrap' }]}>
+                <View style={[layout.row, { gap: 4, flexShrink: 1 }]}>
+                  <Label size={14} bold>
+                    RPE
+                  </Label>
+                  <Help kind="rpe" />
+                  <Label
+                    size={selected.rpe ? 12.5 : 11.5}
+                    bold={!!selected.rpe}
+                    color={selected.rpe ? c.goldText : c.textMuted}
+                  >
+                    {desc
+                      ? t(desc.copy)
+                      : selected.rpe
+                        ? t(RIR_KEYS[selected.rpe as keyof typeof RIR_KEYS])
+                        : t('self.workout.optional')}
+                  </Label>
+                </View>
+                <Label
+                  size={13}
+                  color={c.textSecondary}
+                  style={{ flexGrow: 1, flexBasis: 0, minWidth: 62 * fontScale }}
+                >
                   {!selected.rpe ? exerciseTitle(catalog, w.exercises[focusedMove].exercise_id) + ' · ' : ''}
                   {selected.is_warmup
                     ? t('self.workout.warmupSet')
@@ -625,6 +642,7 @@ export function Training({ w, collapse, finished, notify, openPicker, busy, onEx
                       ])}
                 </Label>
                 <Pressable
+                  hitSlop={6}
                   onPress={() =>
                     void store.apply(focus, (i, j, latest) => ({
                       i,
@@ -635,7 +653,14 @@ export function Training({ w, collapse, finished, notify, openPicker, busy, onEx
                   }
                   style={[
                     layout.middle,
-                    { borderWidth: 1, borderRadius: 20, borderColor: c.gold500, padding: 8, minHeight: 38 },
+                    {
+                      marginLeft: 'auto',
+                      borderWidth: 1.3,
+                      borderRadius: 20,
+                      borderColor: c.gold500,
+                      paddingHorizontal: 13,
+                      minHeight: 32,
+                    },
                   ]}
                 >
                   <Label size={13} bold color={c.goldText}>
@@ -674,11 +699,19 @@ export function Training({ w, collapse, finished, notify, openPicker, busy, onEx
                   ]}
                 />
               </View>
+              <View style={{ flex: 1 }} />
               <Icon name="check-circle-outline" color={c.finishInk} size={20} />
               <Label size={17} bold color={c.finishInk}>
                 {t(w.backfilled ? 'self.workout.finishPast' : 'self.workout.finish')}
               </Label>
-              <Label size={13} mono bold color={c.finishInk}>
+              <Label
+                size={13}
+                mono
+                bold
+                fit
+                color={c.finishInk}
+                style={{ flex: 1, minWidth: 52, textAlign: 'right' }}
+              >
                 {p.done}/{p.all}
               </Label>
             </Pressable>

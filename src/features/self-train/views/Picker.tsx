@@ -1,11 +1,10 @@
 import { DAY_LIMIT } from '../store';
 import { uuid } from 'expo-modules-core';
 import { autoName, nameLimit } from '../calculations';
-import { ActionButton, Label, titleOf } from './common';
+import { ActionButton, Icon, Label, layout, titleOf } from './common';
 import { useRouter } from 'expo-router';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { TextInput, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Pressable, TextInput, View } from 'react-native';
 import { font, MeetPRMark, useColors } from '@/design';
 import { ExercisePicker } from '@/features/exercise-picker';
 import { t } from '@/i18n';
@@ -24,11 +23,10 @@ export function Picker({ intent, confirm, close }: Selection & { close?: () => v
   const router = useRouter();
   const c = useColors();
   const [selected, select] = useState<readonly string[]>([]);
-  const [name, rename] = useState<string>();
+  const [name, rename] = useState('');
   const creating = intent === 'day';
   const limit = nameLimit();
-  // The shared picker caps its editable title at 12. Use its empty title slot
-  // for the longer English input, leaving the close and feedback controls free.
+  // The default editable header caps titles at 12. English allows 24.
   const longTitle = creating && limit > 12;
   const suggested = autoName(selected.map((id) => catalog[id]).filter(Boolean), days.length + 1);
   const saving = useRef(false);
@@ -88,19 +86,81 @@ export function Picker({ intent, confirm, close }: Selection & { close?: () => v
   const added = t('picker.added');
   const blocked = adding && active ? active.exercises : [];
   const tab = intent === 'exercises';
+  const feedback = (missing?: string) =>
+    router.push({ pathname: '/profile/feedback', params: missing ? { missing } : { from: 'picker' } });
+  const feedbackButton = (
+    <ActionButton
+      id="exercise-feedback"
+      title={t('profile.feedback')}
+      icon="message-outline"
+      style={{ minHeight: 44 }}
+      onPress={() => feedback()}
+    />
+  );
+  const header = tab ? (
+    <View
+      style={[
+        layout.row,
+        { paddingHorizontal: 18, paddingTop: 8, paddingBottom: 14, alignItems: 'flex-end' },
+      ]}
+    >
+      <View style={{ flex: 1, gap: 8 }}>
+        <MeetPRMark testID="exercise-wordmark" height={20} />
+        <Label size={32} bold fit>
+          {t('self.tab.exercises')}
+        </Label>
+      </View>
+      {feedbackButton}
+    </View>
+  ) : longTitle ? (
+    <View style={[layout.row, { marginHorizontal: 14, marginTop: 4, marginBottom: 12 }]}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t('history.close')}
+        style={[layout.middle, { width: 44, height: 44, borderRadius: 22, backgroundColor: c.surfaceCard }]}
+        onPress={close}
+      >
+        <Icon name="close" size={20} color={c.textPrimary} />
+      </Pressable>
+      <View style={[layout.row, { flex: 1, justifyContent: 'center', gap: 5 }]}>
+        <TextInput
+          testID="picker-title"
+          style={{
+            ...font.body(17, 'bold'),
+            flexShrink: 1,
+            minHeight: 44,
+            padding: 0,
+            color: c.textPrimary,
+            textAlign: 'center',
+          }}
+          accessibilityLabel={name || suggested}
+          placeholder={suggested}
+          placeholderTextColor={c.textPrimary}
+          selectTextOnFocus
+          maxLength={limit}
+          value={name}
+          onChangeText={rename}
+        />
+        <Icon name="pencil-outline" size={15} color={c.textMuted} />
+      </View>
+      {feedbackButton}
+    </View>
+  ) : undefined;
   return (
-    <View style={{ flex: 1, paddingTop: tab ? 31 : 0 }}>
+    <View style={{ flex: 1 }}>
       <ExercisePicker
+        header={header}
         exercises={exercises}
         counts={counts}
         blocked={Object.fromEntries(blocked.map((e) => [e.exercise_id, { subtitle: added, message: added }]))}
         onSelectionChange={(ids) => {
           select(ids);
-          if (!name?.trim()) rename(undefined);
+          if (!name.trim()) rename('');
         }}
         confirmDisabled={(creating && days.length >= DAY_LIMIT) || selected.length + blocked.length > 30}
         onTitleChange={creating && !longTitle ? rename : undefined}
-        title={longTitle ? '' : creating ? (name ?? suggested) : tab ? '' : t('picker.title')}
+        title={creating ? name : t('picker.title')}
+        titlePlaceholder={creating ? suggested : undefined}
         searchPlaceholder={t('picker.search')}
         confirmLabel={(n) => t(creating ? 'picker.create' : adding ? 'picker.join' : 'picker.start', [n])}
         emptyLabel={t(creating ? 'picker.createEmpty' : 'picker.startEmpty')}
@@ -110,42 +170,8 @@ export function Picker({ intent, confirm, close }: Selection & { close?: () => v
         onClose={close}
         bottomInset={close ? undefined : 0}
         onConfirm={creating ? createDay : (ids) => confirm([...ids])}
-        onFeedback={(missing) =>
-          router.push({ pathname: '/profile/feedback', params: missing ? { missing } : { from: 'picker' } })
-        }
+        onFeedback={feedback}
       />
-      {longTitle && (
-        <SafeAreaView edges={['top']} style={{ position: 'absolute', top: 4, left: 102, right: 112 }}>
-          <TextInput
-            style={{
-              height: 44,
-              ...font.body(17, 'bold'),
-              textAlign: 'center',
-              color: c.textPrimary,
-              padding: 0,
-            }}
-            maxLength={limit}
-            selectTextOnFocus
-            value={name ?? suggested}
-            onChangeText={rename}
-          />
-        </SafeAreaView>
-      )}
-      {/* In tab mode the picker leaves the close and title slots free. */}
-      {tab && (
-        <SafeAreaView
-          pointerEvents="none"
-          edges={['top']}
-          style={{ position: 'absolute', top: 16, left: 18, right: '45%' }}
-        >
-          <MeetPRMark testID="exercise-wordmark" height={19} />
-          <View style={{ height: 44, justifyContent: 'center' }}>
-            <Label size={32} bold fit>
-              {t('self.tab.exercises')}
-            </Label>
-          </View>
-        </SafeAreaView>
-      )}
       {!!exercises.length && status === 'failed' && (
         <ActionButton
           id="retry-catalog"

@@ -7,7 +7,6 @@ import { useSessionStore } from '@/api/session';
 import { isDemoMode, selfDemo } from '@/demo/mode';
 import { memoryStorage } from '@/demo/memory-storage';
 import { SelfStore } from './store';
-import { demoState } from './demo';
 import { SelfContext } from './context';
 
 export function SelfSession({ children }: PropsWithChildren) {
@@ -36,7 +35,11 @@ function Account({ owner, children }: PropsWithChildren<{ owner: string }>) {
       owner,
       disk,
       undefined,
-      persona ? demoState(persona) : undefined,
+      // Keep the flags inline so Metro can drop the dependency before collecting modules.
+      (__DEV__ || process.env.EXPO_PUBLIC_DEMO_MODE === '1') && persona
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        ? (require('./demo') as typeof import('./demo')).demoState(persona)
+        : undefined,
       () => useSessionStore.getState().user?.id === owner,
     );
   });

@@ -134,9 +134,9 @@ export function Help({ kind }: { kind: Topic }) {
               fill="none"
               stroke={c.textSecondary}
               strokeLinecap="round"
-              strokeWidth={2.3}
+              strokeWidth={kind === 'rpe' ? 2.8 : 2.3}
             />
-            <Circle cx={12} cy={17.6} r={1.3} fill={c.textSecondary} />
+            <Circle cx={12} cy={17.6} r={kind === 'rpe' ? 1.5 : 1.3} fill={c.textSecondary} />
           </Svg>
         </View>
       </Pressable>

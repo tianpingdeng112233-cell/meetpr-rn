@@ -140,7 +140,7 @@ export function Stats({
                   }}
                 >
                   <View style={[layout.row, { minHeight: 32, gap: 0 }]}>
-                    <Label size={12.5} color={c.textSecondary}>
+                    <Label fit size={12.5} color={c.textSecondary}>
                       {t(`self.stats.${key}`)}
                     </Label>
                     {i === 0 && <Help kind="volume" />}
@@ -200,7 +200,7 @@ export function Stats({
                 header={[
                   t('self.stats.date'),
                   t('self.stats.volumeKg'),
-                  t('self.stats.times') || t('self.stats.count'),
+                  t('self.stats.countHeader'),
                   t('self.stats.avgTime'),
                 ]}
                 rows={stats.rows.map((row) => [

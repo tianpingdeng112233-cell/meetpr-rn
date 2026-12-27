@@ -4,24 +4,15 @@ import { t } from '@/i18n';
 import { autoName, workoutDate } from './calculations';
 import { start, type Row } from './engine';
 import { initial } from './sync';
+import demoExercises from './demo-exercises.json';
 
 export function demoState(persona: 'new' | 'regular' | 'coached', today = workoutDate()) {
   const state = initial();
   state.mode = persona === 'coached' ? 'coached' : 'self';
   state.choice = persona === 'new';
   state.available = true;
-  const exercises = [
-    [t('self.exercise.0', [], 'zh'), t('self.exercise.0', [], 'en'), 'squat'],
-    [t('self.exercise.1', [], 'zh'), t('self.exercise.1', [], 'en'), 'bench'],
-    [t('self.exercise.2', [], 'zh'), t('self.exercise.2', [], 'en'), 'deadlift'],
-    [t('self.exercise.3', [], 'zh'), t('self.exercise.3', [], 'en')],
-    [t('self.exercise.4', [], 'zh'), t('self.exercise.4', [], 'en')],
-    [t('self.exercise.5', [], 'zh'), t('self.exercise.5', [], 'en')],
-    [t('self.exercise.6', [], 'zh'), t('self.exercise.6', [], 'en')],
-    [t('self.exercise.7', [], 'zh'), t('self.exercise.7', [], 'en'), 'bench'],
-    [t('self.exercise.8', [], 'zh'), t('self.exercise.8', [], 'en')],
-  ].map(
-    ([name, name_en, family], index): Exercise => ({
+  const exercises = demoExercises.map(
+    ({ zh: name, en: name_en, family }, index): Exercise => ({
       id: 'demo-' + index,
       name,
       name_en,

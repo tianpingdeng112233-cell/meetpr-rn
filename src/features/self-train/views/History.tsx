@@ -144,9 +144,25 @@ export function History({
         )}
         emptyState={
           !grouped.size && listMode === false ? (
-            <Panel style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', elevation: 3 }}>
-              <Icon name="calendar-blank-outline" size={22} color={c.goldText} />
-              <Label bold style={{ flexGrow: 1 }}>
+            <Panel
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                padding: 14,
+                gap: 12,
+                boxShadow: [{ offsetX: 0, offsetY: 10, blurRadius: 34, color: c.selfHistoryShadow }],
+              }}
+            >
+              <View
+                style={[
+                  layout.middle,
+                  { width: 44, height: 44, borderRadius: 22, backgroundColor: c.pickerTray },
+                ]}
+              >
+                <Icon name="calendar-blank-outline" size={22} color={c.goldText} />
+              </View>
+              <Label bold size={16.5} style={{ flexGrow: 1 }}>
                 {t('self.history.empty')}
               </Label>
               <ActionButton
