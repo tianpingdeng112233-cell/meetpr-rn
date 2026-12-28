@@ -1,6 +1,7 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useState, type ReactNode } from 'react';
-import { Modal, StyleSheet, Text, View, type TextStyle, type StyleProp } from 'react-native';
+import { Modal } from '@/navigation/student-visibility';
+import { StyleSheet, Text, View, type TextStyle, type StyleProp } from 'react-native';
 import { useColors } from '@/design';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import { getLocale, t } from '@/i18n';

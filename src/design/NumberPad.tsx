@@ -11,6 +11,7 @@ import { font, radius, spacing } from './tokens';
 
 type NumberPadProps = {
   header?: (text: string) => ReactNode;
+  commitTestID?: string;
   disabled?: boolean;
   field: NumberPadField;
   initialValue: string;
@@ -28,6 +29,7 @@ type NumberPadProps = {
   onDismiss?: (value: number | undefined) => void;
 } & ({
   layout: 'allDay';
+  fitKeyLabels?: boolean;
   mode: 'accessory';
   onNext?: never;
   onCommit: () => void;
@@ -50,7 +52,10 @@ type NumberPadProps = {
   onCommit: (value: number | null) => void;
 });
 
-export function NumberPadDigits({ field, text, pristine, enter }: {
+const singleLineKey = { numberOfLines: 1, adjustsFontSizeToFit: true };
+
+export function NumberPadDigits({ field, text, pristine, enter, fitKeyLabels }: {
+  fitKeyLabels?: boolean;
   field: NumberPadField; text: string; pristine: boolean; enter: (next: string) => void;
 }) {
   const colors = useColors();
@@ -60,7 +65,7 @@ export function NumberPadDigits({ field, text, pristine, enter }: {
       return <Pressable key={ch} accessibilityRole="button" accessibilityLabel={ch === '⌫' ? t('designSystem.numberPad.backspace') : ch === '.' ? t('designSystem.numberPad.decimalPoint') : ch}
         disabled={disabled} accessibilityState={{ disabled }} onPress={() => enter(ch === '⌫' ? text.slice(0, -1) : appendAccessory(pristine ? '' : text, ch, field))}
         style={{ flex: 1, height: 52, borderRadius: radius.control, backgroundColor: colors.surfaceKey, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.25 : 1 }}>
-        <Text style={{ ...font.mono(21, 'bold'), color: colors.textPrimary }}>{ch}</Text>
+        <Text {...(fitKeyLabels && singleLineKey)} style={{ ...font.mono(21, 'bold'), color: colors.textPrimary }}>{ch}</Text>
       </Pressable>;
     })}</View>)}
   </View>;
@@ -104,11 +109,13 @@ export const NumberPad = forwardRef<NumberPadHandle, NumberPadProps>(function Nu
       }
     };
     const enter = (next: string) => { setText(next); setPristine(false); props.onChangeText?.(next); };
+    // Two lines share the fixed 52dp fill key. Leave existing callers' typography untouched.
+    const keyLabel = props.fitKeyLabels && { ...singleLineKey, maxFontSizeMultiplier: 1.5 };
     const functionKey = (label: string, onPress: () => void, subtitle?: string, disabled = false) =>
       <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
         style={{ height: 52, borderRadius: radius.control, backgroundColor: colors.surfaceRaised, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.4 : 1 }}>
-        <Text style={{ ...font.body(12, 'semibold'), color: colors.textPrimary }}>{subtitle ? t('training.pad.fill') : label}</Text>
-        {subtitle ? <Text style={{ ...font.body(10), color: colors.textSecondary }}>{subtitle}</Text> : null}
+        <Text {...keyLabel} style={{ ...font.body(12, 'semibold'), color: colors.textPrimary }}>{subtitle ? t('training.pad.fill') : label}</Text>
+        {subtitle ? <Text {...keyLabel} style={{ ...font.body(10), color: colors.textSecondary }}>{subtitle}</Text> : null}
       </Pressable>;
     return <View pointerEvents="box-none">
       <View style={{ flexDirection: 'row', paddingRight: 16 }}>
@@ -120,30 +127,30 @@ export const NumberPad = forwardRef<NumberPadHandle, NumberPadProps>(function Nu
       </View>
       <View ref={panel} onLayout={onPanelLayout ? () => panel.current?.measureInWindow((_x, top, _width, height) => onPanelLayout(top, height)) : undefined}
         style={{ padding: 16, paddingBottom: 22, gap: 12, backgroundColor: colors.surfaceCard, borderTopLeftRadius: radius.modal, borderTopRightRadius: radius.modal }}>
-        <View style={{ flexDirection: 'row', alignItems: 'baseline' }}>
+        {props.header ? props.header(text) : <View style={{ flexDirection: 'row', alignItems: 'baseline' }}>
           <Text style={{ ...font.body(14, 'semibold'), color: colors.textPrimary, marginRight: 'auto', paddingRight: 16 }}>{effortKind}</Text>
           <Text numberOfLines={1} ellipsizeMode="tail" style={{ ...font.body(12), color: colors.textSecondary, flexShrink: 1 }}>{props.exerciseName}</Text>
           <Text numberOfLines={1} style={{ ...font.body(12), color: colors.textSecondary, flexShrink: 0 }}>{contextText}</Text>
-        </View>
+        </View>}
         <View style={{ flexDirection: 'row', gap: 3 }}>
           {(props.effortKind === 'rir' ? [0, 1, 2, 3, 4, 5] : [6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10]).map(value => {
             const selected = !!props.effortText && Number(props.effortText) === value;
             return <Pressable key={value} testID={`effort-preset-${value}`} accessibilityRole="button" accessibilityLabel={`${effortKind} ${value}`}
               accessibilityState={{ selected }} onPress={() => pick(value)}
               style={{ flex: 1, height: 44, borderRadius: radius.control, backgroundColor: selected ? colors.gold500 : colors.surfaceKey, alignItems: 'center', justifyContent: 'center' }}>
-              <Text style={{ ...font.mono(12), color: selected ? colors.inkOnGold : colors.textPrimary }}>{value}</Text>
+              <Text {...(props.fitKeyLabels && singleLineKey)} style={{ ...font.mono(12), color: selected ? colors.inkOnGold : colors.textPrimary }}>{value}</Text>
             </Pressable>;
           })}
         </View>
         <View style={{ flexDirection: 'row', gap: 8 }}>
-          <NumberPadDigits field={field} text={text} pristine={pristine} enter={enter} />
+          <NumberPadDigits fitKeyLabels={props.fitKeyLabels} field={field} text={text} pristine={pristine} enter={enter} />
           <View style={{ flex: 1, gap: 8 }}>
             {functionKey(t('training.pad.addSet'), props.onAddSet, undefined, props.addSetDisabled)}
             {functionKey(t('training.pad.fillUp'), () => props.onFill('up'), t('training.pad.up'))}
             {functionKey(t('training.pad.fillDown'), () => props.onFill('down'), t('training.pad.down'))}
-            <Pressable accessibilityRole="button" accessibilityLabel={commitTitle} onPress={props.onCommit}
+            <Pressable accessibilityRole="button" testID={props.commitTestID} accessibilityLabel={commitTitle} onPress={props.onCommit}
               style={{ height: 52, borderRadius: radius.control, backgroundColor: colors.success, alignItems: 'center', justifyContent: 'center' }}>
-              <Text style={{ ...font.body(14, 'semibold'), color: colors.inkOnCTAFill }}>{`✓ ${commitTitle}`}</Text>
+              <Text {...(props.fitKeyLabels && singleLineKey)} style={{ ...font.body(14, 'semibold'), color: colors.inkOnCTAFill }}>{`✓ ${commitTitle}`}</Text>
             </Pressable>
           </View>
         </View>

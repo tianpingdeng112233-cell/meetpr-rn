@@ -1,3 +1,4 @@
+import { useStudentFeedback } from '@/navigation/student-feedback';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, Linking, Text, ToastAndroid, View } from 'react-native';
 import { BrandSwitch } from '@/design/BrandSwitch';
@@ -14,6 +15,7 @@ import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import { SettingsPage, SettingsSectionTitle } from './SettingsPage';
 import { preferenceKeys, writeReminderPreference } from './storage';
 export function TrainingReminderSettingsScreen({ studentId, initial, onClose }: { studentId: string; initial: ReminderSettings; onClose: () => void }) {
+  const feedback = useStudentFeedback();
   const [editingTime, setEditingTime] = useState(false);
   const [settings, setSettings] = useState(initial);
   const [exactAuthorized, setExactAuthorized] = useState<boolean | null>(null);
@@ -77,7 +79,7 @@ export function TrainingReminderSettingsScreen({ studentId, initial, onClose }: 
       await replaceReminders(off).catch(() => undefined);
       await writeReminderPreference(studentId, off).catch(() => undefined);
       setSettings(off); client.setQueryData(preferenceKeys.reminder(studentId), off);
-      setError(true); ToastAndroid.show(t('student.trainingReminderSettingsView.copy008'), ToastAndroid.LONG);
+      setError(true); feedback.android(t('student.trainingReminderSettingsView.copy008'), ToastAndroid.LONG);
     } finally { changing.current = false; setBusy(false); }
   };
   return <SettingsPage title={t('student.trainingReminderSettingsView.copy001')} onClose={onClose} busy={busy}>

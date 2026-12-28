@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Modal, Text, View } from 'react-native';
+import { isSelfVisible, Modal } from '@/navigation/student-visibility';
+import { Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import type { ChatMessage, ExerciseRef } from '@/api/domains/chat';
 import { plansRepository, type PlanDetail } from '@/api/domains/plans';
@@ -7,7 +8,7 @@ import { setsRepository } from '@/api/domains/sets';
 import { useSessionStore } from '@/api/session';
 import { font, useColors } from '@/design';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
-import { showToast } from '@/design/Toast';
+import { coachFeedback } from '@/navigation/student-feedback';
 import { useStudentTabsStore } from '@/features/student-tabs';
 import { CoachDayDetailView } from '@/features/coach/student-detail/CoachDayDetailView';
 import { addDays, localDate, localDay, type ExecutionDay } from '@/domain/coach/detail-week';
@@ -41,14 +42,15 @@ export function ChatExerciseNoteCard({ message, outgoing, student = false }: { m
       }
       if (useSessionStore.getState().user?.id !== userId) return;
       const planDay = plan?.days.find(day => day.id === reference.plan_day_id) ?? null;
+      if (isSelfVisible()) return;
       if (student && plan && planDay) {
         useStudentTabsStore.getState().handoffTraining({ plan, dayID: planDay.id, existingLogs: logs });
         router.navigate('/(student)/training');
       } else if (!student) {
         const exercises = (await exercisesRepository.list()).exercises;
         setDetail({ day: { date, planDay, logs }, plan, names: new Map(exercises.map(exercise => [exercise.id, exerciseDisplayName(exercise)])) });
-      } else showToast(t('student.trainingShareConversationFailed'));
-    } catch { showToast(t('student.trainingShareConversationFailed')); }
+      } else coachFeedback.toast(t('student.trainingShareConversationFailed'));
+    } catch { coachFeedback.toast(t('student.trainingShareConversationFailed')); }
     finally { setOpening(false); }
   };
   const body = message.body ?? '';

@@ -1,3 +1,4 @@
+import { coachFeedback } from '@/navigation/student-feedback';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { AccessibilityInfo, Animated, Easing, StyleSheet, Text, View } from 'react-native';
@@ -31,10 +32,10 @@ export function AddedSetSwipeRow({ children, enabled, rowId, offer, onRemove }: 
         const [seen, reduced, reader] = await Promise.all([
           AsyncStorage.getItem(key), AccessibilityInfo.isReduceMotionEnabled(), AccessibilityInfo.isScreenReaderEnabled(),
         ]);
-        if (!current || seen === 'true') return false;
+        if (!current || seen === 'true' || !coachFeedback.visible()) return false;
         if (reader || reduced) {
           setMode('text');
-          if (reader) AccessibilityInfo.announceForAccessibility(t('training.swipeHint.announcement'));
+          if (reader) coachFeedback.announce(t('training.swipeHint.announcement'));
           closeTimer = setTimeout(cancel, 2000);
         } else {
           setMode('motion');

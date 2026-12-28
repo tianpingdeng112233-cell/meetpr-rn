@@ -12,6 +12,7 @@ export const API_BASE_URL = (
 ).replace(/\/+$/, '');
 
 const ErrorEnvelopeSchema = z.object({
+  current: z.unknown().optional(),
   error: z.string(),
   reason: z.unknown().optional(),
   fields: z.array(z.string()).optional(),
@@ -31,6 +32,8 @@ export type ErrorEnvelope = z.infer<typeof ErrorEnvelopeSchema>;
 export type ApiErrorKind = 'backend' | 'server' | 'network';
 
 export const KNOWN_BACKEND_ERROR_CODES = [
+  'SELF_WORKOUT_STALE',
+  'SELF_DAY_LIMIT',
   'ACCOUNT_SUSPENDED',
   'CONTENT_BLOCKED',
   'AUTH_INVALID_CREDENTIALS',

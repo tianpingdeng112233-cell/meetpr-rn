@@ -1,5 +1,6 @@
 import type { PropsWithChildren } from 'react';
-import { Modal, ScrollView, Text, View } from 'react-native';
+import { Modal } from '@/navigation/student-visibility';
+import { ScrollView, Text, View } from 'react-native';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import { AppButton, font, radius, Screen, spacing, useColors } from '@/design';
 import { t } from '@/i18n';

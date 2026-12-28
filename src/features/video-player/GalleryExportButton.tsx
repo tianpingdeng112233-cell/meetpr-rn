@@ -1,3 +1,4 @@
+import { coachFeedback } from '@/navigation/student-feedback';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useRef, useState } from 'react';
 import { ActivityIndicator, ToastAndroid, View } from 'react-native';
@@ -35,10 +36,10 @@ export function GalleryExportButton({ uri, videoId, badge, getBadge, refreshURL,
         if (error instanceof GallerySaveCancelled) return;
         throw error;
       }
-      ToastAndroid.show(t('chat.videoExport.saved'), ToastAndroid.SHORT);
+      coachFeedback.android(t('chat.videoExport.saved'), ToastAndroid.SHORT);
     } catch (error) {
       if (setupStage) console.warn('[video.replay_save]', setupStage);
-      ToastAndroid.show(t(error instanceof Error && error.message === 'Photos permission denied'
+      coachFeedback.android(t(error instanceof Error && error.message === 'Photos permission denied'
         ? 'chat.videoExport.photoPermissionDenied' : 'chat.videoExport.failed'), ToastAndroid.LONG);
     } finally {
       busy.current = false;

@@ -4,6 +4,9 @@ import { radius, resolveColors, spacing, type Scheme } from '@/design';
 import { ColorSchemeProvider } from '@/design/theme';
 import { FeedbackPressable } from '@/design/FeedbackPressable';
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
+import * as visibility from '@/navigation/student-visibility';
+import { ChatExerciseNoteCard, exerciseNoteTitle } from '../ChatExerciseNoteCard';
+import { setsRepository } from '@/api/domains/sets';
 import { ApiError } from '@/api/client';
 import { ChatMessageSchema, chatRepository, toSetRefWire, type ChatMessage } from '@/api/domains/chat';
 import { planKeys } from '@/api/domains/plans';
@@ -1074,4 +1077,32 @@ test('reopening a background conversation replaces a previously loaded removed m
   await act(async () => { listeners.forEach(fn => fn('active')); });
   expect(copy()).toContain('This content has been removed');
   expect(copy()).not.toContain('Original message');
+});
+
+test.each(['message', 'note'])('P39 late %s failure cannot show a coach toast after switching', async kind => {
+  const notice = jest.spyOn(toast, 'showToast').mockClear();
+  const mode = jest.spyOn(visibility, 'isSelfVisible').mockReturnValue(false);
+  let fail!: (error: Error) => void;
+  const pending = new Promise<never>((_, reject) => { fail = reject; });
+  if (kind === 'message') {
+    jest.mocked(chatRepository.send).mockReturnValueOnce(pending);
+    await renderScreen();
+    await act(async () => renderer.root.findByType(TextInput).props.onChangeText('draft'));
+    await act(async () => {
+      void renderer.root.find(node => node.props.onPress && node.props.accessibilityLabel === t('student.studentBlackGoldChatView.copy007')).props.onPress();
+    });
+    expect(chatRepository.send).toHaveBeenCalled();
+  } else {
+    const reference = { v: 1 as const, exercise_name: 'Squat', day_date: '2026-10-01',
+      plan_day_id: 'day', plan_exercise_id: 'row', exercise_id: 'squat' };
+    const lookup = jest.spyOn(setsRepository, 'range').mockReturnValueOnce(pending);
+    await act(async () => {
+      renderer = create(<ChatExerciseNoteCard student outgoing message={{ sender_id: studentId, body: 'note', exercise_ref: reference }} />);
+    });
+    await press(exerciseNoteTitle(reference));
+    expect(lookup).toHaveBeenCalled();
+  }
+  mode.mockReturnValue(true);
+  await act(async () => fail(new ApiError('backend', 'CONTENT_BLOCKED', { code: 'CONTENT_BLOCKED', status: 422 })));
+  expect(notice).not.toHaveBeenCalled();
 });

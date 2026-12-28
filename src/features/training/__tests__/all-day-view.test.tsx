@@ -26,6 +26,7 @@ import { ColorSchemeProvider } from '@/design/theme';
 import { FeedbackPressable } from '@/design/FeedbackPressable';
 import { NumberPad } from '@/design/NumberPad';
 import { ExerciseNoteSheet } from '@/features/chat/ExerciseNoteSheet';
+import * as visibility from '@/navigation/student-visibility';
 import { ChatExerciseNoteCard } from '@/features/chat/ChatExerciseNoteCard';
 import { TodayWorkoutView } from '@/features/training/TodayWorkoutView';
 import { CoachDayDetailView } from '@/features/coach/student-detail/CoachDayDetailView';
@@ -6129,6 +6130,19 @@ test('139 foreground retries a transient first read of pending warmups', async (
   } finally { jest.mocked(AsyncStorage.getItem).mockImplementation(read); }
 });
 
+test('P39 switching modes during the swipe hint delay suppresses TalkBack and keeps the hint eligible', async () => {
+  const mode = jest.spyOn(visibility, 'isSelfVisible').mockReturnValue(false);
+  jest.spyOn(AccessibilityInfo, 'isScreenReaderEnabled').mockResolvedValue(true);
+  const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {}).mockClear();
+  await mount();
+  await expandFirst();
+  await press('Add warm-up set');
+  mode.mockReturnValue(true);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 340)); });
+  expect(announce).not.toHaveBeenCalled();
+  expect(await AsyncStorage.getItem(`training.added-set-swipe-hint.${studentId}`)).toBeNull();
+});
+
 test('141 picker blocks planned and added exercises and opens the first of three in selection order', async () => {
   await mount();
   const body = () => renderer.root.findByType(AllDayBody).props;
@@ -6161,5 +6175,6 @@ test('141 missing exercise feedback prefills only the search text and keeps the 
   await act(async () => renderer.root.findByType(ExercisePicker).props.onFeedback('curl $&'));
   expect(renderer.root.findByProps({ accessibilityLabel: t('compliance.description') }).props.value).toBe(t('feedback.missing', ['curl $&']));
   expect(renderer.root.findAllByProps({ label: t('compliance.usage'), selected: true })).toHaveLength(0);
+  expect(renderer.root.findAllByProps({ label: t('self.feedback.catalog'), selected: true }).length).toBeGreaterThan(0);
   expect(renderer.root.findByType(ExercisePicker)).toBeDefined();
 });

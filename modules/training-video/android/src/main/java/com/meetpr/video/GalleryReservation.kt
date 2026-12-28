@@ -104,8 +104,20 @@ internal class GalleryPublication(private val copy: (String) -> PendingVideo, pr
 }
 
 /** A private pending MediaStore entry, or a hidden file on pre-scoped-storage Android. */
-internal class PendingVideo(val publish: () -> Unit, val discard: () -> Unit) {
+internal class PendingVideo(val publish: () -> String, val discard: () -> Unit) {
+  fun publishOrDiscard(): String = try { publish() }
+    catch (e: Exception) { discard(); throw e }
+
   companion object {
+    fun stage(address: String, write: () -> Unit, clearPending: () -> Int, discard: () -> Unit): PendingVideo {
+      try { write() }
+      catch (e: Exception) { discard(); throw e }
+      return PendingVideo({
+        check(clearPending() == 1)
+        address
+      }, discard)
+    }
+
     fun copy(context: Context, source: String): PendingVideo {
       val resolver = context.contentResolver
       val owner = GalleryOrphans.owner(context)
@@ -124,19 +136,18 @@ internal class PendingVideo(val publish: () -> Unit, val discard: () -> Unit) {
         values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DCIM)
         values.put(MediaStore.MediaColumns.IS_PENDING, 1)
         val uri = requireNotNull(resolver.insert(collection, values))
-        val pending = PendingVideo(
-          publish = {
+        return stage(
+          address = uri.toString(),
+          write = { write(requireNotNull(resolver.openOutputStream(uri))) },
+          clearPending = {
             val ready = ContentValues().apply {
               put(MediaStore.MediaColumns.DISPLAY_NAME, name)
               put(MediaStore.MediaColumns.IS_PENDING, 0)
             }
-            check(resolver.update(uri, ready, null, null) == 1)
+            resolver.update(uri, ready, null, null)
           },
           discard = { runCatching { resolver.delete(uri, null, null) } },
         )
-        try { write(requireNotNull(resolver.openOutputStream(uri))) }
-        catch (e: Exception) { pending.discard(); throw e }
-        return pending
       }
       @Suppress("DEPRECATION")
       val directory = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM)
@@ -150,8 +161,9 @@ internal class PendingVideo(val publish: () -> Unit, val discard: () -> Unit) {
           if (hidden.exists()) check(hidden.renameTo(visible))
           @Suppress("DEPRECATION")
           values.put(MediaStore.MediaColumns.DATA, visible.path)
-          checkNotNull(resolver.insert(collection, values))
+          val uri = checkNotNull(resolver.insert(collection, values))
           runCatching { MediaScannerConnection.scanFile(context, arrayOf(visible.path), arrayOf("video/mp4"), null) }
+          uri.toString()
         },
         discard = { hidden.delete(); visible.delete() },
       )

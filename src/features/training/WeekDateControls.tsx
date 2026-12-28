@@ -1,5 +1,6 @@
 import { useContext, useEffect, useState } from 'react';
-import { Animated, Keyboard, Modal, ScrollView, Text, View } from 'react-native';
+import { Modal } from '@/navigation/student-visibility';
+import { Animated, Keyboard, ScrollView, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { useStore } from 'zustand';
 import { font, radius, useColors } from '@/design';

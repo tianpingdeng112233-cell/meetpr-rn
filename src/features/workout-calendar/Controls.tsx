@@ -1,6 +1,7 @@
 import Feather from '@expo/vector-icons/Feather';
 import { useState, type ReactNode } from 'react';
-import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal } from '@/navigation/student-visibility';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path, Rect } from 'react-native-svg';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';

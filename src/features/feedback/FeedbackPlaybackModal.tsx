@@ -1,4 +1,4 @@
-import { Modal } from 'react-native';
+import { Modal } from '@/navigation/student-visibility';
 import { useFeedback } from '@/api/domains/feedback';
 import { useStudentVideos } from '@/api/domains/videos';
 import { useSessionStore } from '@/api/session';

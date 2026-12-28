@@ -1,6 +1,7 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useRef, useState } from 'react';
-import { Animated, Easing, Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal } from '@/navigation/student-visibility';
+import { Animated, Easing, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { font, radius, Screen, spacing, useColors, useTheme } from '@/design';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';

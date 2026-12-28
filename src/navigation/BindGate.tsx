@@ -1,3 +1,5 @@
+import { CoachQueuesPaused, SelfContext, useSelfValue } from '@/features/self-train/context';
+import { PendingSetsSignOut } from '@/features/training/set-sync/PendingSetsSignOut';
 import type { QueryClient } from '@tanstack/react-query';
 import { bindKeys, type MineBindRequestResponse } from '@/api/domains/bind';
 import { cacheOnboardingWrite, onboardingKeys } from '@/api/domains/onboarding';
@@ -7,7 +9,7 @@ import { t } from '@/i18n';
 
 import { useRouter } from 'expo-router';
 import type { PropsWithChildren } from 'react';
-import { useCallback, useEffect, useState, useMemo, useRef } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useState, useMemo, useRef } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -72,9 +74,11 @@ type Snapshot = {
 type BindGateProps = PropsWithChildren<{
   studentId?: string;
   client?: QueryClient;
+  hidden?: boolean;
+  onBound?: (bound: boolean) => void;
 }>;
 
-export function BindGate({ children, client, studentId: explicitStudentId }: BindGateProps) {
+export function BindGate({ children, client, studentId: explicitStudentId, hidden, onBound }: BindGateProps) {
   const colors = useColors();
   const user = useSessionStore((current) => current.user);
   const logout = useSessionStore((current) => current.logout);
@@ -87,7 +91,8 @@ export function BindGate({ children, client, studentId: explicitStudentId }: Bin
   }, []);
   const returnToTraining = useRef(false);
   const [state, setState] = useState<BindGateViewState>('loading');
-  useReportBindGateLaunchState(state === 'loading');
+  useReportBindGateLaunchState(!hidden && state === 'loading');
+  useLayoutEffect(() => { if (state !== 'loading') onBound?.(state === 'bound'); }, [state, onBound]);
   const [notice, setNotice] = useState<string | null>(null);
   const [prefillDisplayName, setPrefillDisplayName] = useState('');
   const [snapshot, setSnapshot] = useState<Snapshot>({ profile: null, request: null, stash: null });
@@ -224,18 +229,19 @@ export function BindGate({ children, client, studentId: explicitStudentId }: Bin
   }, [state]);
 
   useEffect(() => {
-    if (returnToTraining.current && (state === 'bound' || state === 'inviteShell' || state === 'waitingShell')) {
+    if (!hidden && returnToTraining.current && (state === 'bound' || state === 'inviteShell' || state === 'waitingShell')) {
       router.replace('/(student)/training');
       returnToTraining.current = false;
     }
-  }, [router, state]);
+  }, [router, state, hidden]);
 
   const retry = () => {
     setState('loading');
     setReload({});
   };
 
-  if (state === 'bound' && evaluationSealed) return children;
+  if ((state === 'bound' && evaluationSealed) || (hidden && state !== 'inviteShell' && state !== 'waitingShell'))
+    return <UnboundShellContext.Provider value={null}>{children}</UnboundShellContext.Provider>;
   if (state === 'welcome' && snapshot.request) return <WelcomeScreen
     key={`${studentId}.${snapshot.request.id}`}
     studentId={studentId} bindingId={snapshot.request.id}
@@ -254,7 +260,7 @@ export function BindGate({ children, client, studentId: explicitStudentId }: Bin
     const pending = state === 'waitingShell' ? snapshot.request : null;
     return <UnboundShellContext.Provider value={{ pending, openDetails: () => setDetail(state) }}>
       {children}
-      {detail === state && <Modal visible animationType="none" onRequestClose={close}>
+      {!hidden && detail === state && <Modal visible animationType="none" onRequestClose={close}>
         {pending ? <PendingBindView onBack={close} onReload={() => setReload({})}
           onCancelled={() => { close(); retry(); }} profile={snapshot.profile} request={pending} studentId={studentId} />
           : <EnterCodeView
@@ -270,7 +276,7 @@ export function BindGate({ children, client, studentId: explicitStudentId }: Bin
             onReload={() => { close(); retry(); }} onboardingComplete={snapshot.profile?.completed_at != null}
             onBack={close} studentId={studentId} />}
       </Modal>}
-      {detail === 'wizard' && <OnboardingWizard visible onExit={close} profile={snapshot.profile} studentId={studentId}
+      {!hidden && detail === 'wizard' && <OnboardingWizard visible onExit={close} profile={snapshot.profile} studentId={studentId}
         onCompleted={completed => {
           if (!mounted.current) return;
           const profile = client ? cacheOnboardingWrite(client, studentId, completed) ?? completed : completed;
@@ -298,8 +304,24 @@ export function BindGate({ children, client, studentId: explicitStudentId }: Bin
       if (useSessionStore.getState().user?.id === studentId) await logout();
     }} title={t('student.bindGateView.copy002')}>
       <AppButton label={t('student.bindGateView.copy003')} onPress={retry} />
+      <ReturnToSelfTraining studentId={studentId} />
     </GateFrame>
   );
+}
+
+function ReturnToSelfTraining({ studentId }: { studentId: string }) {
+  // Students who never trained on their own keep this page exactly as it was.
+  const used = useSelfValue(s =>
+    !!(s.modePending || s.active || s.days.length || s.entries.length || Object.keys(s.workouts).length));
+  if (!used) return null;
+  return <SelfModeButton label={t('self.mode.nameSelf')} studentId={studentId} />;
+}
+
+function SelfModeButton({ disabled, label, studentId }: { disabled?: boolean; label: string; studentId: string }) {
+  const store = useContext(SelfContext);
+  const available = useSelfValue(s => s.available);
+  if (!available || store?.owner !== studentId) return null;
+  return <AppButton variant="secondary" disabled={disabled} label={label} onPress={() => void store.choose('self')} />;
 }
 
 function EnterCodeView({
@@ -419,6 +441,7 @@ function EnterCodeView({
         label={submitting ? t('student.accountSecuritySheets.copy018') : t('student.bindEnterCodeSubviews.copy005')}
         onPress={() => void submit()}
       />
+      <SelfModeButton disabled={submitting} label={t('self.mode.noCoach')} studentId={studentId} />
     </GateFrame>
   );
 }
@@ -555,21 +578,26 @@ function GateFrame({
 }: PropsWithChildren<{ onBack?: () => void; onLogout?: () => void; title: string }>) {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const self = useContext(SelfContext);
+  const logoutButton = (request: () => void) =>
+    <AppButton accessibilityLabel={t('student.bindGateView.copy007')} label={t('student.bindGateView.copy006')} onPress={request} variant="link" />;
   return (
     <Screen>
       {onBack && <ProgressPageHeader title="" onBack={onBack} />}
       {onLogout ? (
         <View style={styles.topBar}>
           <View style={styles.topSpacer} />
-          <AppButton accessibilityLabel={t('student.bindGateView.copy007')} label={t('student.bindGateView.copy006')} onPress={onLogout} variant="link" />
+          {self ? <CoachQueuesPaused.Provider value={true}>
+            <PendingSetsSignOut Trigger={({ request }) => logoutButton(request)} />
+          </CoachQueuesPaused.Provider> : logoutButton(onLogout)}
         </View>
       ) : null}
-      <View style={styles.content}>
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Card style={styles.card}>
           <Text style={styles.gateTitle}>{title}</Text>
           {children}
         </Card>
-      </View>
+      </ScrollView>
     </Screen>
   );
 }
@@ -578,7 +606,7 @@ const createStyles = (colors: Colors) => StyleSheet.create({
   topBar: { alignItems: 'center', flexDirection: 'row', minHeight: 52, paddingHorizontal: spacing.base },
   topSpacer: { flex: 1 },
   pendingHeader: { flexShrink: 0 },
-  content: { flex: 1, justifyContent: 'center', padding: spacing.base },
+  content: { flexGrow: 1, justifyContent: 'center', padding: spacing.base },
   pendingContent: { gap: spacing.base, padding: spacing.base, paddingBottom: spacing.xl },
   card: { gap: spacing.base, padding: spacing.lg },
   gateTitle: { color: colors.textPrimary, ...typography.title2 },

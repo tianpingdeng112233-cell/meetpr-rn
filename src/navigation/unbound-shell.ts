@@ -1,4 +1,6 @@
 import { createContext, useContext, useEffect, useState } from 'react';
+import { useSelfRoute } from '@/features/self-train/context';
+import { useStudentHidden } from './student-visibility';
 import type { BindRequest } from '@/api/domains/bind';
 import { t } from '@/i18n';
 
@@ -8,7 +10,9 @@ export const UnboundShellContext = createContext<{
 } | null>(null);
 
 export function useUnboundShell() {
-  return useContext(UnboundShellContext);
+  const shell = useContext(UnboundShellContext);
+  const covered = useStudentHidden();
+  return useSelfRoute() === 'self' && !covered ? null : shell;
 }
 
 export function shellCoachName(request: BindRequest) {

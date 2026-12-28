@@ -7,7 +7,7 @@ import { chatRepository, type ExerciseRef } from '@/api/domains/chat';
 import { useSessionStore } from '@/api/session';
 import { createUUID } from '@/analytics/uuid';
 import { ApiError, isContentBlocked } from '@/api/client';
-import { showToast } from '@/design/Toast';
+import { coachFeedback } from '@/navigation/student-feedback';
 import { getLocale, t } from '@/i18n';
 import { SerialTaskQueue } from '@/features/training/serial-task-queue';
 
@@ -106,7 +106,7 @@ function deliver(note: PendingExerciseNote, signal?: AbortSignal): Promise<Deliv
       const blocked = isContentBlocked(error);
       await updateNotes(studentId, notes => notes.map(item => item.clientID === note.clientID ? { ...item, failed: !blocked, blocked } : item));
       if (blocked) {
-        if (active()) showToast(t('chat.contentBlocked'), 'notice');
+        if (active()) coachFeedback.toast(t('chat.contentBlocked'), 'notice');
         throw error;
       }
       return false;

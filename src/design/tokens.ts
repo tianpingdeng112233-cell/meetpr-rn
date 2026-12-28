@@ -28,6 +28,7 @@ export const palette = {
   videoReviewedBorder: { light: 'rgba(255,255,255,.18)', dark: 'rgba(255,255,255,.18)' },
   videoReviewedText: { light: '#FFFFFF', dark: '#FFFFFF' },
   videoStageFill: { light: '#1B2534', dark: '#1B2534' },
+  videoReplayTrack: { light: 'rgba(255,255,255,.32)', dark: 'rgba(255,255,255,.32)' },
   videoStageBorder: { light: '#2A3646', dark: '#2A3646' },
   // Workbench chrome retains its original dark fill behind fixed white controls.
   videoWorkbenchFill: { light: '#111827', dark: '#111827' },
@@ -46,6 +47,10 @@ export const palette = {
   goldMuted: { light: '#B8935A', dark: '#B8935A' },
   goldGradientStart: { light: '#D97706', dark: '#E08F0F' },
   goldGradientEnd: { light: '#F5B93C', dark: '#FFC93C' },
+  selfHistoryShadow: { light: 'rgba(17,24,39,0.17)', dark: 'rgba(0,0,0,0.5)' },
+  selfLive: { light: '#FFF6E3', dark: '#32230E' },
+  selfTrained: { light: '#FEF3C7', dark: '#563A0E' },
+  selfAction: { light: '#FFF1D2', dark: '#422D0C' },
   finishBase: { light: '#FBF8F1', dark: '#17120A' },
   finishInk: { light: '#8A3F05', dark: '#FFD98A' },
   finishStart: { light: '#FFE6B0', dark: '#3F2D0F' },

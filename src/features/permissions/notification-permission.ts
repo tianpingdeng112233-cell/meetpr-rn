@@ -1,3 +1,4 @@
+import { isSelfVisible } from '@/navigation/student-visibility';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { requireOptionalNativeModule, type PermissionResponse } from 'expo-modules-core';
 import * as Notifications from 'expo-notifications';
@@ -17,12 +18,13 @@ export async function readNotificationPermission() {
 }
 
 export async function reminderPermission(prepareChannel: () => Promise<void>, enabling: boolean) {
+  const self = isSelfVisible();
   const current = await readNotificationPermission();
   if (current.granted) return 'granted';
   if (!enabling || permissionDecision(current) !== 'sheet') return 'denied';
-  if (!(await showPermissionNotice('reminder'))) return 'later';
+  if (!(await showPermissionNotice('reminder', undefined, self))) return 'later';
   await prepareChannel();
-  if (AppState.currentState !== 'active') return 'later';
+  if (self !== isSelfVisible() || AppState.currentState !== 'active') return 'later';
   return (await Notifications.requestPermissionsAsync()).granted ? 'granted' : 'denied';
 }
 
@@ -43,6 +45,6 @@ export async function offerUploadNotification(prepareChannel: () => Promise<void
     if (!(await showPermissionNotice('upload', remember))) return;
     remember();
     await prepareChannel();
-    if (AppState.currentState === 'active') await Notifications.requestPermissionsAsync();
+    if (!isSelfVisible() && AppState.currentState === 'active') await Notifications.requestPermissionsAsync();
   } finally { uploadNoticeBusy = false; }
 }

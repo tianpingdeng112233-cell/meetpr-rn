@@ -1,3 +1,4 @@
+import { useStudentFeedback } from '@/navigation/student-feedback';
 import { studentAction, operationId, studentScope, type StudentContext } from '@/analytics/student-action';
 import { TrimMetrics } from './telemetry';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -7,9 +8,10 @@ import { useBadgeCapture } from '@/features/video-player/BadgeCaptureHost';
 import { VideoBadgeCard } from '@/features/video-player/VideoBadgeCard';
 import type { VideoBadgeInfo } from '@/features/video-player/types';
 import { videoBadgeLayout } from '@/features/video-player/video-badge-layout';
-import { GallerySaveCancelled, galleryPermission, saveRecordingVideo } from './gallery-save';
+import { GallerySaveCancelled, galleryPermission, saveRecordingVideo, saveReplayVideo } from './gallery-save';
 import { useEffect, useId, useRef, useState } from 'react';
-import { AppState, Linking, Modal, StatusBar, StyleSheet, Text, ToastAndroid, useWindowDimensions, View } from 'react-native';
+import { Modal } from '@/navigation/student-visibility';
+import { AppState, Linking, StatusBar, StyleSheet, Text, ToastAndroid, useWindowDimensions, View } from 'react-native';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import Video from 'react-native-video';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -38,17 +40,19 @@ type CameraRecorderProps = {
   badge?: VideoBadgeInfo | null;
   getBadge?: () => VideoBadgeInfo | null | undefined;
   onLibrary?: () => void;
-  onClose: () => void;
-  onUse: (uri: string, photoSave: Promise<boolean>) => void;
+  onClose: (albumLinked?: boolean) => void;
+  onUse?: (uri: string, photoSave: Promise<boolean>) => void;
+  onSavedToAlbum?: (videoUri: string) => Promise<boolean>;
   maxDurationSeconds?: number;
 };
 
 export function CameraRecorder({
   badge, getBadge, onLibrary, context, onConfirm, onProcessingError,
   onClose,
-  onUse,
+  onUse, onSavedToAlbum,
   maxDurationSeconds = VIDEO_MAX_DURATION_SECONDS,
 }: CameraRecorderProps) {
+  const feedback = useStudentFeedback();
   const colors = useColors();
   const capture = useBadgeCapture();
   const window = useWindowDimensions();
@@ -112,7 +116,7 @@ export function CameraRecorder({
     }).catch(release);
     return release;
   }, [keepAwakeId, keepAwake]);
-  const { session, workingUri, thumbnails, status, playback } = useTrimSource(review, (outcome,current) => { if (outcome.type === 'failed') trimMetrics.report('failed', current); }, 'review');
+  const { session, workingUri, thumbnails, status, playback } = useTrimSource(onSavedToAlbum ? null : review, (outcome,current) => { if (outcome.type === 'failed') trimMetrics.report('failed', current); }, 'review');
   const { player, selection, ready: trimReady, playing, setPlaying, move, toggle, onLoad, onSeek, onProgress, onEnd } = playback;
   const generation = useRef(0);
   const ownedUri = useRef<string | null>(null);
@@ -186,8 +190,8 @@ export function CameraRecorder({
     };
   }, [captureSession]);
   useEffect(() => {
-    if (review && preferenceLoaded && saveToPhotos) void requestPhotos();
-  }, [review, preferenceLoaded, saveToPhotos]);
+    if (!onSavedToAlbum && review && preferenceLoaded && saveToPhotos) void requestPhotos();
+  }, [review, preferenceLoaded, saveToPhotos, onSavedToAlbum]);
   useEffect(() => {
     if (!recording) return;
     const timer = setInterval(() => {
@@ -258,6 +262,33 @@ export function CameraRecorder({
   const use = async () => {
     if (!review || usingRef.current || closed.current) return;
     const badgeAtUse = getBadge ? getBadge() : badge;
+    if (onSavedToAlbum) {
+      if (!badgeAtUse) return;
+      usingRef.current = true;
+      setUsing(true);
+      try {
+        if (!(await galleryPermission(true))) {
+          if (closed.current) return;
+          feedback.alert(t('compliance.gallery.title'), t('compliance.gallery.body'), [
+            { text: t('self.workout.cancel'), style: 'cancel' },
+            { text: t('student.cameraRecorderView.copy004'), onPress: () => void Linking.openSettings() },
+          ]);
+          return;
+        }
+        // The replay exporter only publishes a successfully badged file. Never hand off to uploads.
+        const videoUri = await saveReplayVideo(review, badgeAtUse, capture, async () => true);
+        if (!videoUri?.startsWith('content://')) throw new Error('Missing gallery video URI');
+        const linked = await onSavedToAlbum(videoUri);
+        if (!closed.current) onClose(linked);
+      } catch (error) {
+        if (!closed.current && !(error instanceof GallerySaveCancelled)) feedback.android(t('self.record.error'), ToastAndroid.LONG);
+      } finally {
+        usingRef.current = false;
+        if (!closed.current) setUsing(false);
+      }
+      return;
+    }
+    if (!onUse) return;
     trimMetrics.report('confirm',selection); onConfirm?.();
     usingRef.current = true;
     setUsing(true);
@@ -280,7 +311,7 @@ export function CameraRecorder({
         if (!closed.current && current.active) {
           trimMetrics.report('failed',selection); onProcessingError?.();
           warnTrimPreparation('export', error);
-          ToastAndroid.show(t('student.cameraRecorderView.copy011'), ToastAndroid.LONG);
+          feedback.android(t('student.cameraRecorderView.copy011'), ToastAndroid.LONG);
           usingRef.current = false;
           setUsing(false);
         }
@@ -294,7 +325,7 @@ export function CameraRecorder({
         studentAction('album',{stage:'saved'},captureSession.owner); return true;
       }, () => {
         void photoPermission.then(allowed=>studentAction('album',{stage:allowed?'failed':'denied'},captureSession.owner));
-        ToastAndroid.show(t('student.cameraRecorderView.copy013'), ToastAndroid.LONG);
+        feedback.android(t('student.cameraRecorderView.copy013'), ToastAndroid.LONG);
         return false;
       })
       : Promise.resolve(false);
@@ -326,6 +357,17 @@ export function CameraRecorder({
     setTrimHintVisible(false);
     void AsyncStorage.setItem(TRIM_HINT_DISMISSED_KEY, 'true').catch(() => undefined);
   };
+  const retake = () => {
+    if (usingRef.current) return;
+    session.current?.dispose();
+    setTrimMetrics(new TrimMetrics('camera',context));
+    deleteLocalVideo(review);
+    ownedUri.current = null;
+    setReview(null);
+    setAspect(null);
+    setReady(false);
+    setError(false);
+  };
   const toolbar = (
           <View testID="trim-header" pointerEvents="box-none" style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', padding: spacing.base, backgroundColor: review ? colors.bgBase : undefined }}>
             <IconButton
@@ -336,17 +378,7 @@ export function CameraRecorder({
               style={{ backgroundColor: review ? colors.surfaceRaised : colors.numberPadScrim }}
               icon={({ size }) => <MaterialCommunityIcons name="close" size={size} color={review ? colors.textPrimary : colors.inkOnCTAFill} />}
             />
-            {review ? <AppButton variant="link" disabled={using} label={t('student.cameraRecorderView.copy009')} onPress={() => {
-              if (usingRef.current) return;
-              session.current?.dispose();
-              setTrimMetrics(new TrimMetrics('camera',context));
-              deleteLocalVideo(review);
-              ownedUri.current = null;
-              setReview(null);
-              setAspect(null);
-              setReady(false);
-              setError(false);
-            }} /> : null}
+            {review && !onSavedToAlbum ? <AppButton variant="link" disabled={using} label={t('student.cameraRecorderView.copy009')} onPress={retake} /> : null}
             {permission === 'granted' && !review ? (
               <View style={{ alignItems: 'flex-end', gap: spacing.xs, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderRadius: radius.control, backgroundColor: colors.numberPadScrim }}>
                 <Text style={{ color: colors.inkOnCTAFill, ...font.mono(18) }}>{clockText(elapsed)}</Text>
@@ -407,7 +439,7 @@ export function CameraRecorder({
                 studentAction('camera',{...captureSession.context,stage:previous?'flip_failed':'failed',lens:facing},captureSession.owner);
                 if (previous) {
                   switchingFrom.current = null;
-                  ToastAndroid.show(t('student.camera.switchFailed'), ToastAndroid.SHORT);
+                  feedback.android(t('student.camera.switchFailed'), ToastAndroid.SHORT);
                   setCanFlip(false);
                   setReady(false);
                   setFacing(previous);
@@ -428,7 +460,7 @@ export function CameraRecorder({
           {!review && permission !== 'granted' && onLibrary ? <Pressable accessibilityRole="button" accessibilityLabel={t('student.videoAttachmentV3Controls.copy002')} onPress={onLibrary} style={{ position: 'absolute', left: 20, bottom: 40, zIndex: 2, padding: 12 }}><MaterialCommunityIcons name="image-outline" size={26} color={colors.inkOnCTAFill} /><Text style={{ color: colors.inkOnCTAFill }}>{t('student.videoAttachmentV3Controls.copy002')}</Text></Pressable> : null}
           {review ? <View pointerEvents="box-none" style={{ position: 'absolute', bottom: spacing.base, left: spacing.base, right: spacing.base, alignItems: 'center', gap: spacing.space2 }}>
             <TrimPlayButton playing={playing} disabled={using} onPress={() => { if (!usingRef.current) toggle(); }} />
-            {trimHintVisible && !hintClosed && !dragging && status === 'ready' ? <View style={{ alignSelf: 'stretch', borderRadius: radius.sm, backgroundColor: colors.surfaceRaised, padding: spacing.space2 }}>
+            {!onSavedToAlbum && trimHintVisible && !hintClosed && !dragging && status === 'ready' ? <View style={{ alignSelf: 'stretch', borderRadius: radius.sm, backgroundColor: colors.surfaceRaised, padding: spacing.space2 }}>
               <IconButton accessibilityLabel={t('student.cameraRecorderView.copy005')} onPress={() => setHintClosed(true)}
                 style={{ position: 'absolute', top: 0, right: 0, backgroundColor: 'transparent', zIndex: 1 }}
                 icon={({ size }) => <MaterialCommunityIcons name="close" size={size} color={colors.textSecondary} />} />
@@ -482,7 +514,15 @@ export function CameraRecorder({
             </View>
           ) : null}
         </View>
-        {permission === 'granted' && review ? (
+        {review && onSavedToAlbum ? (
+          <View style={{ flexDirection: 'row', gap: 12, padding: 18, backgroundColor: colors.chatImageBackground }}>
+            {(['self.workout.retake', 'self.workout.saveVideo'] as const).map(key =>
+              <Pressable key={key} testID={key} accessibilityLabel={t(key)} accessibilityRole="button" disabled={using || error && key === 'self.workout.saveVideo'} onPress={key === 'self.workout.retake' ? retake : () => void use()}
+                style={{ flex: 1, borderRadius: 28, minHeight: 54, padding: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.selfAction, opacity: using ? 0.5 : 1 }}>
+                <Text style={{ ...font.body(16, 'bold'), color: colors.finishInk }}>{t(key)}</Text>
+              </Pressable>)}
+          </View>
+        ) : permission === 'granted' && review ? (
           <View style={{ padding: spacing.base, gap: spacing.md }}>
             {status !== 'failed' ? <TrimTimeline metrics={trimMetrics} selection={selection} thumbnails={thumbnails} enabled={status === 'ready' && trimReady && !using} position={playback.position} onDraggingChange={setDragging}
               onScrub={(seconds, exact) => { if (status === 'ready' && trimReady && !usingRef.current) playback.scrub(seconds, exact); }}

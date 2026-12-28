@@ -1,3 +1,4 @@
+import { coachAlert } from '@/navigation/student-visibility';
 import { historySetRange } from '@/features/history/summary-model';
 import { historyOffline, useHistoryCache } from '@/features/history/history-cache';
 import { studentScope, studentAction } from '@/analytics/student-action';
@@ -40,7 +41,7 @@ import { MeetWeightStrip } from './MeetWeightStrip';
 import { useQueryClient } from '@tanstack/react-query';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, Alert, AppState, RefreshControl, ScrollView, StyleSheet, Text, Vibration, View } from 'react-native';
+import { ActivityIndicator, AppState, RefreshControl, ScrollView, StyleSheet, Text, Vibration, View } from 'react-native';
 import { isAccessoryExercise } from './accessory-quick-log';
 import { effortFields, type EffortKind } from './actual-effort';
 import { rangeIntensities } from '@/domain/e1rm/suggested-weight-range';
@@ -73,7 +74,7 @@ import { plansRepository, planKeys, useDayCompletion, usePlan, usePlanHandoff, c
 import { setKeys, useSetLogs, useUpsertSetLog, useWeightSuggestions } from '@/api/domains/sets';
 import { useSessionStore } from '@/api/session';
 import { Card, Screen, font, radius, spacing, typography, useColors, type Colors } from '@/design';
-import { showToast } from '@/design/Toast';
+import { coachFeedback } from '@/navigation/student-feedback';
 import { E1RMRecorder, buildE1RMSeries, type E1RMHistoryPoint, type LiftFamily } from '@/domain/e1rm';
 import { useStudentTabsStore } from '@/features/student-tabs';
 import { t } from '@/i18n';
@@ -946,7 +947,7 @@ export function TodayWorkoutView() {
     reward: dayId => setCompletionFlow({ dayId, phase: 'celebration' }),
     prepareVideos: hydrateVideoUploads,
     videosDelivered: (dayId, context) => completionVideoSummary(dayVideos(dayId, context).map(row => row.upload)).delivered,
-    error: error => { setFillingDay(undefined); setHeldDay(null); setCompletionFlow(null); Alert.alert(t('student.todayWorkoutScreen.copy001'), completionError(error, false)); },
+    error: error => { setFillingDay(undefined); setHeldDay(null); setCompletionFlow(null); coachAlert(t('student.todayWorkoutScreen.copy001'), completionError(error, false)); },
   }), [setSyncQueue, completionGate, setCompletionFlow, dayVideos]);
   const syncCompletionState = useSyncExternalStore(completionCoordinator.subscribe, completionCoordinator.snapshot);
   useEffect(() => () => completionCoordinator.reset(), [completionCoordinator, selectedDayID]);
@@ -1033,7 +1034,7 @@ export function TodayWorkoutView() {
         planNotice.trained();
         await completionCoordinator.begin(planDay.id, syncCompletionState === 'failed', videoContext, body, false,
           mode === 'later' ? undefined : () => recordHold(liveDrafts), mode);
-      } catch (error) { setFillingDay(undefined); Alert.alert(t('student.setEntrySheet.copy010'), saveErrorCopy(error)); }
+      } catch (error) { setFillingDay(undefined); coachAlert(t('student.setEntrySheet.copy010'), saveErrorCopy(error)); }
       return;
     }
     try {
@@ -1050,7 +1051,7 @@ export function TodayWorkoutView() {
       bumpCompletion();
       setCheckedExercises(current => ({ ...current, [reviewKey]: {} }));
       await queryClient.invalidateQueries({ queryKey: setKeys.all });
-    } catch (error) { Alert.alert(t('student.todayWorkoutScreen.copy001'), completionError(error, true)); }
+    } catch (error) { coachAlert(t('student.todayWorkoutScreen.copy001'), completionError(error, true)); }
   };
   const commit = (input: {
     stableSetId: string;
@@ -1083,7 +1084,7 @@ export function TodayWorkoutView() {
       const access = setAccess(draft);
       if (dayId !== selectedDayID || !displayedPlan || !canWriteTrainingDay(displayedPlan, dayId, now, access) ||
           (latestPlan && !canWriteTrainingDay(latestPlan, dayId, now, access))) {
-        if (!input.attachmentOnly && !input.quickLogDate) Alert.alert(
+        if (!input.attachmentOnly && !input.quickLogDate) coachAlert(
           t('student.setEntrySheet.copy010'),
           t('student.todayWorkoutScreen.copy024'),
         );
@@ -1113,7 +1114,7 @@ export function TodayWorkoutView() {
         (rpe !== null && (rpe < 0 || rpe > 10)) ||
         (actualRIR !== null && (!Number.isInteger(actualRIR) || actualRIR < 0 || actualRIR > 9))
       ) {
-        if (!input.attachmentOnly && !input.quickLogDate) Alert.alert(
+        if (!input.attachmentOnly && !input.quickLogDate) coachAlert(
           t('student.setEntrySheet.copy010'),
           t('student.todayWorkoutViewModelRecordingError.copy004'),
           [{ text: t('student.restTimerExplanationView.copy005') }],
@@ -1217,7 +1218,7 @@ export function TodayWorkoutView() {
             setRestCompletionSignal(value => value + 1);
             if (!reduced && progress.total) setFillingDay(reviewKey);
             void completionCoordinator.begin(planDay.id, false, videoContext, undefined, true)
-              .catch(error => Alert.alert(t('student.todayWorkoutScreen.copy001'), completionError(error, false)));
+              .catch(error => coachAlert(t('student.todayWorkoutScreen.copy001'), completionError(error, false)));
           }
         }
         if (input.attachmentOnly) return { id: response.id, hasPendingPrescribedSets };
@@ -1275,7 +1276,7 @@ export function TodayWorkoutView() {
           row.stableSetId !== draft.stableSetId && (needsSetResult(row) || (editable && isUnrecordedExtra(row))));
         return { id: response.id, hasPendingPrescribedSets, finishedExercise };
       } catch (error) {
-        if (!input.attachmentOnly && !input.quickLogDate) Alert.alert(t('student.setEntrySheet.copy010'), saveErrorCopy(error), [
+        if (!input.attachmentOnly && !input.quickLogDate) coachAlert(t('student.setEntrySheet.copy010'), saveErrorCopy(error), [
           { text: t('student.restTimerExplanationView.copy005') },
         ]);
         throw error;
@@ -1481,12 +1482,12 @@ export function TodayWorkoutView() {
             if (!latest || !canWriteTrainingDay(latest, original.exercise.plan_day_id)) throw new Error('Selected day is no longer writable');
             const draft = accessoryDraftsRef.current.find(row => row.stableSetId === original.stableSetId) ?? original;
             const attachment = useVideoUploadStore.getState().records[`${studentId}:${draft.stableSetId}`];
-            if (attachment && attachment.status !== 'none') { showToast(t('student.added.hasVideo')); return; }
+            if (attachment && attachment.status !== 'none') { coachFeedback.toast(t('student.added.hasVideo')); return; }
             if (draft.sourceLog) {
               const result = await setSyncQueue.remove({ stableSetId: draft.stableSetId, dayId: draft.exercise.plan_day_id, log: draft.sourceLog },
                 !wholeExercise && draft.kind === 'added' ? 'afterConfirmation' : 'queued');
               if (useSessionStore.getState().user?.id !== studentId) return;
-              if (result === 'syncing') { showToast(t('training.swipeHint.waitForSync')); return; }
+              if (result === 'syncing') { coachFeedback.toast(t('training.swipeHint.waitForSync')); return; }
               if (!wholeExercise && draft.kind === 'added') {
                 await removeRecordedE1RM(draft, draft.sourceLog.id);
                 await removeRecordedE1RM(draft, `local:${draft.stableSetId}`);
@@ -1498,11 +1499,11 @@ export function TodayWorkoutView() {
             setDraftOverrides(current => { const next = { ...current }; delete next[draft.stableSetId]; return next; });
           }
         });
-      } catch (error) { Alert.alert(t('student.setEntrySheet.copy010'), saveErrorCopy(error)); }
+      } catch (error) { coachAlert(t('student.setEntrySheet.copy010'), saveErrorCopy(error)); }
       finally { void queryClient.invalidateQueries({ queryKey: setKeys.all }); }
     };
     if (!wholeExercise && rows.every(row => !row.sourceLog)) { void remove(); return; }
-    Alert.alert(t(wholeExercise ? 'student.added.confirmExercise' : 'student.added.confirmSet'), undefined, [
+    coachAlert(t(wholeExercise ? 'student.added.confirmExercise' : 'student.added.confirmSet'), undefined, [
       { text: t('student.added.cancel'), style: 'cancel' },
       { text: t('student.added.remove'), style: 'destructive', onPress: () => void remove() },
     ]);
@@ -1750,7 +1751,7 @@ export function TodayWorkoutView() {
           if (rowsLocked.current) return;
           const batch = addStudentExercises(planDay, ids, liveDrafts);
           if (!batch || availableLogs.some(log => log.adhoc && ids.includes(log.exercise_id) && log.logged_date === today)) {
-            Alert.alert(t('student.added.alreadyAdded'));
+            coachAlert(t('student.added.alreadyAdded'));
             return;
           }
           await setSyncQueue.saveDraftBatch(batch,

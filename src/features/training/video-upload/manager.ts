@@ -673,7 +673,7 @@ export const videoUploadManager = {
   },
   remove,
   cancel: remove,
-  start(studentId: string): () => void {
+  start(studentId: string, ready?: () => void): () => void {
     const consent = privacySignal();
     if (consent?.aborted) return () => {};
     const session = Symbol(studentId);
@@ -725,6 +725,7 @@ export const videoUploadManager = {
       await cancelLegacyUploadReminder?.(studentId, hasFailures).catch(() => undefined);
       if (disposed || activeSession !== session) return;
       initialized = true;
+      ready?.();
       if (__DEV__) {
         // eslint-disable-next-line @typescript-eslint/no-require-imports
         const { installAcceptanceControls } = require('./debug-fixtures') as typeof import('./debug-fixtures');

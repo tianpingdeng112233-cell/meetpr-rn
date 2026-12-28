@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { authenticatedRequest, useSessionStore } from '../session';
 import { prepareScreenshot } from '@/features/profile/prepare-screenshot';
 
-export const feedbackCategories = ['usage', 'suggestion', 'complaint'] as const;
+export const feedbackCategories = ['catalog', 'usage', 'suggestion', 'complaint'] as const;
 export const FeedbackRequest = z.object({
   category: z.enum(feedbackCategories),
   message: z.string().trim().min(1).max(500),

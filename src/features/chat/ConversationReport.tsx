@@ -6,7 +6,7 @@ import { chatRepository, reportReasons, type ContentReport } from '@/api/domains
 import { ApiError } from '@/api/client';
 import { AppButton, font, fontMetrics, radius, spacing, useColors } from '@/design';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
-import { showToast } from '@/design/Toast';
+import { coachFeedback } from '@/navigation/student-feedback';
 import { t } from '@/i18n';
 import type { StudentTimelineItem } from './student-timeline';
 
@@ -48,7 +48,7 @@ export function useConversationReport(conversationId: string) {
   }
   function toggle(id: string, eligible: ReadonlySet<string>) {
     if (!eligible.has(id)) return;
-    if (!selected.includes(id) && selected.filter(key => eligible.has(key)).length >= 50) showToast(t('chat.report.limit'), 'notice');
+    if (!selected.includes(id) && selected.filter(key => eligible.has(key)).length >= 50) coachFeedback.toast(t('chat.report.limit'), 'notice');
     setSelected(previous => {
       const current = previous.filter(key => eligible.has(key));
       if (current.includes(id)) return current.filter(key => key !== id);
@@ -61,7 +61,7 @@ export function useConversationReport(conversationId: string) {
     try {
       await chatRepository.report(conversationId, { reason, items, ...(explanation.trim() ? { explanation: explanation.trim() } : {}) });
       ++historyCheck.current;
-      setStep('chat'); setSelected([]); showToast(t('chat.report.received'), 'receipt');
+      setStep('chat'); setSelected([]); coachFeedback.toast(t('chat.report.received'), 'receipt');
     } catch (cause) {
       setError(t(cause instanceof ApiError && cause.status === 429 ? 'chat.report.rate' : 'chat.report.failed'));
     } finally { submitting.current = false; setBusy(false); }

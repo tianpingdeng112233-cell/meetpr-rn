@@ -1,3 +1,4 @@
+import { isSelfVisible } from '@/navigation/student-visibility';
 import { showPermissionNotice } from '@/features/permissions/notice-store';
 import { permissionDecision } from '@/features/permissions/permission-decision';
 import { createUUID } from '@/analytics/uuid';
@@ -61,7 +62,7 @@ export function useChatPhotos(studentId: string, conversationId: string, onSent:
         if (!(await showPermissionNotice('photo')) || !owned()) return;
         permission = await ImagePicker.requestCameraPermissionsAsync();
       }
-      if (!owned() || busy.current) return;
+      if (!owned() || busy.current || isSelfVisible()) return;
       if (!permission.granted) {
         Alert.alert(t('student.coachTab.cameraTitle'), t('student.coachTab.cameraPermission'), [
           { text: t('designSystem.action.cancel'), style: 'cancel' },

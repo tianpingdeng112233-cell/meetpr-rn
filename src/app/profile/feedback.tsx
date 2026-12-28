@@ -1,7 +1,10 @@
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { FeedbackForm } from '@/features/profile/FeedbackForm';
+import { t } from '@/i18n';
 
-export default function FeedbackPage() {
+export default function FeedbackRoute() {
   const router = useRouter();
-  return <FeedbackForm onBack={() => router.back()} />;
+  const { missing, from } = useLocalSearchParams<{ missing?: string; from?: string }>();
+  const topic = missing ? 'catalog' : from === 'picker' ? null : 'usage';
+  return <FeedbackForm topic={topic} initialMessage={missing && t('feedback.missing', [missing])} onBack={() => router.back()} />;
 }

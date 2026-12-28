@@ -1,5 +1,8 @@
+import { useStudentFeedback } from '@/navigation/student-feedback';
+import { PendingSetsSignOut } from '@/features/training/set-sync/PendingSetsSignOut';
+import { CoachQueuesPaused, SelfContext } from '@/features/self-train/context';
 import { UnbindCoachRow } from './UnbindCoachRow';
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, ToastAndroid } from 'react-native';
 import { File, Paths } from 'expo-file-system';
 import { BUILD_TRACK } from '@/config/build-track';
@@ -18,10 +21,11 @@ import { ProfilePageRow } from '@/features/profile/ProfilePage';
 import { csvFileName, trainingLogCSV } from './csv';
 type Action = 'password' | 'export' | 'delete';
 export function AccountSecuritySection({ studentId }: { studentId: string }) {
+  const paused=useContext(CoachQueuesPaused);
   const coached = useSessionStore(state => state.user?.role === 'coached_student');
   const [action, setAction] = useState<Action | null>(null);
   return <>
-    <MyProfileGroupCard><ProfilePageRow singleLine title={t('student.accountSecuritySheets.copy001')} onPress={() => setAction('password')} /><MyProfileDivider inset /><ProfilePageRow singleLine title={t('student.accountSecuritySheets.copy002')} onPress={() => setAction('export')} /><MyProfileDivider inset />{coached ? <UnbindCoachRow studentId={studentId} /> : null}<ProfilePageRow singleLine danger title={t('student.accountSecuritySheets.copy003')} onPress={() => setAction('delete')} /></MyProfileGroupCard>
+    <MyProfileGroupCard><ProfilePageRow singleLine title={t('student.accountSecuritySheets.copy001')} onPress={() => setAction('password')} /><MyProfileDivider inset /><ProfilePageRow singleLine title={t('student.accountSecuritySheets.copy002')} onPress={() => setAction('export')} /><MyProfileDivider inset />{coached && !paused ? <UnbindCoachRow studentId={studentId} /> : null}<ProfilePageRow singleLine danger title={t('student.accountSecuritySheets.copy003')} onPress={() => setAction('delete')} /></MyProfileGroupCard>
     {action === 'password' ? <ChangePasswordSheet onClose={() => setAction(null)} /> : null}
     {action === 'export' ? <ExportDataSheet studentId={studentId} onClose={() => setAction(null)} /> : null}
     {action === 'delete' ? <DeleteAccountScreen onClose={() => setAction(null)} /> : null}
@@ -31,6 +35,7 @@ function utf8Length(value: string): number {
   return [...value].reduce((count, char) => { const code = char.codePointAt(0)!; return count + (code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4); }, 0);
 }
 function ChangePasswordSheet({ onClose }: { onClose: () => void }) {
+  const feedback = useStudentFeedback();
   const [oldPassword, setOldPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -42,7 +47,7 @@ function ChangePasswordSheet({ onClose }: { onClose: () => void }) {
   const submit = async () => {
     if (!valid || submitting.current) return;
     submitting.current = true; setBusy(true); setError('');
-    try { await accountRepository.changePassword({ old_password: oldPassword, new_password: newPassword }); ToastAndroid.show(t('student.accountSecuritySheets.copy004'), ToastAndroid.LONG); onClose(); }
+    try { await accountRepository.changePassword({ old_password: oldPassword, new_password: newPassword }); feedback.android(t('student.accountSecuritySheets.copy004'), ToastAndroid.LONG); onClose(); }
     catch (failure) { setError(t(failure instanceof ApiError && failure.code === 'PASSWORD_MISMATCH' ? 'student.accountSecurityViewModels.copy005' : 'student.accountSecurityViewModels.copy006')); }
     finally { submitting.current = false; setBusy(false); }
   };
@@ -55,6 +60,7 @@ function ChangePasswordSheet({ onClose }: { onClose: () => void }) {
   </ProfileModal>;
 }
 function DeleteAccountScreen({ onClose }: { onClose: () => void }) {
+  const [checking, setChecking] = useState(false);
   const [word, setWord] = useState('');
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
@@ -68,37 +74,52 @@ function DeleteAccountScreen({ onClose }: { onClose: () => void }) {
     catch { setError(true); }
     finally { submitting.current = false; setBusy(false); }
   };
-  return <ProfileModal title={t('student.accountSecuritySheets.copy003')} onClose={onClose} busy={busy}>
+  return <ProfileModal title={t('student.accountSecuritySheets.copy003')} onClose={onClose} busy={busy || checking}>
     <ProfileText>{t('student.accountSecuritySheets.copy005')}</ProfileText>
     {(['student.accountSecuritySheets.copy006', 'student.accountSecuritySheets.copy007', 'student.accountSecuritySheets.copy008', 'student.accountSecuritySheets.copy009'] as const).map((key) => <ProfileText key={key}>• {t(key)}</ProfileText>)}
-    <TextField label={t('student.accountSecuritySheets.copy010', [required])} value={word} onChangeText={setWord} autoCapitalize="none" autoCorrect={false} editable={!busy} />
+    <TextField label={t('student.accountSecuritySheets.copy010', [required])} value={word} onChangeText={setWord} autoCapitalize="none" autoCorrect={false} editable={!busy && !checking} />
     {error ? <ProfileText error>{t('student.accountSecurityViewModels.copy002')}</ProfileText> : null}
-    <AppButton variant="danger" label={t(busy ? 'student.accountSecuritySheets.copy011' : 'student.accountSecuritySheets.copy012')} disabled={word !== required || busy} onPress={() => void submit()} />
+    <PendingSetsSignOut onDelete={submit} onChecking={setChecking} Trigger={({ request }) =>
+      <AppButton variant="danger" label={t(busy ? 'student.accountSecuritySheets.copy011' : 'student.accountSecuritySheets.copy012')} disabled={word !== required || busy || checking} onPress={request} />
+    } />
   </ProfileModal>;
 }
-function ExportDataSheet({ studentId, onClose }: { studentId: string; onClose: () => void }) {
+export function ExportDataSheet({ studentId, onClose }: { studentId: string; onClose: () => void }) {
+  const feedback = useStudentFeedback();
+  const self = useContext(SelfContext);
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [attempt, setAttempt] = useState(0);
   const [sharing, setSharing] = useState(false);
   const file = useRef<File | null>(null);
   useEffect(() => {
     let active = true;
-    void Promise.all([setsRepository.range(studentId, { from: '1970-01-01', to: '9999-12-31', scope: 'all' }), exercisesRepository.list()]).then(([{ logs }, { exercises }]) => {
+    const prepareSelf = async () => {
+      if (!self) return;
+      await self.ready;
+      if (attempt) await self.retryRead();
+      if (self.unreadable) throw Error('Incomplete self training data');
+      // A damaged file was set aside at startup. Refill from the server, then export what exists.
+      const { available, damaged } = self.snapshot();
+      if (available || damaged) await self.pull();
+    };
+    void Promise.all([setsRepository.range(studentId, { from: '1970-01-01', to: '9999-12-31', scope: 'all' }), exercisesRepository.list(), prepareSelf()]).then(([{ logs }, { exercises }]) => {
       if (!active || useSessionStore.getState().user?.id !== studentId) return;
       const output = new File(Paths.cache, csvFileName());
       output.create({ overwrite: true });
-      output.write(trainingLogCSV(logs, new Map(exercises.map((exercise) => [exercise.id, exercise]))));
+      const data = self?.snapshot();
+      const names = new Map([...Object.values(data?.catalog ?? {}), ...exercises].map(exercise => [exercise.id, exercise]));
+      output.write(trainingLogCSV(logs, names, data ? [...Object.values(data.workouts), ...(data.active ? [data.active] : [])] : []));
       file.current = output; setState('ready');
     }).catch(() => { if (active) setState('failed'); });
     return () => { active = false; if (file.current?.exists) file.current.delete(); file.current = null; };
-  }, [studentId, attempt]);
+  }, [studentId, attempt, self]);
   const share = async () => {
     if (!file.current || sharing) return;
     setSharing(true);
     try {
       if (BUILD_TRACK === 'china') {
         const saved = await systemDocuments().saveCsv(file.current.uri);
-        if (saved) ToastAndroid.show(t('compliance.csvSaved'), ToastAndroid.SHORT);
+        if (saved) feedback.android(t('compliance.csvSaved'), ToastAndroid.SHORT);
       } else await shareGlobalCsv(file.current.uri, t('student.exportDataSheet.copy007'));
     }
     catch { setState('failed'); }

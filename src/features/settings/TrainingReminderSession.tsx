@@ -1,3 +1,4 @@
+import { coachFeedback } from '@/navigation/student-feedback';
 import { useEffect } from 'react';
 import { ToastAndroid } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
@@ -17,7 +18,7 @@ function StudentReminderSync({ studentId }: { studentId: string }) {
     void reconcileTrainingReminders(studentId, current).then((settings) => {
       if (current() && settings) client.setQueryData(preferenceKeys.reminder(studentId), settings);
     }).catch(() => {
-      if (current()) { void client.invalidateQueries({ queryKey: preferenceKeys.reminder(studentId) }); ToastAndroid.show(t('student.trainingReminderSettingsView.copy008'), ToastAndroid.LONG); }
+      if (current()) { void client.invalidateQueries({ queryKey: preferenceKeys.reminder(studentId) }); coachFeedback.android(t('student.trainingReminderSettingsView.copy008'), ToastAndroid.LONG); }
     });
     return () => { active = false; };
   }, [studentId, client]);

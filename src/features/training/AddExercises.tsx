@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
-import { Alert, Modal, View } from 'react-native';
+import { View } from 'react-native';
+import { coachAlert, Modal } from '@/navigation/student-visibility';
 import type { PlanDay, SetLog } from '@/api/domains';
 import { ExercisePicker, type ExercisePickerProps } from '@/features/exercise-picker';
 import { FeedbackForm } from '@/features/profile/FeedbackForm';
@@ -29,7 +30,7 @@ export function AddExercises({ history, days, planned, added, onClose, onConfirm
     locked.current = true;
     setSaving(true);
     try { await onConfirm(ids); }
-    catch { Alert.alert(t('student.firstRun.saveError')); }
+    catch { coachAlert(t('student.firstRun.saveError')); }
     finally { locked.current = false; setSaving(false); }
   };
   return <Modal visible animationType="slide" onRequestClose={feedback === undefined ? close : () => setFeedback(undefined)}>
@@ -40,6 +41,6 @@ export function AddExercises({ history, days, planned, added, onClose, onConfirm
         confirmLabel={n => t(n === 1 ? 'student.added.join.one' : 'student.added.join', [n])}
         emptyLabel={t('student.added.choose')} />
     </View>
-    {feedback !== undefined && <FeedbackForm initialMessage={feedback} onBack={() => setFeedback(undefined)} />}
+    {feedback !== undefined && <FeedbackForm topic="catalog" initialMessage={feedback} onBack={() => setFeedback(undefined)} />}
   </Modal>;
 }

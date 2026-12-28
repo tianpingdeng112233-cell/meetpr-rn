@@ -6,6 +6,11 @@ import type {
   RestTimerNotifications,
 } from "./rest-timer-session";
 
+export type RestOrigin = {
+  source: "self" | "coached";
+  owner?: string;
+  workoutId?: string;
+};
 type NativeRestTimer = {
   show(
     endAtEpochMs: number,
@@ -14,10 +19,10 @@ type NativeRestTimer = {
     alerts: RestAlerts,
   ): void;
   playCompletionSound(): void;
-  hide(): void;
-  consumeState(): RestTimerNativeState;
+  hide(origin: RestOrigin): void;
+  consumeState(origin: RestOrigin): (RestTimerNativeState & RestOrigin) | null;
   isPermissionGranted(): boolean;
-  consumeOpenRequest(): boolean;
+  consumeOpenRequest(): RestOrigin | boolean | null;
   addListener(
     event: "onOpenTraining",
     listener: () => void,
@@ -30,34 +35,58 @@ function nativeModule() {
 export function restNotificationPermission(): boolean {
   return nativeModule()?.isPermissionGranted() ?? false;
 }
-export const restTimerNotifications: RestTimerNotifications = {
-  show: (endAtEpochMs, body, alerts) =>
-    nativeModule()?.show(
-      endAtEpochMs,
-      body,
-      {
-        title: t("training.restNotification.title"),
-        completeTitle: t("student.restTimerOverlay.copy003"),
-        completeBody: t("training.restNotification.completeBody"),
-        skip: t("training.restRing.end"),
-        add: t("training.restNotification.add"),
-        timerChannel: t("training.restNotification.timerChannel"),
-        completeChannel: t("training.restNotification.completeChannel"),
-      },
-      alerts,
-    ),
-  hide: () => nativeModule()?.hide(),
-  consumeState: () =>
-    nativeModule()?.consumeState() ?? { endAtEpochMs: null, skipped: false },
-};
+export function notificationsFor(
+  owner: string,
+  workoutId?: string,
+  visible = () => true,
+): RestTimerNotifications {
+  const source = workoutId ? "self" : "coached";
+  let origin = { source, owner, workoutId: workoutId ?? "" } as const;
+  return {
+    bindDay: dayId => {
+      if (source === "coached") origin = { source, owner, workoutId: dayId };
+    },
+    show: (endAtEpochMs, body, alerts) => {
+      if (!visible()) return;
+      nativeModule()?.show(
+        endAtEpochMs,
+        body,
+        {
+          ...origin,
+          title: t("training.restNotification.title"),
+          completeTitle: t("student.restTimerOverlay.copy003"),
+          completeBody: t("training.restNotification.completeBody"),
+          skip: t("training.restRing.end"),
+          add: t("training.restNotification.add"),
+          timerChannel: t("training.restNotification.timerChannel"),
+          completeChannel: t("training.restNotification.completeChannel"),
+        },
+        alerts,
+      );
+    },
+    hide: () => nativeModule()?.hide(origin),
+    consumeState: () => {
+      const state = nativeModule()?.consumeState(origin);
+      if (
+        !state ||
+        state.source !== source || state.owner !== owner || state.workoutId !== origin.workoutId
+      )
+        return { endAtEpochMs: null, skipped: false };
+      return state;
+    },
+  };
+}
+export const restTimerNotifications = notificationsFor("");
 
 export function listenForRestNotificationOpen(
-  openTraining: () => void,
+  openTraining: (origin: RestOrigin) => void,
 ): () => void {
   const module = nativeModule();
   if (!module) return () => undefined;
   const open = () => {
-    if (module.consumeOpenRequest()) openTraining();
+    const request = module.consumeOpenRequest();
+    if (request)
+      openTraining(request === true ? { source: "coached" } : request);
   };
   const subscription = module.addListener("onOpenTraining", open);
   open();

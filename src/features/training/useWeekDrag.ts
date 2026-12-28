@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Vibration, type GestureResponderEvent } from 'react-native';
-import { showToast } from '@/design/Toast';
+import { coachFeedback } from '@/navigation/student-feedback';
 import { t } from '@/i18n';
 import { mondayOf, offsetDate, type TrainingCalendarCell, type TrainingDateTargets } from '@/domain/plan/week-strip';
 
@@ -115,7 +115,7 @@ export function useWeekDrag(width: number, step: number, onSelect: (id: string) 
       setFloating(undefined);
       onMove(source.day.id, date);
     } else {
-      if (event && !quickVertical && touch.blocked) showToast(t('weekDates.nextPlan'), 'notice');
+      if (event && !quickVertical && touch.blocked) coachFeedback.toast(t('weekDates.nextPlan'), 'notice');
       Animated.timing(position, { toValue: { x: (touch.index + 0.5) * step - 24,
         y: touch.rowTop ? touch.rowTop : 20 }, duration: 180, useNativeDriver: true })
         .start(({ finished }) => { if (finished) setFloating(undefined); });

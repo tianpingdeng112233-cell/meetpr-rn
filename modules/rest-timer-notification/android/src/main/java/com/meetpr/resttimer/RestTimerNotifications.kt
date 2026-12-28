@@ -25,6 +25,7 @@ import java.util.UUID
 
 /** All entry points share a lock, including the JS thread and Android's main-thread receiver. */
 internal object RestTimerNotifications {
+  val originKeys = listOf("source", "owner", "workoutId")
   const val OPEN_TRAINING = "com.meetpr.resttimer.OPEN_TRAINING"
   private const val SKIP = "com.meetpr.resttimer.SKIP"
   private const val ADD_15 = "com.meetpr.resttimer.ADD_15"
@@ -50,13 +51,13 @@ internal object RestTimerNotifications {
 
   @Synchronized fun enterForeground(context: Context) {
     foreground = true
-    hide(context)
+    dismiss(context)
   }
   @Synchronized fun leaveForeground() { foreground = false }
 
   @Synchronized fun show(context: Context, endAt: Long, body: String, labels: Map<String, String>, alerts: Map<String, Boolean>) {
-    hide(context)
     if (foreground || !isPermissionGranted(context) || endAt <= System.currentTimeMillis()) return
+    dismiss(context)
     val editor = prefs(context).edit().clear()
       .putLong("endAt", endAt).putString("body", body)
       .putBoolean("sound", alerts["sound"] != false).putBoolean("vibration", alerts["vibration"] != false)
@@ -69,20 +70,30 @@ internal object RestTimerNotifications {
   }
 
   /** Preserve pending button state until JS consumes it, even if Android resumes first. */
-  @Synchronized fun hide(context: Context) {
+  private fun owns(context: Context, origin: Map<String, String>): Boolean {
+    val state = prefs(context)
+    return originKeys.all { origin.containsKey(it) && state.getString(it, null) == origin[it] }
+  }
+
+  @Synchronized fun hide(context: Context, origin: Map<String, String>) {
+    if (owns(context, origin)) dismiss(context)
+  }
+
+  private fun dismiss(context: Context) {
     clearTimer(context)
     manager(context).cancel(TIMER_ID)
     manager(context).cancel(COMPLETE_ID)
   }
 
-  @Synchronized fun consumeState(context: Context): Map<String, Any?> {
+  @Synchronized fun consumeState(context: Context, origin: Map<String, String>): Map<String, Any?>? {
+    if (!owns(context, origin)) return null
     val state = prefs(context)
     val result = mapOf<String, Any?>(
       "endAtEpochMs" to if (state.contains("changedEndAt")) state.getLong("changedEndAt", 0).toDouble() else null,
       "skipped" to state.getBoolean("skipped", false)
     )
     state.edit().remove("changedEndAt").remove("skipped").commit()
-    return result
+    return result + originKeys.associateWith { state.getString(it, "") }
   }
 
   @Synchronized fun receive(context: Context, intent: Intent) {
@@ -92,7 +103,7 @@ internal object RestTimerNotifications {
     if (intent.getStringExtra("token") != token || endAt == 0L) return
     when (intent.action) {
       SKIP -> {
-        hide(context)
+        dismiss(context)
         state.edit().remove("changedEndAt").putBoolean("skipped", true).commit()
       }
       ADD_15 -> {
@@ -155,7 +166,7 @@ internal object RestTimerNotifications {
 
   private fun publish(context: Context, checkPromotion: Boolean = true) {
     cancelPromotionCheck()
-    if (foreground || !isPermissionGranted(context)) { hide(context); return }
+    if (foreground || !isPermissionGranted(context)) { dismiss(context); return }
     val state = prefs(context)
     val endAt = state.getLong("endAt", 0)
     val token = state.getString("token", null) ?: return
@@ -175,7 +186,7 @@ internal object RestTimerNotifications {
         if (publication != expectedPublication || current.getString("token", null) != token ||
           current.getLong("endAt", 0) != endAt) return@synchronized
         promotionCheck = null
-        if (foreground || !isPermissionGranted(appContext)) { hide(appContext); return@synchronized }
+        if (foreground || !isPermissionGranted(appContext)) { dismiss(appContext); return@synchronized }
         if (endAt <= System.currentTimeMillis()) return@synchronized
         if (!isPromoted(appContext)) notify(appContext, TIMER_ID, buildNotification(appContext, custom = true))
       }
@@ -282,6 +293,8 @@ internal object RestTimerNotifications {
     } else {
       requireNotNull(context.packageManager.getLaunchIntentForPackage(name))
     }
+    val state = prefs(context)
+    originKeys.forEach { intent.putExtra("$OPEN_TRAINING.$it", state.getString(it, "")) }
     intent.putExtra(OPEN_TRAINING, true)
       .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     return PendingIntent.getActivity(context, 16000, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)

@@ -187,6 +187,7 @@ export async function demoResponse(path: string, options: ApiRequestOptions<unkn
       ? { status: 'granted', ...grant }
       : { status: hasInjuries ? 'pending' : 'none', granted_at: null, notice_version: null } };
   }
+  else if (method === 'POST' && route === '/student/feedback') payload = { ok: true };
   else if (method === 'GET' && route === '/exercises') payload = { exercises: state.exercises };
   else if (method === 'GET' && route === '/bind-requests/mine') payload = { bind_request: state.binding };
   else if (method === 'GET' && route === `${student}/feedback`) payload = { items: state.feedback };

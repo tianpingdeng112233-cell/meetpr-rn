@@ -1,4 +1,4 @@
-import { showToast } from '@/design/Toast';
+import { coachFeedback } from '@/navigation/student-feedback';
 import { createUUID } from '@/analytics/uuid';
 import { CHAT_VIDEO_FALLBACK_BODY, ChatMessageSchema } from '@/api/domains/chat';
 import { AttachmentSchema, UploadInitiateRequestSchema, UploadInitiateResponseSchema } from '@/api/domains/uploads';
@@ -17,7 +17,7 @@ function removeFile(uri: string) {
   try { const file = new File(uri); if (file.exists) file.delete(); } catch { /* best-effort cache removal */ }
 }
 export const chatVideoOutbox = createChatVideoOutbox({
-  onContentBlocked: () => showToast(t('chat.contentBlocked'), 'notice'),
+  onContentBlocked: () => coachFeedback.toast(t('chat.contentBlocked'), 'notice'),
   removeFile,
   send: async (draft, signal, progress) => {
     const request = await captureSessionRequest();

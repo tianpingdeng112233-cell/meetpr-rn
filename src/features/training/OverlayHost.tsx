@@ -1,3 +1,4 @@
+import { useStudentHidden } from '@/navigation/student-visibility';
 import {
   createContext,
   useCallback,
@@ -55,14 +56,15 @@ export function OverlayHostProvider({
     dismiss,
     requestClose,
   ]);
+  const hidden=useStudentHidden();
   useEffect(() => {
-    if (!overlay) return;
+    if (!overlay || hidden) return;
     const subscription = BackHandler.addEventListener(
       'hardwareBackPress',
       requestClose,
     );
     return () => subscription.remove();
-  }, [overlay, requestClose]);
+  }, [overlay, requestClose, hidden]);
   const host = useMemo<OverlayHost>(
     () => ({ isFallback: false, present, dismiss }),
     [present, dismiss],

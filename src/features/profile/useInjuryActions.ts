@@ -1,3 +1,4 @@
+import { useStudentFeedback } from '@/navigation/student-feedback';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { Alert, ToastAndroid } from 'react-native';
@@ -13,6 +14,7 @@ type Action = { type: 'agree' | 'withdraw' | 'reject' }
   | { type: 'save'; grantFirst: boolean; patch: OnboardingUpsertInput };
 
 export function useInjuryActions(studentId: string, onSuccess: () => void) {
+  const feedback = useStudentFeedback();
   const client = useQueryClient();
   const { sameAccount, current } = useActiveStudent(studentId);
   const sending = useRef(false);
@@ -55,7 +57,7 @@ export function useInjuryActions(studentId: string, onSuccess: () => void) {
       setError(null);
       onSuccess();
       const receipt = action.type === 'save' ? 'injury.saved' : action.type === 'agree' ? 'injury.agreed' : 'injury.deleted';
-      ToastAndroid.show(t(cleared ? receipt : 'injury.cleanupFailed'), cleared ? ToastAndroid.SHORT : ToastAndroid.LONG);
+      feedback.android(t(cleared ? receipt : 'injury.cleanupFailed'), cleared ? ToastAndroid.SHORT : ToastAndroid.LONG);
     } catch {
       if (!sameAccount()) return;
       if (current()) setError(writingProfile ? 'injury.unsaved' : 'injury.error');

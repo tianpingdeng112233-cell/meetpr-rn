@@ -1,6 +1,7 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Modal, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { coachAlert, Modal } from '@/navigation/student-visibility';
+import { ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import { useReducedMotion } from '@/design/useReducedMotion';
 import Svg, { Circle } from 'react-native-svg';
@@ -120,7 +121,7 @@ export function WorkoutCompletionFlowView({ dayId, presentation, initialPhase, i
     setAutoClosePending(false);
   };
   const pendingWrites = useRef(Promise.resolve());
-  const showSaveError = (error: unknown) => Alert.alert(t('student.todayWorkoutScreen.copy001'), saveErrorCopy(error));
+  const showSaveError = (error: unknown) => coachAlert(t('student.todayWorkoutScreen.copy001'), saveErrorCopy(error));
   const finish = async () => {
     if (finishing.current) return;
     cancelAutoClose();

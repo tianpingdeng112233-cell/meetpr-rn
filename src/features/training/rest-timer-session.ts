@@ -9,6 +9,7 @@ export type RestTimerNativeState = {
   skipped: boolean;
 };
 export type RestTimerNotifications = {
+  bindDay?(dayId: string): void;
   show(endAtEpochMs: number, body: string, alerts: RestAlerts): void;
   hide(): void;
   consumeState(): RestTimerNativeState;
@@ -72,6 +73,7 @@ export class RestTimerSession {
     triggerSetId: string,
   ) {
     if (this.endAt !== null) this.stop();
+    this.notifications.bindDay?.(typeof context.plan_day_id === "string" ? context.plan_day_id : triggerSetId);
     this.triggerSetId = triggerSetId;
     this.body = body;
     this.total = Math.max(
@@ -90,6 +92,34 @@ export class RestTimerSession {
     this.lastRemaining = Math.max(1, this.total);
     this.sync();
     this.publish();
+  }
+  private restored = false;
+  /** Restore a locally owned timer without starting a second rest or emitting a plan event. */
+  restore(saved: { end: number; total: number; body: string; trigger: number } | null) {
+    if (!this.restored) {
+      this.restored = true;
+      const { skipped, endAtEpochMs } = this.notifications.consumeState();
+      if (skipped) saved = null;
+      else if (saved && endAtEpochMs !== null && endAtEpochMs > saved.end) {
+        saved = { ...saved, total: saved.total + (endAtEpochMs - saved.end) / 1000, end: endAtEpochMs };
+      }
+    }
+    if (!saved || saved.end <= this.now()) {
+      if (this.endAt !== null) this.close();
+      return;
+    }
+    if (this.endAt === saved.end && this.triggerSetId === String(saved.trigger)) return;
+    this.endAt = saved.end;
+    this.triggerSetId = String(saved.trigger);
+    this.body = saved.body;
+    this.total = saved.total;
+    this.doneAt = null;
+    this.lastRemaining = this.remainingSeconds();
+    this.sync();
+    this.publish();
+  }
+  deadline() {
+    return this.endAt === null ? null : { end: this.endAt, total: this.total };
   }
   close() {
     this.triggerSetId = null;
@@ -153,8 +183,8 @@ export class RestTimerSession {
     };
   }
   private sync() {
-    if (!this.permitted) return;
-    if (this.endAt === null || this.remainingSeconds() === 0)
+    if (!this.permitted || this.endAt === null) return;
+    if (this.remainingSeconds() === 0)
       this.notifications.hide();
     else if (!this.active)
       this.notifications.show(this.endAt, this.body, this.alerts);
@@ -188,7 +218,7 @@ export class RestTimerSession {
   }
   setActive(active: boolean, permitted: boolean) {
     if (active === this.active && permitted === this.permitted) return;
-    if (active && !this.active && permitted) {
+    if (active && !this.active && permitted && this.endAt !== null) {
       const state = this.notifications.consumeState();
       if (state.skipped) this.stop();
       else if (state.endAtEpochMs !== null && this.endAt !== null) {

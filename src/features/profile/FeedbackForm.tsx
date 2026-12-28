@@ -6,16 +6,20 @@ import { AppButton, font, radius, Screen, spacing, useColors } from '@/design';
 import { FeedbackPressable } from '@/design/FeedbackPressable';
 import { ProgressPageHeader } from '@/features/history/ProgressPageHeader';
 import { MyProfileGroupCard, PreferenceChip } from '@/features/profile/components';
-import { useFeedback } from '@/features/profile/useFeedback';
+import { useFeedback, type FeedbackTopic } from '@/features/profile/useFeedback';
 import { SettingsSectionTitle } from '@/features/settings/SettingsPage';
 import { t } from '@/i18n';
+import { useStudentFeedback } from '@/navigation/student-feedback';
 
-export function FeedbackForm({ onBack, initialMessage }: { onBack: () => void; initialMessage?: string }) {
+export function FeedbackForm({ onBack, initialMessage, topic }: {
+  onBack: () => void; initialMessage?: string; topic?: FeedbackTopic;
+}) {
   const colors = useColors();
+  const feedback = useStudentFeedback();
   const form = useFeedback(() => {
     onBack();
-    ToastAndroid.show(t('compliance.sent'), ToastAndroid.LONG);
-  }, initialMessage);
+    feedback.android(t('compliance.sent'), ToastAndroid.LONG);
+  }, initialMessage, topic);
   const pickingRef = useRef(false);
   const [picking, setPicking] = useState(false);
   const remaining = 3 - form.screenshots.length;
@@ -29,7 +33,7 @@ export function FeedbackForm({ onBack, initialMessage }: { onBack: () => void; i
       });
       if (!result.canceled) form.setScreenshots(prev => [...prev, ...result.assets.map(asset => asset.uri)].slice(0, 3));
     } catch {
-      ToastAndroid.show(t('compliance.failed'), ToastAndroid.LONG);
+      feedback.android(t('compliance.failed'), ToastAndroid.LONG);
     } finally { pickingRef.current = false; setPicking(false); }
   }
 
@@ -38,13 +42,13 @@ export function FeedbackForm({ onBack, initialMessage }: { onBack: () => void; i
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: spacing.pageHorizontal, gap: spacing.md }}>
       <SettingsSectionTitle>{t('compliance.type')}</SettingsSectionTitle>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-        {feedbackCategories.map(category => <PreferenceChip key={category} disabled={form.pending} label={t(`compliance.${category}`)}
+        {feedbackCategories.map(category => <PreferenceChip key={category} disabled={form.pending} label={category === 'catalog' ? t('self.feedback.catalog') : t(`compliance.${category}`)}
           selected={category === form.category} onPress={() => form.setCategory(category)} />)}
       </View>
       <SettingsSectionTitle>{t('compliance.description')}</SettingsSectionTitle>
       <MyProfileGroupCard><View style={{ padding: spacing.base }}>
         <TextInput multiline maxLength={500} editable={!form.pending} value={form.message} onChangeText={form.setMessage}
-          accessibilityLabel={t('compliance.description')} placeholder={t('compliance.placeholder')} placeholderTextColor={colors.textMuted}
+          accessibilityLabel={t('compliance.description')} placeholder={t(form.category === 'catalog' ? 'self.feedback.catalogHint' : 'compliance.placeholder')} placeholderTextColor={colors.textMuted}
           style={{ minHeight: 108, textAlignVertical: 'top', ...font.body(16), color: colors.textPrimary }} />
         <Text style={{ textAlign: 'right', ...font.mono(12), color: colors.textMuted }}>{form.message.length} / 500</Text>
       </View></MyProfileGroupCard>

@@ -1,6 +1,7 @@
 import { operationId, studentAction, studentScope, type StudentProps } from '@/analytics/student-action';
 import { useEffect, useReducer, useRef, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Modal, ScrollView, Text, TextInput, View } from 'react-native';
+import { Modal } from '@/navigation/student-visibility';
+import { ActivityIndicator, KeyboardAvoidingView, ScrollView, Text, TextInput, View } from 'react-native';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { font, fontMetrics, radius, spacing, Screen, useColors } from '@/design';

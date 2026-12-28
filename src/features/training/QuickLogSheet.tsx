@@ -4,7 +4,8 @@ import { effortKindFor } from './actual-effort';
 import { LoadTypeSummary } from './LoadTypeSummary';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useRef, useState } from 'react';
-import { Alert, Modal, ScrollView, Text, View } from 'react-native';
+import { coachAlert, Modal } from '@/navigation/student-visibility';
+import { ScrollView, Text, View } from 'react-native';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import { Card, font, Screen, useColors } from '@/design';
 import { NumberPad } from '@/design/NumberPad';
@@ -62,9 +63,9 @@ export function QuickLogSheet({ initialPlan, dayCode, subtitle, exerciseName, on
     inFlight.current = true; setBusy(true); setCell(null); setAttempted(true);
     try {
       const outcome = await onSubmit(plan);
-      if (outcome.kind === 'partialFailure') { setLocked(outcome.written > 0); Alert.alert(copy.title(dayCode), copy.partial(outcome.written, outcome.remaining)); }
-      else if (outcome.kind === 'completionFailed') { setLocked(true); Alert.alert(copy.title(dayCode), copy.completionFailed); }
-      else if (outcome.kind === 'invalid' && !included.some(missingWeight)) Alert.alert(copy.title(dayCode), copy.invalid);
+      if (outcome.kind === 'partialFailure') { setLocked(outcome.written > 0); coachAlert(copy.title(dayCode), copy.partial(outcome.written, outcome.remaining)); }
+      else if (outcome.kind === 'completionFailed') { setLocked(true); coachAlert(copy.title(dayCode), copy.completionFailed); }
+      else if (outcome.kind === 'invalid' && !included.some(missingWeight)) coachAlert(copy.title(dayCode), copy.invalid);
     } finally { inFlight.current = false; setBusy(false); }
   };
   const close = () => { if (!inFlight.current) onClose(); };

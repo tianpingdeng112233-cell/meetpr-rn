@@ -1,3 +1,5 @@
+import { StudentSurface } from '@/navigation/student-visibility';
+import { useSelfRoute } from '@/features/self-train/context';
 import { StyleSheet } from 'react-native';
 import { Tabs } from 'expo-router';
 import { t } from '@/i18n';
@@ -32,11 +34,14 @@ function CoachedTabs({ studentId }: { studentId: string }) {
   const { totalUnread } = useOpenCoachChat(studentId);
   return <StudentTabs unread={totalUnread} />;
 }
-export default function StudentTabLayout() {
+function StudentContent() {
   const user = useSessionStore(state => state.user);
   const shell = useUnboundShell();
   const tabs = user?.role === 'coached_student' && !shell
     ? <CoachedTabs studentId={user.id} />
     : <StudentTabs />;
   return user ? <InjuryConsentSheet key={user.id} studentId={user.id}>{tabs}</InjuryConsentSheet> : tabs;
+}
+export default function StudentTabLayout() {
+  return <StudentSurface hidden={useSelfRoute() === 'self'}><StudentContent /></StudentSurface>;
 }

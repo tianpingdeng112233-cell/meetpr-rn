@@ -2,7 +2,7 @@ import { FeedbackVisit } from '@/features/feedback/feedback-visit';
 import { operationId, studentAction, studentScope } from '@/analytics/student-action';
 import { RemovedContent } from '@/features/chat/RemovedContent';
 import { isContentBlocked } from '@/api/client';
-import { showToast } from '@/design/Toast';
+import { coachFeedback } from '@/navigation/student-feedback';
 import { ReportHeader, ReportPickRow, ReportReasons, reportItem, useConversationReport } from './ConversationReport';
 import { ChatStandaloneVideo, ChatPendingVideo, ChatVideoPreview, isStandaloneChatVideo } from './ChatStandaloneVideo';
 import { chatVideoOutbox, useChatVideos } from './chat-videos';
@@ -28,7 +28,8 @@ import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Fragment, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, AppState, Image, KeyboardAvoidingView, Modal, ScrollView, Text, TextInput, View } from 'react-native';
+import { Modal } from '@/navigation/student-visibility';
+import { ActivityIndicator, AppState, Image, KeyboardAvoidingView, ScrollView, Text, TextInput, View } from 'react-native';
 import { useChatPhotos } from './chat-photos';
 import { SetRefSharePicker, loadTodaySetRefCandidates } from './SetRefSharePicker';
 import { ChatExerciseNoteCard } from './ChatExerciseNoteCard';
@@ -128,7 +129,7 @@ export function StudentConversationScreen({ conversationId, coachId, coachName, 
   const blockedNotice = useSetRefStagingStore(state => state.blockedNotices.find(notice => notice.conversationId === conversationId));
   useFocusEffect(useCallback(() => {
     if (blockedNotice && useSetRefStagingStore.getState().consumeBlocked(blockedNotice.clientId)) {
-      showToast(t('chat.contentBlocked'), 'notice');
+      coachFeedback.toast(t('chat.contentBlocked'), 'notice');
     }
   }, [blockedNotice]));
   const [sendError, setSendError] = useState('');
@@ -310,7 +311,7 @@ export function StudentConversationScreen({ conversationId, coachId, coachName, 
         if (share && (matches || !share.autoSend)) store.notifyBlocked(conversationId, intent.clientId);
         setOperations.current.delete(intent.clientId);
         if (!alive.current) return 'blocked' as const;
-        if (!share) showToast(t('chat.contentBlocked'), 'notice');
+        if (!share) coachFeedback.toast(t('chat.contentBlocked'), 'notice');
         setPending(previous => previous.filter(item => item.clientId !== intent.clientId));
         if (matches && !share.autoSend && share.pickerQuestion === undefined) {
           draftRef.current = ''; setDraft('');

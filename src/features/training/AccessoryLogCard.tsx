@@ -2,11 +2,12 @@ import { TrainingAddButton } from './TrainingAddButton';
 import { EffortHelpButton } from './EffortHelpButton';
 import { EffortToggleLabel } from './EffortToggleLabel';
 import { useEffect, useRef, useState } from 'react';
-import { Modal, Text, View, Vibration, useWindowDimensions, type ViewStyle } from 'react-native';
+import { Modal } from '@/navigation/student-visibility';
+import { Text, View, Vibration, useWindowDimensions, type ViewStyle } from 'react-native';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { AppButton, font, fontMetrics, radius, spacing, useColors } from '@/design';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
-import { showToast } from '@/design/Toast';
+import { coachFeedback } from '@/navigation/student-feedback';
 import { NumberPad, type NumberPadHandle } from '@/design/NumberPad';
 import type { NumberPadField } from '@/design/number-pad';
 import type { SetLog, SetLogUpsertRequest } from '@/api/domains/sets';
@@ -134,7 +135,7 @@ export function AccessoryLogCard({ drafts, previousLogs, unit, studentId, onReco
     if (readOnly || !onSave || batch.current || saving.current.has(row.stableSetId)) return;
     setAttempted(current => new Set(current).add(row.stableSetId));
     if (!isCancel(index) && !accessoryRowWritable(row, inputFor(index)).writable) return;
-    if (isCancel(index) && row.hasVideo) { showToast(t('student.accessory.videoWarning')); return; }
+    if (isCancel(index) && row.hasVideo) { coachFeedback.toast(t('student.accessory.videoWarning')); return; }
     if (!isCancel(index)) Vibration.vibrate(15);
     saving.current.add(row.stableSetId);
     setBusyRows(new Set(saving.current));

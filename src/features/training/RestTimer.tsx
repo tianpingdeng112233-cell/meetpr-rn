@@ -1,3 +1,4 @@
+import { isSelfVisible, Modal, useStudentHidden } from '@/navigation/student-visibility';
 import { studentAction } from "@/analytics/student-action";
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import {
@@ -12,7 +13,6 @@ import {
 import {
   Animated,
   AppState,
-  Modal,
   PanResponder,
   Pressable,
   StyleSheet,
@@ -41,7 +41,7 @@ import { StartupOverlayContext } from "@/navigation/startup-overlay";
 import {
   playRestCompletionSound,
   restNotificationPermission,
-  restTimerNotifications,
+  notificationsFor,
 } from "./rest-timer-notification";
 
 const POSITION_KEY = "meetpr.rest-ring.position.v1";
@@ -65,12 +65,16 @@ export type RestTimerHandle = {
 type Props = Omit<RestTarget, "exerciseName"> & {
   ref?: Ref<RestTimerHandle>;
   studentId: string;
+  selfWorkoutId?: string;
   visible: boolean;
   startupBlocked?: boolean;
   onBusyChange?: (busy: boolean) => void;
   top?: number;
   bottom?: number;
   completionSignal?: number;
+  dismissSignal?: number;
+  savedRest?: Parameters<RestTimerSession["restore"]>[0];
+  onDeadline?: (deadline: ReturnType<RestTimerSession["deadline"]>) => void;
 };
 
 function timerContext({ dayId, exerciseId, accessory }: RestContext) {
@@ -127,6 +131,7 @@ function ProgressRing({
 export function RestTimer({
   ref,
   studentId,
+  selfWorkoutId,
   dayId,
   exerciseId,
   prescribed,
@@ -136,8 +141,9 @@ export function RestTimer({
   onBusyChange,
   top = 0,
   bottom = 94,
-  completionSignal = 0,
+  completionSignal = 0, dismissSignal = 0, savedRest, onDeadline,
 }: Props) {
+  const hidden=useStudentHidden();
   const shellBlocked = useContext(StartupOverlayContext);
   const available = visible && !startupBlocked && !shellBlocked;
   const [appActive, setAppActive] = useState(
@@ -165,6 +171,12 @@ export function RestTimer({
     }
   }
   const [expanded, setExpanded] = useState(false);
+  const [lastDismiss, setLastDismiss] = useState(dismissSignal);
+  if (lastDismiss !== dismissSignal) {
+    setLastDismiss(dismissSignal);
+    setExpanded(false);
+    setSettings(null);
+  }
   const [loadError, setLoadError] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [position, setPosition] = useState<Position>({
@@ -173,8 +185,10 @@ export function RestTimer({
   });
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
   const [session] = useState(
-    () => new RestTimerSession(restTimerNotifications),
+    () => new RestTimerSession(notificationsFor(studentId, selfWorkoutId, () => isSelfVisible() === !!selfWorkoutId)),
   );
+  const deadlineListener = useRef(onDeadline);
+  useEffect(() => { deadlineListener.current = onDeadline; }, [onDeadline]);
   const [snapshot, setSnapshot] = useState(() => session.snapshot());
   const [scale] = useState(() => new Animated.Value(1));
   const dragging = useRef(false);
@@ -249,6 +263,7 @@ export function RestTimer({
   );
 
   useEffect(() => {
+    if(hidden)return;
     let disposed = false;
     void Promise.all([
       readRestPreference(studentId),
@@ -279,7 +294,7 @@ export function RestTimer({
     return () => {
       disposed = true;
     };
-  }, [studentId, loadAttempt, session]);
+  }, [studentId, loadAttempt, session, hidden]);
 
   useEffect(() => {
     const unsubscribe = session.subscribe((next) => {
@@ -293,7 +308,9 @@ export function RestTimer({
     };
     const change = (state: string) => {
       setAppActive(state === "active");
+      const previous = session.deadline();
       session.setActive(state === "active", restNotificationPermission());
+      if (previous?.end !== session.deadline()?.end) deadlineListener.current?.(session.deadline());
       update();
     };
     change(AppState.currentState ?? "active");
@@ -315,6 +332,12 @@ export function RestTimer({
     session.completeToday();
   }, [completionSignal, session]);
 
+  useEffect(() => {
+    if (savedRest === undefined) return;
+    session.restore(savedRest);
+    const restored = session.deadline();
+    if (savedRest && restored?.end !== savedRest.end) deadlineListener.current?.(restored);
+  }, [session, savedRest]);
   const context = timerContext({ dayId, exerciseId, accessory });
   const start = useCallback(
     (target: RestTarget, setId: string) => {
@@ -374,10 +397,12 @@ export function RestTimer({
   };
   const adjust = (delta: number) => {
     session.adjust(delta);
+    onDeadline?.(session.deadline());
     setSnapshot(session.snapshot());
   };
   const stop = () => {
     session.stop();
+    onDeadline?.(null);
     setSnapshot(session.snapshot());
     setExpanded(false);
   };

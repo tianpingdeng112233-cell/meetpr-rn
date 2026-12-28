@@ -22,27 +22,30 @@ function globalMediaLibrary() {
   return require('expo-media-library') as typeof import('expo-media-library');
 }
 
-export async function galleryPermission(): Promise<boolean> {
+export async function galleryPermission(self = false): Promise<boolean> {
   if (BUILD_TRACK === 'china') {
     if (Number(Platform.Version) >= 29) return true;
     // On API 24–28 Expo's write-only request includes only WRITE_EXTERNAL_STORAGE.
     const current = await ImagePicker.getMediaLibraryPermissionsAsync(true);
     if (current.granted) return true;
     if (permissionDecision(current) !== 'sheet') return false;
-    if (!(await showPermissionNotice('gallery'))) throw new GallerySaveCancelled();
+    if (!(await showPermissionNotice('gallery', undefined, self))) throw new GallerySaveCancelled();
     return (await ImagePicker.requestMediaLibraryPermissionsAsync(true)).granted;
   }
   const MediaLibrary = globalMediaLibrary();
   const current = await MediaLibrary.getPermissionsAsync(true, ['video']);
   if (current.granted) return true;
   if (permissionDecision(current) !== 'sheet') return false;
-  if (!(await showPermissionNotice('gallery'))) throw new GallerySaveCancelled();
+  if (!(await showPermissionNotice('gallery', undefined, self))) throw new GallerySaveCancelled();
   return (await MediaLibrary.requestPermissionsAsync(true, ['video'])).granted;
 }
 
 async function publishVideo(uri: string) {
   if (BUILD_TRACK === 'china') return trainingVideoTrim().saveToGallery(uri);
-  await globalMediaLibrary().Asset.create(uri);
+  const asset = await globalMediaLibrary().Asset.create(uri);
+  // SDK 57 exposes the Android content URI as Asset.id.
+  if (asset?.id?.startsWith('content://')) return asset.id;
+  if (asset && 'uri' in asset && typeof asset.uri === 'string') return asset.uri;
 }
 
 type ReplayStage = 'JOIN_RECORDING' | 'PERMISSION' | 'DOWNLOAD' | 'REFRESH_URL' | 'INSPECT' | 'WAIT_UPLOAD'
@@ -165,7 +168,7 @@ export function saveRecordingVideo(uri: string, badge: VideoBadgeInfo | null | u
   }).finally(release);
 }
 
-const replays = new Map<string, Promise<void>>();
+const replays = new Map<string, Promise<string | undefined>>();
 
 /** Only identical visible badge fields can share an existing Photos publication. */
 export function saveReplayVideo(uri: string, badge: VideoBadgeInfo, capture: CaptureVideoBadge,
@@ -187,7 +190,7 @@ export function saveReplayVideo(uri: string, badge: VideoBadgeInfo, capture: Cap
         return;
       }
     }
-    await exportReplay(uri, badge, capture, permission, refreshURL, next => { stage = next; }, consent);
+    return exportReplay(uri, badge, capture, permission, refreshURL, next => { stage = next; }, consent);
   })().catch(error => {
     console.warn('[video.replay_save]', stage);
     throw error;
@@ -240,7 +243,7 @@ async function exportReplay(uri: string, badge: VideoBadgeInfo, capture: Capture
     }), active.interrupted]);
     if (!exported) throw new Error('Badge export interrupted');
     setStage('PUBLISH');
-    await publishVideo(exported);
+    return await publishVideo(exported);
   } catch (error) {
     if (watch?.signal.aborted) setStage(watch.reason().code === 'BADGE_TIMEOUT' ? 'TIMEOUT' : 'BACKGROUND');
     throw error;

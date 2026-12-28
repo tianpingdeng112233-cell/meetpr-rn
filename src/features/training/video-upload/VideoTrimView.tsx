@@ -1,6 +1,7 @@
 import { TrimMetrics } from './telemetry';
 import { useRef, useState } from 'react';
-import { ActivityIndicator, Modal, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { Modal } from '@/navigation/student-visibility';
+import { ActivityIndicator, StatusBar, StyleSheet, Text, View } from 'react-native';
 import Video from 'react-native-video';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';

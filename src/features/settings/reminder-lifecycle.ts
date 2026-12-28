@@ -5,7 +5,11 @@ import { clearTrainingReminders, reminderRevision, replaceReminders } from './tr
 export async function reconcileTrainingReminders(studentId: string, isCurrent: () => boolean) {
   const revision = reminderRevision();
   const saved = await readReminderPreference(studentId);
-  if (!isCurrent() || revision !== reminderRevision() || !saved) return null;
+  if (!isCurrent() || revision !== reminderRevision()) return null;
+  if (!saved) {
+    await clearTrainingReminders();
+    return null;
+  }
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const notifications: typeof import('expo-notifications') = require('expo-notifications');
   const permission = await notifications.getPermissionsAsync();

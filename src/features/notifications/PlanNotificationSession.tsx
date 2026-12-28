@@ -1,7 +1,9 @@
+import { openStudentNotification } from './open-student';
+import { SelfContext } from '@/features/self-train/context';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import * as Notifications from 'expo-notifications';
-import { useEffect } from 'react';
+import { useContext, useEffect } from 'react';
 import { bindKeys } from '@/api/domains/bind';
 import { planKeys } from '@/api/domains/plans';
 import { useSessionStore } from '@/api/session';
@@ -12,6 +14,7 @@ function currentStudent() {
   return bootstrapped && status === 'authenticated' && (user?.role === 'coached_student' || user?.role === 'self_train_student') ? user.id : null;
 }
 export function PlanNotificationSession() {
+  const self = useContext(SelfContext);
   const user = useSessionStore(state => state.user);
   const status = useSessionStore(state => state.status);
   const bootstrapped = useSessionStore(state => state.bootstrapped);
@@ -20,6 +23,9 @@ export function PlanNotificationSession() {
   useEffect(() => {
     const studentId = currentStudent();
     if (!studentId) return;
+    const open = (path: '/(student)/training' | '/(student)/chat') => {
+      void openStudentNotification(self, studentId, () => router.navigate(path)).catch(() => undefined);
+    };
     return startPlanNotifications({
       studentId, currentStudent,
       refresh: planId => {
@@ -31,8 +37,8 @@ export function PlanNotificationSession() {
           void queryClient.invalidateQueries({ queryKey: bindKeys.mine }).catch(() => undefined);
         }
       },
-      openTraining: () => router.navigate('/(student)/training'),
-      openCoach: () => { if (useSessionStore.getState().user?.role === 'coached_student') router.navigate('/(student)/chat'); },
+      openTraining: () => open('/(student)/training'),
+      openCoach: () => { if (useSessionStore.getState().user?.role === 'coached_student') open('/(student)/chat'); },
       transport: {
         onReceive: listener => { const subscription = Notifications.addNotificationReceivedListener(notification => listener(notification.request.content.data)); return () => subscription.remove(); },
         onResponse: listener => { const subscription = Notifications.addNotificationResponseReceivedListener(response => listener(response.notification.request.identifier, response.notification.request.content.data)); return () => subscription.remove(); },
@@ -40,6 +46,6 @@ export function PlanNotificationSession() {
         clearResponse: () => Notifications.clearLastNotificationResponseAsync(),
       },
     });
-  }, [user?.id, user?.role, status, bootstrapped, queryClient, router]);
+  }, [user?.id, user?.role, status, bootstrapped, queryClient, router, self]);
   return null;
 }
