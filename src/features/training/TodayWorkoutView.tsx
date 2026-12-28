@@ -26,7 +26,7 @@ import {
   workoutDayState,
 } from '@/domain/plan/sequence';
 import { useStore } from 'zustand';
-import { weekDatesFor, type WeekPosition } from './week-dates';
+import { weekDatesFor, type WeekDateRollback, type WeekPosition } from './week-dates';
 import { weekDateLabel } from './week-date-label';
 import { StartupOverlayContext } from '@/navigation/startup-overlay';
 import { PlanNoticeDialog } from './PlanNoticeDialog';
@@ -1570,15 +1570,16 @@ export function TodayWorkoutView() {
     if (dayID) selectDay(dayID);
     setCalendarPage({ monday, clientID });
   };
-  const rollback = useStore(dates.state, state => state.rollback);
-  const restorePage = useEffectEvent(() => {
+  const restorePage = useEffectEvent((rollback: WeekDateRollback) => {
     // A manual page turn or day selection replaces the page owned by the confirmation.
-    if (!rollback || calendarPage?.clientID !== rollback.clientID || !trainingVisible || plan?.id !== rollback.planId) return;
+    if (calendarPage?.clientID !== rollback.clientID || !trainingVisible || plan?.id !== rollback.planId) return;
     const { origin, conflict } = rollback;
     if (origin.dayID && phase !== 'during' && !interactionLocked()) selectDay(origin.dayID);
     setCalendarPage({ monday: origin.monday, follow: conflict ? origin : undefined });
   });
-  useEffect(() => { if (rollback) restorePage(); }, [rollback]);
+  useEffect(() => dates.state.subscribe(({ rollback }, previous) => {
+    if (rollback && rollback !== previous.rollback) restorePage(rollback);
+  }), [dates]);
   // The caller's own row decides. The slot may hold another set by the time a copy finishes.
   const ensureSetLog = async (row: WorkoutSetDraft, logId = savedLogId(row)) => {
     if (setSyncQueue.pending().some(entry => entry.stableSetId === row.stableSetId)) return setSyncQueue.waitForSet(row.stableSetId);

@@ -92,10 +92,10 @@ type OpenCalendar = {
   origin: WeekPosition;
 };
 
-type Rollback = { planId: string; clientID: string; origin: WeekPosition; conflict: boolean };
+export type WeekDateRollback = { planId: string; clientID: string; origin: WeekPosition; conflict: boolean };
 
 export class WeekDateSession {
-  readonly state = createStore<{ pending: Adjustment[]; undoable?: Adjustment; rollback?: Rollback; receipt?: string; shiftRest: boolean; calendar?: OpenCalendar }>(
+  readonly state = createStore<{ pending: Adjustment[]; undoable?: Adjustment; rollback?: WeekDateRollback; receipt?: string; shiftRest: boolean; calendar?: OpenCalendar }>(
     () => ({ pending: [], shiftRest: false }));
   private timer?: ReturnType<typeof setTimeout>;
   private remaining = 0;
@@ -253,7 +253,7 @@ export class WeekDateSession {
     });
   }
 
-  private async remove(item: Adjustment, rollback?: Rollback) {
+  private async remove(item: Adjustment, rollback?: WeekDateRollback) {
     this.state.setState(state => ({ pending: state.pending.filter(entry => entry !== item), rollback: rollback ?? state.rollback }));
     await this.persist();
   }
