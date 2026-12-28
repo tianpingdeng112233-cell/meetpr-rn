@@ -24,3 +24,18 @@ it('scores only competed attempts, using majority or manual decisions', () => {
   expect(glPoints(null, 75.4, 'female', 'raw')).toBeNull();
   expect(glPoints(512.5, 75.4, 'other', 'raw')).toBeNull();
 });
+
+it.each([
+  ['male', 'raw', 83, 150, '75.34'],
+  ['female', 'raw', 75.4, 105, '80.87'],
+  ['male', 'equipped', 105, 250, '77.63'],
+  ['female', 'equipped', 63, 130, '78.45'],
+] satisfies [string, 'raw' | 'equipped', number, number, string][])('matches bench-only GL for %s %s', (gender, equipment, weight, result, expected) => {
+  expect(glPoints(result, weight, gender, equipment, 'bench')).toBe(expected);
+});
+
+it('has no GL for deadlift, failed bench or unspecified sex', () => {
+  expect(glPoints(222.5, 75.4, 'female', 'raw', 'deadlift')).toBeNull();
+  expect(glPoints(null, 75.4, 'female', 'raw', 'bench')).toBeNull();
+  expect(glPoints(105, 75.4, 'other', 'raw', 'bench')).toBeNull();
+});

@@ -65,3 +65,24 @@ test('scrolling starts at six eligible points in the displayed view', () => {
   expect(meetTrend(six, 'total').scrollable).toBe(true);
   expect(meetTrend(six, 'gl').scrollable).toBe(false);
 });
+
+test('each event has its own PR and only three-lift enters either trend', () => {
+  const bench = { ...meet('bench', '2026-12-10', null, null), event: 'bench' as const, result_kg: '105', result_gl: '80.87' };
+  const deadlift = { ...meet('dead', '2026-12-11', null, null, 'equipped'), event: 'deadlift' as const, result_kg: '210' };
+  const singles = [
+    { ...bench, id: 'later', meet_date: '2026-12-11' }, bench,
+    { ...bench, id: 'geared', equipment: 'equipped' as const, result_kg: '125' },
+    { ...deadlift, id: 'failed', equipment: 'raw' as const, result_kg: null }, deadlift,
+  ];
+  const mixed = [...meets, ...singles];
+  expect(bestMeet(mixed, 'bench')?.id).toBe('bench');
+  expect(bestMeet(mixed, 'deadlift')?.id).toBe('dead');
+  expect(bestMeet(mixed)?.id).toBe('tie');
+  expect(bestMeet(singles)).toBeNull();
+  for (const view of ['total', 'gl'] as const) {
+    // Even a populated legacy score column must not admit a single-lift event.
+    const rows = singles.map(m => ({ ...m, total_kg: m.result_kg, gl_points: '99' }));
+    expect(meetTrend(rows, view).visible).toBe(false);
+    expect(meetTrend([...meets, ...rows], view)).toEqual(meetTrend(meets, view));
+  }
+});
