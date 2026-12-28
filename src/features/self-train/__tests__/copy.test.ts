@@ -1,3 +1,4 @@
+import { strings } from '../../../../specs/140-self-train/copy.json';
 import { expect, test } from '@jest/globals';
 import catalog from '@/i18n/catalog/RnExtras.json';
 
@@ -17,4 +18,10 @@ test('picker, calendar modes and feedback use shared translations only', () => {
     expect(keys.includes('self.' + name)).toBe(false);
   }
   expect(keys.filter((key) => key.startsWith('self.picker.'))).toEqual([]);
+});
+
+test('album playback uses all three shared video strings', () => {
+  for (const key of ['video.watch', 'video.gone', 'video.needAccess'] as const) {
+    expect(catalog).toHaveProperty(['self.' + key], strings[key]);
+  }
 });

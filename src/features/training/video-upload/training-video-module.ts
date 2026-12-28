@@ -8,6 +8,7 @@ type TrimNativeModule = {
   cancelBadge(uri: string, jobId: string): Promise<void>;
   cleanGalleryOrphans(): Promise<void>;
   saveToGallery(uri: string): Promise<string>;
+  probeGalleryVideo(uri: string): Promise<'ready' | 'gone' | 'retry'>;
   reserveGalleryOriginal(uri: string, timeoutMs: number, jobId: string): Promise<GalleryReservation>;
   burnBadge(uri: string, bitmap: BadgeBitmap, left: number, bottom: number, scale: number, jobId: string): Promise<TrimmedVideo>;
   trimInfo(uri: string): Promise<{ durationMs: number; videoTrackCount: number; displayWidth: number; displayHeight: number }>;

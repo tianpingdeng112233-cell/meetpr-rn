@@ -38,6 +38,7 @@ import {
   useNow,
   type Notice,
 } from './common';
+import { AlbumPlayer, videoSelection, watchLabel } from './AlbumPlayer';
 import { Swipe } from './Swipe';
 import type { OpenPicker } from './Shell';
 
@@ -156,6 +157,19 @@ export function Training({ w, collapse, finished, notify, openPicker, busy, dism
   const [input, setInput] = useState<string>();
   const [showHistory, setHistory] = useState<string>();
   const [camera, record] = useState<ReturnType<typeof rowTarget>>();
+  const [selection, watch] = useState<ReturnType<typeof videoSelection>>();
+  const [pendingCamera, requestCamera] = useState<Required<Target>>();
+  // Ask for camera access after the full-screen player has unmounted.
+  useEffect(() => {
+    if (!pendingCamera) return;
+    let live = true;
+    void allowRecorder(true).catch(() => false).then(allowed => {
+      if (!live) return;
+      requestCamera(undefined);
+      if (allowed) record(pendingCamera);
+    });
+    return () => { live = false; };
+  }, [pendingCamera]);
   const recording = !!camera;
   useEffect(() => recording ? store.holdRecorder() : undefined, [recording, store]);
   const [dialog, ask] = useState(false);
@@ -181,6 +195,8 @@ export function Training({ w, collapse, finished, notify, openPicker, busy, dism
   const [lastDismiss, setLastDismiss] = useState(dismissSignal);
   if (lastDismiss !== dismissSignal) {
     setLastDismiss(dismissSignal);
+    watch(undefined);
+    requestCamera(undefined);
     closePad();
     setHistory(undefined);
     setEditingName(false);
@@ -517,10 +533,15 @@ export function Training({ w, collapse, finished, notify, openPicker, busy, dism
                             <Pressable
                               testID={'camera-' + s.key}
                               accessibilityRole="button"
-                              accessibilityLabel={t('self.record.button')}
-                              onPress={async () => {
+                              accessibilityLabel={s.videoUri
+                                ? watchLabel(s, s.is_warmup ? j + 1 - ordinal : ordinal)
+                                : t('self.record.button')}
+                              onPress={() => {
                                 closePad();
-                                if (await allowRecorder(true)) record(rowTarget(w, i, j));
+                                if (s.videoUri) {
+                                  Keyboard.dismiss();
+                                  watch(videoSelection(w, s));
+                                } else requestCamera(rowTarget(w, i, j));
                               }}
                               style={[
                                 layout.middle,
@@ -842,6 +863,9 @@ export function Training({ w, collapse, finished, notify, openPicker, busy, dism
             </Panel>
           </View>
         </Modal>
+      )}
+      {selection && (
+        <AlbumPlayer selection={selection} close={() => watch(undefined)} retake={requestCamera} />
       )}
       {camera && activeRow && (
         <CameraRecorder

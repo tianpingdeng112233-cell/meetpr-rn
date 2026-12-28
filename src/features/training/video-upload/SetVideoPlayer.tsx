@@ -1,8 +1,7 @@
-import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ComponentProps, type ReactNode } from 'react';
-import { ActivityIndicator, AppState, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { ActivityIndicator, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Video, { type VideoRef } from 'react-native-video';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import { font, fontMetrics, radius, spacing, useColors } from '@/design';
@@ -15,7 +14,8 @@ import { playbackCueLayout, videoBadgeLayout } from '@/features/video-player/vid
 import { GalleryExportButton } from '@/features/video-player/GalleryExportButton';
 import { timeText } from '@/features/video-player/time';
 import { useSetVideoPlayerHost } from './SetVideoPlayerHost';
-import { initialSetPlayback, setPlaybackRates, setPlaybackReducer } from './set-playback';
+import { setPlaybackRates } from './set-playback';
+import { useSetPlayback } from './useSetPlayback';
 
 /** barTouches counts touches on the bar outside the player, which close the speed menu. */
 export type TrainingReplayControl = { suspended: boolean; barTouches?: number };
@@ -29,12 +29,6 @@ export function SetVideoPlayer({ uri, videoId, refreshURL, badge, allowGalleryEx
   const [inlineWidth, setInlineWidth] = useState(0);
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const [state, dispatch] = useReducer(setPlaybackReducer, { ...initialSetPlayback, expanded: readOnly || replay, paused: !readOnly });
-  const player = useRef<VideoRef>(null);
-  const [loaded, setLoaded] = useState(false);
-  const [scrubbing, setScrubbing] = useState(false);
-  const dragging = useRef(false);
-  const trackWidth = useRef(0);
   const [controlsHeight, setControlsHeight] = useState(spacing.minimumHitTarget as number);
   const [inlineControlsHeight, setInlineControlsHeight] = useState(spacing.minimumHitTarget as number);
   const [ratesVisible, setRatesVisible] = useState(false);
@@ -45,58 +39,30 @@ export function SetVideoPlayer({ uri, videoId, refreshURL, badge, allowGalleryEx
   }
   const [renewedSource, setRenewedSource] = useState<{ forURI: string; url: string } | null>(null);
   const source = renewedSource?.forURI === uri ? renewedSource.url : uri;
-  const videoSource = useMemo(() => ({ uri: source }), [source]);
-  if (trainingReplay?.suspended) {
-    if (!state.paused) dispatch({ type: 'pause' });
-    if (ratesVisible) setRatesVisible(false);
-  }
-  const [failed, setFailed] = useState(false);
   const renewed = useRef(false);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const { state, dispatch, loaded, setLoaded, decoder, track, togglePlayback } = useSetPlayback({
+    source, attempt, failed, expanded: readOnly || replay, autoPlay: readOnly,
+    suspended: trainingReplay?.suspended, trackStyle: replay ? 'replay' : 'inline',
+    onLoadStart: () => setFailed(false),
+    onError: () => { if (!renewed.current) { renewed.current = true; void retry(); } else setFailed(true); },
+  });
+  if (trainingReplay?.suspended && ratesVisible) setRatesVisible(false);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
-    const subscription = AppState.addEventListener('change', value => { if (value !== 'active') dispatch({ type: 'pause' }); });
-    return () => { alive.current = false; subscription.remove(); };
+    return () => { alive.current = false; };
   }, []);
   async function retry() {
     dispatch({ type: 'reload' }); setFailed(false); setLoaded(false);
     try { const next = await refreshURL(); if (alive.current) { setRenewedSource({ forURI: uri, url: next }); setAttempt(value => value + 1); } }
     catch { if (alive.current) setFailed(true); }
   }
-  const [attempt, setAttempt] = useState(0);
   function resize() {
     setRatesVisible(false);
     dispatch({ type: state.expanded ? 'back' : 'expand' });
   }
-  function seek(position: number) {
-    const next = Math.max(0, Math.min(state.duration, position));
-    player.current?.seek(next);
-    dispatch({ type: 'seek', position: next });
-  }
-  function scrub(x: number) {
-    if (trackWidth.current > 0) seek(x / trackWidth.current * state.duration);
-  }
-  function togglePlayback() {
-    if (state.position >= state.duration) seek(0);
-    dispatch({ type: 'toggle' });
-  }
-  const track = <View accessible={replay || undefined} accessibilityRole="adjustable" accessibilityLabel={t('training.previewProgress')} accessibilityValue={{ min: 0, max: state.duration, now: state.position }}
-        accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-        onAccessibilityAction={event => seek(state.position + (event.nativeEvent.actionName === 'increment' ? 5 : -5))}
-        onLayout={event => { trackWidth.current = event.nativeEvent.layout.width; }}
-        onStartShouldSetResponder={() => loaded && !failed} onMoveShouldSetResponder={() => loaded && !failed}
-        onResponderGrant={event => { dragging.current = true; setScrubbing(true); scrub(event.nativeEvent.locationX); }}
-        onResponderMove={event => scrub(event.nativeEvent.locationX)}
-        onResponderRelease={event => { scrub(event.nativeEvent.locationX); dragging.current = false; setScrubbing(false); }}
-        onResponderTerminate={() => { dragging.current = false; setScrubbing(false); }}
-        onResponderTerminationRequest={() => false}
-        style={{ height: spacing.minimumHitTarget, justifyContent: 'center' }}>
-        <View pointerEvents="none" style={{ height: spacing.xs, borderRadius: radius.pill, backgroundColor: replay ? 'rgba(255,255,255,.32)' : colors.videoStageBorder }}>
-          <View style={{ width: `${state.duration ? state.position / state.duration * 100 : 0}%`, height: spacing.xs, borderRadius: radius.pill, backgroundColor: colors.gold500 }} />
-          {replay && <View style={{ position: 'absolute', top: -5, marginLeft: -7, left: `${state.duration ? state.position / state.duration * 100 : 0}%`,
-            width: 14, height: 14, borderRadius: 7, backgroundColor: 'white' }} />}
-        </View>
-      </View>;
   const speed = <View>
       <Pressable accessibilityRole="button" accessibilityLabel={t('training.previewSpeed')} accessibilityState={{ expanded: ratesVisible }} onPress={() => setRatesVisible(value => !value)}
         style={replay ? replayCircle : { minWidth: spacing.minimumHitTarget, minHeight: spacing.minimumHitTarget, justifyContent: 'center', alignItems: 'center' }}>
@@ -132,14 +98,7 @@ export function SetVideoPlayer({ uri, videoId, refreshURL, badge, allowGalleryEx
     <BadgeCaptureHost handoffOnDismiss>
     <View pointerEvents={inlineOverlay ? 'none' : 'auto'} style={state.expanded ? StyleSheet.absoluteFill : { width: '100%', aspectRatio: 16 / 9, minHeight: spacing.minimumHitTarget * setPlaybackRates.length + spacing.sm }}>
       {/* Keep the Android texture in the same view while its bounds/scroll transform change. */}
-      <Video useTextureView key={attempt} ref={player} source={videoSource} resizeMode="contain" controls={false} paused={trainingReplay?.suspended || state.paused || !loaded || state.restoring || scrubbing || failed} rate={state.rate}
-        playInBackground={false} playWhenInactive={false} style={StyleSheet.absoluteFill}
-        onLoadStart={() => { dispatch({ type: 'reload' }); setLoaded(false); setFailed(false); }}
-        onLoad={({ duration }) => { dispatch({ type: 'loaded', duration }); if (state.position > 0) player.current?.seek(Math.min(state.position, duration)); setLoaded(true); }}
-        onSeek={({ seekTime }) => dispatch({ type: 'seeked', position: seekTime })}
-        onProgress={({ currentTime }) => { if (!dragging.current) dispatch({ type: 'progress', position: currentTime }); }}
-        onEnd={() => dispatch({ type: 'ended' })}
-        onError={() => { if (!renewed.current) { renewed.current = true; void retry(); } else setFailed(true); }} />
+      {decoder}
       {!loaded && !failed ? <ActivityIndicator style={StyleSheet.absoluteFill} color={colors.inkOnCTAFill} /> : null}
     </View>
     {replay && <>

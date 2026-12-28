@@ -58,6 +58,10 @@ class TrainingVideoModule : Module() {
         }
       }
     }
+    AsyncFunction("probeGalleryVideo") Coroutine { uri: String ->
+      val resolver = requireNotNull(appContext.reactContext).contentResolver
+      withContext(Dispatchers.IO) { probeGalleryVideo(resolver, uri) }
+    }
     AsyncFunction("saveToGallery") Coroutine { uri: String ->
       withContext(Dispatchers.IO) {
         PendingVideo.copy(requireNotNull(appContext.reactContext), uri).publishOrDiscard()

@@ -1,10 +1,14 @@
 import { expect, jest, test } from '@jest/globals';
+import { AppState, Modal, Text } from 'react-native';
+import Video from 'react-native-video';
 import { CameraView } from 'expo-camera';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { ThemeProvider } from '@/design';
 import { setLocaleOverride, t } from '@/i18n';
 import { saveReplayVideo, saveRecordingVideo } from '../../training/video-upload/gallery-save';
 import { deleteLocalVideo } from '../../training/video-upload/native';
+import { RestRingIntroduction } from '../../training/rest-timer-session';
+import { start } from '../engine';
 import { SelfStore } from '../store';
 import { SelfContext } from '../context';
 import { SelfRoot } from '../views/SelfRoot';
@@ -15,6 +19,9 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 );
 jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn() }) }));
 jest.mock('react-native-video', () => 'Video');
+jest.mock('../../training/video-upload/training-video-module', () => ({
+  trainingVideoTrim: () => ({ probeGalleryVideo: async () => 'ready' }),
+}));
 jest.mock('react-native-compressor', () => ({}));
 jest.mock('@expo/vector-icons/MaterialCommunityIcons', () => 'Icon');
 jest.mock('expo-keep-awake', () => ({
@@ -53,7 +60,7 @@ async function withRecording(run: (context: {
   tree: ReactTestRenderer;
   tap: (id: string) => Promise<void>;
   record: () => Promise<void>;
-}) => Promise<void>) {
+}) => Promise<void>, mode?: 'backfill' | 'continue') {
   setLocaleOverride('zh');
   const store = new SelfStore('cam', undefined, undefined, demoState('regular'));
   await store.ready;
@@ -72,7 +79,19 @@ async function withRecording(run: (context: {
       await act(async () => {
         await tree.root.findByProps({ testID: id }).props.onPress();
       });
-    await tap('play-demo25');
+    if (mode) {
+      const w = start('logged', ['demo-0', 'demo-1'], Date.now(), [], null, mode === 'backfill' ? '2020-05-01' : undefined);
+      w.exercises[0].sets[0].reps = 3;
+      Object.assign(w.exercises[1].sets[0], { reps: 8, weight_kg: 75, videoUri: 'content://media/external/video/media/77' });
+      await act(async () => {
+        await store.replace(w);
+        if (mode === 'continue') {
+          await store.complete();
+          expect(await store.continue(w.id)).toBe(true);
+        }
+      });
+      await tap('return');
+    } else await tap('play-demo25');
     await tap('camera-0');
     const record = async () => {
       await act(async () => tree.root.findByType(CameraView).props.onCameraReady());
@@ -141,7 +160,7 @@ test('opening the rest notification keeps an unsaved recording on its preview', 
 });
 
 test('warm-up recording keeps only the last successful gallery URI on its own row', async () => {
-  await withRecording(async ({ store, tap, record }) => {
+  await withRecording(async ({ store, tree, tap, record }) => {
     await tap('self.workout.retake');
     expect(deleteLocalVideo).toHaveBeenCalledWith('file:///self.mp4');
     await record();
@@ -165,6 +184,17 @@ test('warm-up recording keeps only the last successful gallery URI on its own ro
     expect(rows()[0]).toMatchObject({ is_warmup: true, videoUri: first });
     expect(rows()[1]).not.toHaveProperty('videoUri');
     await tap('camera-0');
+    expect(tree.root.findByProps({ testID: 'camera-0' }).props.accessibilityLabel).toBe('看视频 · 热身第 1 组');
+    expect(tree.root.findByType(Video).props.source.uri).toBe(first);
+    expect(tree.root.findAllByType(Text).some(n => [n.props.children].flat().join('') === '1/1')).toBe(false);
+    expect(store.recorderClosed()).toBeUndefined();
+    await tap('album-retake');
+    expect(tree.root.findAllByType(Video)).toHaveLength(0);
+    expect(store.recorderClosed()).toBeDefined();
+    await act(async () => tree.root.findByType(Modal).props.onRequestClose());
+    expect(rows()[0].videoUri).toBe(first);
+    await tap('camera-0');
+    await tap('album-retake');
     await record();
     save.mockRejectedValueOnce(Error('write failed'));
     await tap('self.workout.saveVideo');
@@ -177,4 +207,54 @@ test('warm-up recording keeps only the last successful gallery URI on its own ro
     expect(rows()[0].videoUri).toBe(second);
     expect(store.snapshot().active!.revision).toBe(revision);
   });
+});
+
+test.each(['backfill', 'continue'] as const)('F06 retakes the displayed set across exercises in %s', async mode => {
+  await withRecording(async ({ store, tree, tap, record }) => {
+    const save = jest.mocked(saveReplayVideo);
+    const first = 'content://media/external/video/media/78';
+    save.mockResolvedValueOnce(first);
+    await tap('self.workout.saveVideo');
+    await tap('camera-0');
+    await act(async () => tree.root.findByProps({ accessibilityLabel: '下一个' }).props.onPress());
+    expect(tree.root.findByType(Video).props.source.uri).toBe('content://media/external/video/media/77');
+    await tap('album-retake');
+    await record();
+    const replacement = 'content://media/external/video/media/79';
+    save.mockResolvedValueOnce(replacement);
+    await tap('self.workout.saveVideo');
+    expect(save).toHaveBeenLastCalledWith('file:///self.mp4', expect.objectContaining({ weightKg: 75, reps: 8 }),
+      expect.any(Function), expect.any(Function));
+    const moves = store.snapshot().active!.exercises;
+    expect(moves[0].sets[0].videoUri).toBe(first);
+    expect(moves[1].sets[0].videoUri).toBe(replacement);
+  }, mode);
+});
+
+test('F05 playback leaves both clocks running and the rest notification returns to training', async () => {
+  const previous = AppState.currentState;
+  AppState.currentState = 'active';
+  jest.useFakeTimers({ now: new Date('2026-12-27T12:00:00') });
+  try {
+    await (await RestRingIntroduction.load('cam')).markSettingsShown();
+    await withRecording(async ({ store, tree, tap }) => {
+      jest.mocked(saveReplayVideo).mockResolvedValueOnce('content://media/external/video/media/44');
+      await tap('self.workout.saveVideo');
+      await act(async () => { await store.act({ type: 'check', i: 0, j: 1, seconds: 180 }); });
+      const w = store.snapshot().active!;
+      expect(w.rest?.end).toBe(Date.now() + 180000);
+      await tap('camera-0');
+      act(() => jest.advanceTimersByTime(5000));
+      expect(tree.root.findAllByType(Text).some(n => n.props.children === '0:05')).toBe(true);
+      expect(tree.root.findByProps({ testID: 'rest-ring' }).props.accessibilityValue.text).toBe('2:55');
+      expect(tree.root.findByType(Video).props.source.uri).toBe('content://media/external/video/media/44');
+      await act(async () => { await store.openRest(w.id); await store.settled(); });
+      expect(tree.root.findAllByType(Video)).toHaveLength(0);
+      expect(tree.root.findByProps({ testID: 'camera-0' })).toBeDefined();
+      expect(store.snapshot().active).toMatchObject({ id: w.id, rest: w.rest, pausedAt: null });
+    });
+  } finally {
+    AppState.currentState = previous;
+    jest.useRealTimers();
+  }
 });

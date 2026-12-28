@@ -28,6 +28,7 @@ export const palette = {
   videoReviewedBorder: { light: 'rgba(255,255,255,.18)', dark: 'rgba(255,255,255,.18)' },
   videoReviewedText: { light: '#FFFFFF', dark: '#FFFFFF' },
   videoStageFill: { light: '#1B2534', dark: '#1B2534' },
+  videoReplayTrack: { light: 'rgba(255,255,255,.32)', dark: 'rgba(255,255,255,.32)' },
   videoStageBorder: { light: '#2A3646', dark: '#2A3646' },
   // Workbench chrome retains its original dark fill behind fixed white controls.
   videoWorkbenchFill: { light: '#111827', dark: '#111827' },

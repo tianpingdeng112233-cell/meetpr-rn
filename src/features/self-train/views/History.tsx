@@ -8,6 +8,7 @@ import { topSet, totals, workoutDate } from '../calculations';
 import { useSelf } from '../context';
 import { checked, durationMinutes, type Workout, type Row } from '../engine';
 import type { Catalog } from '../history';
+import { AlbumPlayer, videoSelection, watchLabel } from './AlbumPlayer';
 import type { Begin } from './Shell';
 import {
   ActionButton,
@@ -202,42 +203,63 @@ export function History({
   );
 }
 
-function SetLine({ row, number, compact }: { row: Row; number: number; compact: boolean }) {
+function SetLine({ row, number, compact, watch }: {
+  row: Row; number: number; compact: boolean; watch?: () => void;
+}) {
   const c = useColors();
   const failed = !!row.completed_at && row.reps === 0;
   const color = failed ? c.danger : row.completed_at ? c.textPrimary : c.textMuted;
-  return (
-    <View
-      style={[
-        layout.row,
-        {
-          flexWrap: 'wrap',
-          gap: 6,
-          paddingVertical: compact ? 7 : 3,
-          backgroundColor: c.surfaceCard,
-          borderRadius: 8,
-          paddingHorizontal: compact ? 9 : 0,
-        },
-      ]}
-    >
+  const camera = <Icon name="video" size={compact ? 17 : 22} color={c.success} />;
+  const weight = row.weight_kg ? row.weight_kg + ' kg' : t('self.workout.bodyweight');
+  const reps = row.reps ?? '—';
+  const data = (
+    <>
       {failed ? (
         <Icon name="close" color={color} size={16} />
-      ) : (
-        !compact && (
-          <Label mono size={13} style={{ minWidth: 27 }}>
-            {row.is_warmup ? t('self.workout.warmupMark') : number}
-          </Label>
-        )
+      ) : !compact && (
+        <Label mono fit size={13} style={{ width: 27, flexShrink: 0 }}>
+          {row.is_warmup ? t('self.workout.warmupMark') : number}
+        </Label>
       )}
-      <Label size={compact ? 14 : 16} bold mono color={color} style={{ flexGrow: compact ? 0 : 1 }}>
-        {row.weight_kg ? row.weight_kg + (compact ? '' : ' kg') : t('self.workout.bodyweight')} ×{' '}
-        {row.reps ?? '—'}
+      <Label size={compact ? 14 : 16} bold mono fit={!compact} color={color} style={compact ? undefined : { flex: 1 }}>
+        {compact && row.weight_kg ? row.weight_kg : weight} × {reps}
       </Label>
       {row.rpe != null && (
-        <Label size={compact ? 12 : 15} color={compact ? c.goldText : c.textSecondary}>
+        <Label mono={!compact} fit={!compact} size={compact ? 12 : 15} color={compact ? c.goldText : c.textSecondary}
+          style={compact ? undefined : { maxWidth: '33%', textAlign: 'right' }}>
           RPE {row.rpe}
         </Label>
       )}
+    </>
+  );
+  const label = watch ? watchLabel(row, number) : undefined;
+  if (compact) {
+    const style = {
+      ...layout.row, flexWrap: 'wrap', gap: 6, paddingVertical: 7, paddingHorizontal: 9,
+      backgroundColor: c.surfaceCard, borderRadius: 8, maxWidth: '100%',
+    } as const;
+    return watch ? (
+      <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={watch}
+        accessibilityValue={{ text: weight + ' × ' + reps + (row.rpe == null ? '' : ' · RPE ' + row.rpe) }}
+        style={[style, { borderWidth: 1, borderColor: c.coachAcceptedBorder }]}>
+        {data}
+        {camera}
+      </Pressable>
+    ) : <View style={style}>{data}</View>;
+  }
+  return (
+    <View style={[layout.row, { gap: 5, height: 44 }]}>
+      {data}
+      <View style={{ width: 44 }}>
+        {watch && (
+          <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={watch}
+            style={[layout.middle, { height: 44 }]}>
+            <View style={[layout.middle, { width: 44, height: 38, borderRadius: 10, backgroundColor: c.successTint }]}>
+              {camera}
+            </View>
+          </Pressable>
+        )}
+      </View>
     </View>
   );
 }
@@ -249,6 +271,7 @@ export function Day({ items, date, back, open, locked, begin, resume, start, reo
   const today = workoutDate();
   const last = items.at(-1);
   const compact = !back;
+  const [selection, watch] = useState<ReturnType<typeof videoSelection>>();
   const multi = items.length > 1;
   const continuing = last && !last.coached && date === today;
   function repeat(w: Workout) {
@@ -328,7 +351,7 @@ export function Day({ items, date, back, open, locked, begin, resume, start, reo
                 (!compact || !row.is_warmup) && (w.id === active?.id || row.completed_at),
               );
               if (!sets.length && (compact || w.finished_at)) return null;
-              let number = 0;
+              let number = 0, warmup = 0;
               return (
                 <Panel
                   key={e.exercise_id}
@@ -351,13 +374,14 @@ export function Day({ items, date, back, open, locked, begin, resume, start, reo
                   {!!e.note && <Label color={c.textSecondary}>{e.note}</Label>}
                   <View style={compact
                     ? { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', alignContent: 'flex-start', gap: 6 }
-                    : { gap: 6 }}>
+                    : undefined}>
                     {sets.map((row) => (
                       <SetLine
                         key={row.key}
                         compact={compact}
                         row={row}
-                        number={row.is_warmup ? 0 : ++number}
+                        number={row.is_warmup ? ++warmup : ++number}
+                        watch={row.videoUri ? () => watch(videoSelection(w, row)) : undefined}
                       />
                     ))}
                   </View>
@@ -380,7 +404,8 @@ export function Day({ items, date, back, open, locked, begin, resume, start, reo
       })}
     </ScrollView>
   );
-  if (!back) return content;
+  const player = selection && <AlbumPlayer selection={selection} close={() => watch(undefined)} />;
+  if (!back) return <>{content}{player}</>;
   return (
     <Screen>
       <PageHeader
@@ -395,6 +420,7 @@ export function Day({ items, date, back, open, locked, begin, resume, start, reo
         subtitle={dateText(date, true)}
       />
       {content}
+      {player}
       {action && (
         <View style={{ padding: 18, borderTopWidth: 1, borderColor: c.borderDefault }}>{action}</View>
       )}
