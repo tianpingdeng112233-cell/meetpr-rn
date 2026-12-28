@@ -306,6 +306,18 @@ test('tomorrow birthday and yesterday competition date are invalid in steps 1 an
 });
 
 
+test('the profile controls single-lift support even with a resumed draft', () => {
+  const draft = { form: { ...completeForm(), isCompeting: true, targetWeightClass: 'IPF · 83 kg',
+    competitionEvent: 'deadlift' as const }, savedAt: '2026-12-28T00:00:00Z' };
+  const old = mergeServerAndDraft(OnboardingProfileSchema.parse(serverProfile()), draft);
+  expect(old.competitionEvent).toBeUndefined();
+  expect(fullOnboardingPatch(old)).not.toHaveProperty('competition_event');
+  const profile = OnboardingProfileSchema.parse(serverProfile({ competition_event: 'three_lift' }));
+  const form = mergeServerAndDraft(profile, draft);
+  expect(OnboardingUpsertRequestSchema.parse(fullOnboardingPatch(form)).competition_event).toBe('deadlift');
+  expect(fullOnboardingPatch({ ...form, isCompeting: false }).competition_event).toBe('three_lift');
+});
+
 test('step 4 can stay collapsed and clears stale meet fields while preserving the note', () => {
   const form = { ...createEmptyOnboardingForm(), targetWeightClass: '83kg', noteToCoach: 'Keep this note' };
   expect(invalidFieldsForStep(form, 4)).toEqual([]);
@@ -327,7 +339,7 @@ test('expanded step 4 requires a recognized federation and class and saves exact
 test('trimmed wizard validates only basics, background, lifts and extras, and resumes old drafts at extras', () => {
   expect(ONBOARDING_STEP_COUNT).toBe(4);
   expect(Object.keys(STEP_FIELDS)).toEqual(['1', '2', '3', '4']);
-  expect(STEP_FIELDS[4]).toEqual(['injuryNotes', 'injuryAreas', 'isCompeting', 'competitionDate', 'targetWeightClass', 'noteToCoach']);
+  expect(STEP_FIELDS[4]).toEqual(['injuryNotes', 'injuryAreas', 'isCompeting', 'competitionEvent', 'competitionDate', 'targetWeightClass', 'noteToCoach']);
   const form = { ...completeForm(), trainingDays: [], gymTier: null, dailyLifeIntensity: null,
     lifeStress: null, recoverySpeed: null, sleepHours: null };
   expect(invalidFieldsForStep(form, 4)).toEqual([]);

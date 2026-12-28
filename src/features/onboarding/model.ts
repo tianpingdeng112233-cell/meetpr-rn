@@ -4,6 +4,7 @@ import type {
 } from '@/api/domains/onboarding';
 import { ApiError } from '@/api/client';
 import { calculateE1RM } from '@/domain/e1rm';
+import type { MeetEvent } from '@/domain/meet/event';
 import { parseMeetClass } from '@/domain/meet/weight-class';
 import { bodyWeightKgFromInput } from '@/domain/profile/body-weight';
 import { t } from '@/i18n';
@@ -46,6 +47,7 @@ export type OnboardingForm = {
   injuryNotes: string;
   injuryAreas: InjuryArea[];
   isCompeting: boolean | null;
+  competitionEvent?: MeetEvent;
   competitionDate: string;
   targetWeightClass: string;
   noteToCoach: string;
@@ -74,6 +76,7 @@ export const STEP_FIELDS: Record<OnboardingStep, readonly (keyof OnboardingForm)
     'injuryNotes',
     'injuryAreas',
     'isCompeting',
+    'competitionEvent',
     'competitionDate',
     'targetWeightClass',
     'noteToCoach',
@@ -96,6 +99,7 @@ const MISSING_FIELD_STEPS: Record<string, OnboardingStep> = {
   injury_notes: 4,
   injury_areas: 4,
   is_competing: 4,
+  competition_event: 4,
   competition_date: 4,
   target_weight_class: 4,
   note_to_coach: 4,
@@ -125,6 +129,7 @@ const WIRE_TO_FORM: Record<string, keyof OnboardingForm> = {
   injury_notes: 'injuryNotes',
   injury_areas: 'injuryAreas',
   is_competing: 'isCompeting',
+  competition_event: 'competitionEvent',
   competition_date: 'competitionDate',
   target_weight_class: 'targetWeightClass',
   note_to_coach: 'noteToCoach',
@@ -231,6 +236,7 @@ export function formFromServer(
     injuryNotes: profile.injury_notes ?? '',
     injuryAreas: (profile.injury_areas ?? []).filter((token): token is InjuryArea => INJURY_AREAS.some((known) => known === token)),
     isCompeting: profile.is_competing,
+    competitionEvent: profile.competition_event === undefined ? undefined : profile.competition_event ?? 'three_lift',
     competitionDate: profile.competition_date ?? empty.competitionDate,
     targetWeightClass: profile.target_weight_class ?? '',
     noteToCoach: profile.note_to_coach ?? '',
@@ -251,7 +257,9 @@ export function mergeServerAndDraft(
 ): OnboardingForm {
   const server = formFromServer(profile, now);
   if (!draft || !usesOnboardingDraft(profile, draft)) return server;
-  return { ...server, ...draft.form };
+  // A draft cannot enable event writes against a legacy profile.
+  return { ...server, ...draft.form,
+    competitionEvent: server.competitionEvent && (draft.form.competitionEvent ?? server.competitionEvent) };
 }
 
 function positive(value: string): boolean {
@@ -334,8 +342,8 @@ function assignStep(
     patch.injury_notes = trimmedOrNull(form.injuryNotes);
     patch.injury_areas = form.injuryAreas.length ? [...form.injuryAreas] : null;
     const meet = parseMeetClass(form.targetWeightClass);
-    if (!form.isCompeting) Object.assign(patch, removeMeetPatch());
-    else if (meet) Object.assign(patch, meetPatch({ competitionDate: form.competitionDate, ...meet }));
+    if (!form.isCompeting) Object.assign(patch, removeMeetPatch(form.competitionEvent));
+    else if (meet) Object.assign(patch, meetPatch({ competitionEvent: form.competitionEvent, competitionDate: form.competitionDate, ...meet }));
     patch.note_to_coach = trimmedOrNull(form.noteToCoach);
   }
 }

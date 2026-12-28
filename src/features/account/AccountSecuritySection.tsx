@@ -1,6 +1,6 @@
 import { useStudentFeedback } from '@/navigation/student-feedback';
 import { PendingSetsSignOut } from '@/features/training/set-sync/PendingSetsSignOut';
-import { CoachQueuesPaused, SelfContext } from '@/features/self-train/context';
+import { CoachQueuesPaused, SelfContext, useSelfRoute } from '@/features/self-train/context';
 import { UnbindCoachRow } from './UnbindCoachRow';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, ToastAndroid } from 'react-native';
@@ -22,10 +22,12 @@ import { csvFileName, trainingLogCSV } from './csv';
 type Action = 'password' | 'export' | 'delete';
 export function AccountSecuritySection({ studentId }: { studentId: string }) {
   const paused=useContext(CoachQueuesPaused);
+  // Coach queues keep running behind self-training, so a live queue does not mean the coach side is on screen.
+  const self = useSelfRoute() === 'self';
   const coached = useSessionStore(state => state.user?.role === 'coached_student');
   const [action, setAction] = useState<Action | null>(null);
   return <>
-    <MyProfileGroupCard><ProfilePageRow singleLine title={t('student.accountSecuritySheets.copy001')} onPress={() => setAction('password')} /><MyProfileDivider inset /><ProfilePageRow singleLine title={t('student.accountSecuritySheets.copy002')} onPress={() => setAction('export')} /><MyProfileDivider inset />{coached && !paused ? <UnbindCoachRow studentId={studentId} /> : null}<ProfilePageRow singleLine danger title={t('student.accountSecuritySheets.copy003')} onPress={() => setAction('delete')} /></MyProfileGroupCard>
+    <MyProfileGroupCard><ProfilePageRow singleLine title={t('student.accountSecuritySheets.copy001')} onPress={() => setAction('password')} /><MyProfileDivider inset /><ProfilePageRow singleLine title={t('student.accountSecuritySheets.copy002')} onPress={() => setAction('export')} /><MyProfileDivider inset />{coached && !paused && !self ? <UnbindCoachRow studentId={studentId} /> : null}<ProfilePageRow singleLine danger title={t('student.accountSecuritySheets.copy003')} onPress={() => setAction('delete')} /></MyProfileGroupCard>
     {action === 'password' ? <ChangePasswordSheet onClose={() => setAction(null)} /> : null}
     {action === 'export' ? <ExportDataSheet studentId={studentId} onClose={() => setAction(null)} /> : null}
     {action === 'delete' ? <DeleteAccountScreen onClose={() => setAction(null)} /> : null}

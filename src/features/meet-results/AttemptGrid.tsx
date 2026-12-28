@@ -8,7 +8,7 @@ import { NumberPadDigits } from '@/design/NumberPad';
 import { lifts, type Attempt } from '@/api/domains/meet-results';
 import { t } from '@/i18n';
 import { bestAttempt, isGood, validLift } from './scoring';
-import { Copy, kg, Pill, row } from './ui';
+import { Copy, kg, MeetButton, Pill, row } from './ui';
 
 export function nineAttempts(existing: readonly Attempt[] = []): Attempt[] {
   return lifts.flatMap(lift => ([1, 2, 3] as const).map(no => {
@@ -25,33 +25,36 @@ function Light({ white, size }: { white: boolean; size: number }) {
 }
 
 export function AttemptGrid({ attempts, lights, onPick }: {
-  attempts: readonly Attempt[]; lights: boolean; onPick?: (index: number) => void;
+  attempts: readonly Attempt[]; lights: boolean; onPick?: (attempt: Attempt) => void;
 }) {
   const c = useColors();
+  const rows = [...new Set(attempts.map(item => item.lift))];
+  const single = rows.length === 1;
   return <View style={{ gap: 6 }}>
-    <View style={row}><View style={{ width: 48 }} />{([1, 2, 3] as const).map(no =>
-      <Copy key={no} muted size={11} style={{ flex: 1, textAlign: 'center' }}>{t(`meet.attempt${no}`)}</Copy>)}</View>
-    {lifts.map((lift, i) => {
+    <View style={[row, single && { paddingHorizontal: 12, gap: 6 }]}>{!single && <View style={{ width: 48 }} />}{([1, 2, 3] as const).map(no =>
+      <Copy key={no} muted size={12} style={{ flex: 1, textAlign: 'center' }}>{t(`meet.attempt${no}`)}</Copy>)}</View>
+    {rows.map(lift => {
       const group = attempts.filter(item => item.lift === lift);
       const best = bestAttempt(group, lights);
-      return <View key={lift} style={row}><Copy size={12} bold style={{ width: 48 }}>{t(`meet.${lift}`)}</Copy>
+      return <View key={lift} style={[row, single && { paddingHorizontal: 12, paddingVertical: 10, gap: 6, borderRadius: 20, backgroundColor: c.surfaceCard }]}>
+        {!single && <Copy size={12} bold style={{ width: 48 }}>{t(`meet.${lift}`)}</Copy>}
         {group.map((attempt, j) => {
           const good = isGood(attempt, lights);
           const failed = !!attempt.weight_kg && !good;
           const winner = good && Number(attempt.weight_kg) === best;
           const lamps = attempt.weight_kg === null ? [null, null, null] : Array.from(attempt.lights ?? '');
-          const content = <><Copy bold mono size={16} muted={failed} gold={winner}
+          const content = <><Copy bold mono size={17} muted={failed} gold={winner} numberOfLines={1} adjustsFontSizeToFit
             style={{ textDecorationLine: failed ? 'line-through' : 'none' }}>{kg(attempt.weight_kg)}</Copy>
             {lights && lamps.length > 0 && <View style={{ flexDirection: 'row', gap: 4 }}>
               {lamps.map((lamp, k) => lamp === null
                 ? <View key={k} testID="empty-referee-light" style={{ width: 9, height: 9, borderRadius: 5, borderWidth: 1, borderColor: c.textMuted }} />
                 : <Light key={k} white={lamp === 'w'} size={9} />)}
             </View>}</>;
-          const style = { flex: 1, minHeight: 50, borderRadius: 10, gap: 4, alignItems: 'center' as const, justifyContent: 'center' as const,
+          const style = { flex: 1, minHeight: 56, borderRadius: 12, gap: 7, alignItems: 'center' as const, justifyContent: 'center' as const,
             backgroundColor: winner ? c.goldSoft : c.surfaceCard, borderWidth: 1, borderColor: winner ? c.gold500 : c.borderSubtle };
           return onPick ? <Pressable key={j} accessibilityRole="button"
             accessibilityLabel={[t(`meet.${lift}`), t(`meet.attempt${attempt.attempt_no}`), kg(attempt.weight_kg), attempt.weight_kg && t(good ? 'meet.good' : 'meet.failed')].filter(Boolean).join(' ')}
-            onPress={() => onPick(i * 3 + j)} style={style}>{content}</Pressable> : <View key={j} style={style}>{content}</View>;
+            onPress={() => onPick(attempt)} style={style}>{content}</Pressable> : <View key={j} style={style}>{content}</View>;
         })}
       </View>;
     })}
@@ -97,14 +100,14 @@ export function AttemptPanel({ attempt, next, lights, onClose, onAccept }: {
             </View>
           </View>
           <View style={{ flexDirection: 'row', gap: 8, borderTopWidth: 1, borderColor: c.borderSubtle, paddingTop: 12 }}>
-            <NumberPadDigits field="weight" text={value} pristine={pristine} enter={text => { setPristine(false); setValue(text); }} />
-            <View style={{ flex: 1.25, gap: 8 }}>
+            <NumberPadDigits fitKeyLabels field="weight" text={value} pristine={pristine} enter={text => { setPristine(false); setValue(text); }} />
+            <View style={{ flex: 1.15, gap: 8 }}>
               <Pressable accessibilityRole="button" accessibilityLabel={t('meet.next')} disabled={!valid || !next} onPress={() => accept(true)}
-                style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: c.surfaceRaised, borderRadius: 12 }}>
-                <Copy bold size={13}>{t('meet.next')}</Copy>{next && <Copy size={10} muted style={{ textAlign: 'center' }}>{label(next)}</Copy>}</Pressable>
-              <Pressable accessibilityRole="button" disabled={!valid} onPress={() => accept(false)}
-                style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: c.ctaBackground, borderRadius: 12 }}>
-                <Copy bold style={{ color: c.ctaText }}>{t('meet.done')}</Copy></Pressable>
+                accessibilityState={{ disabled: !valid || !next }}
+                style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: c.surfaceRaised, borderRadius: 18, opacity: valid && next ? 1 : 0.5 }}>
+                <Copy bold size={15} adjustsFontSizeToFit numberOfLines={2} style={{ textAlign: 'center' }}>{t('meet.next')}</Copy>
+                {next && <Copy size={11} muted adjustsFontSizeToFit numberOfLines={3} style={{ textAlign: 'center' }}>{label(next)}</Copy>}</Pressable>
+              <MeetButton variant="pad" label={t('meet.done')} disabled={!valid} onPress={() => accept(false)} />
             </View>
           </View>
         </ScrollView>

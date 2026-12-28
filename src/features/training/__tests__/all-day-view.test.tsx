@@ -963,22 +963,27 @@ test.each<[string, string | null, string]>([
   expect(copy()).toContain(expected);
 });
 
-test.each<[Locale, number, string]>([
-  ['zh', 23, '距比赛 23 天'], ['zh', 0, '今天比赛'],
-  ['zh-Hant', 23, '距比賽 23 天'], ['zh-Hant', 0, '今天比賽'],
-  ['en', 23, '23 days until meet'], ['en', 0, 'Meet today'],
-])('meet strip displays the generic countdown in %s at day %s', async (locale, days, expected) => {
+test.each<[Locale, number, string, 'bench' | 'deadlift' | undefined]>([
+  ['zh', 23, '距比赛 23 天', undefined], ['zh', 0, '今天比赛', undefined],
+  ['zh-Hant', 23, '距比賽 23 天', undefined], ['zh-Hant', 0, '今天比賽', undefined],
+  ['en', 23, '23 days until meet', undefined], ['en', 0, 'Meet today', undefined],
+  ['zh', 12, '距卧推赛 12 天', 'bench'], ['zh', 1, '距硬拉赛 1 天', 'deadlift'],
+  ['zh-Hant', 12, '距臥推賽 12 天', 'bench'], ['zh-Hant', 1, '距硬舉賽 1 天', 'deadlift'],
+  ['en', 12, 'Bench meet in 12 days', 'bench'], ['en', 1, 'Deadlift meet in 1 day', 'deadlift'],
+  ['en', 0, 'Meet today', 'bench'],
+])('meet strip displays the countdown in %s at day %s (%s)', async (locale, days, expected, event) => {
   setLocaleOverride(locale);
   const meet = new Date();
   meet.setDate(meet.getDate() + days);
   const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
   jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => path.endsWith('/onboarding')
-    ? { is_competing: true, competition_date: localDay(meet) } as never : original(path, options));
+    ? { is_competing: true, competition_date: localDay(meet), competition_event: event } as never : original(path, options));
   jest.spyOn(bodyWeightsRepository, 'list').mockResolvedValue({ records: [] });
   await mount();
   expect(copy()).toContain(expected);
   await press(expected);
   expect(copy()).toContain(t('student.rn.meet.remove'));
+  expect(copy().includes(t('meet.event'))).toBe(!!event);
   expect(mockNavigate).not.toHaveBeenCalled();
 });
 
