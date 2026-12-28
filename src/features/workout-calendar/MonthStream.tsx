@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Animated, Easing, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useColors } from '@/design/theme';
@@ -40,8 +40,23 @@ export function MonthStream({ mode, today, months, days, scale, destination, rep
   const [center, setCenter] = useState(() => openingOffset(layout, destination.month, destination.date ?? today, height));
   const offset = useRef(center);
   // Where the last jump or zoom is heading. The scroll command reaches Android before the taller
-  // content does and stops at the old end, so go again once the content has grown.
+  // content does and stops at the old end. Nothing reports when the content has really grown, so
+  // ask again every frame until a scroll event confirms the place.
   const heading = useRef<number | undefined>(undefined);
+  const frame = useRef(0);
+  const head = useCallback((y: number) => {
+    heading.current = y;
+    cancelAnimationFrame(frame.current);
+    let left = 30;
+    const go = () => {
+      if (heading.current === undefined) return;
+      scroll.current?.scrollTo({ y: heading.current, animated: false });
+      if (left-- > 0) frame.current = requestAnimationFrame(go);
+      else heading.current = undefined;
+    };
+    go();
+  }, []);
+  useEffect(() => () => cancelAnimationFrame(frame.current), []);
   const previous = useRef({ layout, destination, measured: false, mode });
   const [measured, setMeasured] = useState(false);
   const focal = useRef<number | undefined>(undefined);
@@ -81,10 +96,9 @@ export function MonthStream({ mode, today, months, days, scale, destination, rep
     } else animate(undefined);
     offset.current = target;
     setCenter(target);
-    heading.current = target;
-    scroll.current?.scrollTo({ y: target, animated: false });
+    head(target);
     report(layout.rows[rowAt(layout, target + height * 0.3)].month, todayVisible(layout, today, target, height));
-  }, [destination, height, layout, measured, mode, reduced, report, tail, today]);
+  }, [destination, head, height, layout, measured, mode, reduced, report, tail, today]);
 
   // A bounded window of weeks, not whole months. Even a very tall week can be
   // reached directly by its absolute position without rendering its predecessors.
@@ -99,9 +113,6 @@ export function MonthStream({ mode, today, months, days, scale, destination, rep
     }}>
     <PinchSurface begin={beginPinch} update={zoomAt} finish={finishPinch}>
       <ScrollView ref={scroll} scrollEnabled={!pinching} scrollEventThrottle={16} showsVerticalScrollIndicator={false}
-        onContentSizeChange={() => {
-          if (heading.current !== undefined) scroll.current?.scrollTo({ y: heading.current, animated: false });
-        }}
         onScrollBeginDrag={() => { heading.current = undefined; }}
         onScroll={event => {
           const y = event.nativeEvent.contentOffset.y;
