@@ -82,7 +82,6 @@ export class Storage {
       for (const file of await fs.readDirectoryAsync(path)) files.add(group + file);
     }
     let reload = false;
-    let lostActive = false;
     const restore = (id: string, value: Saved, active = false) => {
       const { revision, acked, remote, workout: w, deleted } = value;
       if (acked > revision || (remote && remote.id !== id)) throw new SyntaxError('Invalid revision');
@@ -159,7 +158,13 @@ export class Storage {
         if (!(error instanceof SyntaxError || error instanceof z.ZodError)) throw error;
         if (important) s.damaged = true;
         if (key.startsWith('workouts/') || key === 'active') reload = true;
-        lostActive ||= key === 'active';
+        if (key === 'active') {
+          // The server copy may sit behind the saved cursor. Rewind durably before setting the file
+          // aside. If that fails, leave it so the next launch finds it and rewinds again.
+          s.cursor = 0;
+          try { await this.put('profile', prefs(s)); }
+          catch { this.warn(); return; }
+        }
         const suffix = files.has(name + '.bad') ? '.' + Date.now() : '';
         await fs.moveAsync({ from: path, to: path + suffix + '.bad' }).catch(() => this.blocked.add(key));
       }
@@ -168,8 +173,6 @@ export class Storage {
     for (let i = 0; i < first.length; i += 24) await Promise.all(first.slice(i, i + 24).map(read));
     if (files.has('active.json')) await read('active.json');
     if (reload) s.cursor = 0;
-    // Its server copy may sit behind the saved cursor. Survive another restart before the refill.
-    if (lostActive) await this.put('profile', prefs(s)).catch(this.warn);
     s.coached.sort(newest);
     for (const id in s.drafts) if (s.deleted[id] || s.drafts[id].date !== workoutDate()) {
       delete s.drafts[id];

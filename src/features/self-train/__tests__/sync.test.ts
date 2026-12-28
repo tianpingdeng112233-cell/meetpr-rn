@@ -121,6 +121,30 @@ test('late album link reaches an unchecked warm-up kept in the same-day draft, u
   }
 });
 
+test('late album link from a discarded continue is refused even when the rows look the same', async () => {
+  const first = 'content://media/external/video/media/126';
+  const now = Date.now();
+  const store = new SelfStore('late-same', disk, api());
+  const target = { workoutId: 'same', exerciseId: 'squat', key: 0 };
+  try {
+    await store.ready;
+    await store.replace(start('same', ['squat'], now, []));
+    await store.act({ type: 'set', i: 0, j: 0, values: { is_warmup: true, weight_kg: 20, reps: 5 } });
+    await store.act({ type: 'addSet', i: 0 });
+    await store.act({ type: 'set', i: 0, j: 1, values: { weight_kg: 140, reps: 5 } });
+    await store.act({ type: 'check', i: 0, j: 1, seconds: null }, now);
+    await store.attachVideo(target, first);
+    await store.complete(now);
+    await store.continue('same', now + 1000);
+    const source = store.snapshot().active!;
+    await store.discard();
+    expect(await store.attachVideo(target, first + '9', source)).toBe(false);
+    expect(store.snapshot().drafts.same.exercises[0].sets[0].videoUri).toBe(first);
+  } finally {
+    store.stop();
+  }
+});
+
 test('late album link after discarding a continued workout never lands on another warm-up', async () => {
   const first = 'content://media/external/video/media/125';
   const now = Date.now();
@@ -148,7 +172,7 @@ test('late album link after discarding a continued workout never lands on anothe
   }
 });
 
-test('a corrupt active workout is refilled from the first server page, even after an offline restart', async () => {
+test.each([false, true])('a corrupt active workout is refilled from the first server page after a restart, disk full=%s', async full => {
   const offline = api();
   let store = new SelfStore('bad-active', disk, offline);
   await store.ready;
@@ -158,6 +182,7 @@ test('a corrupt active workout is refilled from the first server page, even afte
   store.stop();
   jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   await fs.writeFile(root('bad-active') + '/active.json', '{');
+  if (full) mockMove.mockImplementationOnce(async () => { throw Error('ENOSPC'); });
   for (let i = 0; i < 2; i++) {
     store = new SelfStore('bad-active', disk, offline);
     await store.ready;

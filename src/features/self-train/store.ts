@@ -560,9 +560,9 @@ export class SelfStore {
         // Completing drops unchecked rows from the record and keeps them in today's draft.
         const draft = s.drafts[id];
         const layout = (w: Pick<Workout, 'exercises'>) => JSON.stringify(w.exercises
-          .find(e => e.exercise_id === target.exerciseId)?.sets.map(r => [r.key, r.is_warmup, r.weight_kg, r.reps]));
-        // Continue renumbers rows. Without the undo snapshot, only an identical layout proves the key.
-        const kept = draft && (sameEdit || (!undo && layout(draft) === layout(before))) &&
+          .find(e => e.exercise_id === target.exerciseId)?.sets.map(r => [r.key, r.is_warmup, r.weight_kg, r.reps, r.rpe]));
+        // Continue renumbers rows, so a discarded one can never claim them. Otherwise require the same layout.
+        const kept = draft && (sameEdit || (!undo && !source.original && layout(draft) === layout(before))) &&
           link({ ...before, exercises: draft.exercises }, target.key);
         if (!kept || current === s.active) return s;
         return {
