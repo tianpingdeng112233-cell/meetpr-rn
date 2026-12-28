@@ -1,7 +1,7 @@
 import type { BodyWeightRecord } from '@/api/domains/body-weights';
 import type { User } from '@/api/auth';
 import type { Exercise } from '@/api/domains/exercises';
-import type { PlanDetail, PlanExercise, PlanSet } from '@/api/domains/plans';
+import type { PlanDay, PlanDetail, PlanExercise, PlanSet } from '@/api/domains/plans';
 import type { SetLog } from '@/api/domains/sets';
 import type { OnboardingProfile } from '@/api/domains/onboarding';
 import type { BindRequest } from '@/api/domains/bind';
@@ -36,8 +36,8 @@ export function buildDemoSeed(today: string, { coachedHistoryDemo = false } = {}
   const rpeRange = !finishLater && !notice && process.env.EXPO_PUBLIC_DEMO_RPE_RANGE === '1';
   const weekDates = !finishLater && !notice && !rpeRange && process.env.EXPO_PUBLIC_DEMO_WEEK_DATES === '1';
   // The four notice scenes match the fixed Wednesday schedule in the signed-off prototype.
-  const cutoff = notice ? '2026-12-25' : weekDates ? mondayOf(today) : today;
-  const start = finishLater ? offsetDate(mondayOf(today), -21) : notice ? (notice === 'first' ? '2026-12-30' : '2026-12-02') : offsetDate(cutoff, weekDates ? -12 : -21);
+  const cutoff = notice ? '2026-12-25' : today;
+  const start = finishLater ? offsetDate(mondayOf(today), -21) : notice ? (notice === 'first' ? '2026-12-30' : '2026-12-02') : offsetDate(cutoff, weekDates ? -19 : -21);
   const timestamp = `${start}T12:00:00Z`;
   const user: User = { id: id(), phone: null, email: 'alex@example.test', name: 'Alex Chen', role: 'coached_student', created_at: timestamp };
   const coach: User = { id: id(), phone: null, email: 'sam@example.test', name: notice || finishLater ? t('demo.planNotice.coach', [], 'zh') : 'Sam Carter', role: 'coach', created_at: timestamp };
@@ -74,7 +74,7 @@ export function buildDemoSeed(today: string, { coachedHistoryDemo = false } = {}
     muscle_groups: [], equipment: index < 6 ? ['barbell'] : [], movement_pattern: [], created_by_coach_id: null, created_at: timestamp,
   }));
   const plan: PlanDetail = {
-    id: id(), coach_id: coach.id, trainee_id: user.id, name: notice || finishLater ? t('demo.planNotice.winter', [], 'zh') : 'Strength block', start_date: start, end_date: offsetDate(start, 41), plan_weeks: 6,
+    id: id(), coach_id: coach.id, trainee_id: user.id, name: notice || finishLater ? t('demo.planNotice.winter', [], 'zh') : 'Strength block', start_date: start, end_date: offsetDate(start, weekDates ? 27 : 41), plan_weeks: weekDates ? 4 : 6,
     source: 'coach', source_template_id: null, status: 'published', kind: 'regular', published_at: timestamp,
     anchor_weekday: new Date(`${start}T12:00:00Z`).getUTCDay() || 7,
     created_at: timestamp, updated_at: timestamp, total_shift_days: 0, latest_shift_created_at: null, days: [],
@@ -91,14 +91,18 @@ export function buildDemoSeed(today: string, { coachedHistoryDemo = false } = {}
     profile.is_competing = false;
     profile.competition_date = null;
     seedFinishLater(finishLater, today, plan, logs, exercises, id);
-  } else for (let week = 1; week <= (notice === 'next' ? 8 : 6); week++) {
-    // The date-adjustment demo starts on Wednesday. W2 ends on this week's Tuesday.
-    const slots = notice ? [1, 3, 4, 6] : weekDates ? (week === 2 ? [4, 5, 7] : [1, 3, 5]) : [1, 3, 5, 7];
+  } else for (let week = 1; week <= (notice === 'next' ? 8 : plan.plan_weeks); week++) {
+    const slots = notice ? [1, 3, 4, 6] : weekDates ? [1, 3, 4] : [1, 3, 5, 7];
     for (const [slot, weekday] of slots.entries()) {
-      const day = { id: id(), plan_id: plan.id, day_of_week: weekday, week_number: week, sort_order: slot,
-        shifted_to_date: null, completed_at: null as string | null, completion_source: null as 'manual' | null, exercises: [] as PlanExercise[] };
+      const day: PlanDay = { id: id(), plan_id: plan.id, day_of_week: weekday, week_number: week, sort_order: slot,
+        shifted_to_date: null, completed_at: null, completion_source: null, exercises: [] };
+      if (weekDates && week === 1 && slot === 2) {
+        day.coach_date = recommendedDate(plan, day);
+        day.shifted_to_date = offsetDate(today, -1);
+      }
       const date = recommendedDate(plan, day);
-      if (date < cutoff) { day.completed_at = `${date}T15:00:00Z`; day.completion_source = 'manual'; }
+      const completed = weekDates ? week === 1 : date < cutoff;
+      if (completed) { day.completed_at = `${date}T15:00:00Z`; day.completion_source = 'manual'; }
       const indexes = [...mainPairs[slot], ...(slot % 2 === 0 ? [6, 7, 8] : [9, 10, 11])];
       indexes.forEach((index, order) => {
         const main = index < 3;
@@ -115,7 +119,7 @@ export function buildDemoSeed(today: string, { coachedHistoryDemo = false } = {}
             target_rpe: mode === 'rpe' ? '8' : null, rir_target: mode === 'rir' ? 2 : null,
             intensity_mode: mode === 'fixed_weight' ? 'weight' : 'rpe', target_value: mode === 'fixed_weight' ? String(weight) : '8',
             set_type: 'working', rest_seconds: main ? 180 : null, coach_note: mode === 'rir' ? '\u81ea\u91cd' : null, created_at: timestamp });
-          if (date < cutoff) logs.push({ id: id(), student_id: user.id, plan_exercise_id: exercise.id, exercise_id: exercise.exercise_id,
+          if (completed) logs.push({ id: id(), student_id: user.id, plan_exercise_id: exercise.id, exercise_id: exercise.exercise_id,
             set_index: setIndex, weight_kg: String(main ? [130, 75, 160][index] + (mainHistoryIncreases[mainAppearances[index]] ?? 0) : weight),
             reps: main ? 5 : 10 - (setIndex === 2 && (week + slot + order) % 7 === 0 ? 1 + (week + slot) % 2 : 0),
             rpe: String(main ? mainEfforts[mainAppearances[index] % mainEfforts.length][setIndex]
@@ -123,7 +127,7 @@ export function buildDemoSeed(today: string, { coachedHistoryDemo = false } = {}
             completed: true, failed: false, assumed: false, adhoc: false, logged_date: date, logged_at: `${date}T12:00:00Z` });
         }
         day.exercises.push(exercise);
-        if (main && date < cutoff) mainAppearances[index]++;
+        if (main && completed) mainAppearances[index]++;
       });
       plan.days.push(day);
     }
@@ -215,7 +219,7 @@ export function buildDemoSeed(today: string, { coachedHistoryDemo = false } = {}
   const conversation: Conversation = { id: conversationId, other_party: { id: coach.id, display_name: coach.name! },
     last_message: { id: last.id, seq: last.seq, kind: last.kind, preview: last.body, preview_kind: 'text', created_at: last.created_at, sender_id: last.sender_id },
     last_message_at: last.created_at, unread_count: 1, my_last_read: { message_id: messages[3].id, seq: 4 }, other_last_read: { message_id: messages[3].id, seq: 4 } };
-  if (weekDates) plan.date_window = { from: cutoff, to: plan.end_date };
+  if (weekDates) plan.date_window = { from: start, to: null };
   // The saved names are the coach's verbatim sample copy, independent of the picker catalog.
   const ids = new Map<string, string>();
   plan.warmup_contents = Object.fromEntries(Object.entries(warmups).map(([key, template]) => [key, {
@@ -239,7 +243,7 @@ export function buildDemoSeed(today: string, { coachedHistoryDemo = false } = {}
   const coachedHistory = coachedHistoryDemo && !finishLater && !notice && !rpeRange && !weekDates
     ? history?.seedCoachedHistory(plan, logs, exercises, id, d => offsetDate(today, d - 27)) : undefined;
   if (coachedHistory === 'unbound') { binding.status = 'cancelled'; binding.ended_at = timestamp; }
-  return { coachedHistory, user, coach, profile, grant, exercises, plan, upcoming, logs, binding, feedback, conversation, messages, bodyWeights, notice, finishLater };
+  return { coachedHistory, weekDates, user, coach, profile, grant, exercises, plan, upcoming, logs, binding, feedback, conversation, messages, bodyWeights, notice, finishLater };
 }
 
 // The prototype's W4 and W5. Keep actual training dates relative to the local 04:00 boundary.

@@ -9,6 +9,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppButton, Card, useColors, type Colors, radius, spacing, typography } from '@/design';
 import { MEET_FEDERATIONS, parseMeetClass, formatMeetClass, meetClassTableSex, weightClassesFor, type MeetFederation } from '@/domain/meet/weight-class';
 import { bodyWeightInput, bodyWeightInputFromKg, bodyWeightKgFromInput } from '@/domain/profile/body-weight';
+import { EventPicker } from '@/features/meet-results/ui';
 import { t, type TranslationKey } from '@/i18n';
 
 import {
@@ -332,7 +333,11 @@ export function CompetitionSection({ errorFields, form, update, profileLayout = 
   const expanded = profileLayout || form.isCompeting === true;
   const classes = federation ? weightClassesFor(federation, sex) : [];
   const selectedClass = parsed?.federation === federation ? parsed?.weightClass : null;
-  const remove = () => { setFederation(null); update({ isCompeting: false, competitionDate: '', targetWeightClass: '' }); };
+  const remove = () => {
+    setFederation(null);
+    update({ isCompeting: false, competitionDate: '', targetWeightClass: '',
+      competitionEvent: form.competitionEvent && 'three_lift' });
+  };
   return <>
     {!profileLayout ? <View style={styles.meetHeading}>
       <FieldLabel>{t('student.rn.meet.title')}</FieldLabel>
@@ -344,6 +349,7 @@ export function CompetitionSection({ errorFields, form, update, profileLayout = 
       </Pressable>
       <Text style={styles.help}>{t('student.rn.meet.help')}</Text>
     </> : <>
+      {form.competitionEvent && <EventPicker event={form.competitionEvent} onChange={competitionEvent => update({ competitionEvent })} />}
       <FieldLabel error={errorFields.has('competitionDate')}>{t('student.step7ExtrasSection.copy011')}</FieldLabel>
       <View style={errorFields.has('competitionDate') && styles.dateError}>
         <DateWheel {...onboardingDateBounds().competition} onChange={(competitionDate) => update({ competitionDate })} value={form.competitionDate} />
@@ -355,7 +361,7 @@ export function CompetitionSection({ errorFields, form, update, profileLayout = 
       {federation ? <>
         <View style={styles.meetHeading}>
           <FieldLabel error={!selectedClass && errorFields.has('weightClass')}>{t('student.rn.meet.weightClass')}</FieldLabel>
-          {form.gender !== 'male' && form.gender !== 'female' ? <ChoiceGroup layout="segmented" choices={[{ value: 'male', label: t('student.rn.meet.men') }, { value: 'female', label: t('student.rn.meet.women') }]} selected={sex}
+          {form.gender !== 'male' && form.gender !== 'female' ? <ChoiceGroup layout="segmented" appearance="meet" choices={[{ value: 'male', label: t('student.rn.meet.men') }, { value: 'female', label: t('student.rn.meet.women') }]} selected={sex}
             onChange={(value) => { setSex(value); if (selectedClass && !weightClassesFor(federation, value).includes(selectedClass)) update({ targetWeightClass: '' }); }} /> : null}
         </View>
         {Array.from({ length: Math.ceil(classes.length / 4) }, (_, index) => <ChoiceGroup key={index} columns={4} layout="row" appearance="meet"
@@ -382,7 +388,7 @@ export function OnboardingStepContent(props: Props) {
 
 const createStyles = (colors: Colors) => StyleSheet.create({
   meetHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
-  addMeet: { borderStyle: 'dashed', borderWidth: spacing.point1, borderColor: colors.borderStrong, borderRadius: radius.control, padding: spacing.base, alignItems: 'center' },
+  addMeet: { borderStyle: 'dashed', borderWidth: spacing.point1, borderColor: colors.borderStrong, borderRadius: radius.pill, padding: spacing.base, alignItems: 'center' },
   addMeetText: { color: colors.goldText, ...typography.bodyEmphasis },
   section: { gap: spacing.md },
   twoColumns: { flexDirection: 'row', gap: spacing.md },

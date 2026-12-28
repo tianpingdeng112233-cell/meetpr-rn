@@ -15,8 +15,8 @@ export function profilePatch(step: OnboardingStep, form: OnboardingForm, section
   const patch = onboardingPatchForStep(form, step);
   const allowed = section === 'weight' ? ['weight_kg'] : section === 'note' ? ['note_to_coach'] : section === 'basics' ? ['unit_preference', 'gender', 'birth_date', 'height_cm', 'weight_kg']
     : section === 'injuries' ? ['injury_notes', 'injury_areas']
-    : section === 'competition' ? ['is_competing', 'competition_date', 'target_weight_class']
-    : ['unit_preference', 'gender', 'birth_date', 'height_cm', 'weight_kg', 'training_years', 'squat_stance', 'deadlift_style', 'bench_grip', 'injury_notes', 'injury_areas', 'is_competing', 'competition_date', 'target_weight_class', 'note_to_coach'];
+    : section === 'competition' ? ['is_competing', 'competition_event', 'competition_date', 'target_weight_class']
+    : ['unit_preference', 'gender', 'birth_date', 'height_cm', 'weight_kg', 'training_years', 'squat_stance', 'deadlift_style', 'bench_grip', 'injury_notes', 'injury_areas', 'is_competing', 'competition_event', 'competition_date', 'target_weight_class', 'note_to_coach'];
   return Object.fromEntries(Object.entries(patch).filter(([key]) => allowed.includes(key)));
 }
 export function rowValue(value: string | readonly string[] | null | undefined): string {

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
+import { MEET_EVENTS } from '@/domain/meet/event';
 
 import {
   BENCH_GRIPS, DEADLIFT_STYLES, GENDERS, GYM_TIERS,
@@ -46,6 +47,7 @@ const OnboardingUpsertFieldsSchema = z.object({
   injury_notes: z.string().nullish(),
   injury_areas: z.array(z.enum(INJURY_AREAS)).nullish(),
   is_competing: z.boolean().optional(),
+  competition_event: z.enum(MEET_EVENTS).optional(),
   /** Optional DATE-text column. */
   competition_date: DateTextSchema.nullish(),
   target_weight_class: z.string().nullish(),
@@ -85,6 +87,7 @@ export const OnboardingProfileSchema = z.object({
     notice_version: z.string().nullable(),
   }).nullish(),
   is_competing: z.boolean().nullable(),
+  competition_event: z.enum(MEET_EVENTS).nullish(),
   competition_date: DateTextSchema.nullable(),
   target_weight_class: z.string().nullable(),
   note_to_coach: z.string().nullable(),

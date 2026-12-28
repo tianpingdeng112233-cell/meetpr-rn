@@ -179,7 +179,11 @@ export function OnboardingWizard({
   const bestEffortPatch = async (currentStep: OnboardingStep) => {
     try {
       if (!current()) return;
-      await onboardingRepository.upsert(withoutInjuries(onboardingPatchForStep(form, currentStep)));
+      const saved = await onboardingRepository.upsert(withoutInjuries(onboardingPatchForStep(form, currentStep)));
+      // A new account may not have had a profile before its first step was saved.
+      if (current() && saved.competition_event !== undefined && !form.competitionEvent) {
+        update({ competitionEvent: saved.competition_event ?? 'three_lift' });
+      }
       setSaveBanner(null);
     } catch {
       setSaveBanner(t('student.onboardingWizardViewModel.copy004'));

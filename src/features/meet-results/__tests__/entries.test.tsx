@@ -46,6 +46,23 @@ test.each([
   }
 });
 
+test.each([true, false])('reminder and pending entry append the event only when supported (%s)', async supported => {
+  await AsyncStorage.clear();
+  await AsyncStorage.setItem('meetResults.firstRun', target.competition_date);
+  jest.spyOn(meetRepository, 'list').mockResolvedValue({
+    ...(supported && { events: ['three_lift', 'bench', 'deadlift'] }),
+    items: [], target: { ...target, event: 'bench' },
+  });
+  await render(<><MeetReminder studentId="student" today={today} /><MeetGrowthRow studentId="student" today={today} /></>,
+    () => !!button(t('meet.entry')));
+  const suffix = supported ? ' · Bench' : '';
+  expect(texts()).toContain('2026-12-07 · IPF 76 kg' + suffix);
+  expect(texts()).toContain('12-07 · IPF 76 kg' + suffix);
+  act(() => button(t('meet.entry')).props.onPress());
+  expect(mockNavigate.mock.lastCall?.[0]).toEqual({ pathname: '/progress/meet-entry',
+    params: { targetDate: target.competition_date, targetClass: target.target_weight_class } });
+});
+
 test('unavailable list hides both entry points', async () => {
   jest.spyOn(meetRepository, 'list').mockResolvedValue(null as MeetList | null);
   await render(<><MeetReminder studentId="student" today={today} /><MeetGrowthRow studentId="student" today={today} /></>);

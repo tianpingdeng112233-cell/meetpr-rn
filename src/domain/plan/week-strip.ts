@@ -21,6 +21,10 @@ export function offsetDate(date: string, days: number) {
   return value.toISOString().slice(0, 10);
 }
 
+export function daysBetween(from: string, to: string) {
+  return (Date.parse(to) - Date.parse(from)) / 86_400_000;
+}
+
 export function mondayOf(date: string) {
   return offsetDate(date, 1 - (new Date(date + 'T00:00:00Z').getUTCDay() || 7));
 }
@@ -75,10 +79,10 @@ export function trainingWeekStrip(
     return { monday: start, dayID: target?.day.id ?? null };
   }
   return {
-    cells, window: plan?.date_window, week: monday ? { monday, cells: onPage(monday), calendarCells: calendarPage(cells, monday) } : null,
+    cells, today, start: plan?.start_date, window: plan?.date_window, week: monday ? { monday, cells: onPage(monday), calendarCells: calendarPage(cells, monday) } : null,
     selectedDay, todayDay, previousPage: adjacent(-1), nextPage: adjacent(1),
     daysBehind: current && plan ? Math.max(0,
-      (Date.parse(today) - Date.parse(recommendedDate(plan, current))) / 86_400_000,
+      daysBetween(recommendedDate(plan, current), today),
     ) : 0,
     showBackToToday: selectedDay?.id !== todayDay?.id,
   };
@@ -93,34 +97,78 @@ export type WeekDateChange = {
   coach_date: string;
 };
 
-export type TrainingDateTargets = {
-  moves: Map<string, WeekDateChange[]>;
-  blockedByNextPlan: Set<string>;
-};
+type Strip = ReturnType<typeof trainingWeekStrip>;
 
-/** All three pages share the same source and plan order, even while the finger is on another page. */
-export function trainingDateTargets({ cells, window }: ReturnType<typeof trainingWeekStrip>, id: string): TrainingDateTargets {
+export function calendarSource({ cells, window, week }: Strip, pressedID?: string) {
+  if (!window || !week) return;
+  const available = week.cells.filter(cell => cell.status !== 'done');
+  return available.find(cell => cell.day.id === pressedID) ?? available.find(cell => cell.isSelected)
+    ?? available[0] ?? cells.find(cell => cell.status !== 'done');
+}
+
+function nextAvailable(proposed: string, previous: string | undefined, completed: Set<string>) {
+  let date = previous && proposed <= previous ? offsetDate(previous, 1) : proposed;
+  while (completed.has(date)) date = offsetDate(date, 1);
+  return date;
+}
+
+export function resetTrainingDates(cells: TrainingWeekCell[]) {
+  const completed = new Set(cells.filter(cell => cell.status === 'done').map(cell => cell.date));
+  let previous: string | undefined;
+  return cells.map(cell => {
+    if (cell.status === 'done') return cell;
+    previous = nextAvailable(cell.day.coach_date ?? cell.date, previous, completed);
+    return { ...cell, date: previous };
+  });
+}
+
+function dateChange({ day, ordinal, date }: TrainingWeekCell, landing: string): WeekDateChange {
+  return { day_id: day.id, week: day.week_number, ordinal, from_date: date, to_date: landing, coach_date: day.coach_date ?? date };
+}
+
+// Reset may change workouts on either side of the source. Always diff against the opening dates.
+export function calendarPreview(cells: TrainingWeekCell[], base: TrainingWeekCell[], moves: WeekDateChange[] = []) {
+  const picked = new Map(moves.map(move => [move.day_id, move.to_date]));
+  const positions = new Map<string, string>();
+  const changes: WeekDateChange[] = [];
+  cells.forEach((cell, index) => {
+    const date = picked.get(cell.day.id) ?? base[index].date;
+    positions.set(cell.day.id, date);
+    if (cell.date !== date) changes.push(dateChange(cell, date));
+  });
+  return { positions, changes };
+}
+
+export function trainingDateTargets({ cells, window, start, week, today }: Strip, id: string, shiftRest = false) {
   const moves = new Map<string, WeekDateChange[]>();
   const blockedByNextPlan = new Set<string>();
-  const source = cells.find(cell => cell.day.id === id);
-  if (!window || !source || source.status === 'done') return { moves, blockedByNextPlan };
-  const monday = mondayOf(source.date);
-  const completed = new Set(cells.filter(cell => cell.status === 'done').map(cell => cell.date));
-  const occupied = new Set(cells.filter(cell => cell !== source).map(cell => cell.date));
+  const dates: string[] = [];
   const movable = cells.filter(cell => cell.status !== 'done');
-  const remaining = movable.filter(cell => cell !== source).map(cell => cell.date);
-  const { to } = window;
-  for (let offset = -7; offset < 14; offset++) {
-    const target = offsetDate(monday, offset);
-    if (target < window.from || completed.has(target) || target === source.date) continue;
-    let gap = target;
-    while (occupied.has(gap)) gap = offsetDate(gap, 1);
-    const dates = [...remaining, gap].sort();
-    const changes = movable.flatMap(({ day, ordinal, date }, index) => dates[index] === date ? [] : [{
-      day_id: day.id, week: day.week_number, ordinal, from_date: date, to_date: dates[index], coach_date: day.coach_date ?? date,
-    }]);
-    if (to && changes.some(change => change.to_date > to)) blockedByNextPlan.add(target);
-    else if (changes.length && (!to || target <= to)) moves.set(target, changes);
+  const index = movable.findIndex(cell => cell.day.id === id);
+  if (!window || !start || !week || index < 0) return { dates, moves, blockedByNextPlan };
+  const source = movable[index];
+  const previous = movable[index - 1];
+  const completed = new Set(cells.filter(cell => cell.status === 'done').map(cell => cell.date));
+  const first = [mondayOf(start), offsetDate(week.monday, -21)].sort()[1];
+  const last = [offsetDate(week.monday, 28), offsetDate(mondayOf(today), 21)].sort()[1];
+  const from = source.date < first ? mondayOf(source.date) : first;
+  const end = offsetDate(source.date > last ? mondayOf(source.date) : last, 7);
+  for (let target = from; target < end; target = offsetDate(target, 1)) {
+    dates.push(target);
+    if (target < window.from || completed.has(target) || target === source.date || (previous && target <= previous.date)) continue;
+    const changes: WeekDateChange[] = [];
+    const delay = shiftRest ? daysBetween(source.date, target) : 0;
+    let landing = target;
+    for (let i = index; i < movable.length; i++) {
+      const { date } = movable[i];
+      if (i !== index) {
+        if (target < source.date || (!delay && date > landing)) break;
+        landing = nextAvailable(offsetDate(date, delay), landing, completed);
+      }
+      changes.push(dateChange(movable[i], landing));
+    }
+    if (window.to && landing > window.to) blockedByNextPlan.add(target);
+    else moves.set(target, changes);
   }
-  return { moves, blockedByNextPlan };
+  return { dates, moves, blockedByNextPlan };
 }

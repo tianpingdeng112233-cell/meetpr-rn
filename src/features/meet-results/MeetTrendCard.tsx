@@ -7,7 +7,7 @@ import { Card, font, useColors } from '@/design';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import { t } from '@/i18n';
 import { meetTrend, type TrendView } from './meet-trend';
-import { Copy, row } from './ui';
+import { Copy, Pill, Segments, row } from './ui';
 
 const viewLabel = (view: TrendView) => t(view === 'total' ? 'meet.trendTotal' : 'meet.gl');
 const plotHeight = 150;
@@ -77,22 +77,16 @@ function TrendPlot({ trend, onOpen }: { trend: ReturnType<typeof meetTrend>; onO
 }
 
 export function MeetTrendCard({ meets, onOpen }: { meets: readonly MeetSummary[]; onOpen: (id: string) => void }) {
-  const colors = useColors();
   const [view, setView] = useState<TrendView>('total');
   const trend = meetTrend(meets, view);
   if (!trend.visible) return null;
   return <Card style={{ borderRadius: 20, paddingHorizontal: 0, paddingTop: 16, paddingBottom: 12, gap: 6 }}>
     <View style={[row, { paddingHorizontal: 16 }]}>
       <Copy bold style={{ flex: 1 }}>{t('meet.trend')}</Copy>
-      {trend.showSegments && <View style={{ flexDirection: 'row', padding: 3, borderRadius: 20, backgroundColor: colors.surfaceKey }}>
-        {(['total', 'gl'] as const).map(option => {
-          const selected = trend.view === option;
-          return <Pressable key={option} accessibilityRole="button" accessibilityState={{ selected }} onPress={() => setView(option)}
-            style={{ paddingVertical: 5, paddingHorizontal: 12, borderRadius: 20, backgroundColor: selected ? colors.ctaBackground : 'transparent' }}>
-            <Copy size={13} bold style={{ color: selected ? colors.ctaText : colors.textMuted }}>{viewLabel(option)}</Copy>
-          </Pressable>;
-        })}
-      </View>}
+      {trend.showSegments && <Segments>
+        {(['total', 'gl'] as const).map(option => <Pill key={option} compact label={viewLabel(option)}
+          selected={trend.view === option} onPress={() => setView(option)} />)}
+      </Segments>}
     </View>
     <TrendPlot key={trend.view} trend={trend} onOpen={onOpen} />
   </Card>;

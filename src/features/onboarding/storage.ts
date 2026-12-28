@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { z } from 'zod';
+import { MEET_EVENTS } from '@/domain/meet/event';
 
 import { GYM_TIERS, INJURY_AREAS, MUSCLE_GROUPS, UNIT_PREFERENCES } from './catalog';
 import { clearDraftInjuries } from './injury-consent';
@@ -32,6 +33,7 @@ const OnboardingFormSchema = z.object({
   injuryNotes: z.string(),
   injuryAreas: z.array(z.enum(INJURY_AREAS)),
   isCompeting: z.boolean().nullable(),
+  competitionEvent: z.enum(MEET_EVENTS).optional(),
   competitionDate: z.string(),
   targetWeightClass: z.string(),
   noteToCoach: z.string(),

@@ -3820,6 +3820,30 @@
 "student.setSync.uploadLogout": {"en": "Upload, then log out", "zh": "先上传再退出"},
 "student.setSync.logoutNow": {"en": "Log out now", "zh": "直接退出"},
 "student.setSync.logoutProgress": {"en": {"one": "{n} set hasn't uploaded yet", "other": "{n} sets haven't uploaded yet"}, "zh": "还有 {n} 组没上传"},
+"meet.event": {
+"en": "Event",
+"zh": "项目"
+},
+"meet.threeLift": {
+"en": "Three-lift",
+"zh": "三项"
+},
+"meet.singleLift": {
+"en": "Single-lift",
+"zh": "单项"
+},
+"meet.benchOnly": {
+"en": "Bench only",
+"zh": "卧推"
+},
+"meet.deadliftOnly": {
+"en": "Deadlift only",
+"zh": "硬拉"
+},
+"meet.threeAttempts": {
+"en": "Three attempts",
+"zh": "三把"
+},
 "meet.mine": {
 "en": "My meets",
 "zh": "我的比赛"
@@ -4064,6 +4088,26 @@
 "en": "Meet bests: {0}",
 "zh": "{0}是比赛最好成绩"
 },
+"meet.benchRecord": {
+"en": "New bench-only record · {0} kg vs last meet",
+"zh": "单项卧推新纪录 · 比上一场 {0} kg"
+},
+"meet.deadliftRecord": {
+"en": "New deadlift-only record · {0} kg vs last meet",
+"zh": "单项硬拉新纪录 · 比上一场 {0} kg"
+},
+"meet.benchBest": {
+"en": "Best bench-only result",
+"zh": "单项卧推最好成绩"
+},
+"meet.deadliftBest": {
+"en": "Best deadlift-only result",
+"zh": "单项硬拉最好成绩"
+},
+"meet.singleCount": {
+"en": "{0} / {1} successful",
+"zh": "{0} / {1} 成功"
+},
 "meet.attemptCount": {
 "en": "Nine attempts · {0}/{1} successful",
 "zh": "九把 · {0}/{1} 成功"
@@ -4091,6 +4135,14 @@
 "meet.deadlift": {
 "en": "Deadlift",
 "zh": "硬拉"
+},
+"meet.bestBench": {
+"en": "BEST BENCH",
+"zh": "BEST BENCH"
+},
+"meet.bestDeadlift": {
+"en": "BEST DEADLIFT",
+"zh": "BEST DEADLIFT"
 },
 "meet.bestTotal": {
 "en": "BEST TOTAL",
