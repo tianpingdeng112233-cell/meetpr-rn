@@ -50,11 +50,15 @@ test.each([
   expect(range({}, { daySets })).toEqual({ low: 107.5, high: 115 });
 });
 
-test('133 coach calibration wins, prescribed warmups and deadlift sets over five reps never qualify', () => {
+test('133 coach calibration wins, prescribed warmups and deadlift sets over six reps never qualify', () => {
   const daySets = [{ ...completed, log: { ...completed.log, rpe: '6', coach_rpe: '9' } }];
   expect(range({}, { daySets })).toEqual({ low: 107.5, high: 115 });
   expect(range({}, { daySets: [{ ...completed, warmup: true }], registeredKg: null })).toBeNull();
-  expect(range({}, { family: 'deadlift', daySets: [{ ...completed, log: { ...completed.log, reps: 6 } }], registeredKg: null })).toBeNull();
+  const deadlift = (reps: number) => range({}, {
+    family: 'deadlift', daySets: [{ ...completed, log: { ...completed.log, reps } }], registeredKg: null,
+  });
+  expect(deadlift(6)).toEqual({ low: 120, high: 125 });
+  expect(deadlift(7)).toBeNull();
 });
 
 const point = {
@@ -82,10 +86,11 @@ test.each([
   expect(range({}, { history, registeredKg: 46.4 })).toEqual({ low: 37.5, high: 40 });
   expect(range({}, { history, registeredKg: null })).toBeNull();
 });
-test('133 history accepts a calibrated RPE of 7, with a five-rep deadlift limit', () => {
+test('133 history accepts a calibrated RPE of 7, with a six-rep deadlift limit', () => {
   const history = [{ ...point, sourceCoachRPE: 7, sourceRPE: null, sourceReps: 6 }];
   expect(range({}, { history, registeredKg: null })).toEqual({ low: 112.5, high: 117.5 });
-  expect(range({}, { history, family: 'deadlift', registeredKg: null })).toBeNull();
+  expect(range({}, { history, family: 'deadlift', registeredKg: null })).toEqual({ low: 112.5, high: 117.5 });
+  expect(range({}, { history: [{ ...history[0], sourceReps: 7 }], family: 'deadlift', registeredKg: null })).toBeNull();
 });
 
 test.each<Partial<PlanSet>>([

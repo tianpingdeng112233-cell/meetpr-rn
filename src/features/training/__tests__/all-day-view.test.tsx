@@ -2548,6 +2548,56 @@ test('130 a custom lift uses the named competition estimate even when absent fro
 });
 
 const benchTriple = { load_mode: 'rpe', target_rpe: '8', target_reps: 3, intensity_mode: 'rpe', target_value: '8' } as const;
+test('before opening Growth, six-rep history feeds both percentage anchors and the deadlift RPE range', async () => {
+  const day = plan.days[0];
+  const exercise = day.exercises[0];
+  const pct = { ...exercise.sets[0], load_mode: 'pct' as const, target_pct: '75', pct_anchor: 'e1rm' as const };
+  const sets = [
+    pct,
+    { ...pct, id: 'named', set_number: 2, pct_lift: 'deadlift' as const },
+    { ...pct, id: 'registered', set_number: 3, pct_anchor: 'registered_1rm' as const },
+    { ...exercise.sets[0], ...benchTriple, id: 'rpe', set_number: 4 },
+    { ...exercise.sets[0], id: 'lighter', set_number: 5, target_value: '165' },
+  ];
+  servedPlan = { ...plan, days: [{ ...day, exercises: [{ ...exercise, sets }] }] };
+  const exerciseId = exercise.exercise_id;
+  const yesterday = new Date(Date.now() - 86400000);
+  const six = {
+    id: 'six', student_id: studentId, exercise_id: exerciseId, plan_exercise_id: 'previous', set_index: 0,
+    weight_kg: '157.2', reps: 6, rpe: '8', completed: true, failed: false, assumed: false, adhoc: false,
+    logged_date: gymDayToday(yesterday), logged_at: yesterday.toISOString(),
+  };
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path.endsWith('/onboarding')) return { deadlift_1rm_kg: '180' } as never;
+    if (path === '/exercises') return { exercises: [
+      { id: exerciseId, name: 'Deadlift', main_lift_family: 'deadlift', is_competition_lift: true },
+    ] } as never;
+    if (path.includes('/sets?') && path.includes('1970-01-01')) return { logs: [six] } as never;
+    return original(path, options);
+  });
+  await trainingE1RMRepository.replaceHistory(studentId, [{
+    id: 'old', studentId, exerciseId, setLogId: 'five', computedAt: new Date(Date.now() - 2 * 86400000),
+    sourceWeightKg: 150, sourceReps: 5, sourceRPE: 8, e1RMKg: 185, confidence: 'normal', origin: 'logged',
+  }]);
+  await mount();
+  await expandFirst();
+  expect(sheetRows().slice(0, 3).map(row => row.weightText)).toEqual(['150', '150', '135']);
+  expect(copy()).toContain('167.5–177.5 kg');
+  expect(await trainingE1RMRepository.unacknowledgedPRs(studentId)).toEqual([]);
+  expect((await trainingE1RMRepository.historySnapshot(studentId)).points.map(point => point.setLogId)).toEqual(['five']);
+  const fullHistory = jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path.includes('/sets?') && path.includes('from=1970-01-01'));
+  expect(fullHistory).toHaveLength(1);
+  // 165 × 5 without RPE gives 192.5. It beats the old point, but not yesterday's 200.
+  await pressControl('all-day-result-lighter');
+  await waitForWorkout(() => sheetRows()[4].status === 'complete');
+  const after = (await trainingE1RMRepository.historySnapshot(studentId)).points;
+  expect(after.at(-1)?.e1RMKg).toBeCloseTo(192.5);
+  expect(JSON.parse((await AsyncStorage.getItem(trainingConstants.STORAGE_KEYS.e1rm))!).prs).toEqual([]);
+  expect(sheetRows().slice(0, 2).map(row => row.weightText)).toEqual(['150', '150']);
+  expect(copy()).toContain('167.5–177.5 kg');
+});
+
 const serveBench = (targets: Partial<PlanSet>[], profile: object | null = null) => {
   const day = plan.days[0];
   const exercise = day.exercises[0];
@@ -2986,6 +3036,22 @@ const storedPresses = (...ids: string[]) => trainingE1RMRepository.replaceHistor
   setLogId: id, computedAt: new Date(Date.now() - 86400000 + index), e1RMKg: 133.3,
   sourceWeightKg: 115, sourceReps: 3, sourceRPE: 8, confidence: 'normal', origin: 'logged',
 })));
+
+test('a stale history response does not restore a six-rep deadlift unchecked offline', async () => {
+  serveBench([{}, { load_mode: 'pct', target_rpe: null, target_pct: '75', pct_anchor: 'e1rm' }], { deadlift_1rm_kg: '180' });
+  anotherBenchDay();
+  serveBenchLogs([{ weight_kg: '157.2', reps: 6 }]);
+  const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) =>
+    path === '/exercises' ? { exercises: [{ id: plan.days[0].exercises[0].exercise_id,
+      name: 'Deadlift', main_lift_family: 'deadlift', is_competition_lift: true }] } as never : request(path, options));
+  await mountOfflineBench();
+  expect(sheetRows()[1].weightText).toBe('150');
+  await benchResult(0);
+  await openNextBench();
+  expect(sheetRows()[0].weightText).toBe('135');
+  expect((await trainingE1RMRepository.historySnapshot(studentId)).points).toEqual([]);
+});
 
 test('133 R2 offline deletion removes both aliases of an extra set across day switches', async () => {
   serveBench([{}], { bench_1rm_kg: '46.4' });

@@ -99,7 +99,7 @@ describe('central policy and eligibility', () => {
   test('locks every requested policy constant', () => {
     expect(E1RM_POLICY).toEqual({
       maximumEligibleReps: 10,
-      maximumEligibleDeadliftReps: 5,
+      maximumEligibleDeadliftReps: 6,
       rollingWindowDays: 28,
       chartWindowDays: 90,
       minimumPRImprovementKg: 0.5,
@@ -131,8 +131,10 @@ describe('central policy and eligibility', () => {
     expect(isE1RMEligible({ reps: 10, rpe: 9, family: 'squat' })).toBe(true);
     expect(isE1RMEligible({ reps: 11, rpe: 9, family: 'squat' })).toBe(false);
     expect(isE1RMEligible({ reps: 5, rpe: 9, family: 'deadlift' })).toBe(true);
-    expect(isE1RMEligible({ reps: 6, rpe: 9, family: 'deadlift' })).toBe(false);
-    expect(isE1RMEligible({ reps: 6, rpe: 9, family: 'bench' })).toBe(true);
+    expect(isE1RMEligible({ reps: 6, rpe: 9, family: 'deadlift' })).toBe(true);
+    expect(isE1RMEligible({ reps: 7, rpe: 9, family: 'deadlift' })).toBe(false);
+    expect(isE1RMEligible({ reps: 10, rpe: 9, family: 'bench' })).toBe(true);
+    expect(isE1RMEligible({ reps: 11, rpe: 9, family: 'bench' })).toBe(false);
   });
 
   test('classifies both anomaly bands against the trusted best', () => {

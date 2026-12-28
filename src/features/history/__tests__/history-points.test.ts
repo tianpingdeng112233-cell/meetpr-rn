@@ -70,6 +70,53 @@ beforeEach(async () => {
   jest.clearAllMocks();
 });
 
+test('upgrade backfills six-rep deadlifts once, without rewriting the old point or celebrating a PR', async () => {
+  const repository = new AsyncStorageE1RMRepository();
+  const families = new Map([['deadlift', 'deadlift' as const], ['squat', 'squat' as const]]);
+  const set = (date: string, reps: number, weight: number, exercise = 'deadlift'): SetLog => ({
+    id: date, student_id: 'student', exercise_id: exercise, plan_exercise_id: null, set_index: 0,
+    weight_kg: String(weight), reps, rpe: '8', completed: true, failed: false, assumed: false, adhoc: true,
+    logged_date: date, logged_at: `${date}T12:00:00Z`,
+  });
+  const logs = [
+    set('2026-11-14', 5, 150), set('2026-11-16', 6, 150), set('2026-11-23', 6, 155),
+    set('2026-11-24', 7, 155), set('2026-11-25', 8, 155), set('2026-11-26', 10, 100, 'squat'),
+  ];
+  // The previous app already migrated the RPE table. Its stored estimate is authoritative.
+  await repository.historySnapshot('student');
+  const original: E1RMHistoryPoint = {
+    id: 'live', studentId: 'student', exerciseId: 'deadlift', setLogId: logs[0].id,
+    computedAt: new Date(logs[0].logged_at), e1RMKg: 185, sourceWeightKg: 150, sourceReps: 5,
+    sourceRPE: 8, sourceCoachRPE: null, confidence: 'normal', origin: 'logged',
+  };
+  await repository.recordPoint(original);
+  const pr = {
+    id: 'pr', studentId: 'student', exerciseId: 'deadlift', pointId: original.id,
+    breakthroughE1RMKg: 185, previousMaxE1RMKg: 175, occurredAt: original.computedAt,
+    acknowledgedAt: original.computedAt,
+  };
+  await repository.recordPR(pr);
+
+  const saved = await loadGrowthHistory(repository, 'student', logs, families);
+  const now = new Date('2026-12-28T12:00:00Z');
+  const curves = buildGrowthCurves(logs, families, now, saved);
+  const deadlift = growthSnapshot(curves.deadlift, 'all', now);
+  expect(deadlift.samples.map(sample => sample.date.toISOString().slice(0, 10)))
+    .toEqual(['2026-11-14', '2026-11-16', '2026-11-23']);
+  expect(deadlift.chartCurrentPoint?.valueKg).toBeCloseTo(197.20, 2);
+  expect(curves.squat.series.last?.valueKg).toBeCloseTo(147.06, 2);
+  expect(saved.find(point => point.id === original.id)).toStrictEqual(original);
+
+  const snapshot = await repository.historySnapshot('student');
+  expect(snapshot.points).toStrictEqual(saved);
+  expect(saved).toHaveLength(4);
+  const reopened = new AsyncStorageE1RMRepository();
+  expect(await loadGrowthHistory(reopened, 'student', logs, families)).toStrictEqual(saved);
+  expect(await reopened.historySnapshot('student')).toStrictEqual(snapshot);
+  expect(await reopened.unacknowledgedPRs('student')).toEqual([]);
+  expect(JSON.parse((await AsyncStorage.getItem(STORAGE_KEYS.e1rm))!).prs).toEqual([JSON.parse(JSON.stringify(pr))]);
+});
+
 test.each(['not-json', '{"points":null,"prs":[]}', '{"points":[],"prs":[],"rpeTableVersions":null}'])(
   'unreadable storage is never overwritten by migration (%s)', async raw => {
     await AsyncStorage.setItem(STORAGE_KEYS.e1rm, raw);

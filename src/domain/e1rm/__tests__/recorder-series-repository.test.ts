@@ -171,7 +171,7 @@ describe('E1RMRecorder PR policy', () => {
     expect(await context.recorder.record(input(100, { failed: true }))).toBeNull();
     expect(await context.recorder.record(input(100, { reps: 5, rpe: 10.5 }))).toBeNull();
     expect(
-      await context.recorder.record(input(100, { family: 'deadlift', reps: 6, rpe: 9 })),
+      await context.recorder.record(input(100, { family: 'deadlift', reps: 7, rpe: 9 })),
     ).toBeNull();
     expect(await context.recorder.record(input(0))).toBeNull();
     expect(await context.repository.fetchHistory(studentId, exerciseId)).toEqual([]);
