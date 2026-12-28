@@ -310,12 +310,18 @@ export function BindGate({ children, client, studentId: explicitStudentId, hidde
 }
 
 function ReturnToSelfTraining({ studentId }: { studentId: string }) {
-  const store = useContext(SelfContext);
   // Students who never trained on their own keep this page exactly as it was.
-  const used = useSelfValue(s => s.available &&
+  const used = useSelfValue(s =>
     !!(s.modePending || s.active || s.days.length || s.entries.length || Object.keys(s.workouts).length));
-  if (!used || store?.owner !== studentId) return null;
-  return <AppButton variant="secondary" label={t('self.mode.nameSelf')} onPress={() => void store.choose('self')} />;
+  if (!used) return null;
+  return <SelfModeButton label={t('self.mode.nameSelf')} studentId={studentId} />;
+}
+
+function SelfModeButton({ disabled, label, studentId }: { disabled?: boolean; label: string; studentId: string }) {
+  const store = useContext(SelfContext);
+  const available = useSelfValue(s => s.available);
+  if (!available || store?.owner !== studentId) return null;
+  return <AppButton variant="secondary" disabled={disabled} label={label} onPress={() => void store.choose('self')} />;
 }
 
 function EnterCodeView({
@@ -435,17 +441,9 @@ function EnterCodeView({
         label={submitting ? t('student.accountSecuritySheets.copy018') : t('student.bindEnterCodeSubviews.copy005')}
         onPress={() => void submit()}
       />
-      <TrainWithoutCoach disabled={submitting} studentId={studentId} />
+      <SelfModeButton disabled={submitting} label={t('self.mode.noCoach')} studentId={studentId} />
     </GateFrame>
   );
-}
-
-function TrainWithoutCoach({ disabled, studentId }: { disabled: boolean; studentId: string }) {
-  const store = useContext(SelfContext);
-  const available = useSelfValue(s => s.available);
-  if (!available || store?.owner !== studentId) return null;
-  return <AppButton variant="secondary" disabled={disabled} label={t('self.mode.noCoach')}
-    onPress={() => void store.choose('self')} />;
 }
 
 function PendingBindView({
@@ -594,12 +592,12 @@ function GateFrame({
           </CoachQueuesPaused.Provider> : logoutButton(onLogout)}
         </View>
       ) : null}
-      <View style={styles.content}>
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Card style={styles.card}>
           <Text style={styles.gateTitle}>{title}</Text>
           {children}
         </Card>
-      </View>
+      </ScrollView>
     </Screen>
   );
 }
@@ -608,7 +606,7 @@ const createStyles = (colors: Colors) => StyleSheet.create({
   topBar: { alignItems: 'center', flexDirection: 'row', minHeight: 52, paddingHorizontal: spacing.base },
   topSpacer: { flex: 1 },
   pendingHeader: { flexShrink: 0 },
-  content: { flex: 1, justifyContent: 'center', padding: spacing.base },
+  content: { flexGrow: 1, justifyContent: 'center', padding: spacing.base },
   pendingContent: { gap: spacing.base, padding: spacing.base, paddingBottom: spacing.xl },
   card: { gap: spacing.base, padding: spacing.lg },
   gateTitle: { color: colors.textPrimary, ...typography.title2 },

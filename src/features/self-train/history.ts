@@ -100,23 +100,30 @@ export function brokenPR(move: Move, prior: Workout[], catalog: Catalog, entries
   const exercise = catalog[move.exercise_id];
   if (!exercise?.main_lift_family) return false;
   const lift = competitionFamily(exercise);
-  const events: PrEvent[] = lift ? prEvents(prior, catalog, entries, lift) :
+  const past: PrEvent[] = lift ? prEvents(prior, catalog, entries, lift) :
     prior.flatMap(w => w.exercises.filter(e => e.exercise_id === exercise.id)
       .flatMap(e => e.sets.filter(successful).map(s => ({ at: eventTime(w, s), record: s.weight_kg! }))));
-  const ordered = events.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-  // Another stance in this workout can already hold the record, but never starts one.
-  const others = lift ? prEvents([{ ...current, exercises: current.exercises.filter(e => e.exercise_id !== exercise.id) }],
-    catalog, [], lift) : [];
-  let index = 0, best = 0;
-  return move.sets.filter(successful).sort((a, b) => Date.parse(a.completed_at!) - Date.parse(b.completed_at!)).some(row => {
-    const at = Date.parse(eventTime(current, row));
-    while (index < ordered.length && Date.parse(ordered[index].at) <= at) {
-      const event = ordered[index++];
-      best = event.manual ?? Math.max(best, event.record!);
+  // One timeline with every stance of this lift. Ties follow the tick, then the order on the page.
+  const now = current.exercises
+    .filter(e => e.exercise_id === exercise.id || (lift && competitionFamily(catalog[e.exercise_id]) === lift))
+    .flatMap(e => e.sets.filter(successful).map(s => ({ at: eventTime(current, s), ticked: Date.parse(s.completed_at!),
+      record: s.weight_kg!, own: e.exercise_id === exercise.id })))
+    .sort((a, b) => a.ticked - b.ticked);
+  const events = [...past.map(e => ({ ...e, past: true })), ...now.map(e => ({ ...e, past: false, manual: undefined }))]
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  let best = 0, established = false;
+  for (const event of events) {
+    if (event.manual !== undefined) {
+      best = event.manual;
+      established = best > 0;
+      continue;
     }
-    return best > 0 && row.weight_kg! > best &&
-      !others.some(o => Date.parse(o.at) <= at && o.record! >= row.weight_kg!);
-  });
+    // This workout alone does not establish a record to beat.
+    if (!event.past && 'own' in event && event.own && established && event.record! > best) return true;
+    best = Math.max(best, event.record!);
+    established ||= event.past;
+  }
+  return false;
 }
 /** The one place that decides which exercises count towards PRs and e1RM. */
 export function competitionFamily(e?: Exercise) {

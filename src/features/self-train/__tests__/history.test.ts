@@ -216,6 +216,15 @@ test('a sumo pull is only a PR when it beats the deadlift record across stances'
   expect(award(205, [before])).toBe(true);
   expect(award(205, [before], 210)).toBe(false);
   expect(award(205, [])).toBe(false);
+  const both = (first: number, second: number, at = '2026-01-02T09:00:00Z', entries: Parameters<typeof brokenPR>[3] = []) => {
+    const now = { ...w, workout_date: '2026-01-02', exercises: [pull('con', first, '2026-01-02T09:00:00Z'), pull('sumo', second, at)] };
+    return now.exercises.map(move => brokenPR(move, [before], lifts, entries, now));
+  };
+  // "Finish all" ticks both at once, and a backfill lands every set at the end of its day.
+  expect(both(205, 205)).toEqual([true, false]);
+  expect(both(205, 210)).toEqual([true, true]);
+  const lowered = { id: 'low', lift: 'deadlift' as const, entry_date: '2026-01-02', weight_kg: 180, recorded_at: '2026-01-02T09:30:00Z' };
+  expect(both(195, 190, '2026-01-02T10:00:00Z', [lowered])).toEqual([false, true]);
   expect(records([before], lifts, [], 'deadlift').current).toBe(200);
 });
 test('jump rejection follows actual completion time even for reversed backfill sets clamped to day end', () => {
