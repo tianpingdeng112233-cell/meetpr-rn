@@ -18,7 +18,7 @@ import {
   type Workout,
 } from './engine';
 import { coachedHistory, newest, manualEntry, records } from './history';
-import { accept, highest, type Undo, enqueue, mark, initial, profile, sendWorkout, type State } from './sync';
+import { accept, highest, local, matchedSets, type Undo, enqueue, mark, initial, profile, sendWorkout, type State } from './sync';
 import { workoutDate } from './calculations';
 
 export const DAY_LIMIT = 50;
@@ -152,13 +152,7 @@ export class SelfStore {
       if (!this.stopped && this.valid()) {
         Alert.alert(t('student.setSync.unreadable'), undefined, [
           { text: t('designSystem.action.cancel'), style: 'cancel' },
-          { text: t('student.setSync.retry'), onPress: async () => {
-            this.chain = this.chain.then(() => {
-              if (!this.stopped && this.valid() && this.unreadable) return this.load();
-            });
-            await this.chain;
-            if (this.alive()) await this.refresh('foreground').catch(() => undefined);
-          } },
+          { text: t('student.setSync.retry'), onPress: () => this.retryRead() },
         ]);
       }
       return;
@@ -174,6 +168,14 @@ export class SelfStore {
   }
   get readFailed() {
     return this.unreadable || !!this.snapshot().damaged;
+  }
+  async retryRead() {
+    if (!this.unreadable) return;
+    this.chain = this.chain.then(() => {
+      if (!this.stopped && this.valid() && this.unreadable) return this.load();
+    });
+    await this.chain;
+    if (this.alive()) await this.refresh('foreground').catch(() => undefined);
   }
   settled() {
     return this.chain;
@@ -520,19 +522,52 @@ export class SelfStore {
     return this.alive() ? result : undefined;
   }
   // An album link belongs to this device. Persist without advancing the server revision.
-  attachVideo(target: Required<Target>, videoUri: string) {
-    return this.commit(s => {
-      const w = s.active;
-      if (!w) return s;
-      const position = locate(w, target);
-      if (!position) return s;
+  attachVideo(target: Required<Target>, videoUri: string, source = this.snapshot().active) {
+    const id = target.workoutId;
+    const link = (w: Workout, key: number | undefined) => {
+      if (key === undefined) return;
+      const position = locate(w, { ...target, key });
+      if (!position) return;
       const { i, j } = position;
       const exercises = [...w.exercises];
       const sets = [...exercises[i].sets];
       sets[j] = { ...sets[j], videoUri };
       exercises[i] = { ...exercises[i], sets };
-      return { ...s, active: { ...w, exercises } };
-    });
+      return { ...w, exercises };
+    };
+    return this.commit(s => {
+      const current = local(s, id);
+      if (!source || source.id !== id || !current) return s;
+      // Local keys are stable until completion, sync or Continue rebuilds the rows.
+      if (current === s.active && current.original === source.original) {
+        const active = link(current, target.key);
+        return active ? { ...s, active } : s;
+      }
+      const undo = s.undo?.kind === 'complete' && s.undo.targetId === id ? s.undo : undefined;
+      const sameEdit = undo && undo.before.original === source.original;
+      const before = sameEdit ? undo.before : source;
+      // Complete All stamps unchecked sets together. Use the same one-to-one
+      // matching as sync even if the remote workout has already replaced ours.
+      const result = current.finished_at && (sameEdit || !undo)
+        ? finish(before, Date.parse(current.finished_at)) : undefined;
+      const recorded = result && 'workout' in result ? result.workout : before;
+      const pos = locate(recorded, target);
+      if (!pos) return s;
+      const row = recorded.exercises[pos.i].sets[pos.j];
+      const match = matchedSets(recorded, current).get(row);
+      if (!match) return s;
+      const linked = link(current, match.key);
+      if (!linked) return s;
+      if (current === s.active) return { ...s, active: linked };
+      const restored = undo && link(undo.before, sameEdit
+        ? target.key
+        : matchedSets(recorded, undo.before).get(row)?.key);
+      return {
+        ...s,
+        workouts: { ...s.workouts, [id]: linked },
+        undo: undo && restored ? { ...undo, before: restored } : s.undo,
+      };
+    }, false, [id]);
   }
   undoRemoval(before: Workout, i: number, j?: number) {
     return this.commit((s) => {

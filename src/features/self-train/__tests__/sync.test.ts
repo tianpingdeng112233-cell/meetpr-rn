@@ -50,6 +50,45 @@ const api = () => ({
   workouts: jest.fn(async () => PageSchema.parse(samples.twoWorkouts.response)),
 });
 const w = fromWire(samples.evening.response);
+test('late album link follows a completed set through undo and a cold read, never a reused row key', async () => {
+  const remote = api();
+  const target = { workoutId: 'late', exerciseId: 'squat', key: 0 };
+  const uri = 'content://media/external/video/media/123';
+  const now = Date.now();
+  let store = new SelfStore('late', disk, remote);
+  try {
+    await store.ready;
+    await store.replace(start('late', ['squat'], now, []));
+    await store.act({ type: 'set', i: 0, j: 0, values: { reps: 5 } });
+    const source = store.snapshot().active!;
+    const result = await store.complete(now);
+    const revision = store.snapshot().workouts.late.revision;
+    expect(await store.attachVideo(target, uri, source)).toBe(true);
+    expect(store.snapshot().workouts.late.revision).toBe(revision);
+    expect(await result!.undo()).toBe(true);
+    expect(store.snapshot().active!.exercises[0].sets[0].videoUri).toBe(uri);
+    await store.complete(now);
+    await store.continue('late', now + 1000);
+    await store.act({ type: 'addSet', i: 0 });
+    await store.act({ type: 'removeSet', i: 0, j: 0 });
+    await store.complete(now + 2000);
+    await store.continue('late', now + 3000);
+    expect(await store.attachVideo(target, uri, source)).toBe(false);
+    const current = store.snapshot().active!;
+    await store.complete(now + 4000);
+    await store.continue('late', now + 5000);
+    expect(await store.attachVideo(target, uri, current)).toBe(true);
+    await store.complete(now + 6000);
+    expect(await store.attachVideo(target, uri + '4', current)).toBe(true);
+    store.stop();
+    store = new SelfStore('late', disk, remote);
+    await store.ready;
+    expect(store.snapshot().workouts.late.exercises[0].sets[0].videoUri).toBe(uri + '4');
+  } finally {
+    store.stop();
+  }
+});
+
 test('gallery links survive cold reads, active and finished 409, undo and continue without crossing the wire', async () => {
   const remote = api();
   const { id } = w;
@@ -146,6 +185,36 @@ test('pull preserves duplicate check slots and unfinished videos, never another 
     expect(await store.continue('day', now + 4000)).toBe(true);
     expect(store.snapshot().active!.exercises.map(e => e.sets.map(r => r.videoUri)))
       .toEqual([[undefined], [undefined, clip, draft, undefined]]);
+  } finally {
+    store.stop();
+  }
+});
+
+test.each([0, 1])('late album result for row %i after pull removed a simultaneous warm-up', async key => {
+  const remote = api();
+  remote.put.mockResolvedValue(samples.morning.response);
+  const store = new SelfStore('late-pull', disk, remote);
+  const videoUri = 'content://media/external/video/media/17';
+  const now = Date.now();
+  const exerciseId = w.exercises[0].exercise_id;
+  try {
+    await store.ready;
+    await store.replace(start(w.id, [exerciseId], now, []));
+    await store.act({ type: 'set', i: 0, j: 0, values: { reps: 5, is_warmup: true, weight_kg: 60 } });
+    await store.act({ type: 'addSet', i: 0 });
+    await store.act({ type: 'set', i: 0, j: 1, values: { weight_kg: 140 } });
+    const source = store.snapshot().active!;
+    await store.complete(now);
+    await store.flush();
+    const finished = store.snapshot().workouts[w.id];
+    const incoming = { ...toWire(finished), id: w.id, revision: finished.revision + 1, sync_seq: 20 };
+    incoming.exercises[0].sets.shift();
+    incoming.exercises[0].sets[0].weight_kg = 145;
+    remote.workouts.mockResolvedValue({ workouts: [incoming], next: 20, has_more: false });
+    await store.pull();
+    const linked = await store.attachVideo({ workoutId: w.id, exerciseId, key }, videoUri, source);
+    expect(linked).toBe(key === 1);
+    expect(store.snapshot().workouts[w.id].exercises[0].sets[0].videoUri).toBe(key === 1 ? videoUri : undefined);
   } finally {
     store.stop();
   }

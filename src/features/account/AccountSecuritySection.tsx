@@ -93,7 +93,14 @@ export function ExportDataSheet({ studentId, onClose }: { studentId: string; onC
   const file = useRef<File | null>(null);
   useEffect(() => {
     let active = true;
-    void Promise.all([setsRepository.range(studentId, { from: '1970-01-01', to: '9999-12-31', scope: 'all' }), exercisesRepository.list(), self?.snapshot().available ? self.pull() : undefined]).then(([{ logs }, { exercises }]) => {
+    const prepareSelf = async () => {
+      if (!self) return;
+      await self.ready;
+      if (attempt && self.readFailed) await self.retryRead();
+      if (self.readFailed) throw Error('Incomplete self training data');
+      if (self.snapshot().available) await self.pull();
+    };
+    void Promise.all([setsRepository.range(studentId, { from: '1970-01-01', to: '9999-12-31', scope: 'all' }), exercisesRepository.list(), prepareSelf()]).then(([{ logs }, { exercises }]) => {
       if (!active || useSessionStore.getState().user?.id !== studentId) return;
       const output = new File(Paths.cache, csvFileName());
       output.create({ overwrite: true });

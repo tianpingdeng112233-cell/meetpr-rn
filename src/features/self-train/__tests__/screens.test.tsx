@@ -5,6 +5,7 @@ import { Path, Text as SvgText } from 'react-native-svg';
 import { Curve } from '../views/Curve';
 import { Swipe } from '../views/Swipe';
 import { RestTimer } from '../../training/RestTimer';
+import { RestRingIntroduction } from '../../training/rest-timer-session';
 import { workoutDate } from '../calculations';
 import { offsetDate } from '@/domain/plan/week-strip';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -216,6 +217,52 @@ test('two finished workouts on one day stay distinct and continue reopens only t
   expect(store.snapshot().active?.paused_seconds).toBe(50);
   expect(Object.keys(store.snapshot().workouts)).toEqual(['first']);
 });
+
+test.each(['picker', 'terms', 'finish', 'countdown', 'profile'])(
+  'rest notification dismisses %s and keeps the current numbers and countdown',
+  async overlay => {
+    await (await RestRingIntroduction.load(store.owner)).markSettingsShown();
+    await store.choose('self');
+    await mount();
+    await press('play-day0');
+    await press('reps-0');
+    await act(async () => tree.root.findByProps({ accessibilityLabel: '5' }).props.onPress());
+    await press('pad-done');
+    const workout = store.snapshot().active!;
+    expect(workout.rest).toBeTruthy();
+    if (overlay === 'picker') {
+      await press('add-exercise');
+      await press('exercise-demo-2');
+      expect(tree.root.findByType(ExercisePicker)).toBeDefined();
+    } else if (overlay === 'terms') {
+      await press('weight_kg-0');
+      await act(async () => tree.root.findByProps({ accessibilityLabel: '7' }).props.onPress());
+      await press('help-rpe');
+      await press('all-terms');
+      expect(texts()).toContain('英文缩写');
+    } else if (overlay === 'finish') {
+      await press('finish');
+      expect(tree.root.findByProps({ testID: 'complete-all' })).toBeDefined();
+    } else if (overlay === 'countdown') {
+      await press('rest-ring');
+      expect(texts()).toContain(t('training.restRing.collapse'));
+    } else {
+      await press('collapse');
+      await press('tab-profile');
+      await press('profile-terms');
+      expect(texts()).toContain('英文缩写');
+    }
+    await act(async () => { await store.openRest(workout.id); await store.settled(); });
+    expect(tree.root.findAllByType(ExercisePicker)).toHaveLength(0);
+    expect(tree.root.findAllByProps({ testID: 'complete-all' })).toHaveLength(0);
+    expect(texts()).not.toContain('英文缩写');
+    expect(texts()).not.toContain(t('training.restRing.collapse'));
+    expect(tree.root.findByProps({ testID: 'reps-0' }).findAllByType(Text)[0].props.children).toBe(5);
+    if (overlay === 'terms') expect(store.snapshot().active!.exercises[0].sets[0].weight_kg).toBe(7);
+    expect(store.snapshot().active).toMatchObject({ id: workout.id, rest: workout.rest });
+    expect(store.snapshot().active!.exercises).toHaveLength(workout.exercises.length);
+  },
+);
 
 test('center starts the selected exercises, add blocks duplicates, exercises tab joins active', async () => {
   await store.choose('self');

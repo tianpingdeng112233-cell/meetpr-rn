@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSessionStore } from '@/api/session';
 import { accountRepository } from '@/api/domains/account';
+import { selfApi } from '@/api/domains/self-train';
 import { AccountSecuritySection } from '../../account/AccountSecuritySection';
 import { SelfContext, CoachQueuesPaused } from '../context';
 import { SelfStore } from '../store';
@@ -201,6 +202,41 @@ test('P13 remount during a check unlocks the sheet and stale requests cannot res
   });
   expect(locked).toBe(false);
   expect(del).not.toHaveBeenCalled();
+});
+
+test.each([true, false])('offline binding error offers cached self mode only when available=%s', async available => {
+  useSessionStore.setState({
+    user: { id: 'me', role: 'coached_student', phone: null, created_at: '' },
+    bootstrapped: true, status: 'authenticated',
+  });
+  const offline = Error('offline');
+  jest.spyOn(bindRepository, 'mine').mockRejectedValue(offline);
+  jest.spyOn(onboardingRepository, 'get').mockRejectedValue(offline);
+  for (const method of ['mode', 'workouts', 'logs', 'catalog'] as const)
+    jest.spyOn(selfApi, method).mockRejectedValue(offline);
+  let saved = { ...initial(), available };
+  store = new SelfStore('me', {
+    read: async () => saved,
+    write: async (_, next) => { saved = next; },
+  });
+  await store.ready;
+  await act(async () => {
+    tree = create(
+      <QueryClientProvider client={new QueryClient()}>
+        <SelfContext.Provider value={store}><BindGate studentId="me" /></SelfContext.Provider>
+      </QueryClientProvider>,
+    );
+  });
+  const buttons = tree.root.findAllByType(AppButton);
+  expect(buttons.map(b => b.props.label)).toEqual(expect.arrayContaining([
+    t('student.bindGateView.copy003'), t('student.bindGateView.copy006'),
+  ]));
+  const back = buttons.filter(b => b.props.label === t('self.mode.nameSelf'));
+  expect(back).toHaveLength(available ? 1 : 0);
+  if (available) {
+    await act(async () => { back[0].props.onPress(); await store.settled(); });
+    expect(saved).toMatchObject({ mode: 'self', modePending: true });
+  }
 });
 
 test('P13 binding error logout warns when self storage is unreadable', async () => {

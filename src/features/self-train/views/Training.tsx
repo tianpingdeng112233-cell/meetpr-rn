@@ -836,9 +836,8 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
             weightKg: activeRow.weight_kg,
             reps: activeRow.reps,
           }}
-          onClose={() => record(undefined)}
-          onSavedToAlbum={async videoUri => {
-            const linked = await store.attachVideo(camera, videoUri);
+          onSavedToAlbum={videoUri => store.attachVideo(camera, videoUri, w)}
+          onClose={linked => {
             record(undefined);
             if (linked) notify({ message: t('self.workout.savedVideo') });
           }}

@@ -72,6 +72,7 @@ type Props = Omit<RestTarget, "exerciseName"> & {
   top?: number;
   bottom?: number;
   completionSignal?: number;
+  dismissSignal?: number;
   savedRest?: Parameters<RestTimerSession["restore"]>[0];
   onDeadline?: (deadline: ReturnType<RestTimerSession["deadline"]>) => void;
 };
@@ -140,7 +141,7 @@ export function RestTimer({
   onBusyChange,
   top = 0,
   bottom = 94,
-  completionSignal = 0, savedRest, onDeadline,
+  completionSignal = 0, dismissSignal = 0, savedRest, onDeadline,
 }: Props) {
   const hidden=useStudentHidden();
   const shellBlocked = useContext(StartupOverlayContext);
@@ -170,6 +171,12 @@ export function RestTimer({
     }
   }
   const [expanded, setExpanded] = useState(false);
+  const [lastDismiss, setLastDismiss] = useState(dismissSignal);
+  if (lastDismiss !== dismissSignal) {
+    setLastDismiss(dismissSignal);
+    setExpanded(false);
+    setSettings(null);
+  }
   const [loadError, setLoadError] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [position, setPosition] = useState<Position>({

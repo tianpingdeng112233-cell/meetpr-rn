@@ -40,9 +40,9 @@ type CameraRecorderProps = {
   badge?: VideoBadgeInfo | null;
   getBadge?: () => VideoBadgeInfo | null | undefined;
   onLibrary?: () => void;
-  onClose: () => void;
+  onClose: (albumLinked?: boolean) => void;
   onUse?: (uri: string, photoSave: Promise<boolean>) => void;
-  onSavedToAlbum?: (videoUri: string) => Promise<void>;
+  onSavedToAlbum?: (videoUri: string) => Promise<boolean>;
   maxDurationSeconds?: number;
 };
 
@@ -268,6 +268,7 @@ export function CameraRecorder({
       setUsing(true);
       try {
         if (!(await galleryPermission(true))) {
+          if (closed.current) return;
           feedback.alert(t('compliance.gallery.title'), t('compliance.gallery.body'), [
             { text: t('self.workout.cancel'), style: 'cancel' },
             { text: t('student.cameraRecorderView.copy004'), onPress: () => void Linking.openSettings() },
@@ -277,9 +278,10 @@ export function CameraRecorder({
         // The replay exporter only publishes a successfully badged file. Never hand off to uploads.
         const videoUri = await saveReplayVideo(review, badgeAtUse, capture, async () => true);
         if (!videoUri?.startsWith('content://')) throw new Error('Missing gallery video URI');
-        if (!closed.current) await onSavedToAlbum(videoUri);
+        const linked = await onSavedToAlbum(videoUri);
+        if (!closed.current) onClose(linked);
       } catch (error) {
-        if (!(error instanceof GallerySaveCancelled)) feedback.android(t('self.record.error'), ToastAndroid.LONG);
+        if (!closed.current && !(error instanceof GallerySaveCancelled)) feedback.android(t('self.record.error'), ToastAndroid.LONG);
       } finally {
         usingRef.current = false;
         if (!closed.current) setUsing(false);

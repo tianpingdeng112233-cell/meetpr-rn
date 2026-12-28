@@ -48,7 +48,12 @@ jest.mock('../../training/video-upload/gallery-save', () => ({
   saveRecordingVideo: jest.fn(),
 }));
 jest.mock('@/features/video-player/BadgeCaptureHost', () => ({ useBadgeCapture: () => jest.fn() }));
-test('warm-up recording keeps only the last successful gallery URI on its own row', async () => {
+async function withRecording(run: (context: {
+  store: SelfStore;
+  tree: ReactTestRenderer;
+  tap: (id: string) => Promise<void>;
+  record: () => Promise<void>;
+}) => Promise<void>) {
   setLocaleOverride('zh');
   const store = new SelfStore('cam', undefined, undefined, demoState('regular'));
   await store.ready;
@@ -64,7 +69,7 @@ test('warm-up recording keeps only the last successful gallery URI on its own ro
       );
     });
     const tap = async (id: string) =>
-      act(async () => {
+      await act(async () => {
         await tree.root.findByProps({ testID: id }).props.onPress();
       });
     await tap('play-demo25');
@@ -80,6 +85,48 @@ test('warm-up recording keeps only the last successful gallery URI on its own ro
       });
     };
     await record();
+    await run({ store, tree, tap, record });
+  } finally {
+    await act(async () => tree?.unmount());
+    store.stop();
+    setLocaleOverride();
+  }
+}
+
+test.each(['mode', 'account', 'completion'])('gallery save finishing after %s change stays with its own workout', async change => {
+  await withRecording(async ({ store, tree, tap }) => {
+    const uri = 'content://media/external/video/media/42';
+    let finish!: (value: string) => void;
+    const pending = new Promise<string>(resolve => { finish = resolve; });
+    jest.mocked(saveReplayVideo).mockReturnValueOnce(pending);
+    await tap('self.workout.saveVideo');
+    const other = new SelfStore('other', undefined, undefined, store.snapshot());
+    try {
+      await other.ready;
+      await act(async () => {
+        if (change === 'account') store.stop();
+        else await store.choose('coached');
+        tree.unmount();
+      });
+      const id = store.snapshot().active!.id;
+      if (change === 'completion') {
+        await store.choose('self');
+        await store.complete();
+        expect(store.snapshot().workouts[id].finished_at).toBeTruthy();
+      }
+      await act(async () => { finish(uri); await pending; });
+      await store.settled();
+      expect(other.snapshot().active!.exercises[0].sets[0].videoUri).toBeUndefined();
+      const workout = store.snapshot().active ?? store.snapshot().workouts[id];
+      expect(workout.exercises[0].sets[0].videoUri).toBe(change === 'account' ? undefined : uri);
+    } finally {
+      other.stop();
+    }
+  });
+});
+
+test('warm-up recording keeps only the last successful gallery URI on its own row', async () => {
+  await withRecording(async ({ store, tap, record }) => {
     await tap('self.workout.retake');
     expect(deleteLocalVideo).toHaveBeenCalledWith('file:///self.mp4');
     await record();
@@ -114,9 +161,5 @@ test('warm-up recording keeps only the last successful gallery URI on its own ro
     await tap('self.workout.saveVideo');
     expect(rows()[0].videoUri).toBe(second);
     expect(store.snapshot().active!.revision).toBe(revision);
-  } finally {
-    await act(async () => tree?.unmount());
-    store.stop();
-    setLocaleOverride();
-  }
+  });
 });

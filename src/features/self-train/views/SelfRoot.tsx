@@ -26,6 +26,7 @@ export function SelfRoot({ focused = true }: { focused?: boolean }) {
   const [result, setResult] = useState('');
   const [notice, notify] = useState<Notice>();
   const [busy, setBusy] = useState(false);
+  const [restOpen, setRestOpen] = useState(0);
   const w = s.active;
   const done = inHistory(s.workouts[result]) ? s.workouts[result] : undefined;
   if ((screen === 'reward' || screen === 'review') && !done) {
@@ -48,7 +49,11 @@ export function SelfRoot({ focused = true }: { focused?: boolean }) {
   useEffect(
     () =>
       store.listenForRest(() => {
-        if (store.snapshot().active) void resume();
+        if (!store.snapshot().active) return;
+        pick(undefined);
+        // Reset nested workout screens, keeping the workout and the live timer in place.
+        setRestOpen(n => n + 1);
+        void resume();
       }),
     [resume, store],
   );
@@ -149,7 +154,7 @@ export function SelfRoot({ focused = true }: { focused?: boolean }) {
     />
   ) : screen === 'workout' && w ? (
     <Training
-      key={w.id}
+      key={w.id + ':' + restOpen}
       w={w}
       openPicker={openPicker}
       busy={setBusy}
@@ -209,6 +214,7 @@ export function SelfRoot({ focused = true }: { focused?: boolean }) {
           key={w.id}
           studentId={store.owner}
           selfWorkoutId={w.id}
+          dismissSignal={restOpen}
           visible={screen === 'workout' && !!w.exercises.length && !busy && !picker}
           accessory={!!move && !s.catalog[move.exercise_id]?.main_lift_family}
           savedRest={w.pausedAt !== null ? null : w.rest}

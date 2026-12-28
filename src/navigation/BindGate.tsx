@@ -1,4 +1,4 @@
-import { CoachQueuesPaused, SelfContext } from '@/features/self-train/context';
+import { CoachQueuesPaused, SelfContext, useSelfValue } from '@/features/self-train/context';
 import { PendingSetsSignOut } from '@/features/training/set-sync/PendingSetsSignOut';
 import type { QueryClient } from '@tanstack/react-query';
 import { bindKeys, type MineBindRequestResponse } from '@/api/domains/bind';
@@ -304,8 +304,16 @@ export function BindGate({ children, client, studentId: explicitStudentId, hidde
       if (useSessionStore.getState().user?.id === studentId) await logout();
     }} title={t('student.bindGateView.copy002')}>
       <AppButton label={t('student.bindGateView.copy003')} onPress={retry} />
+      <ReturnToSelfTraining studentId={studentId} />
     </GateFrame>
   );
+}
+
+function ReturnToSelfTraining({ studentId }: { studentId: string }) {
+  const store = useContext(SelfContext);
+  const available = useSelfValue(s => s.available);
+  if (!available || store?.owner !== studentId) return null;
+  return <AppButton variant="secondary" label={t('self.mode.nameSelf')} onPress={() => void store.choose('self')} />;
 }
 
 function EnterCodeView({

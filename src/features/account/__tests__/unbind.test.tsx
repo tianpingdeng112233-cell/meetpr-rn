@@ -11,6 +11,14 @@ import { useSessionStore } from '@/api/session';
 import { accountSetSync } from '@/features/training/set-sync/runtime';
 import { AccountSecuritySection } from '../AccountSecuritySection';
 import { loadTrainingBinding, unbindTrainingCoach } from '@/features/onboarding/offline-binding';
+import { Text } from 'react-native';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
+import { PermissionNoticeHost } from '@/features/permissions/PermissionNotice';
+import { SelfContext } from '@/features/self-train/context';
+import { SelfStore } from '@/features/self-train/store';
+import { initial } from '@/features/self-train/sync';
+import { Toast, dismissToast } from '@/design/Toast';
+import { t } from '@/i18n';
 
 jest.mock('@react-native-async-storage/async-storage', () => jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 jest.mock('@react-native-community/netinfo', () => ({ addEventListener: () => () => {} }));
@@ -21,6 +29,39 @@ let renderer: ReactTestRenderer;
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 afterEach(async () => {
   act(() => renderer?.unmount()); client.clear(); useSessionStore.setState({ user: null }); jest.restoreAllMocks(); await AsyncStorage.clear();
+});
+
+test.each(['self', 'coached'] as const)('unbind failure is visible from %s settings', async mode => {
+  const studentId = 'unbind-' + mode;
+  const binding = { id: 'bound', student_id: studentId, status: 'accepted', coach_display_name: 'Alex' } as BindRequest;
+  useSessionStore.setState({ user: { id: studentId, role: 'coached_student', phone: null, created_at: '' } });
+  client.setQueryData(bindKeys.mine, { bind_request: binding });
+  jest.spyOn(bindRepository, 'mine').mockResolvedValue({ bind_request: binding });
+  jest.spyOn(session, 'authenticatedRequest').mockRejectedValue(Error('offline'));
+  const store = new SelfStore(studentId, undefined, undefined, { ...initial(), available: true, mode });
+  await store.ready;
+  try {
+    await act(async () => {
+      renderer = create(
+        <QueryClientProvider client={client}>
+          <SelfContext.Provider value={store}>
+            <PermissionNoticeHost />
+            <AccountSecuritySection studentId={studentId} />
+            <SafeAreaInsetsContext.Provider value={{ top: 0, bottom: 0, left: 0, right: 0 }}>
+              <Toast />
+            </SafeAreaInsetsContext.Provider>
+          </SelfContext.Provider>
+        </QueryClientProvider>,
+      );
+    });
+    for (const label of ['Unbind coach, Alex', 'Unbind']) {
+      await act(async () => renderer.root.findAll(n => n.props.accessibilityLabel === label && n.props.onPress)[0].props.onPress());
+    }
+    expect(renderer.root.findAllByType(Text).map(n => n.props.children)).toContain(t('account.unbind.failed'));
+  } finally {
+    act(() => dismissToast());
+    store.stop();
+  }
 });
 
 test('a transient marker write failure still identifies a self-unbind after a cold start', async () => {

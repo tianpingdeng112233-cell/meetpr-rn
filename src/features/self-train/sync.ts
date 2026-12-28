@@ -113,7 +113,7 @@ function rowsByCheck(w: Workout) {
   return groups;
 }
 
-function matchClips(rows: Row[], candidates: Row[], matches: (old: Row, row: Row) => boolean) {
+function matchClips(pairs: Map<Row, Row>, rows: Row[], candidates: Row[], matches: (old: Row, row: Row) => boolean) {
   const unmatched: Row[] = [];
   for (const row of rows) {
     const index = candidates.findIndex(old => matches(old, row));
@@ -122,24 +122,33 @@ function matchClips(rows: Row[], candidates: Row[], matches: (old: Row, row: Row
       continue;
     }
     const [old] = candidates.splice(index, 1);
-    if (old.videoUri) row.videoUri = old.videoUri;
+    pairs.set(old, row);
   }
   return unmatched;
 }
 
-function mergeWorkout(remote: WireWorkout, previous?: Workout) {
-  const workout = fromWire(remote);
-  if (!previous?.exercises.some(move => move.sets.some(row => row.videoUri))) return workout;
+export function matchedSets(previous: Workout, workout: Workout) {
+  const pairs = new Map<Row, Row>();
+  if (previous.id !== workout.id) return pairs;
   const local = rowsByCheck(previous);
   for (const [key, rows] of rowsByCheck(workout)) {
     const candidates = local.get(key);
     if (!candidates) continue;
     // Complete All can stamp several sets together. Reserve unchanged sets
     // (even unfilmed ones) before matching edits, then allow a change of kind.
-    const edited = matchClips(rows, candidates, (old, row) => old.is_warmup === row.is_warmup &&
+    const edited = matchClips(pairs, rows, candidates, (old, row) => old.is_warmup === row.is_warmup &&
       old.weight_kg === row.weight_kg && old.reps === row.reps && old.rpe === row.rpe);
-    const reclassified = matchClips(edited, candidates, (old, row) => old.is_warmup === row.is_warmup);
-    matchClips(reclassified, candidates, () => true);
+    const reclassified = matchClips(pairs, edited, candidates, (old, row) => old.is_warmup === row.is_warmup);
+    matchClips(pairs, reclassified, candidates, () => true);
+  }
+  return pairs;
+}
+
+function mergeWorkout(remote: WireWorkout, previous?: Workout) {
+  const workout = fromWire(remote);
+  if (!previous?.exercises.some(move => move.sets.some(row => row.videoUri))) return workout;
+  for (const [old, row] of matchedSets(previous, workout)) {
+    if (old.videoUri) row.videoUri = old.videoUri;
   }
   return workout;
 }
