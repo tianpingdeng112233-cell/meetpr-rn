@@ -4,7 +4,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { BackHandler, StyleSheet, Text, View } from 'react-native';
 import { font, useColors } from '@/design';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
-import { localDateText } from '@/domain/plan/workout-date-policy';
+import { gymDayToday } from '@/domain/plan/workout-date-policy';
 import { wrapSummaryLoad } from '@/features/training/exercise-summary';
 import { WorkoutCalendar, type CalendarDays, type CalendarEntry } from '@/features/workout-calendar';
 import { t } from '@/i18n';
@@ -70,7 +70,7 @@ function project(model: CalendarModel, plans: GrowthLoaded['plans'], today: stri
 
 export function TrainingCalendar({ data, studentId, onBack }: Props) {
   const colors = useColors();
-  const today = localDateText(new Date());
+  const today = gymDayToday();
   const model = useMemo(() => buildCalendar(data, today), [data, today]);
   const [page, setPage] = useState<Page | null>(null);
   const [chooser, choose] = useState<string>();

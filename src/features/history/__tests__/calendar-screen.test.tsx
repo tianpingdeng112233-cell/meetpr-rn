@@ -319,3 +319,9 @@ test('records fetched again in the background do not send an open calendar back 
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
   expect(renderer.root.findAllByType(WorkoutCalendar)).toHaveLength(1);
 });
+
+test('before four in the morning the calendar still marks the training day in progress', async () => {
+  jest.setSystemTime(new Date(2026, 9, 8, 2));
+  await launch();
+  expect(renderer.root.findByType(WorkoutCalendar).props.today).toBe('2026-10-07');
+});
