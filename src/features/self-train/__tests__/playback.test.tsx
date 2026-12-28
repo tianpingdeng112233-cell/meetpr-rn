@@ -136,6 +136,8 @@ test('F02 swipes and arrows skip empty sets, cross exercises, stop at the edges 
   act(() => decoder().onLoad({ duration: 9 }));
   expect(decoder().paused).toBe(false);
   expect(text('第 1 组 · RPE 8')).toBe(true);
+  // On a device the native player takes every touch unless its layer opts out.
+  expect(tree.root.findAll(n => n.props.pointerEvents === 'none' && n.findAllByType(Video).length > 0).length).toBeGreaterThan(0);
   expect(button('下一个')).toBeUndefined();
   swipe(-90);
   swipe(49);

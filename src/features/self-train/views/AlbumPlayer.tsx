@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useColors } from '@/design';
@@ -163,7 +163,12 @@ function Clip({ uri, retry, previous, next, retake }: ClipProps) {
           if (Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy)) (dx < 0 ? next : previous)?.();
         }}
       >
-        {status === 'ready' && decoder}
+        {status === 'ready' && (
+          // The native player swallows touches, which would stop swipes from reaching the stage.
+          <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+            {decoder}
+          </View>
+        )}
         {status === 'gone' || status === 'retry' ? (
           <ScrollView
             style={{ width: '100%' }}
