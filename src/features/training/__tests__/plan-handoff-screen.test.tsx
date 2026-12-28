@@ -28,7 +28,7 @@ import { TrainingWeekStrip } from '../TrainingWeekStrip';
 import { resumePlanNotices } from '../use-plan-notice';
 import { RestTimer, type RestTimerHandle } from '../RestTimer';
 import { TodayWorkoutView } from '../TodayWorkoutView';
-import { planKeys, type PlanDetail } from '@/api/domains/plans';
+import { planKeys, plansRepository, type PlanDetail } from '@/api/domains/plans';
 import { setLocaleOverride, t } from '@/i18n';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFocusEffect } from 'expo-router';
@@ -1785,25 +1785,102 @@ test('135 filling a past cycle never completes it again or moves the next plan�
   expect(jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path.endsWith('/complete'))).toEqual([]);
 });
 
-test.each(['keyboard', 'rest', 'camera'])('144 a late receipt waits for %s to close', async busy => {
+test.each(['new plan', 'accepted', 'fallback', 'error', 'detail error', 'retry handoff', 'retry detail'])(
+  '144 a restored workout waits for the first plan check: %s',
+  async outcome => {
+    const fixture = noticeFixture('restored-' + outcome);
+    fixture.history = [
+      { student_id: studentId, logged_date: '2026-07-01', logged_at: '2026-07-01T12:00:00Z', plan_day_id: 'prior', completed: true },
+    ];
+    fixture.offline = outcome === 'fallback' || outcome === 'error';
+    if (outcome === 'accepted') await AsyncStorage.setItem(receiptKey(fixture.binding.id), noticeRecord(w1));
+    await saveWorkoutSnapshot(studentId, servedPlan, []);
+    const detailPath = '/plans/' + plan.id;
+    if (outcome.startsWith('retry')) {
+      // Other tabs share the query cache. A failed refetch leaves both old data and an error.
+      const detail = outcome === 'retry detail';
+      const queryKey = detail ? planKeys.detail(plan.id) : planKeys.handoff(studentId);
+      client.setQueryData(queryKey, detail ? servedPlan : await plansRepository.handoff(studentId));
+      await client.prefetchQuery({
+        queryKey,
+        queryFn: async () => {
+          throw new Error('prior refresh failed');
+        },
+      });
+    }
+    const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+    let resume!: () => void;
+    const delayed = new Promise<void>(resolve => {
+      resume = resolve;
+    });
+    jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+      if (outcome === 'retry detail' ? path === detailPath : path.endsWith('/plan-handoff')) await delayed;
+      if (outcome === 'error' && path.endsWith('/plans')) throw new Error('offline');
+      if (outcome === 'detail error' && path === detailPath) throw new Error('unavailable');
+      return request(path, options);
+    });
+    await openNotices();
+    expect(copy()).toContain('Strength · 4 weeks');
+    expect(copy().includes('What’s new')).toBe(false);
+    resume();
+    const planFirst = outcome === 'new plan' || outcome.startsWith('retry');
+    await waitForCalendarView(() => copy().includes(planFirst ? 'Accept plan' : 'What’s new'));
+    if (planFirst) {
+      await press('Accept plan');
+      await settle();
+      expect(copy()).not.toContain('What’s new');
+    }
+  },
+);
+
+test.each(['keyboard', 'rest', 'camera', 'RPE help', 'video recovery'])('144 a late receipt waits for %s to close', async busy => {
   const fixture = twoSetNotice('blocked-' + busy);
-  fixture.history = [{ student_id: studentId, logged_date: '2026-08-21', logged_at: '2026-08-21T16:00:00Z', plan_day_id: 'earlier', completed: true }];
+  if (busy === 'RPE help') {
+    // Suggested weight fields offer help without first opening the number pad.
+    serveCompetitionCatalog();
+    const exercise = servedPlan.days[0].exercises[0];
+    exercise.sets = exercise.sets.map(set => ({ ...set, load_mode: 'rpe', intensity_mode: 'rpe', target_value: '8', target_rpe: '8' }));
+  }
+  fixture.history = [
+    { student_id: studentId, logged_date: '2026-08-21', logged_at: '2026-08-21T16:00:00Z', plan_day_id: 'earlier', completed: true },
+  ];
   await AsyncStorage.setItem('video_upload_consent_v1', 'true');
   const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
   let resume!: () => void;
-  const delayed = new Promise<void>(resolve => { resume = resolve; });
+  const delayed = new Promise<void>(resolve => {
+    resume = resolve;
+  });
   jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
     if (path === '/me/intros') await delayed;
+    if (busy === 'RPE help' && path.endsWith('/onboarding')) return { squat_1rm_kg: '150' } as never;
     return original(path, options);
   });
   const listeners = jest.spyOn(Keyboard, 'addListener');
-  const keyEvent = (event: string) => act(() => {
-    listeners.mock.calls.forEach(([name, fn]) => { if (name === event) fn({} as never); });
-  });
+  const keyEvent = (event: string) =>
+    act(() => {
+      listeners.mock.calls.forEach(([name, fn]) => {
+        if (name === event) fn({} as never);
+      });
+    });
   await openNotices();
   if (busy === 'rest') startCheckedRest();
   else if (busy === 'keyboard') keyEvent('keyboardDidShow');
-  else {
+  else if (busy === 'RPE help') {
+    await expandFirst();
+    await press(t('training.explainer.rpe.help'));
+    expect(copy()).toContain(t('training.explainer.rpe.title'));
+  } else if (busy === 'video recovery') {
+    const id = plan.days[0].exercises[0].sets[0].id;
+    act(() => useVideoUploadStore.setState({ records: { [studentId + ':' + id]: { ...EMPTY_VIDEO_UPLOAD, status: 'failed' } } }));
+    const retry = renderer.root.findAll(
+      node =>
+        node.props.onPress &&
+        node.props.accessibilityRole === 'button' &&
+        node.findAllByType(Text).some(text => text.props.children === t('student.videoDelivery.retryNow')),
+    )[0];
+    await act(async () => retry.props.onPress());
+    expect(copy()).toContain(t('student.videoDelivery.missingTitle'));
+  } else {
     await expandFirst();
     await press(t('student.videoAttachmentV3Controls.copy001'));
     await settle();
@@ -1811,12 +1888,17 @@ test.each(['keyboard', 'rest', 'camera'])('144 a late receipt waits for %s to cl
   }
   resume();
   await settle();
-  expect(copy()).not.toContain('What’s new');
+  expect(copy().includes('What’s new')).toBe(false);
   if (busy === 'rest') {
     await press('Expand rest timer');
     await press('End');
   } else if (busy === 'keyboard') keyEvent('keyboardDidHide');
-  else act(() => { renderer.root.findByType(CameraRecorder).props.onClose(); });
+  else if (busy === 'RPE help') await press(t('training.explainer.close'));
+  else if (busy === 'video recovery') await press(t('student.videoDelivery.later'));
+  else
+    act(() => {
+      renderer.root.findByType(CameraRecorder).props.onClose();
+    });
   await waitForCalendarView(() => copy().includes('What’s new'));
   expect(copy()).toContain('What’s new');
 });

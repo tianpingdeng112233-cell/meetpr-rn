@@ -1,16 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 import { Animated, Easing, Text, View, type TextProps } from 'react-native';
 import { font, useColors } from '@/design';
 import { useReducedMotion } from '@/design/useReducedMotion';
 
 export function useTimeline(active: boolean, duration: number) {
   const reduced = useReducedMotion();
-  const [p] = useState(() => new Animated.Value(0.66));
+  const p = useMemo(() => new Animated.Value(reduced ? 0.66 : 0), [reduced]);
   useEffect(() => {
-    if (reduced || !active) {
-      p.setValue(0.66);
-      return;
-    }
+    if (reduced || !active) return;
     p.setValue(0);
     const loop = Animated.loop(Animated.timing(p, { toValue: 1, duration, easing: Easing.linear, useNativeDriver: true, isInteraction: false }));
     loop.start();

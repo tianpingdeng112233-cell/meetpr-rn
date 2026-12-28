@@ -89,11 +89,17 @@ test('reduced motion needs no animation loop and preserves the approved Traditio
 });
 test('each page stops its native loop on leaving, including unmount', async () => {
   const stop = jest.fn();
+  const timing = jest.spyOn(Animated, 'timing');
   const loops = jest.spyOn(Animated, 'loop').mockImplementation(() => ({ start: jest.fn(), stop, reset: jest.fn() }));
   await mount('en', 3, false);
   expect(loops).toHaveBeenCalledTimes(1);
+  const first = timing.mock.calls[0][0] as Animated.Value;
+  first.setValue(0.42);
   press('Next');
   expect(stop).toHaveBeenCalledTimes(1);
+  const frame = jest.fn();
+  first.stopAnimation(frame);
+  expect(frame).toHaveBeenCalledWith(0.42);
   press('Next');
   expect(stop).toHaveBeenCalledTimes(2);
   act(() => tree.unmount());

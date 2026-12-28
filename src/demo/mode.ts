@@ -3,6 +3,10 @@ export function isDemoMode(): boolean {
   return process.env.EXPO_PUBLIC_DEMO_MODE === '1' || selfDemo() !== null;
 }
 
+export function isUpdateNotesDemo(): boolean {
+  return process.env.EXPO_PUBLIC_DEMO_MODE === '1' && process.env.EXPO_PUBLIC_DEMO_UPDATE_NOTES === '1';
+}
+
 export function selfDemo() {
   // A persona alone is a development shortcut. Release demos must opt in.
   if (process.env.EXPO_PUBLIC_DEMO_MODE !== '1' && (!__DEV__ || process.env.EXPO_PUBLIC_DEMO_MODE != null)) {

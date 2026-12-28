@@ -18,9 +18,18 @@ export function StudentSurface({ hidden, children }: PropsWithChildren<{ hidden:
   </Covered.Provider>;
 }
 
+// Screens can defer introductions while a descendant owns a visible dialog.
+export const ModalActivityContext = createContext<(() => () => void) | null>(null);
+
 // Android dialogs are separate windows and ignore the parent View's visibility.
 export function Modal(props: ModalProps) {
-  return useStudentHidden() ? null : <NativeModal {...props} />;
+  const hidden = useStudentHidden();
+  const register = useContext(ModalActivityContext);
+  const visible = !hidden && props.visible !== false;
+  useLayoutEffect(() => {
+    if (visible) return register?.();
+  }, [register, visible]);
+  return hidden ? null : <NativeModal {...props} />;
 }
 
 // Native dialogs outlive React event handlers. Check the live account at presentation.

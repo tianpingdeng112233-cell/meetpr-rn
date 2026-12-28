@@ -32,6 +32,15 @@ test.each([400, 503])('only completion saves locally, retries %i once next launc
   expect(plansRepository.acknowledgeUpdate).toHaveBeenCalledTimes(2);
 });
 
+test.each(['broken', '-1', '1.5', 'Infinity', '9007199254740992', '0x10'])(
+  'invalid local receipt %s is unread and never sent',
+  async (stored) => {
+    await AsyncStorage.setItem('training.update-notes.v1.one', stored);
+    expect(await launch().prepare()).toBe(0);
+    expect(plansRepository.acknowledgeUpdate).not.toHaveBeenCalled();
+  },
+);
+
 test('a first day account skips this release even after training and restarting', async () => {
   expect(await launch('new', async () => false).prepare()).toBeUndefined();
   expect(plansRepository.acknowledgeUpdate).toHaveBeenCalledWith(1);

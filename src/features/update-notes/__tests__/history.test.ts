@@ -52,9 +52,33 @@ test('local blank sets are not history and unreadable local storage is not a new
   await expect(prior(self as never)).rejects.toThrow();
 });
 
+const key = 'training.set-sync.v1.owner';
+const priorSet = {
+  stableSetId: 'squat',
+  loggedDate: '2020-01-01',
+  log: { id: 'local:squat', student_id: 'owner', logged_date: '2020-01-01', plan_exercise_id: 'squat', set_index: 0 },
+  remove: false,
+};
+test('only the last offline operation per set counts, even while the server still returns the deleted set', async () => {
+  const deleted = { ...priorSet, remove: true };
+  const another = { ...priorSet, stableSetId: 'bench', log: { ...priorSet.log, id: 'local:bench', plan_exercise_id: 'bench' } };
+  const save = (pending: (typeof priorSet)[]) => AsyncStorage.setItem(key, JSON.stringify({ pending, confirmed: {} }));
+  try {
+    await save([priorSet, deleted]);
+    expect(await prior()).toBe(false);
+    jest.mocked(setsRepository.range).mockResolvedValue({ logs: [{ ...priorSet.log, id: 'server' } as never] });
+    expect(await prior()).toBe(false);
+    await save([priorSet, another, deleted]);
+    expect(await prior()).toBe(true);
+    await save([priorSet, deleted, priorSet]);
+    expect(await prior()).toBe(true);
+  } finally {
+    await AsyncStorage.removeItem(key);
+  }
+});
+
 test('startup sync draining a pending set during the query cannot erase yesterday’s training', async () => {
-  const key = 'training.set-sync.v1.owner';
-  await AsyncStorage.setItem(key, JSON.stringify({ pending: [{ loggedDate: '2020-01-01', request: {}, remove: false }], confirmed: {} }));
+  await AsyncStorage.setItem(key, JSON.stringify({ pending: [priorSet], confirmed: {} }));
   jest.mocked(setsRepository.range).mockImplementationOnce(async () => {
     await AsyncStorage.removeItem(key);
     return { logs: [] };

@@ -1,5 +1,6 @@
 import { latestUpdate } from '@/features/update-notes/catalog';
 import { memoryStorage } from './memory-storage';
+import { isUpdateNotesDemo } from './mode';
 import { createUUID } from '@/analytics/uuid';
 import { seedDemoVideos, demoVideoUrl, demoVideos, resetDemoUploads, uploadRoute } from './uploads';
 import { BodyWeightRecordSchema } from '@/api/domains/body-weights';
@@ -23,7 +24,7 @@ let serial = 100000;
 function seed(today: string) {
   const data = buildDemoSeed(today, { coachedHistoryDemo: true });
   const { notice, user, plan, binding } = data;
-  if (process.env.EXPO_PUBLIC_DEMO_MODE !== '1' || process.env.EXPO_PUBLIC_DEMO_UPDATE_NOTES !== '1') intros.add('student_update_' + latestUpdate);
+  if (!isUpdateNotesDemo()) intros.add('student_update_' + latestUpdate);
   if (data.coachedHistory) {
     seedDemoVideos(data.logs);
   }

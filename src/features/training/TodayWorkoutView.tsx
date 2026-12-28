@@ -1,4 +1,4 @@
-import { coachAlert } from '@/navigation/student-visibility';
+import { coachAlert, ModalActivityContext } from '@/navigation/student-visibility';
 import { historySetRange } from '@/features/history/summary-model';
 import { historyOffline, useHistoryCache } from '@/features/history/history-cache';
 import { studentScope, studentAction } from '@/analytics/student-action';
@@ -1593,14 +1593,20 @@ export function TodayWorkoutView() {
     !pickerVisible && phase !== 'during' && !pendingDates.length;
   const planNotice = usePlanNotice({
     today, studentId, binding: bond, handoff: plansQuery, restoredHistory,
+    detailUnavailable: planQuery.isPaused || (planQuery.isError && !planQuery.isFetching),
     history: historyQuery.isSuccess && historyQuery.fetchStatus === 'idle' ? historyQuery.data.logs : undefined,
     selected: syncReadyOwner === studentId && binding.isSuccess && !binding.isFetching && planQuery.isFetchedAfterMount &&
       planQuery.isSuccess && planQuery.fetchStatus === 'idle' ? planQuery.data : undefined,
     eligible: safeForIntro,
   });
   const calendarToday = localDateText(clockNow);
+  const [childModals, setChildModals] = useState(0);
+  const registerModal = useCallback(() => {
+    setChildModals(count => count + 1);
+    return () => setChildModals(count => count - 1);
+  }, []);
   const updates = useUpdateNotes({
-    idle: safeForIntro,
+    idle: safeForIntro && childModals === 0,
     bound: bond?.student_id === studentId && bond.status === 'accepted' && !bond.ended_at,
     deferred: planNotice.deferIntro || !binding.isSuccess || binding.isFetching,
     planVisible: !!planNotice.notice,
@@ -1611,7 +1617,7 @@ export function TodayWorkoutView() {
     if (currentSummary) setRetained({ owner: studentId, summary: currentSummary });
     setBrowsing(null); setEditingPlan(null); setRequestedDayID(null);
   };
-  return (
+  const workout = (
     <Screen style={styles.screen} onTouchStart={swipeOffer?.dismiss}>
       <View style={[styles.nav, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }]}>
         <View style={{ flex: 1, gap: spacing.xs }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}><Text style={{ ...font.display(30), color: colors.textPrimary }}>{showEmpty ? emptyState?.kind === 'next' ? `W${emptyState.week}` : t('student.studentRootView.copy002') : `W${planDay?.week_number ?? '—'}`}</Text>{hasOutlook ? <Pressable testID="cycle-outlook-entry" accessibilityRole="button" accessibilityLabel={t('cycleOutlook.title')} onPress={() => { editor.close(); setOutlookOwner(outlookKey); }} hitSlop={8} style={{ flexShrink: 1, borderRadius: radius.pill, backgroundColor: colors.goldSoft, paddingHorizontal: spacing.sm, paddingVertical: spacing.point2 }}><Text numberOfLines={1} adjustsFontSizeToFit style={{ ...font.body(12, 'semibold'), color: colors.goldText }}>{t('cycleOutlook.title')} ›</Text></Pressable> : null}{upcoming ? <Text style={styles.weekBadge}>{t('training.handoff.newCycle')}</Text> : null}</View>
@@ -1730,7 +1736,6 @@ export function TodayWorkoutView() {
             dates.state.setState({ receipt: saved ? receipt : t('weekDates.localError') });
           });
         }} />}
-      {updates && <UpdateNotesDialog pages={updates.pages} finish={() => { planNotice.pauseAfterIntro(); updates.finish(); }} />}
       {stickyCompletion && !editor.editing ? <View testID="workout-completion-dock"
         onLayout={event => setCompletionDockHeight(event.nativeEvent.layout.height)}
         style={{ position: 'absolute', left: 0, right: 0, bottom: 0,
@@ -1833,6 +1838,20 @@ export function TodayWorkoutView() {
         closeReplay={() => setSelection(current => current?.row === replay.row ? null : current)} onActivityChange={onReplayActivity}
         editable={selectedDayID === replay.dayId && canWriteReplay() && (!binding.isSuccess || bond?.status === 'accepted')} />}
     </Screen>
+  );
+  return (
+    <>
+      <ModalActivityContext.Provider value={registerModal}>{workout}</ModalActivityContext.Provider>
+      {updates && (
+        <UpdateNotesDialog
+          pages={updates.pages}
+          finish={() => {
+            planNotice.pauseAfterIntro();
+            updates.finish();
+          }}
+        />
+      )}
+    </>
   );
 }
 

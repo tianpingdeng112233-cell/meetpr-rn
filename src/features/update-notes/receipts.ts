@@ -20,7 +20,9 @@ export class UpdateCheck {
   }
 
   private async read() {
-    const local = Number(await storage.getItem(this.key));
+    const raw = (await storage.getItem(this.key)) ?? '0';
+    const parsed = Number(raw);
+    const local = /^\d+$/.test(raw) && Number.isSafeInteger(parsed) ? parsed : 0;
     if (!this.active()) return;
     const { seen } = await plansRepository.seenIntros();
     if (!this.active()) return;
