@@ -2,7 +2,8 @@ import { readReview, trainingE1RMRepository } from '../storage';
 import { useStudentTabsStore } from '@/features/student-tabs';
 import { registerStudentTelemetry } from '@/analytics/student-action';
 import { readEffortChoices, writeEffortChoice } from '../effort-preferences';
-import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
+import { afterEach, beforeEach, expect, jest, test as jestTest } from '@jest/globals';
+import { bind as bindEach } from 'jest-each';
 import { resetDemoBackend, demoResponse } from '@/demo/backend';
 import { buildDemoSeed, offsetDate } from '@/demo/seed';
 import { writeDailyWeight } from '@/features/settings/daily-weight';
@@ -98,6 +99,22 @@ let servedPlan: PlanDetail;
 let failCompletion = false;
 const initialAppState = AppState.currentState;
 
+// Jest reports timeouts without stopping the test. Let its act and finally blocks finish before teardown.
+let endingTest = false;
+let runningTest: Promise<unknown> | void;
+function test(name: string, run: () => Promise<unknown> | void, timeout?: number) {
+  jestTest(name, () => {
+    endingTest = false;
+    runningTest = run();
+    return runningTest;
+  }, timeout);
+}
+test.each = bindEach(test) as typeof jestTest.each;
+afterEach(async () => {
+  endingTest = true;
+  await Promise.allSettled([runningTest]);
+});
+
 beforeEach(() => {
   jest.mocked(authenticatedRequest).mockClear();
   setLocaleOverride('en');
@@ -147,6 +164,7 @@ const waitForWorkout = async (ready: () => boolean) => {
   }
 };
 const renderWorkout = async () => {
+  if (endingTest) throw new Error('Test already ended');
   await act(async () => { renderer = create(<QueryClientProvider client={client}><TodayWorkoutView /></QueryClientProvider>); });
 };
 const mount = async () => {
@@ -165,6 +183,7 @@ const tapFinish = async () => {
 };
 const copy = () => renderer.root.findAllByType(Text).map(node => [node.props.children].flat().join(''));
 const press = async (label: string) => {
+  if (endingTest) throw new Error('Test already ended');
   await act(async () => { renderer.root.findAll(node => node.props.onPress && node.props.accessibilityLabel === label)[0].props.onPress(); });
 };
 afterEach(async () => {
@@ -5899,10 +5918,10 @@ test.each(['receipt', 'server list'])('136R5 a clip copied across the sync finds
   expect(logBodies()).toEqual([]);
 });
 
-const warmupPlan = (name = '90/90 呼吸'): PlanDetail => {
+const warmupPlan = (name = '90/90 呼吸', setCount = 14): PlanDetail => {
   const day = plan.days[0];
   const lift = day.exercises[0];
-  const sets = Array.from({ length: 14 }, (_, index) => ({
+  const sets = Array.from({ length: setCount }, (_, index) => ({
     ...lift.sets[0], id: lift.sets[0].id.slice(0, -2) + String(index).padStart(2, '0'), set_number: index + 1,
   }));
   return {
@@ -5948,41 +5967,48 @@ test('139 finishing offline turns the entry green without changing 0/14, rest or
   expect(warmupModal()).toBeUndefined();
 });
 
-test('139 offline restart keeps green through a stale plan and retries on refresh, foreground and reconnect', async () => {
-  servedPlan = warmupPlan();
-  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
-  let attempts = 0;
-  let offline = true;
-  const receipt = { warmup: { keys: ['a'], done_at: plan.created_at }, warmup_contents: servedPlan.warmup_contents };
-  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
-    if (path !== warmupPath) return original(path, options);
-    attempts++;
-    if (offline) throw new Error('offline');
-    return receipt as never;
-  });
+const warmupAttempts = () => jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path === warmupPath).length;
+const expectWarmupGreen = () => expect(control('pre-warmup-entry').props.accessibilityLabel).toBe('Warm-up, 1 item, completed');
+
+test('139 offline restart keeps green through a stale plan and retries on refresh and foreground', async () => {
+  servedPlan = warmupPlan(undefined, 1);
+  failCompletion = true;
   await mount();
   await press('Warm-up, 1 item');
   await press('Finish warm-up');
-  expect(attempts).toBe(1);
+  expect(warmupAttempts()).toBe(1);
   const cached = await readWorkoutSnapshot(studentId);
   expect(cached?.plan.warmup_contents).toEqual(servedPlan.warmup_contents);
   act(() => renderer.unmount());
   client.clear();
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
-  const network = jest.mocked(NetInfo.addEventListener).mockClear();
   const listeners = jest.spyOn(AppState, 'addEventListener');
   await mount();
-  const expectGreen = () => expect(control('pre-warmup-entry').props.accessibilityLabel).toBe('Warm-up, 1 item, completed');
-  expectGreen();
-  const afterRestart = attempts;
+  expectWarmupGreen();
+  const afterRestart = warmupAttempts();
   expect(afterRestart).toBeGreaterThan(1);
   await act(async () => { await client.refetchQueries({ queryKey: planKeys.detail(plan.id) }); });
-  expectGreen();
-  expect(attempts).toBeGreaterThan(afterRestart);
-  const afterRefresh = attempts;
+  expectWarmupGreen();
+  expect(warmupAttempts()).toBeGreaterThan(afterRestart);
+  const afterRefresh = warmupAttempts();
   await act(async () => { listeners.mock.calls.filter(([event]) => event === 'change').forEach(([, fn]) => fn('active')); });
-  expect(attempts).toBeGreaterThan(afterRefresh);
-  const beforeConnect = attempts;
+  expect(warmupAttempts()).toBeGreaterThan(afterRefresh);
+});
+
+test('139 reconnect sends a pending warm-up once and keeps green through a late GET and offline restart', async () => {
+  servedPlan = warmupPlan(undefined, 1);
+  await AsyncStorage.setItem('training.pre-warmup.v1.' + studentId, JSON.stringify([servedPlan.days[0]]));
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  let offline = true;
+  const receipt = { warmup: { keys: ['a'], done_at: plan.created_at }, warmup_contents: servedPlan.warmup_contents };
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path !== warmupPath) return original(path, options);
+    if (offline) throw new Error('offline');
+    return receipt as never;
+  });
+  const network = jest.mocked(NetInfo.addEventListener).mockClear();
+  await mount();
+  const beforeConnect = warmupAttempts();
   const connect = async (online: boolean) => act(async () => {
     network.mock.calls.forEach(([fn]) => fn({ type: online ? 'wifi' : 'none', isConnected: online,
       isInternetReachable: online, details: null } as Parameters<typeof fn>[0]));
@@ -5991,8 +6017,8 @@ test('139 offline restart keeps green through a stale plan and retries on refres
   offline = false;
   await connect(true);
   await connect(true);
-  expect(attempts).toBe(beforeConnect + 1);
-  expectGreen();
+  expect(warmupAttempts()).toBe(beforeConnect + 1);
+  expectWarmupGreen();
   // A GET started before the POST can arrive late, with the original null done_at.
   await act(async () => {
     await client.refetchQueries({ queryKey: planKeys.detail(plan.id) });
@@ -6004,8 +6030,8 @@ test('139 offline restart keeps green through a stale plan and retries on refres
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   jest.mocked(authenticatedRequest).mockRejectedValue(new Error('offline'));
   await mount();
-  expectGreen();
-  expect(attempts).toBe(beforeConnect + 1);
+  expectWarmupGreen();
+  expect(warmupAttempts()).toBe(beforeConnect + 1);
 });
 
 test('139 unchanged updated_at refreshes upcoming content, preserves frozen days and follows rebuilt IDs', async () => {
