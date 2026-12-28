@@ -22,6 +22,7 @@ import { videosRepository } from '@/api/domains/videos';
 import { bodyWeightsRepository } from '@/api/domains/body-weights';
 import { localDay } from '@/domain/coach/detail-week';
 import { offsetDate } from '../seed';
+import { trainingDateTargets, trainingWeekStrip } from '@/domain/plan/week-strip';
 import { preTrainingWarmup } from '@/features/training/pre-training-warmup';
 import { cursorDay, recommendedDate } from '@/domain/plan/sequence';
 import { memoryStorage } from '../memory-storage';
@@ -283,7 +284,7 @@ test('student unbind protects the currently accepted relationship and rejects st
   await expect(accountRepository.unbind(binding.id)).rejects.toMatchObject(conflict);
 });
 
-test.each(['2026-12-21', '2026-12-23', '2026-12-27'])('132 demo on %s starts Wednesday and moves days across plan weeks without fetch', async today => {
+test.each(['2026-12-28', '2027-01-02'])('143 demo on %s lets a late athlete catch up and shift the rest without fetch', async today => {
   const flag = process.env.EXPO_PUBLIC_DEMO_WEEK_DATES;
   try {
     process.env.EXPO_PUBLIC_DEMO_WEEK_DATES = '1';
@@ -291,28 +292,29 @@ test.each(['2026-12-21', '2026-12-23', '2026-12-27'])('132 demo on %s starts Wed
     await useSessionStore.getState().bootstrap();
     const student = useSessionStore.getState().user!.id;
     const plan = await plansRepository.detail((await plansRepository.list(student)).plans[0].id);
-    expect(plan.start_date).toBe('2026-12-09');
-    expect(plan.date_window?.from).toBe('2026-12-21');
-    expect(plan.days.filter(day => day.completed_at).slice(-2).map(day => recommendedDate(plan, day)))
-      .toEqual(['2026-12-19', '2026-12-20']);
+    expect(plan.plan_weeks).toBe(4);
+    expect(plan.days).toHaveLength(12);
+    expect(plan.date_window).toEqual({ from: offsetDate(today, -19), to: null });
+    const done = plan.days.filter(day => day.completed_at);
+    expect(done).toHaveLength(3);
+    expect(done[2].coach_date).toBe(offsetDate(today, -16));
+    expect(recommendedDate(plan, done[2])).toBe(offsetDate(today, -1));
+    expect(done[2].completed_at).toContain(offsetDate(today, -1));
     const pending = plan.days.filter(day => !day.completed_at);
-    expect(pending.slice(0, 7).map(day => recommendedDate(plan, day))).toEqual([
-      '2026-12-22', '2026-12-23', '2026-12-25', '2026-12-27', '2026-12-30', '2027-01-01', '2027-01-03',
-    ]);
-    const changes = pending.slice(0, 2).map((day, index) => ({
-      day_id: day.id, week: day.week_number, ordinal: index ? 1 : 3, from_date: recommendedDate(plan, day),
-      to_date: index ? '2026-12-24' : '2026-12-23', coach_date: recommendedDate(plan, day),
-    }));
+    expect(pending.map(day => recommendedDate(plan, day))).toEqual(
+      [-12, -10, -9, -5, -3, -2, 2, 4, 5].map(n => offsetDate(today, n)));
+    const changes = trainingDateTargets(trainingWeekStrip(plan, null, today), pending[0].id, true).moves.get(today)!;
+    expect(changes).toHaveLength(9);
     const result = await plansRepository.updateTrainingDates(plan.id, changes);
     expect(result.days).toHaveLength(plan.days.length);
     expect(result.date_window).toEqual(plan.date_window);
     await expect(plansRepository.updateTrainingDates(plan.id, changes)).resolves.toEqual(result);
-    await expect(plansRepository.updateTrainingDates(plan.id, [{ ...changes[0], to_date: '2026-12-26' }]))
+    await expect(plansRepository.updateTrainingDates(plan.id, [{ ...changes[0], to_date: offsetDate(today, 1) }]))
       .rejects.toMatchObject({ status: 409 });
     const fresh = await plansRepository.detail(plan.id);
-    expect(fresh.days.find(day => day.id === pending[1].id)).toMatchObject({ coach_date: '2026-12-23', shifted_to_date: '2026-12-24' });
+    expect(fresh.days.find(day => day.id === pending[1].id)).toMatchObject({ coach_date: offsetDate(today, -10), shifted_to_date: offsetDate(today, 2) });
     await plansRepository.acknowledgeWeekDates();
-    expect(await plansRepository.seenIntros()).toEqual({ seen: ['student_week_dates'] });
+    expect(await plansRepository.seenIntros()).toEqual({ seen: ['student_date_calendar'] });
     expect(global.fetch).not.toHaveBeenCalled();
   } finally {
     if (flag === undefined) delete process.env.EXPO_PUBLIC_DEMO_WEEK_DATES;

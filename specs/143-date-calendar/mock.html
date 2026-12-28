@@ -157,6 +157,9 @@ html,body{height:100%}body{padding:26px 30px}
 .toast{z-index:7}
 @media(max-width:760px){.top h1{display:none}.seg button,#reset{white-space:nowrap}}
 @media(prefers-reduced-motion:reduce){.cal,.veil,.cal .d.land .c{animation-duration:.01s}}
+.cal .d .c{grid-template-rows:auto;line-height:1}.cal .d.td .c,.cal .d.mo .c{align-content:center;row-gap:2px;font-size:16px}
+.cal .d.td .c::before,.cal .d.mo .c::after{position:static;font:600 10px/1 var(--sans);letter-spacing:0}.cal .d.td .c::before{content:"今天";order:2;color:var(--gt)}.cal .d.mo .c::after{order:-1}.cal .d.mo .c .tick,.cal .d.td .c .tick{position:absolute}
+.ph{overflow:clip!important}.cal h3{display:flex;align-items:center;height:40px;margin-top:-4px!important;margin-bottom:10px!important;font-size:17px!important;white-space:nowrap;margin-right:4px!important}.cal .rs{all:unset;box-sizing:border-box;margin-left:auto;display:flex;align-items:center;gap:5px;height:40px;padding:0 16px 0 12px;border-radius:99px;background:var(--gs);color:var(--gt);font-size:16px;font-weight:600;cursor:pointer;position:relative}.cal .rs::after{content:"";position:absolute;inset:-3px -2px}.cal .rs svg{width:18px;height:18px;stroke-width:2.2}.cal .rs:focus-visible{outline:2px solid var(--g5);outline-offset:2px}
 </style></head><body>
 <div class="top"><h1>长按选日期</h1><div class="seg" id="seg"></div><button id="reset">重来</button></div>
 <div class="stage"><div class="ph" id="L"></div></div>
@@ -179,7 +182,7 @@ const lastPage=()=>pg(Math.max(...DAYS.map(d=>S.m[d.id])));
 const num=a=>{const d=new Date(Date.UTC(2026,11,7+a));return[d.getUTCMonth()+1,d.getUTCDate()]};
 const md=a=>num(a).join('/'),dd=a=>wd(a)+' '+md(a);
 const coach=()=>Object.fromEntries(DAYS.map(d=>[d.id,MOVED[d.id]??d.c]));
-const fresh=()=>({page:1,sel:CUR,cal:null,pick:null,tab:0,m:coach(),pend:null,note:'',msgs:[]});
+const fresh=()=>({page:1,sel:CUR,cal:null,pick:null,base:null,tab:0,m:coach(),pend:null,note:'',msgs:[]});
 let S=fresh(),sent=coach(),timer,hold,arm=null,drag=null,swipe=null,hit=[];
 const at=a=>DAYS.find(d=>S.m[d.id]===a),diff=(a,b)=>DAYS.filter(d=>a[d.id]!==b[d.id]).map(d=>d.id);
 /* 放到空日子：没练的按先后重新落位。放到有训练的日子：从那天起往后挤，碰到休息日为止。先后始终不变 */
@@ -196,27 +199,30 @@ const strip=()=>`<div class="strip"><div class="ar ${S.page?'':'no'}" data-go="-
 const train=()=>{const d=day(S.sel),cur=d.id===CUR,x=E[d.k];
  return sb+`<div class="nav"><div class="lt"><span class="wk">W${d.n}</span><span class="pill">整个周期 ›</span></div></div><div class="sub">新计划 · 共 4 周</div>${strip()}<div class="tt">${cur?'今天':d.id} · ${x.length} 个动作</div><div class="exs ${d.done?'done-day':''}">`+x.map((e,i)=>e[3]?`<div class="g a"><div class="gh">${e[0]}<em>0/${e[3]}</em><u></u></div><div class="add">+ 加热身组</div><div class="card">${[1,2,3].map(n=>`<div class="sr"><i>${n}</i><span>${e[1]} <small>kg</small></span><span>× ${e[2]}</span><span>RPE —</span><svg viewBox="0 0 24 24"><rect x="2" y="6" width="13" height="12" rx="3"/><path d="M15 11l6-4v10l-6-4z"/></svg></div>`).join('')}</div><div class="add">+ 加一组</div></div>`:`<div class="g"><div class="gh">${e[0]}<em>0/3</em><u></u></div><p><span>${e[1]}</span><span>${e[2]}</span></p></div>`).join('')+'</div>'+(cur?`<div class="rest"><svg viewBox="0 0 24 24"><circle cx="12" cy="13.5" r="7.5"/><path d="M12 13.5V9.5M9.5 3h5"/></svg>3:00</div><div class="dock"><div class="fin"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/></svg>完成今日训练<small>0/12</small></div></div>`:'')+calendar()+S.note+tabs(0)};
 /* 选中的那天一定落在点的日期。自动顺延开着，后面没练的往后挪同样天数；关着，只挤开挡路的。先后始终不变 */
-const pickPlace=(id,to)=>{const o=at(to);if(to<FROM||to>END||to===S.m[id]||o?.done)return null;const f=DAYS.filter(d=>!d.done),i=f.findIndex(d=>d.id===id);if(i>0&&to<=S.m[f[i-1].id])return null;
- const m={...S.m,[id]:to},n=f[i+1],dn=new Set(DAYS.filter(d=>d.done).map(d=>S.m[d.id])),by=to-S.m[id];if(!n||(MODE==='all'?by<0:to<S.m[n.id]))return m;let c=to;
- for(const x of f.slice(i+1)){let t=MODE==='all'?S.m[x.id]+by:Math.max(S.m[x.id],c+1);while(t<=c||dn.has(t))t++;m[x.id]=c=t}return c<=END?m:null};
+const base=()=>S.base||S.m;
+const coachMap=()=>{const m={...S.m},dn=new Set(DAYS.filter(d=>d.done).map(d=>S.m[d.id]));let c=-1;for(const d of DAYS.filter(d=>!d.done)){let t=Math.max(d.c,c+1);while(dn.has(t))t++;m[d.id]=c=t}return m};
+const pickPlace=(id,to)=>{const M=base(),o=DAYS.find(d=>M[d.id]===to);if(to<FROM||to>END||to===M[id]||o?.done)return null;const f=DAYS.filter(d=>!d.done),i=f.findIndex(d=>d.id===id);if(i>0&&to<=M[f[i-1].id])return null;
+ const m={...M,[id]:to},n=f[i+1],dn=new Set(DAYS.filter(d=>d.done).map(d=>M[d.id])),by=to-M[id];if(!n||(MODE==='all'?by<0:to<M[n.id]))return m;let c=to;
+ for(const x of f.slice(i+1)){let t=MODE==='all'?M[x.id]+by:Math.max(M[x.id],c+1);while(t<=c||dn.has(t))t++;m[x.id]=c=t}return c<=END?m:null};
 let fromMap=null,calA=0;
 /* 往前最多 3 周（到计划开始那周为止），往后至少 4 周并盖到今天之后三周；一屏放 9 行，更多就滚动 */
 const calTop=()=>Math.max(pg(FROM),S.page-3);
-const calendar=()=>{if(!S.cal)return'';const p0=calTop(),p1=Math.max(S.page+4,pg(TODAY)+3),src=day(S.cal),m=S.pick!=null?pickPlace(S.cal,S.pick):S.m,on=a=>DAYS.find(d=>m[d.id]===a);let h='';
- for(let p=p0;p<=p1;p++)h+='<div class="rw" data-w="'+p+'">'+[0,1,2,3,4,5,6].map(i=>{const a=p*7+i,d=on(a),[mo,da]=num(a),ok=a===S.m[S.cal]||!!pickPlace(S.cal,a),nw=S.pick!=null&&d&&S.m[d.id]!==a;
-  return`<div class="d ${d?'tr':''} ${d?.done?'dn':''} ${ok?'':'no'} ${m[S.cal]===a?'src':''} ${a===TODAY?'td':''} ${da===1?'mo':''} ${nw?'mv':''} ${S.pick!=null&&!d&&at(a)?'was':''}" data-p="${a}" ${ok?'data-ok':''}><div class="c" data-mo="${mo}月">${da}${d?.done?tick:''}</div></div>`}).join('')+'</div>';
- return`<div class="veil" data-close></div><div class="cal"><h3>${src.id}<span>${dd(S.m[S.cal])}</span>${S.pick!=null?`<i>→ ${dd(S.pick)}</i>`:''}</h3><div class="hd">${W.map(w=>`<span>${w}</span>`).join('')}</div><div class="sc" style="max-height:450px">${h}</div><button class="sw" role="switch" aria-checked="${MODE==='all'}" data-auto>自动顺延<u></u></button><div class="bt"><button class="cx" data-close>取消</button><button class="ok" data-confirm ${S.pick==null?'disabled':''}>确定</button></div></div>`};
+const calendar=()=>{if(!S.cal)return'';const p0=calTop(),p1=Math.max(S.page+4,pg(TODAY)+3),src=day(S.cal),m=shown(),ch=diff(S.m,m).length>0,on=a=>DAYS.find(d=>m[d.id]===a);let h='';
+ for(let p=p0;p<=p1;p++)h+='<div class="rw" data-w="'+p+'">'+[0,1,2,3,4,5,6].map(i=>{const a=p*7+i,d=on(a),[mo,da]=num(a),ok=a===base()[S.cal]||!!pickPlace(S.cal,a),nw=d&&S.m[d.id]!==a;
+  return`<div class="d ${d?'tr':''} ${d?.done?'dn':''} ${ok?'':'no'} ${m[S.cal]===a?'src':''} ${a===TODAY?'td':''} ${da===1?'mo':''} ${nw?'mv':''} ${ch&&!d&&at(a)?'was':''}" data-p="${a}" ${ok?'data-ok':''}><div class="c" data-mo="${mo}月">${da}${d?.done?tick:''}</div></div>`}).join('')+'</div>';
+ return`<div class="veil" data-close></div><div class="cal"><h3>${src.id}<span>${m[S.cal]!==S.m[S.cal]?md(S.m[S.cal]):dd(S.m[S.cal])}</span>${m[S.cal]!==S.m[S.cal]?`<i>→ ${dd(m[S.cal])}</i>`:''}${diff(m,coachMap()).length?'<button class="rs" data-restore><svg viewBox="0 0 24 24"><path d="M4 10h10a5.5 5.5 0 010 11h-4M4 10l5-5M4 10l5 5"/></svg>恢复</button>':''}</h3><div class="hd">${W.map(w=>`<span>${w}</span>`).join('')}</div><div class="sc" style="max-height:450px">${h}</div><button class="sw" role="switch" aria-checked="${MODE==='all'}" data-auto>自动顺延<u></u></button><div class="bt"><button class="cx" data-close>取消</button><button class="ok" data-confirm ${ch?'':'disabled'}>确定</button></div></div>`};
 const seat=a=>{const c=L.querySelector('.cal'),st=L.querySelector('.strip');if(!c)return;c.style.top=Math.max(50,st.offsetTop-44-(S.page-calTop())*56)+'px';const e=st.querySelector(`.d[data-a="${a}"]`);if(!e)return;const x=e.getBoundingClientRect(),y=c.parentElement.getBoundingClientRect();c.style.setProperty('--px',x.left+x.width/2-y.left-16+'px')};
 /* 按在没练的训练日上就挪它；按在别处就挪正在看的那练，或下一练 */
-const openCal=a=>{if(S.pend)flush();const f=DAYS.filter(d=>!d.done),on=at(a),id=(on&&!on.done?on:f.find(d=>d.id===S.sel&&pg(S.m[d.id])===S.page)||f.find(d=>pg(S.m[d.id])===S.page)||f[0])?.id;if(!id)return;S.sel=id;S.cal=id;fromMap=null;navigator.vibrate?.(15);S.pick=null;calA=a;phone();seat(a);const sc=L.querySelector('.cal .sc'),w=sc.querySelector(`[data-w="${S.page}"]`);if(w.offsetTop+56>sc.offsetTop+sc.clientHeight)sc.scrollTop=1e4};
-const shown=()=>S.pick!=null?pickPlace(S.cal,S.pick)||S.m:{...S.m};
+const openCal=a=>{if(S.pend)flush();const f=DAYS.filter(d=>!d.done),on=at(a),id=(on&&!on.done?on:f.find(d=>d.id===S.sel&&pg(S.m[d.id])===S.page)||f.find(d=>pg(S.m[d.id])===S.page)||f[0])?.id;if(!id)return;S.sel=id;S.cal=id;fromMap=null;navigator.vibrate?.(15);S.pick=null;S.base=null;clearTimeout(timer);S.note='';calA=a;phone();seat(a);const sc=L.querySelector('.cal .sc'),w=sc.querySelector(`[data-w="${S.page}"]`);if(w.offsetTop+56>sc.offsetTop+sc.clientHeight)sc.scrollTop=1e4};
+const shown=()=>S.pick!=null?pickPlace(S.cal,S.pick)||base():{...base()};
+const restore=()=>{const m0=shown();S.base=coachMap();S.pick=null;repaint(m0)};
 const auto=()=>{const m0=shown();MODE=MODE==='all'?'min':'all';if(S.pick!=null&&!pickPlace(S.cal,S.pick))S.pick=null;repaint(m0);const w=L.querySelector('.sw'),v=MODE==='all';w.setAttribute('aria-checked',!v);w.querySelector('u').getBoundingClientRect();requestAnimationFrame(()=>w.setAttribute('aria-checked',v))};
-const pick=to=>{const m0=shown();S.pick=to===S.m[S.cal]?null:to;repaint(m0)};
+const pick=to=>{const m0=shown();S.pick=to===base()[S.cal]?null:to;repaint(m0)};
 const repaint=m0=>{const top=L.querySelector('.cal .sc').scrollTop;phone();seat(calA);L.querySelectorAll('.cal,.veil').forEach(e=>e.style.animation='none');L.querySelector('.veil').style.background='rgb(17 24 39/22%)';L.querySelector('.cal .sc').scrollTop=top;slide(m0,shown())};
 const slide=(m0,m1)=>{if(matchMedia('(prefers-reduced-motion:reduce)').matches)return;const sc=L.querySelector('.cal .sc'),b=sc.getBoundingClientRect(),cell=a=>sc.querySelector(`.d[data-p="${a}"]`),pos=e=>{const q=e.querySelector('.c').getBoundingClientRect();return[q.left-b.left,q.top-b.top+sc.scrollTop]};
  const mv=DAYS.filter(d=>m0[d.id]!==m1[d.id]).sort((x,y)=>(y.id===S.cal)-(x.id===S.cal));mv.forEach((d,i)=>{const A=cell(m0[d.id]),B=cell(m1[d.id]);if(!A||!B)return;const[x0,y0]=pos(A),[x1,y1]=pos(B),g=document.createElement('div');g.className='gf'+(d.id===S.cal?' me':'');g.textContent=num(m0[d.id])[1];g.style.left=x0+'px';g.style.top=y0+'px';B.classList.add('wait');sc.append(g);
   const an=g.animate([{transform:'none'},{transform:`translate(${x1-x0}px,${y1-y0}px)`}],{duration:i?340:380,delay:i?260+i*110:0,easing:'cubic-bezier(.45,.05,.2,1)',fill:'both'});an.onfinish=()=>{g.remove();B.classList.remove('wait');B.classList.add('land')}})};
-const confirmPick=()=>{const m=S.pick!=null&&pickPlace(S.cal,S.pick);if(!m)return;const id=S.cal;drag0={home:S.page};S.cal=null;S.pick=null;change(id,0,m);phone()};
+const confirmPick=()=>{const m=shown();if(!diff(S.m,m).length)return;const id=S.cal;drag0={home:S.page};S.cal=null;S.pick=null;S.base=null;change(id,0,m);phone()};
 const chat=()=>sb+'<div class="ch"><div class="av">陈</div><div><b>陈教练</b><small>反馈、留言和计划通知都在这里</small></div></div><div class="ms"><div class="tm">昨天 21:40</div><div class="co">深蹲第三组很稳，下周加 2.5。</div><div class="me">收到。</div>'+(S.msgs.length?'<div class="tm">今天 13:26</div>':'')+S.msgs.map(t=>`<div class="me">${t}</div>`).join('')+'</div><div class="inp"><i>+</i><span>发消息给陈教练</span></div>'+tabs(1);
 const phone=()=>{const y=L.querySelector('.exs')?.scrollTop||0;L.innerHTML=S.tab===1?chat():S.tab?sb+'<div class="empty"></div>'+tabs(S.tab):train();const e=L.querySelector('.exs');if(e)e.scrollTop=y;const ms=L.querySelector('.ms');if(ms)ms.scrollTop=1e5};
 const web=()=>{},fit=()=>{};
@@ -224,11 +230,11 @@ const pill=(t,u,st)=>`<div class="toast ${st?'st':''}"><span>${t}</span>${u?'<a 
 const rel=(a,b)=>(pg(b)>pg(a)?'下':pg(b)<pg(a)?'上':'')+wd(b);
 const slid=(from,to)=>{const ids=diff(from,to),b=to[ids[0]]-from[ids[0]],f=DAYS.filter(d=>!d.done);return ids.length>2&&b>0&&ids.every(i=>to[i]-from[i]===b)&&f.slice(f.findIndex(d=>d.id===ids[0])).length===ids.length?b:0};
 const flush=()=>{clearTimeout(timer);const p=S.pend;if(!p)return;S.pend=null;const ids=diff(p.from,S.m),ns=new Set(ids.map(i=>day(i).n)),one=ns.size===1;
- const by=slid(p.from,S.m);S.msgs.push(by?`我调整了训练日期\n${ids[0]} ${dd(p.from[ids[0]])} → ${dd(S.m[ids[0]])}\n后面的训练一起顺延 ${by} 天`:ids.length>2?`我调整了训练日期\n${ids[0]} ${dd(p.from[ids[0]])} → ${dd(S.m[ids[0]])}\n后面 ${ids.length-1} 练跟着往后挪了`:`我调整了${one?` W${[...ns][0]} 的`:''}训练日期\n`+ids.map(i=>`${one?day(i).k:i} ${dd(p.from[i])} → ${dd(S.m[i])}`).join('\n'));
+ const by=slid(p.from,S.m);S.msgs.push(!diff(S.m,coachMap()).length?'我把训练日期改回原来排的了':by?`我调整了训练日期\n${ids[0]} ${dd(p.from[ids[0]])} → ${dd(S.m[ids[0]])}\n后面的训练一起顺延 ${by} 天`:ids.length>2?`我调整了训练日期\n${ids[0]} ${dd(p.from[ids[0]])} → ${dd(S.m[ids[0]])}\n后面 ${ids.length-1} 练跟着往后挪了`:`我调整了${one?` W${[...ns][0]} 的`:''}训练日期\n`+ids.map(i=>`${one?day(i).k:i} ${dd(p.from[i])} → ${dd(S.m[i])}`).join('\n'));
  sent={...S.m};hit=ids;web();hit=[];S.note=pill('✓ 已告诉陈教练');timer=setTimeout(()=>{S.note='';phone()},1800)};
 const change=(id,to,map)=>{clearTimeout(timer);const had=!!S.pend;S.pend??={from:{...S.m},page:drag0.home,sel:S.sel};S.m=map||place(id,to);S.sel=id;S.page=pg(S.m[id]);const ids=diff(S.pend.from,S.m);
  if(!ids.length){S.pend=null;S.note='';return}
- const by=slid(S.pend.from,S.m);S.note=pill(by?`已顺延 ${by} 天`:ids.length>1?`已调整 ${ids.length} 天`:`${wd(S.pend.from[ids[0]])} → ${rel(S.pend.from[ids[0]],S.m[ids[0]])}`,1,had);wait()};
+ const by=slid(S.pend.from,S.m);S.note=pill(!diff(S.m,coachMap()).length?'已恢复原来的日期':by?`已顺延 ${by} 天`:ids.length>1?`已调整 ${ids.length} 天`:`${wd(S.pend.from[ids[0]])} → ${rel(S.pend.from[ids[0]],S.m[ids[0]])}`,1,had);wait()};
 const wait=()=>{clearTimeout(timer);if(S.pend)timer=setTimeout(()=>{flush();phone()},5000);else if(S.note)timer=setTimeout(()=>{S.note='';phone()},900)};
 const go=n=>{const t=S.page+n;if(t<0||t>lastPage())return;if(S.pend)flush();S.page=t;const on=DAYS.filter(d=>pg(S.m[d.id])===t);S.sel=(on.find(d=>d.id===CUR)||on.find(d=>!d.done)||on[0])?.id??S.sel;phone()};
 let drag0={home:1};
@@ -241,7 +247,7 @@ addEventListener('pointerup',e=>{if(!e.isPrimary)return;clearTimeout(hold);if(sw
 addEventListener('pointercancel',()=>{clearTimeout(hold);arm=swipe=null;wait();phone()});
 L.addEventListener('click',e=>{const q=s=>e.target.closest(s);
  if(q('[data-undo]')){clearTimeout(timer);S.m={...S.pend.from};S.page=S.pend.page;S.sel=S.pend.sel;S.pend=null;S.note='';return phone()}
- if(q('[data-confirm]'))return confirmPick();if(q('[data-auto]'))return auto();if(q('[data-close]')){S.cal=null;S.pick=null;phone();return}const k=q('.cal .d');if(k){if('ok'in k.dataset)pick(+k.dataset.p);return}
+ if(q('[data-confirm]'))return confirmPick();if(q('[data-auto]'))return auto();if(q('[data-restore]'))return restore();if(q('[data-close]')){S.cal=null;S.pick=null;S.base=null;phone();return}const k=q('.cal .d');if(k){if('ok'in k.dataset)pick(+k.dataset.p);return}
  const a=q('[data-go]');if(a)return go(+a.dataset.go);
  const t=q('[data-tab]');if(t){if(S.pend)flush();S.tab=+t.dataset.tab;phone()}});
 L.addEventListener('contextmenu',e=>e.preventDefault());

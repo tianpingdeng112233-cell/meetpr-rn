@@ -209,7 +209,7 @@ function NavigationLayout({ children, covered }: PropsWithChildren<{ covered: bo
     const session = weekDatesFor(owner, client);
     void session.restore();
     const listener = AppState.addEventListener('change', state => {
-      if (state === 'background') void session.flush();
+      if (state === 'background') void session.background();
     });
     return () => listener.remove();
   }, [client, owner]);

@@ -22,6 +22,8 @@ import { StartupOverlayContext } from '@/navigation/startup-overlay';
 import { bindKeys } from '@/api/domains/bind';
 import { VideoPlayback } from '../video-upload/VideoPlayback';
 import { AllDayBody } from '../AllDayBody';
+import { trainingWeekStrip } from '@/domain/plan/week-strip';
+import { TrainingDateCalendar } from '../TrainingDateCalendar';
 import { TrainingWeekStrip } from '../TrainingWeekStrip';
 import { resumePlanNotices } from '../use-plan-notice';
 import { RestTimer, type RestTimerHandle } from '../RestTimer';
@@ -30,7 +32,7 @@ import { planKeys, type PlanDetail } from '@/api/domains/plans';
 import { setLocaleOverride, t } from '@/i18n';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFocusEffect } from 'expo-router';
-import { AccessibilityInfo, Alert, AppState, Modal, ScrollView, Text, View } from 'react-native';
+import { AccessibilityInfo, Alert, Animated, AppState, Modal, ScrollView, Text, View } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { FinishWorkoutButton } from '../FinishWorkoutButton';
 import { resetVideoUploadStoreForTests, useVideoUploadStore } from '../video-upload/store';
@@ -39,6 +41,7 @@ import { VideoAttachmentControls } from '../video-upload/VideoAttachmentControls
 import { BodyWeightSheet } from '@/features/history/BodyWeightSheet';
 import { writeDailyWeight } from '@/features/settings/daily-weight';
 import { CameraRecorder } from '../video-upload/CameraRecorder';
+import { Toast, dismissToast } from '@/design/Toast';
 import { NumberPad } from '@/design/NumberPad';
 import { AnalyticsEvent, track } from '@/analytics';
 jest.mock('react-native-safe-area-context', () => (jest.requireActual('react-native-safe-area-context/jest/mock') as { default: unknown }).default);
@@ -566,25 +569,36 @@ test('CN28 snapshot keeps old days and coach dates and the new snapshot keeps th
   expect((await readWorkoutSnapshot(studentId))?.plan).toEqual(expectedLegacyPlan(current));
 });
 
-test('132 active plan shows the introduction, accepts an accessible move and undoes it locally', async () => {
+async function waitForCalendarView(ready: () => boolean) {
+  const deadline = jest.getRealSystemTime() + 3000;
+  while (!ready() && jest.getRealSystemTime() < deadline) {
+    await act(async () => { await new Promise<void>(resolve => setImmediate(resolve)); });
+  }
+  expect(ready()).toBe(true);
+}
+
+async function mountCalendarPlan() {
+  dismissToast();
+  await act(async () => { renderer = create(<QueryClientProvider client={client}><TodayWorkoutView /><Toast /></QueryClientProvider>); });
+  await waitForCalendarView(() => renderer.root.findAllByType(TrainingWeekStrip).length === 1);
+}
+
+test('143 active plan introduces the calendar and acknowledges once', async () => {
   servedPlan = { ...plan, date_window: { from: '2026-09-01', to: null } };
   const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
   jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
     if (path === '/me/intros') return { seen: [] } as never;
-    if (path === '/me/intros/student_week_dates') return undefined as never;
+    if (path === '/me/intros/student_date_calendar') return undefined as never;
     return original(path, options);
   });
-  await mount();
-  await settle();
-  expect(copy()).toContain('You can move training days');
-  expect(copy().join(' ')).toContain('Drag to an arrow to change weeks.');
+  await mountCalendarPlan();
+  await waitForCalendarView(() => copy().includes('Got it'));
+  expect(copy()).toContain('Long press to change training dates');
+  expect(copy()).not.toContain('32');
+  expect(copy().join(' ')).toContain('Long press a date, choose another day, then tap Confirm.');
   await press('Got it');
-  await act(async () => renderer.root.findAllByProps({ testID: 'week-cell-2026-09-01' })[0]
-    .props.onAccessibilityAction({ nativeEvent: { actionName: '2026-09-02' } }));
-  expect(copy()).toContain('Tue → Wed');
-  await press('Undo');
-  expect(copy()).not.toContain('Tue → Wed');
-  expect(jest.mocked(authenticatedRequest).mock.calls.some(([path]) => path.endsWith('/training-dates'))).toBe(false);
+  expect(jest.mocked(authenticatedRequest).mock.calls.filter(([path, options]) =>
+    path === '/me/intros/student_date_calendar' && options?.method === 'PUT')).toHaveLength(1);
 });
 
 test('131 a cold PUT before the initial plan query updates both the offline snapshot and the first view', async () => {
@@ -623,22 +637,264 @@ test('132 paging through a blank week keeps the workout without adding a Back to
   expect(copy()).not.toContain('New cycle');
 });
 
+const weekCell = (date: string) => renderer.root.findByProps({ testID: 'week-cell-' + date }).props;
+const dateCell = (date: string) => renderer.root.findByProps({ testID: 'calendar-date-' + date }).props;
+const longPressDate = (date: string) => act(async () => weekCell(date).onLongPress());
+const chooseDate = (date: string) => act(async () => dateCell(date).onPress());
+const confirmDate = () => press('Confirm');
+const shifted = () => renderer.root.findByProps({ accessibilityLabel: 'Shift the rest' }).props.accessibilityState.checked;
+
+function delayedPlan(to: string | null = null) {
+  servedPlan = { ...plan, start_date: '2026-12-09', end_date: '2027-01-05', date_window: { from: '2026-12-09', to },
+    days: Array.from({ length: 12 }, (_, i) => ({
+      ...plan.days[0], id: i === 3 ? plan.days[0].id : 'training-' + i,
+      week_number: 1 + Math.floor(i / 3), day_of_week: [1, 3, 4][i % 3],
+      completed_at: i < 3 ? plan.created_at : null, shifted_to_date: i === 2 ? '2026-12-27' : null,
+    })) };
+  jest.useFakeTimers({ doNotFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'nextTick', 'queueMicrotask', 'requestAnimationFrame'] });
+  jest.setSystemTime(new Date(2026, 11, 28, 12));
+}
+
+test.each([false, true])('143 native preview moves in order, can be interrupted and respects reduced motion (%s)', async reduced => {
+  delayedPlan();
+  jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(reduced);
+  const timing = jest.spyOn(Animated, 'timing');
+  const strip = trainingWeekStrip(servedPlan, null, '2026-12-28');
+  const confirm = jest.fn();
+  await act(async () => {
+    renderer = create(<TrainingDateCalendar strip={strip} source={strip.cells[3]} session={weekDatesFor(studentId, client)}
+      timing={{ lead: 38, follow: 34, gap: 11, pause: 26, limit: 120 }} onCancel={jest.fn()} onConfirm={confirm} />);
+  });
+  await chooseDate('2026-12-28');
+  const motions = timing.mock.calls.map(call => call[1]).filter(item => item.duration === 38 || item.duration === 34);
+  expect(motions).toHaveLength(reduced ? 0 : 9);
+  if (!reduced) {
+    expect(motions[0]).toMatchObject({ delay: 0, duration: 38, useNativeDriver: true });
+    expect(motions[1].delay).toBeGreaterThan(0);
+    expect(motions[8].delay! + motions[8].duration!).toBeLessThanOrEqual(120);
+  }
+  await chooseDate('2026-12-21');
+  await confirmDate();
+  expect(confirm).toHaveBeenCalledWith([expect.objectContaining({ day_id: plan.days[0].id, to_date: '2026-12-21' }),
+    expect.objectContaining({ to_date: '2026-12-22' }), expect.objectContaining({ to_date: '2026-12-23' }),
+    expect.objectContaining({ to_date: '2026-12-24' })]);
+});
+
+test('143 long press previews both layouts, reselects, clears and confirms only the final layout before animation ends', async () => {
+  delayedPlan();
+  await mountCalendarPlan();
+  await longPressDate('2026-12-16');
+  expect(renderer.root.findByProps({ accessibilityLabel: 'W2D1 Wed 12/16' })).toBeTruthy();
+  expect(shifted()).toBe(false);
+  expect(renderer.root.findByProps({ accessibilityLabel: 'Confirm' }).props.disabled).toBe(true);
+  await chooseDate('2026-12-28');
+  expect(dateCell('2026-12-29').accessibilityLabel).toContain('W2D2');
+  expect(dateCell('2027-01-05').accessibilityLabel).toContain('W4D3');
+  await press('Shift the rest');
+  expect(dateCell('2026-12-30').accessibilityLabel).toContain('W2D2');
+  expect(dateCell('2027-01-14').accessibilityLabel).toContain('W4D3');
+  expect(renderer.root.findByProps({ accessibilityLabel: 'W2D1 12/16 → Mon 12/28' })).toBeTruthy();
+  await chooseDate('2026-12-26');
+  expect(dateCell('2026-12-26').accessibilityState.selected).toBe(true);
+  await chooseDate('2026-12-16');
+  expect(renderer.root.findByProps({ accessibilityLabel: 'Confirm' }).props.disabled).toBe(true);
+  expect(dateCell('2026-12-18').accessibilityLabel).toContain('W2D2');
+  expect(weekDatesFor(studentId, client).state.getState().pending).toHaveLength(0);
+  await chooseDate('2026-12-28');
+  await confirmDate();
+  await waitForCalendarView(() => renderer.root.findAllByProps({ testID: 'week-cell-2026-12-28' }).length > 0);
+  expect(weekCell('2026-12-28').accessibilityState.selected).toBe(true);
+  expect(copy()).toContain('Shifted by 12 days');
+  expect(weekDatesFor(studentId, client).state.getState().undoable?.changes.at(-1)?.to_date).toBe('2027-01-14');
+  await press('Undo');
+  await waitForCalendarView(() => renderer.root.findAllByProps({ testID: 'week-cell-2026-12-16' }).length > 0);
+  expect(weekCell('2026-12-16').accessibilityState.selected).toBe(true);
+});
+
+test('143 returning to the original date announces the unchanged heading, and a new plan dismisses the calendar', async () => {
+  delayedPlan();
+  const announcement = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {});
+  await mountCalendarPlan();
+  await longPressDate('2026-12-16');
+  await chooseDate('2026-12-28');
+  expect(announcement).toHaveBeenLastCalledWith('W2D1 12/16 → Mon 12/28');
+  await chooseDate('2026-12-16');
+  expect(announcement).toHaveBeenLastCalledWith('W2D1 Wed 12/16');
+  await chooseDate('2026-12-28');
+  currentPlanID = upcoming.id;
+  await act(async () => { await client.refetchQueries({ queryKey: planKeys.handoff(studentId) }); });
+  await waitForCalendarView(() => !copy().includes('Shift the rest'));
+  expect(weekDatesFor(studentId, client).state.getState().pending).toHaveLength(0);
+});
+
+test('143 the initial scroll waits for the date rows, then preserves a later choice when the heading grows', async () => {
+  delayedPlan();
+  await mountCalendarPlan();
+  await longPressDate('2026-12-16');
+  const grid = renderer.root.findByType(TrainingDateCalendar).findByType(ScrollView);
+  const scroll = jest.spyOn(grid.instance, 'scrollTo').mockClear();
+  const layout = (height: number) => act(() => grid.props.onLayout({ nativeEvent: { layout: { width: 328, height } } }));
+  layout(90);
+  expect(scroll).not.toHaveBeenCalled();
+  act(() => grid.props.onContentSizeChange(328, 392));
+  expect(scroll).toHaveBeenCalledWith({ y: 28, animated: false });
+  await chooseDate('2026-12-28');
+  layout(70);
+  expect(scroll).toHaveBeenCalledTimes(1);
+});
+
+test('143 foregrounding on the next gym day retains the preview and the underlying selection', async () => {
+  delayedPlan();
+  const subscriptions = jest.spyOn(AppState, 'addEventListener');
+  await mountCalendarPlan();
+  await act(async () => weekCell('2026-12-18').onPress());
+  await longPressDate('2026-12-16');
+  await chooseDate('2026-12-28');
+  const listeners = subscriptions.mock.calls.filter(([event]) => event === 'change').map(([, fn]) => fn);
+  act(() => listeners.forEach(fn => fn('background')));
+  jest.setSystemTime(new Date(2026, 11, 29, 5));
+  await act(async () => listeners.forEach(fn => fn('active')));
+  expect(dateCell('2026-12-28').accessibilityState.selected).toBe(true);
+  await press('Cancel');
+  expect(weekCell('2026-12-18').accessibilityState.selected).toBe(true);
+  expect(weekDatesFor(studentId, client).state.getState().pending).toHaveLength(0);
+});
+
+test('143 Reset previews the saved coach dates, cancel keeps changes, further picks use the reset baseline', async () => {
+  delayedPlan();
+  servedPlan = { ...servedPlan, days: servedPlan.days.map((day, i) => {
+    if (i < 3) return day;
+    return { ...day, coach_date: ['2026-12-16', '2026-12-18', '2026-12-19', '2026-12-23', '2026-12-25',
+      '2026-12-26', '2026-12-30', '2027-01-01', '2027-01-02'][i - 3],
+    shifted_to_date: ['2026-12-28', '2026-12-30', '2026-12-31', '2027-01-04', '2027-01-06',
+      '2027-01-07', '2027-01-11', '2027-01-13', '2027-01-14'][i - 3] };
+  }) };
+  await mountCalendarPlan();
+  await longPressDate('2026-12-28');
+  await press('Reset');
+  expect(dateCell('2026-12-16').accessibilityState.selected).toBe(true);
+  expect(copy()).not.toContain('Reset');
+  await press('Cancel');
+  expect(weekCell('2026-12-28').accessibilityState.selected).toBe(true);
+  await longPressDate('2026-12-28');
+  await press('Reset');
+  await chooseDate('2026-12-17');
+  expect(dateCell('2026-12-18').accessibilityLabel).toContain('W2D2');
+  await press('Reset');
+  await confirmDate();
+  await waitForCalendarView(() => renderer.root.findAllByProps({ testID: 'week-cell-2026-12-16' }).length > 0);
+  expect(copy()).toContain('Original dates restored');
+  expect(weekCell('2026-12-16').accessibilityState.selected).toBe(true);
+  await press('Undo');
+});
+
+test('143 Reset on a fresh plan clears previews and reversing a pending batch has no net write', async () => {
+  delayedPlan();
+  await mountCalendarPlan();
+  await longPressDate('2026-12-16');
+  expect(copy()).not.toContain('Reset');
+  await chooseDate('2026-12-28');
+  await press('Reset');
+  expect(renderer.root.findByProps({ accessibilityLabel: 'Confirm' }).props.disabled).toBe(true);
+  await chooseDate('2026-12-28');
+  await confirmDate();
+  await waitForCalendarView(() => renderer.root.findAllByProps({ testID: 'week-cell-2026-12-28' }).length > 0);
+  await longPressDate('2026-12-28');
+  await press('Reset');
+  await confirmDate();
+  expect(weekDatesFor(studentId, client).state.getState().pending).toHaveLength(0);
+  expect(copy()).not.toContain('Undo');
+  expect(jest.mocked(authenticatedRequest).mock.calls.some(([path]) => path.endsWith('/training-dates'))).toBe(false);
+});
+
+test.each(['cancel', 'outside', 'back'])('143 %s discards a preview and leaves the original selection', async how => {
+  delayedPlan();
+  await mountCalendarPlan();
+  await longPressDate('2026-12-18');
+  expect(weekCell('2026-12-16').accessibilityState.selected).toBe(true);
+  await chooseDate('2026-12-28');
+  if (how === 'cancel') await press('Cancel');
+  if (how === 'outside') await act(async () => renderer.root.findByProps({ testID: 'calendar-backdrop' }).props.onPress());
+  if (how === 'back') await act(async () => renderer.root.findAllByType(Modal)
+    .find(modal => modal.findAllByProps({ testID: 'calendar-backdrop' }).length)!.props.onRequestClose());
+  expect(copy()).not.toContain('Shift the rest');
+  expect(weekCell('2026-12-16').accessibilityState.selected).toBe(true);
+  expect(weekDatesFor(studentId, client).state.getState().pending).toHaveLength(0);
+  expect(jest.mocked(authenticatedRequest).mock.calls.some(([path]) => path.endsWith('/training-dates'))).toBe(false);
+});
+
+test('143 next-plan hint is in the modal on a direct tap or invalidated shift and the switch persists on cancel', async () => {
+  delayedPlan('2027-01-13');
+  await mountCalendarPlan();
+  await longPressDate('2026-12-17');
+  expect(dateCell('2026-12-27').accessibilityLabel).toContain('Completed');
+  expect(dateCell('2026-12-27').disabled).toBe(true);
+  expect(dateCell('2026-12-08').disabled).toBe(true);
+  expect(dateCell('2026-12-28').accessibilityLabel).toContain('Today');
+  await chooseDate('2026-12-28');
+  await press('Shift the rest');
+  expect(renderer.root.findByProps({ accessibilityLabel: 'Confirm' }).props.disabled).toBe(true);
+  expect(dateCell('2026-12-16').accessibilityState.selected).toBe(true);
+  const hint = () => renderer.root.findAllByType(Modal).some(modal =>
+    modal.findAllByType(Text).some(node => node.props.children === 'Any later would overlap your next plan.'));
+  expect(hint()).toBe(true);
+  await press('Cancel');
+  await longPressDate('2026-12-16');
+  expect(shifted()).toBe(true);
+  expect(hint()).toBe(false);
+  await chooseDate('2026-12-28');
+  expect(hint()).toBe(true);
+  await press('Cancel');
+});
+
+test('143 Reset never moves a following workout beyond the next plan', async () => {
+  servedPlan = { ...plan, date_window: { from: '2026-09-01', to: '2026-09-06' }, days: [
+    { ...plan.days[0], coach_date: '2026-09-06' },
+    { ...plan.days[0], day_of_week: 6, id: 'done', completed_at: plan.created_at },
+  ] };
+  await mountCalendarPlan();
+  await longPressDate('2026-09-01');
+  await press('Reset');
+  expect(copy()).toContain('Any later would overlap your next plan.');
+  expect(renderer.root.findByProps({ accessibilityLabel: 'Confirm' }).props.disabled).toBe(true);
+  await press('Cancel');
+});
+
+test.each(['completed', 'rescheduled', 'shortened', 'following completed'])('143 calendar closes without saving if a refreshed plan is %s', async reason => {
+  delayedPlan();
+  await mountCalendarPlan();
+  await longPressDate('2026-12-16');
+  await chooseDate('2026-12-28');
+  servedPlan = { ...servedPlan, date_window: reason === 'shortened' ? { from: servedPlan.start_date, to: '2027-01-04' } : servedPlan.date_window,
+    days: servedPlan.days.map((day, i) =>
+    (reason === 'completed' && i === 3) || (reason === 'following completed' && i === 4) ? { ...day, completed_at: plan.created_at }
+    : reason === 'rescheduled' && i === 5 ? { ...day, shifted_to_date: '2026-12-20' } : day) };
+  await act(async () => { client.setQueryData(planKeys.detail(plan.id), servedPlan); });
+  await waitForCalendarView(() => !copy().includes('Shift the rest'));
+  expect(copy().includes('Your coach updated the plan. Try again.')).toBe(reason !== 'completed');
+  expect(weekDatesFor(studentId, client).state.getState().pending).toHaveLength(0);
+  dismissToast();
+});
+
 test('132 moving Sunday across a plan week selects it, undo returns to Tuesday and normal paging flushes once', async () => {
   const sunday = { ...plan.days[0], week_number: 2, id: 'sun', shifted_to_date: '2026-09-06' };
   servedPlan = { ...plan, days: [...plan.days, sunday], date_window: { from: '2026-09-01', to: null } };
   const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
   jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
-    if (path === '/me/intros') return { seen: ['student_week_dates'] } as never;
+    if (path === '/me/intros') return { seen: ['student_date_calendar'] } as never;
     if (path.endsWith('/training-dates')) return { date_window: servedPlan.date_window, days: [
       { day_id: sunday.id, date: '2026-09-07', coach_date: '2026-09-06' },
       { day_id: plan.days[0].id, date: '2026-09-01', coach_date: null },
     ] } as never;
     return original(path, options);
   });
-  const move = () => act(async () => renderer.root.findByProps({ testID: 'week-cell-2026-09-06' })
-    .props.onAccessibilityAction({ nativeEvent: { actionName: '2026-09-07' } }));
+  const move = async () => {
+    await act(async () => weekCell('2026-09-06').onAccessibilityAction({ nativeEvent: { actionName: 'changeDate' } }));
+    await chooseDate('2026-09-07');
+    await confirmDate();
+  };
   const puts = () => jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path.endsWith('/training-dates'));
-  await mount(); await settle();
+  await mountCalendarPlan();
   await move();
   expect(copy()).toContain('W2');
   expect(copy()).toContain('Sun → next Mon');
@@ -653,64 +909,17 @@ test('132 moving Sunday across a plan week selects it, undo returns to Tuesday a
   expect(copy()).not.toContain('Undo');
 });
 
-test('132 dragging Tuesday 22 to Monday 28 selects the held workout on Wednesday 23 in the original week', async () => {
-  const tuesday = { ...plan.days[0], day_of_week: 7 };
-  servedPlan = { ...plan, start_date: '2026-12-16', end_date: '2027-01-12', date_window: { from: '2026-12-21', to: null },
-    days: [tuesday, ...[1, 3, 5].map(day_of_week => ({ ...tuesday, id: 'w2-' + day_of_week, week_number: 2, day_of_week }))] };
-  await mount(); await settle();
-  const cell = (date: string) => renderer.root.findByProps({ testID: 'week-cell-' + date });
-  await act(async () => cell('2026-12-23').props.onAccessibilityAction({ nativeEvent: { actionName: 'activate' } }));
-  expect(copy()).toContain('W2');
-  act(() => renderer.root.findByProps({ testID: 'week-calendar' }).props.onLayout({ nativeEvent: { layout: { width: 292, height: 70 } } }));
-  const start = cell('2026-12-22');
-  const touch = (pageX: number) => ({ nativeEvent: { pageX, pageY: 200, timestamp: Date.now(), locationX: 20, locationY: 46 } });
-  jest.useFakeTimers();
-  act(() => start.props.onResponderGrant(touch(106)));
-  act(() => start.props.onResponderMove(touch(360)));
-  act(() => { jest.advanceTimersByTime(450); });
-  expect(cell('2026-12-28')).toBeTruthy();
-  act(() => start.props.onResponderMove(touch(64)));
-  act(() => start.props.onResponderRelease(touch(64)));
-  expect(copy()).toContain('W1');
-  // Moving the last workout extends the log query range. Let the refreshed strip render.
-  await act(async () => { await jest.advanceTimersByTimeAsync(35); });
-  expect(copy()).toContain('21');
-  expect(cell('2026-12-23').props.accessibilityState.selected).toBe(true);
-  expect(cell('2026-12-23').props.accessibilityLabel).toContain('W1D1');
-  expect(cell('2026-12-27')).toBeTruthy();
-  await press('Undo');
-});
-
-test('132 a held workout missing from the changes stays selected on its original date', async () => {
-  const sharedDate = { ...plan.days[0], id: 'second', day_of_week: 2, shifted_to_date: '2026-09-01' };
-  servedPlan = { ...plan, days: [...plan.days, sharedDate], date_window: { from: '2026-09-01', to: null } };
-  await mount(); await settle();
-  const first = () => renderer.root.findByProps({ testID: 'week-cell-2026-09-01' });
-  await act(async () => first().props.onAccessibilityAction({ nativeEvent: { actionName: '2026-09-07' } }));
-  expect(copy()).toContain('Tue → next Mon');
-  expect(first().props.accessibilityState.selected).toBe(true);
-  expect(first().props.accessibilityLabel).toContain('W1D1');
-  await press('Undo');
-});
-
-test('132 a continuous drag in the workout stays on the original selection until release and preserves an open editor', async () => {
+test('143 changing another workout pages without changing selection or closing an open editor', async () => {
   const sunday = { ...plan.days[0], week_number: 2, id: 'sun', shifted_to_date: '2026-09-06' };
   servedPlan = { ...plan, days: [...plan.days, sunday], date_window: { from: '2026-09-01', to: null } };
-  await mount(); await settle();
+  await mountCalendarPlan();
   await expandFirst();
   await press('Edit set 1');
-  const calendar = renderer.root.findByProps({ testID: 'week-calendar' });
-  act(() => calendar.props.onLayout({ nativeEvent: { layout: { width: 292, height: 70 } } }));
-  const start = renderer.root.findByProps({ testID: 'week-cell-2026-09-06' });
-  const touch = (x: number) => ({ nativeEvent: { pageX: x, pageY: 200, timestamp: Date.now(), locationX: 20, locationY: 46 } });
-  jest.useFakeTimers();
-  act(() => start.props.onResponderGrant(touch(316)));
-  act(() => start.props.onResponderMove(touch(360)));
-  act(() => { jest.advanceTimersByTime(450); });
+  await longPressDate('2026-09-06');
+  await chooseDate('2026-09-07');
   expect(copy()).toContain('W1');
   expect(copy()).not.toContain('Undo');
-  act(() => start.props.onResponderMove(touch(64)));
-  act(() => start.props.onResponderRelease(touch(64)));
+  await confirmDate();
   expect(copy()).toContain('Sun → next Mon');
   expect(copy()).toContain('W1');
   expect(renderer.root.findByProps({ testID: 'week-cell-2026-09-07' }).props.accessibilityState.selected).toBe(false);
@@ -721,11 +930,11 @@ test('132 a continuous drag in the workout stays on the original selection until
 test('132 a CN28 plan without a date window has calendar paging but no introduction or moves', async () => {
   const legacy = { ...plan, week_date_options: [{ week_number: 1, dates: ['2026-09-01', '2026-09-02'] }] };
   servedPlan = legacy;
-  await mount(); await settle();
+  await mountCalendarPlan();
   expect(copy()).toContain('31');
   expect(copy()).toContain('6');
   expect(jest.mocked(authenticatedRequest).mock.calls.some(([path]) => path === '/me/intros')).toBe(false);
-  expect(renderer.root.findAll(node => node.props.accessibilityActions?.some((a: { name: string }) => a.name === '2026-09-02'))).toHaveLength(0);
+  expect(renderer.root.findAll(node => node.props.accessibilityActions?.some((a: { name: string }) => a.name === 'changeDate'))).toHaveLength(0);
 });
 
 test('132 a deep-linked workout reflects the entire saved plan and loss of a date window', async () => {
@@ -734,19 +943,20 @@ test('132 a deep-linked workout reflects the entire saved plan and loss of a dat
   useStudentTabsStore.setState({ trainingHandoff: { plan: servedPlan, dayID: servedPlan.days[0].id, existingLogs: [] } });
   const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
   jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
-    if (path === '/me/intros') return { seen: ['student_week_dates'] } as never;
+    if (path === '/me/intros') return { seen: ['student_date_calendar'] } as never;
     if (path.endsWith('/training-dates')) return { days: [
       { day_id: plan.days[0].id, date: '2026-08-31', coach_date: '2026-09-01' },
       { day_id: 'wed', date: '2026-09-04', coach_date: null },
     ] } as never;
     return original(path, options);
   });
-  await mount(); await settle();
-  await act(async () => renderer.root.findByProps({ testID: 'week-cell-2026-09-01' })
-    .props.onAccessibilityAction({ nativeEvent: { actionName: '2026-08-31' } }));
+  await mountCalendarPlan();
+  await longPressDate('2026-09-01');
+  await chooseDate('2026-08-31');
+  await confirmDate();
   await act(async () => { await weekDatesFor(studentId, client).flush(); });
-  await settle();
-  expect(renderer.root.findAll(node => node.props.accessibilityActions?.some((a: { name: string }) => a.name === '2026-09-01'))).toHaveLength(0);
+  await waitForCalendarView(() => renderer.root.findAll(node => node.props.accessibilityLabel?.startsWith('W1D2, Fri')).length > 0);
+  expect(renderer.root.findAll(node => node.props.accessibilityActions?.some((a: { name: string }) => a.name === 'changeDate'))).toHaveLength(0);
   expect(renderer.root.findAll(node => node.props.accessibilityLabel?.startsWith('W1D2, Fri')).length).toBeGreaterThan(0);
 });
 
@@ -787,17 +997,17 @@ test('134 first plan wins over date intro, accept stays on the same day and pers
   await openNotices();
   expect(copy()).toContain('Alex published a new plan');
   expect(copy()).toContain('Strength · W1 · 1 session');
-  expect(copy()).not.toContain('You can move training days');
+  expect(copy()).not.toContain('Long press to change training dates');
   await press('Accept plan');
   await settle();
   expect(copy()).toContain('New plan accepted');
-  expect(copy()).not.toContain('You can move training days');
+  expect(copy()).not.toContain('Long press to change training dates');
   expect(copy()).toContain('Strength · 4 weeks');
   act(() => renderer.unmount());
   client.clear();
   await openNotices();
   expect(copy()).not.toContain('Accept plan');
-  expect(copy()).toContain('You can move training days');
+  expect(copy()).toContain('Long press to change training dates');
 });
 
 async function reloadPlans() {
@@ -978,14 +1188,14 @@ test('134 startup overlay holds both introductions, then the next cycle is accep
   await act(async () => { renderer = create(tree(true)); });
   await settle(); await settle();
   expect(copy()).not.toContain('Accept plan');
-  expect(copy()).not.toContain('You can move training days');
+  expect(copy()).not.toContain('Long press to change training dates');
   act(() => renderer.update(tree(false)));
   await settle();
   expect(copy()).toContain('Next block · W1 · 1 session');
   await press('Accept plan');
   expect(copy()).toContain('Strength · 4 weeks');
   expect(renderer.root.findByProps({ testID: 'week-cell-2026-09-01' }).props.accessibilityState.selected).toBe(true);
-  expect(copy()).not.toContain('You can move training days');
+  expect(copy()).not.toContain('Long press to change training dates');
   await press('Next week');
   await settle();
   expect(copy()).toContain('Next block · 4 weeks');
@@ -1085,10 +1295,10 @@ test('134 a publication arriving during an open date intro waits for the next sa
   servedPlan = { ...servedPlan, date_window: { from: plan.start_date, to: null } };
   await AsyncStorage.setItem(receiptKey('busy-intro'), noticeRecord(w1));
   await openNotices();
-  expect(copy()).toContain('You can move training days');
+  expect(copy()).toContain('Long press to change training dates');
   fixture.next = true;
   await reloadPlans();
-  expect(copy()).toContain('You can move training days');
+  expect(copy()).toContain('Long press to change training dates');
   expect(copy()).not.toContain('Accept plan');
   await press('Got it');
   await settle();
@@ -1581,7 +1791,7 @@ test('141 returning athlete sees history after dates were seen, dismisses once, 
   fixture.history = [{ student_id: studentId, logged_date: '2026-08-21', logged_at: '2026-08-21T16:00:00Z', plan_day_id: 'earlier', completed: true }];
   const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
   jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
-    if (path === '/me/intros') return { seen: ['student_week_dates'] } as never;
+    if (path === '/me/intros') return { seen: ['student_date_calendar'] } as never;
     if (path === '/me/intros/student_history_picker') return undefined as never;
     return original(path, options);
   });
@@ -1603,7 +1813,7 @@ test('fix1 only today’s records mark history seen without opening the intro', 
     plan_day_id: 'earlier', completed: true }];
   const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
   jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
-    if (path === '/me/intros') return { seen: ['student_week_dates'] } as never;
+    if (path === '/me/intros') return { seen: ['student_date_calendar'] } as never;
     if (path === '/me/intros/student_history_picker') return undefined as never;
     return original(path, options);
   });

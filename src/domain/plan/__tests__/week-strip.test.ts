@@ -1,6 +1,6 @@
 import { expect, jest, test } from '@jest/globals';
 import { day, plan } from '../test-fixtures';
-import { trainingDateTargets, trainingWeekStrip } from '../week-strip';
+import { calendarSource, resetTrainingDates, trainingDateTargets, trainingWeekStrip } from '../week-strip';
 
 const done = '2026-09-07T12:00:00Z';
 const days = [
@@ -200,11 +200,17 @@ const movableDays = [
 ];
 const adjustable = plan(movableDays, { start_date: '2026-12-09', date_window: { from: '2026-12-18', to: null } });
 
-test.each(['2026-12-23', '2026-12-24'])('dragging 22 to %s places W2D3 on 23 and W3D1 on 24', target => {
-  const strip = trainingWeekStrip(adjustable);
-  expect(trainingDateTargets(strip, 'tue').moves.get(target)).toEqual([
-    { day_id: 'tue', week: 2, ordinal: 3, from_date: '2026-12-22', to_date: '2026-12-23', coach_date: '2026-12-22' },
-    { day_id: 'wed', week: 3, ordinal: 1, from_date: '2026-12-23', to_date: '2026-12-24', coach_date: '2026-12-23' },
+const behind = plan(Array.from({ length: 12 }, (_, i) => day('d' + i, {
+  week_number: 1 + Math.floor(i / 3), day_of_week: [1, 3, 4][i % 3],
+  completed_at: i < 3 ? done : null, shifted_to_date: i === 2 ? '2026-12-27' : null,
+})), { start_date: '2026-12-09', date_window: { from: '2026-12-09', to: null } });
+
+test('143 choosing Dec 28 lands there and only pushes workouts that are in the way', () => {
+  const strip = trainingWeekStrip(behind, null, '2026-12-28');
+  const moves = trainingDateTargets(strip, 'd3').moves.get('2026-12-28');
+  expect(moves?.map(change => change.to_date)).toEqual([
+    '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01',
+    '2027-01-02', '2027-01-03', '2027-01-04', '2027-01-05',
   ]);
 });
 
@@ -233,15 +239,68 @@ test('an unchanged workout beyond the window does not block earlier moves, but p
   expect(blockedByNextPlan.has('2026-12-23')).toBe(true);
 });
 
-test('only actual changes within the window and adjacent weeks are offered, including after the last page', () => {
-  const strip = trainingWeekStrip(adjustable);
-  const { moves } = trainingDateTargets(strip, 'tue');
-  for (const date of ['2026-12-17', '2026-12-19', '2026-12-20', '2026-12-22', '2027-01-04']) expect(moves.has(date)).toBe(false);
-  for (const date of ['2026-12-18', '2026-12-21', '2027-01-03']) expect(moves.has(date)).toBe(true);
-  expect(trainingDateTargets(strip, 'sun').moves.size).toBe(0);
-  expect(trainingDateTargets(trainingWeekStrip(plan(movableDays)), 'tue').moves.size).toBe(0);
-  // Removing Wednesday before placing it on Tuesday just puts it back in the original gap.
-  expect(trainingDateTargets(strip, 'wed').moves.has('2026-12-22')).toBe(false);
-  const earlier = trainingWeekStrip({ ...adjustable, date_window: { from: '2026-11-01', to: null } });
-  expect(trainingDateTargets(earlier, 'tue').moves.has('2026-12-13')).toBe(false);
+test('143 shift the rest preserves spacing and reports a boundary caused only by the last move', () => {
+  const strip = trainingWeekStrip(behind, null, '2026-12-28');
+  const shifted = trainingDateTargets(strip, 'd3', true);
+  expect(shifted.moves.get('2026-12-28')?.map(change => change.to_date)).toEqual([
+    '2026-12-28', '2026-12-30', '2026-12-31', '2027-01-04', '2027-01-06',
+    '2027-01-07', '2027-01-11', '2027-01-13', '2027-01-14',
+  ]);
+  const limited = { ...strip, window: { from: behind.start_date, to: '2027-01-13' } };
+  expect(trainingDateTargets(limited, 'd3').moves.has('2026-12-28')).toBe(true);
+  expect(trainingDateTargets(limited, 'd3', true).blockedByNextPlan.has('2026-12-28')).toBe(true);
+});
+
+test('143 a press prefers that unfinished workout, then the visible selection, page, or plan', () => {
+  const strip = trainingWeekStrip(behind, 'd4', '2026-12-28');
+  expect(calendarSource(strip, 'd5')?.day.id).toBe('d5');
+  expect(calendarSource(strip)?.day.id).toBe('d4');
+  const completed = trainingWeekStrip(behind, 'd2');
+  expect(calendarSource(completed, 'd2')?.day.id).toBe('d6');
+  expect(calendarSource(trainingWeekStrip(behind, 'd0'))?.day.id).toBe('d3');
+  expect(calendarSource(trainingWeekStrip(plan(movableDays)))).toBeUndefined();
+  expect(calendarSource(trainingWeekStrip({ ...behind, days: behind.days.slice(0, 3) }))).toBeUndefined();
+});
+
+test('143 calendar spans whole weeks from the plan through today + 3 or page + 4 and includes a distant source', () => {
+  const strip = trainingWeekStrip(behind, 'd3', '2026-12-28');
+  const { dates } = trainingDateTargets(strip, 'd3');
+  expect([dates[0], dates.at(-1), dates.length]).toEqual(['2026-12-07', '2027-01-24', 49]);
+  const later = trainingWeekStrip(behind, 'd9', '2026-12-28');
+  expect(trainingDateTargets(later, 'd9').dates.at(-1)).toBe('2027-01-31');
+  const remote = { ...later, week: { ...later.week!, monday: '2027-03-15' } };
+  expect(trainingDateTargets(remote, 'd3').dates[0]).toBe('2026-12-14');
+  const early = { ...strip, week: { ...strip.week!, monday: '2026-12-07' }, today: '2026-12-07' };
+  expect(trainingDateTargets(early, 'd11').dates.at(-1)).toBe('2027-01-10');
+});
+
+test.each([true, false])('143 moving earlier only changes the source, respecting completed days and previous unfinished (shift %s)', shift => {
+  const strip = trainingWeekStrip(behind, null, '2026-12-28');
+  const { moves } = trainingDateTargets(strip, 'd3', shift);
+  expect(moves.get('2026-12-12')).toMatchObject([{ day_id: 'd3', to_date: '2026-12-12' }]);
+  for (const date of ['2026-12-08', '2026-12-09', '2026-12-16', '2026-12-27']) expect(moves.has(date)).toBe(false);
+  expect(trainingDateTargets(strip, 'd4', shift).moves.has('2026-12-16')).toBe(false);
+  expect(trainingDateTargets(strip, 'd4', shift).moves.has('2026-12-12')).toBe(false);
+  expect(trainingDateTargets(strip, 'd2', shift).moves.size).toBe(0);
+});
+
+test('143 shifting across a completion skips it, keeps strict order and leaves the next gap intact', () => {
+  const strip = trainingWeekStrip(behind, null, '2026-12-28');
+  expect(trainingDateTargets(strip, 'd3', true).moves.get('2026-12-25')?.slice(0, 4).map(c => c.to_date))
+    .toEqual(['2026-12-25', '2026-12-28', '2026-12-29', '2027-01-01']);
+});
+
+test('143 reset leaves completed days fixed, finds the next free slot and uses that baseline for further picks', () => {
+  const fixture = plan([
+    day('a', { shifted_to_date: '2026-09-15', coach_date: '2026-09-07' }),
+    day('b', { day_of_week: 2, shifted_to_date: '2026-09-16', coach_date: '2026-09-08' }),
+    day('done', { day_of_week: 3, shifted_to_date: '2026-09-07', completed_at: done, coach_date: '2026-09-09' }),
+    day('later', { day_of_week: 7, shifted_to_date: '2026-09-17' }),
+  ], { date_window: { from: '2026-09-07', to: null } });
+  const strip = trainingWeekStrip(fixture, 'a', '2026-09-15');
+  const cells = resetTrainingDates(strip.cells);
+  expect(cells.map(c => c.date)).toEqual(['2026-09-08', '2026-09-09', '2026-09-07', '2026-09-17']);
+  expect(trainingDateTargets({ ...strip, cells }, 'a', true).moves.get('2026-09-10')?.map(c => c.to_date))
+    .toEqual(['2026-09-10', '2026-09-11', '2026-09-19']);
+  expect(strip.cells[0].date).toBe('2026-09-15');
 });
