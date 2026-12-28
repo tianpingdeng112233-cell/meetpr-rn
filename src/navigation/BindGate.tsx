@@ -435,8 +435,17 @@ function EnterCodeView({
         label={submitting ? t('student.accountSecuritySheets.copy018') : t('student.bindEnterCodeSubviews.copy005')}
         onPress={() => void submit()}
       />
+      <TrainWithoutCoach disabled={submitting} studentId={studentId} />
     </GateFrame>
   );
+}
+
+function TrainWithoutCoach({ disabled, studentId }: { disabled: boolean; studentId: string }) {
+  const store = useContext(SelfContext);
+  const available = useSelfValue(s => s.available);
+  if (!available || store?.owner !== studentId) return null;
+  return <AppButton variant="secondary" disabled={disabled} label={t('self.mode.noCoach')}
+    onPress={() => void store.choose('self')} />;
 }
 
 function PendingBindView({

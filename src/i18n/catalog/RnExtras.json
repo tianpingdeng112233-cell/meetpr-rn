@@ -1013,6 +1013,7 @@
   "self.mode.coach": {"zh": "有教练", "en": "Yes, I have a coach"},
   "self.mode.coachHint": {"zh": "照教练排的计划练", "en": "Train the plan your coach writes"},
   "self.mode.self": {"zh": "没有，我自己练", "en": "No, I train on my own"},
+  "self.mode.noCoach": {"zh": "没有教练，我自己练", "en": "No coach, I train on my own"},
   "self.mode.selfHint": {"zh": "自己选动作，记下每一组", "en": "Pick your exercises and log every set"},
   "self.mode.rowTitle": {"zh": "训练模式", "en": "Training mode"},
   "self.mode.nameCoach": {"zh": "跟教练", "en": "With a coach"},

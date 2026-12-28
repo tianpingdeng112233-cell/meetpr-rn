@@ -16,6 +16,10 @@
    "zh": "没有，我自己练",
    "en": "No, I train on my own"
   },
+  "mode.noCoach": {
+   "zh": "没有教练，我自己练",
+   "en": "No coach, I train on my own"
+  },
   "mode.selfHint": {
    "zh": "自己选动作，记下每一组",
    "en": "Pick your exercises and log every set"

@@ -445,7 +445,7 @@ const A={
  day(d){if(+d>TODAY)return;day=+d;cur=null},
  tm(k){if(!(''+sheet).startsWith('t:'))tmb=sheet;sheet='t:'+k},tmx(){sheet=tmb;tmb=null},tma(){tms=scr==='terms'?tms:[scr,tmb];sheet=tmb=null;scr='terms'},tmk(){scr=tms[0];sheet=tms[1];tms=null},tmo(){tms=[scr,null];scr='terms'},
  calc(){cbk=[0,scr];sheet=null;scr='calc'},cxb(){scr=cbk[1];if(cbk[0])sheet='rm1';cbk=null},cxs(k,d){if(k==='w')cx.w=''+Math.max(0,(+cx.w||0)+2.5*d);else cx.r=Math.max(1,Math.min(10,cx.r+ +d))},cxe(v){cx.e=+v},
- 
+
  sday(i){const d=days[i],l=lastD(d.n);begin(d.n,()=>[...new Set([...d.x,...(l?l.ex.map(e=>e.n):[])])].map(seed),1)},
  pz(){const x=lv(),n=Date.now();if(!x)return;if(!x.pz)x.pz=n;else{const d=n-x.pz;x.off=(x.off||0)+d;if(rest&&!rest.f)rest.e+=d;x.pz=0}},
  newday(){day=TODAY;pk={r:all().length?'常练':'全部动作',g:'全部',q:'',s:[],nd:1,nm:''};scr='pick';cur=null},

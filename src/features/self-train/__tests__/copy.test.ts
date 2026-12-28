@@ -20,8 +20,8 @@ test('picker, calendar modes and feedback use shared translations only', () => {
   expect(keys.filter((key) => key.startsWith('self.picker.'))).toEqual([]);
 });
 
-test('album playback uses all three shared video strings', () => {
-  for (const key of ['video.watch', 'video.gone', 'video.needAccess'] as const) {
+test('album playback and the invite page use shared strings', () => {
+  for (const key of ['mode.noCoach', 'video.watch', 'video.gone', 'video.needAccess'] as const) {
     expect(catalog).toHaveProperty(['self.' + key], strings[key]);
   }
 });

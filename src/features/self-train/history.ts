@@ -5,8 +5,6 @@ import type { PrEntry } from '@/api/domains/self-train';
 import { resolveCompetitionLiftFamily } from '@/domain/e1rm/competition-lift-resolver';
 import { E1RM_POLICY } from '@/domain/e1rm/constants';
 import type { LiftFamily } from '@/domain/e1rm/types';
-import prNames from './pr-lifts.json';
-import { canonicalExerciseName } from '@/i18n';
 import { workoutDate, estimate, replay, rolling, type LiftPoints, type PrEvent } from './calculations';
 import { checked, start, type Workout, type Row, type Move } from './engine';
 
@@ -45,19 +43,6 @@ export function coachedHistory(logs: SetLog[]) {
   }
   return [...days.values()].sort(newest);
 }
-export function prLift(e?: Exercise): LiftFamily | null {
-  if (!e || e.created_by_coach_id) return null;
-  switch (canonicalExerciseName(e)) {
-    case prNames.squat:
-      return 'squat';
-    case prNames.bench:
-      return 'bench';
-    case prNames.deadlift:
-      return 'deadlift';
-    default:
-      return null;
-  }
-}
 function eventTime(w: Workout, s: Row) {
   const { start, end } = dayRange(w.workout_date);
   return new Date(
@@ -71,7 +56,7 @@ function prEvents(workouts: Workout[], catalog: Catalog, entries: PrEntry[], lif
     .map((p) => ({ manual: p.weight_kg, date: workoutDate(new Date(p.recorded_at)), at: p.recorded_at }));
   for (const w of workouts)
     for (const e of w.exercises)
-      if (prLift(catalog[e.exercise_id]) === lift)
+      if (competitionFamily(catalog[e.exercise_id]) === lift)
         for (const s of e.sets.filter(successful))
           events.push({
             at: eventTime(w, s),
@@ -114,11 +99,14 @@ export function manualEntry(
 export function brokenPR(move: Move, prior: Workout[], catalog: Catalog, entries: PrEntry[], current: Workout) {
   const exercise = catalog[move.exercise_id];
   if (!exercise?.main_lift_family) return false;
-  const lift = prLift(exercise);
+  const lift = competitionFamily(exercise);
   const events: PrEvent[] = lift ? prEvents(prior, catalog, entries, lift) :
     prior.flatMap(w => w.exercises.filter(e => e.exercise_id === exercise.id)
       .flatMap(e => e.sets.filter(successful).map(s => ({ at: eventTime(w, s), record: s.weight_kg! }))));
   const ordered = events.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  // Another stance in this workout can already hold the record, but never starts one.
+  const others = lift ? prEvents([{ ...current, exercises: current.exercises.filter(e => e.exercise_id !== exercise.id) }],
+    catalog, [], lift) : [];
   let index = 0, best = 0;
   return move.sets.filter(successful).sort((a, b) => Date.parse(a.completed_at!) - Date.parse(b.completed_at!)).some(row => {
     const at = Date.parse(eventTime(current, row));
@@ -126,9 +114,11 @@ export function brokenPR(move: Move, prior: Workout[], catalog: Catalog, entries
       const event = ordered[index++];
       best = event.manual ?? Math.max(best, event.record!);
     }
-    return best > 0 && row.weight_kg! > best;
+    return best > 0 && row.weight_kg! > best &&
+      !others.some(o => Date.parse(o.at) <= at && o.record! >= row.weight_kg!);
   });
 }
+/** The one place that decides which exercises count towards PRs and e1RM. */
 export function competitionFamily(e?: Exercise) {
   if (!e) return null;
   const stance = e.competition_stance;

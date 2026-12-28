@@ -4,7 +4,7 @@ import samples from '../../../../specs/140-self-train/contract-samples.json';
 import type { Exercise } from '@/api/domains/exercises';
 import type { SetLog } from '@/api/domains/sets';
 import { fromWire } from '../engine';
-import { brokenPR, coachedHistory, records, manualEntry, estimates, prLift } from '../history';
+import { brokenPR, coachedHistory, records, manualEntry, estimates, competitionFamily } from '../history';
 import { trainingLogCSV } from '../../account/csv';
 const w = fromWire(samples.morning.response);
 const id = w.exercises[0].exercise_id;
@@ -35,14 +35,14 @@ test('coach rows exclude assumed and unchecked, no coach note, export appends se
   expect(csv.split('\n')).toHaveLength(5);
   expect(csv).toContain('2026-01-02,竞技深蹲,Squat,3,190,0,10,true,true,true');
 });
-test('manual PR reuses same-day id until next training, variants only affect e1RM', () => {
+test('manual PR reuses same-day id until next training, competition stances count', () => {
   const p = manualEntry([], [], 'squat', 200, '2026-01-02T06:00:00Z', 'a');
   expect(manualEntry([p], [], 'squat', 210, '2026-01-02T07:00:00Z', 'b').id).toBe('a');
   expect(manualEntry([p], [w], 'squat', 210, '2026-01-02T09:00:00Z', 'b').id).toBe('b');
   expect(records([w], catalog, [p], 'squat').current).toBe(200);
   expect(records([w], catalog, [], 'squat').current).toBe(185.25);
   const high = { ...squat, name: '高杠深蹲', competition_stance: 'high_bar' };
-  expect(prLift(high)).toBeNull();
+  expect(records([w], { [id]: high }, [], 'squat').current).toBe(185.25);
   expect(estimates([w], { [id]: high }).squat).toHaveLength(1);
 });
 
@@ -191,6 +191,32 @@ test('a manual PR during a workout cannot retroactively award or erase an earlie
       w,
     ),
   ).toBe(false);
+});
+test('sumo and bar positions share the lift PR, other variants stay out', () => {
+  const lift = (family: string, competition_stance: string | null, is_competition_lift: boolean) =>
+    competitionFamily({ ...squat, main_lift_family: family, competition_stance, is_competition_lift } as Exercise);
+  expect(lift('deadlift', 'sumo', true)).toBe('deadlift');
+  expect(lift('deadlift', 'conventional', true)).toBe('deadlift');
+  expect(lift('squat', 'high_bar', false)).toBe('squat');
+  expect(lift('squat', 'low_bar', false)).toBe('squat');
+  expect(lift('squat', null, false)).toBeNull();
+});
+test('a sumo pull is only a PR when it beats the deadlift record across stances', () => {
+  const pull = (exercise_id: string, weight_kg: number, completed_at: string) =>
+    ({ exercise_id, note: null, sets: [{ ...w.exercises[0].sets[1], weight_kg, reps: 1, completed_at }] });
+  const conventional = { ...squat, id: 'con', main_lift_family: 'deadlift', competition_stance: 'conventional' } as Exercise;
+  const lifts = { con: conventional, sumo: { ...conventional, id: 'sumo', competition_stance: 'sumo' } as Exercise };
+  const before = { ...w, id: 'before', workout_date: '2026-01-01', exercises: [pull('con', 200, '2026-01-01T09:00:00Z')] };
+  const award = (sumo: number, others: typeof before[], first = 150) => {
+    const now = { ...w, workout_date: '2026-01-02',
+      exercises: [pull('con', first, '2026-01-02T09:00:00Z'), pull('sumo', sumo, '2026-01-02T10:00:00Z')] };
+    return brokenPR(now.exercises[1], others, lifts, [], now);
+  };
+  expect(award(185, [before])).toBe(false);
+  expect(award(205, [before])).toBe(true);
+  expect(award(205, [before], 210)).toBe(false);
+  expect(award(205, [])).toBe(false);
+  expect(records([before], lifts, [], 'deadlift').current).toBe(200);
 });
 test('jump rejection follows actual completion time even for reversed backfill sets clamped to day end', () => {
   const row = { ...w.exercises[0].sets[1], rpe: 10 };

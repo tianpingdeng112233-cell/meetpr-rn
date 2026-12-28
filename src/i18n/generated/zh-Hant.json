@@ -3005,6 +3005,7 @@
   "self.mode.coach": "有教練",
   "self.mode.coachHint": "照教練排的課表練",
   "self.mode.self": "沒有，我自己練",
+  "self.mode.noCoach": "沒有教練，我自己練",
   "self.mode.selfHint": "自己選動作，記下每一組",
   "self.mode.rowTitle": "訓練模式",
   "self.mode.nameCoach": "跟教練",

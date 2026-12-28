@@ -1,6 +1,7 @@
 import { initial, type State } from '../sync';
 import { test, expect, jest, afterEach } from '@jest/globals';
 import { BindGate } from '@/navigation/BindGate';
+import { useUnboundShell } from '@/navigation/unbound-shell';
 import { bindRepository, onboardingRepository } from '@/api/domains';
 import { ProfileModal } from '@/features/profile/components';
 import { create, act, type ReactTestRenderer } from 'react-test-renderer';
@@ -240,6 +241,31 @@ test.each([[true, 'days'], [true, 'entries'], [true, 'pending'], [true, ''], [fa
     await act(async () => { back[0].props.onPress(); await store.settled(); });
     expect(saved).toMatchObject({ mode: 'self', modePending: true });
   }
+});
+
+test.each([true, false])('invite page offers training alone when self mode is available=%s', async (available) => {
+  useSessionStore.setState({
+    user: { id: 'me', role: 'coached_student', phone: null, created_at: '' }, bootstrapped: true, status: 'authenticated',
+  });
+  jest.spyOn(bindRepository, 'mine').mockResolvedValue({ bind_request: null });
+  jest.spyOn(onboardingRepository, 'get').mockResolvedValue(null);
+  for (const method of ['mode', 'workouts', 'logs', 'catalog'] as const)
+    jest.spyOn(selfApi, method).mockRejectedValue(Error('offline'));
+  let saved: State = { ...initial(), available };
+  store = new SelfStore('me', { read: async () => saved, write: async (_, next) => { saved = next; } });
+  await store.ready;
+  let open = () => {};
+  const Shell = () => { open = useUnboundShell()?.openDetails ?? open; return null; };
+  await act(async () => {
+    tree = create(<SelfContext.Provider value={store}><BindGate studentId="me"><Shell /></BindGate></SelfContext.Provider>);
+  });
+  await act(async () => open());
+  const alone = tree.root.findAllByType(AppButton).filter(b => b.props.label === t('self.mode.noCoach'));
+  expect(tree.root.findAllByProps({ placeholder: 'XXXXXXXXXX' }).length).toBeGreaterThan(0);
+  expect(alone).toHaveLength(available ? 1 : 0);
+  if (!available) return;
+  await act(async () => { alone[0].props.onPress(); await store.settled(); });
+  expect(saved).toMatchObject({ mode: 'self', modePending: true });
 });
 
 test('P13 binding error logout warns when self storage is unreadable', async () => {
