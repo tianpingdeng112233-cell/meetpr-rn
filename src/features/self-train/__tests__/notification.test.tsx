@@ -13,10 +13,14 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 );
 const mockNavigate = jest.fn();
 const mockClear = jest.fn(async () => {});
+let mockTap: (response: unknown) => void;
 const mockRetry = jest.fn<(id: string) => Promise<void>>().mockResolvedValue(undefined);
 jest.mock('expo-router', () => ({ useRouter: () => ({ navigate: mockNavigate }) }));
 jest.mock('expo-notifications', () => ({
-  addNotificationResponseReceivedListener: () => ({ remove: jest.fn() }),
+  addNotificationResponseReceivedListener: (listener: (response: unknown) => void) => {
+    mockTap = listener;
+    return { remove: jest.fn() };
+  },
   getLastNotificationResponseAsync: async () => ({
     notification: {
       request: { identifier: 'video-upload-failures', content: { data: { studentId: 'me', dayId: 'day' } } },
@@ -57,6 +61,39 @@ test('P11 video failure opens the right training day only after switching to coa
   expect(modes).toEqual(['coached']);
   expect(mockNavigate).toHaveBeenCalledWith('/(student)/training');
   expect(useStudentTabsStore.getState().videoNotificationDay).toEqual({ studentId: 'me', dayId: 'day' });
+});
+
+test('a second upload tap during a recording is the one that opens', async () => {
+  jest.useFakeTimers();
+  useSessionStore.setState({
+    user: { id: 'me', role: 'coached_student', phone: null, created_at: '' },
+    bootstrapped: true,
+    status: 'authenticated',
+  });
+  store = new SelfStore('me', undefined, undefined, demoState('regular'));
+  await store.ready;
+  await store.choose('self');
+  const release = store.holdRecorder();
+  mockNavigate.mockClear();
+  await act(async () => {
+    tree = create(
+      <SelfContext.Provider value={store}>
+        <VideoUploadNotificationSession />
+      </SelfContext.Provider>,
+    );
+  });
+  await act(async () => mockTap({
+    notification: {
+      date: 2, request: { identifier: 'video-upload-failures', content: { data: { studentId: 'me', dayId: 'later' } } },
+    },
+  }));
+  expect(mockNavigate).not.toHaveBeenCalled();
+  await act(async () => {
+    release();
+    await jest.advanceTimersByTimeAsync(100);
+  });
+  expect(mockNavigate).toHaveBeenCalledTimes(1);
+  expect(useStudentTabsStore.getState().videoNotificationDay).toEqual({ studentId: 'me', dayId: 'later' });
 });
 
 jest.mock('../../training/rest-timer-notification', () => ({

@@ -26,12 +26,16 @@ export function VideoUploadNotificationSession({ readyOwner }: { readyOwner?: st
   useEffect(() => {
     if (!studentId) return;
     void import('./failure-notifier').then(({ configureVideoUploadChannel }) => configureVideoUploadChannel()).catch(() => undefined);
-    let disposed = false, opening = false;
+    let disposed = false;
+    // A cold start can report the same tap twice. A different tap must still get through.
+    let opening: string | undefined;
     const handle = async (response: Notifications.NotificationResponse | null) => {
-      if (!response || disposed || opening || useSessionStore.getState().user?.id !== studentId) return;
+      if (!response || disposed || useSessionStore.getState().user?.id !== studentId) return;
       const { identifier, content: { data } } = response.notification.request;
       if (identifier !== 'video-upload-failures' || (data?.studentId && data.studentId !== studentId)) return;
-      opening = true;
+      const tap = response.notification.date + ':' + data?.dayId;
+      if (opening === tap) return;
+      opening = tap;
       try {
         const opened = await openStudentNotification(self, studentId, () => {
           const dayId = data?.dayId;
@@ -41,7 +45,7 @@ export function VideoUploadNotificationSession({ readyOwner }: { readyOwner?: st
         if (!opened || disposed) return;
         if (data?.studentId === studentId) { intent.current = studentId; retryWhenReady(); }
         else await Notifications.clearLastNotificationResponseAsync();
-      } finally { opening = false; }
+      } finally { if (opening === tap) opening = undefined; }
     };
     const subscription = Notifications.addNotificationResponseReceivedListener(response => { void handle(response).catch(() => undefined); });
     void Notifications.getLastNotificationResponseAsync().then(handle).catch(() => undefined);
