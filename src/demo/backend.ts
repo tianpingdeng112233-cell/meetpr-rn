@@ -23,7 +23,7 @@ function seed(today: string) {
   const data = buildDemoSeed(today, { coachedHistoryDemo: true });
   const { notice, user, plan, binding } = data;
   if (data.coachedHistory) {
-    intros.add('student_week_dates');
+    intros.add('student_date_calendar');
     seedDemoVideos(data.logs);
   }
   if (data.finishLater || data.coachedHistory) {
@@ -96,7 +96,7 @@ export async function demoResponse(path: string, options: ApiRequestOptions<unkn
   const student = `/students/${state.user.id}`;
   const hasInjuries = !!(state.profile.injury_notes || state.profile.injury_areas?.length);
   const plans = state.coachedHistory ? (state.plan.days.length ? [state.plan] : []) :
-    state.finishLater || (state.notice && state.notice !== 'next') ? [state.plan] : [state.plan, state.upcoming];
+    state.finishLater || state.weekDates || (state.notice && state.notice !== 'next') ? [state.plan] : [state.plan, state.upcoming];
   const nextRecorded = state.upcoming.days.some(day => state.logs.some(log => !log.filled_by && belongsToDay(log, day)));
   const current = plans.length > 1 && (nextRecorded || state.plan.days.every(day => day.completed_at)) ? state.upcoming : state.plan;
   let status = 200;
@@ -126,7 +126,7 @@ export async function demoResponse(path: string, options: ApiRequestOptions<unkn
     current_plan_id: current.id, plans: plans.map(plan => ({ ...plan, completed_training_days: plan.days.filter(day => day.completed_at).length, total_training_days: plan.days.length, handoff_status: plan.id === current.id ? 'current' : plan.id === state.upcoming.id ? 'upcoming' : 'past' })),
   };
   else if (method === 'GET' && route === '/me/intros') payload = { seen: [...intros] };
-  else if (method === 'PUT' && ['/me/intros/student_week_dates', '/me/intros/student_history_picker'].includes(route)) {
+  else if (method === 'PUT' && ['/me/intros/student_date_calendar', '/me/intros/student_history_picker'].includes(route)) {
     intros.add(route.split('/').at(-1)!);
     status = 204;
   } else if (method === 'PUT' && route === `/plans/${state.plan.id}/training-dates`) {

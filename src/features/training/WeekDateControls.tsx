@@ -9,7 +9,7 @@ import { useReducedMotion } from '@/design/useReducedMotion';
 import { t } from '@/i18n';
 import { StartupOverlayContext } from '@/navigation/startup-overlay';
 import type { CalendarPage } from '@/domain/plan/week-strip';
-import { weekDateLabel, weekMoveLabel } from './week-date-label';
+import { weekDateLabel } from './week-date-label';
 import { HistoryPickerDemo } from './HistoryPickerDemo';
 import type { HistoryIntroResult, TrainingIntro, WeekDateSession } from './week-dates';
 
@@ -48,62 +48,75 @@ export function useTrainingIntro(session: WeekDateSession, eligible: boolean, de
   };
 }
 
-function Demonstration() {
+function Demonstration({ duration = 3400 }: { duration?: number }) {
   const colors = useColors();
   const reduced = useReducedMotion();
   const [progress] = useState(() => new Animated.Value(0));
-  const [width, setWidth] = useState(265);
   useEffect(() => {
     if (reduced) return;
     const animation = Animated.loop(Animated.timing(progress, {
-      toValue: 1, duration: 3000, easing: value => value, useNativeDriver: true,
+      toValue: 1, duration, easing: value => value, useNativeDriver: true, isInteraction: false,
     }));
     animation.start();
     return () => animation.stop();
-  }, [progress, reduced]);
-  const translateX = reduced ? 0 : progress.interpolate({
-    inputRange: [0, 0.3, 0.58, 0.92, 1], outputRange: [0, 0, width / 5, width / 5, 0],
-  });
-  const scale = reduced ? 1 : progress.interpolate({
-    inputRange: [0, 0.22, 0.3, 0.58, 1], outputRange: [1, 1, 1.1, 1, 1],
-  });
-  const number = { ...font.mono(14, 'semibold'), color: colors.gold900 };
-  return <View importantForAccessibility="no-hide-descendants" style={{ borderRadius: 16, backgroundColor: colors.bgBase, paddingHorizontal: 10 }}>
-    <View onLayout={event => setWidth(event.nativeEvent.layout.width)} style={{ height: 98, flexDirection: 'row' }}>
-      {[22, 23, 24, 25, 26].map(day => <View key={day} style={{ flex: 1, alignItems: 'center', paddingTop: 15 }}>
-        <Text numberOfLines={1} style={{ ...font.body(11), color: colors.textMuted }}>{weekDateLabel('2026-12-' + day, true)}</Text>
-        <View style={{ position: 'absolute', top: 40, width: 33, height: 33, borderRadius: 17, alignItems: 'center', justifyContent: 'center',
-          backgroundColor: day === 25 ? colors.gold200 : 'transparent' }}>
-          {day !== 23 && (day !== 24 || reduced) && <Text style={day === 25 ? number : { ...font.mono(14), color: colors.textMuted }}>{day}</Text>}
-        </View>
-      </View>)}
-      <Animated.View style={{ position: 'absolute', left: '30%', marginLeft: -21, top: 36, width: 42, height: 42,
-        backgroundColor: colors.gold200, borderColor: colors.gold500, borderRadius: 21, borderWidth: 2,
-        alignItems: 'center', justifyContent: 'center', transform: [{ translateX }, { scale }] }}>
-        {[23, 24].map(day => <Animated.Text key={day} style={[number, { position: 'absolute', opacity: reduced ? Number(day === 23)
-          : progress.interpolate({ inputRange: [0, 0.50, 0.56, 0.96, 1], outputRange: day === 23 ? [1, 1, 0, 0, 1] : [0, 0, 1, 1, 0] }) }]}>{day}</Animated.Text>)}
-        <View style={{ position: 'absolute', left: 16, top: 24 }}>
-          <Svg width={30} height={34} viewBox="0 0 24 28">
-            <Path d="M9 14V4.5a2 2 0 0 1 4 0V12l5.2 1.1a2.4 2.4 0 0 1 1.9 2.7l-.8 5.4A5 5 0 0 1 14.4 25.5h-2.6a5 5 0 0 1-4-2L3.7 17.8a1.9 1.9 0 0 1 2.9-2.4z"
-              fill={colors.surfaceCard} stroke={colors.textPrimary} strokeWidth={1.5} />
-          </Svg>
-        </View>
-      </Animated.View>
-    </View>
+  }, [duration, progress, reduced]);
+  const tween = (inputRange: number[], outputRange: number[], still: number) =>
+    reduced ? still : progress.interpolate({ inputRange, outputRange });
+  const pop = tween([0, .31, .43, .92, 1], [0, 0, 1, 1, 0], 1);
+  const pick = tween([0, .62, .69, 1], [0, 0, 1, 1], 1);
+  const row = (first: number, calendar: boolean) => <View style={{ flexDirection: 'row', height: 34 }}>
+    {Array.from({ length: 7 }, (_, i) => {
+      const day = (first + i - 1) % 31 + 1;
+      const source = day === 23;
+      return <View key={day} style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+        <Animated.View style={{ width: 29, height: 29, borderRadius: 15, alignItems: 'center', justifyContent: 'center',
+          borderColor: colors.textGhost, borderWidth: source && calendar ? 1 : 0,
+          transform: [{ scale: source && !calendar ? tween([0, .15, .3, .43, 1], [1, 1, 1.16, 1, 1], 1) : 1 }] }}>
+          <Text allowFontScaling={false} style={{ ...font.mono(13), color: colors.textSecondary }}>{day}</Text>
+          {(source || day === 30) && <Animated.View style={{ position: 'absolute', width: 29, height: 29,
+            alignItems: 'center', justifyContent: 'center', borderRadius: 15, backgroundColor: colors.gold200,
+            borderColor: colors.gold500, borderWidth: 2,
+            opacity: !calendar ? 1 : source ? Animated.subtract(1, pick) : pick }}>
+            <Text allowFontScaling={false} style={{ ...font.mono(13, 'semibold'), color: colors.gold900 }}>{day}</Text>
+          </Animated.View>}
+        </Animated.View>
+      </View>;
+    })}
+  </View>;
+  const headings = <View style={{ flexDirection: 'row' }}>
+    {[21, 22, 23, 24, 25, 26, 27].map(day => <Text key={day} allowFontScaling={false}
+      style={{ flex: 1, textAlign: 'center', ...font.body(10), color: colors.textMuted }}>{weekDateLabel('2026-12-' + day, true)}</Text>)}
+  </View>;
+  return <View importantForAccessibility="no-hide-descendants" style={{ height: 140, borderRadius: 16,
+    backgroundColor: colors.bgBase, paddingHorizontal: 12, justifyContent: 'center' }}>
+    {headings}{row(21, false)}
+    <Animated.View style={{ position: 'absolute', top: 14, left: 8, right: 8, padding: 8, borderRadius: 14,
+      backgroundColor: colors.surfaceCard, elevation: 3, opacity: pop,
+      transform: [{ scale: tween([0, .31, .43, 1], [.82, .82, 1, 1], 1) }] }}>
+      {headings}{row(21, true)}{row(28, true)}
+    </Animated.View>
+    <Animated.View style={{ position: 'absolute', left: '36%', top: 78, elevation: 4,
+      opacity: tween([0, .1, .29, .36, .52, .6, .7, .8, 1], [0, 1, 1, 0, 0, 1, 1, 0, 0], 0),
+      transform: [{ translateY: tween([0, .1, .26, .53, .62, .7, 1], [9, 0, 0, 24, 12, 12, 24], 0) }] }}>
+      <Svg width={30} height={34} viewBox="0 0 24 28">
+        <Path d="M9 14V4.5a2 2 0 0 1 4 0V12l5.2 1.1a2.4 2.4 0 0 1 1.9 2.7l-.8 5.4A5 5 0 0 1 14.4 25.5h-2.6a5 5 0 0 1-4-2L3.7 17.8a1.9 1.9 0 0 1 2.9-2.4z"
+          fill={colors.surfaceCard} stroke={colors.textPrimary} strokeWidth={1.5} />
+      </Svg>
+    </Animated.View>
   </View>;
 }
 
 export function TrainingIntroDialog({ dismiss, history }: { dismiss: () => void; history: boolean }) {
   const colors = useColors();
   return <Modal transparent visible animationType="none" statusBarTranslucent onRequestClose={dismiss}>
-    <View style={{ flex: 1, backgroundColor: 'rgba(17,24,39,0.42)', justifyContent: 'center', paddingHorizontal: 28 }}>
+    <View style={{ flex: 1, backgroundColor: colors.modalShadow, justifyContent: 'center', paddingHorizontal: 28 }}>
       <View accessibilityViewIsModal style={{ alignSelf: 'center', width: '100%', maxWidth: history ? 334 : 340, maxHeight: '90%',
         borderRadius: 24, backgroundColor: colors.surfaceCard }}>
         <ScrollView contentContainerStyle={{ padding: 20, paddingTop: 22 }}>
           {history ? <HistoryPickerDemo /> : <>
           <Demonstration />
           <Text accessibilityRole="header" style={{ ...font.body(19, 'semibold'), color: colors.textPrimary, marginTop: 20, marginBottom: 6, textAlign: 'center' }}>{t('weekDates.title')}</Text>
-          <Text style={{ ...font.body(15), lineHeight: 23, textAlign: 'center', color: colors.textSecondary }}>{t('weekDates.body')}{'\n'}{t('weekDates.arrows')}{'\n'}{t('weekDates.coach')}</Text>
+          <Text style={{ ...font.body(15), lineHeight: 23, textAlign: 'center', color: colors.textSecondary }}>{t('weekDates.body')}{'\n'}{t('weekDates.coach')}</Text>
           </>}
           <Pressable accessibilityRole="button" accessibilityLabel={t('weekDates.ok')} onPress={dismiss}
             style={{ marginTop: history ? 0 : 20, minHeight: 50, justifyContent: 'center', alignItems: 'center', borderRadius: radius.pill, backgroundColor: colors.ctaBackground }}>
@@ -125,8 +138,7 @@ export function WeekDatePill({ session, bottom, onUndo }: { session: WeekDateSes
   }, [receipt, session]);
   const changes = undoable?.changes;
   if (!receipt && !changes) return null;
-  const label = changes ? changes.length > 1 ? t('weekDates.count', [changes.length])
-    : weekMoveLabel(changes[0].from_date, changes[0].to_date) : receipt;
+  const label = undoable?.label ?? receipt;
   // Leave room for the 76dp timer on either edge, including its 16dp inset.
   return <View pointerEvents="box-none" style={{ position: 'absolute', bottom, left: 96, right: 96, alignItems: 'center' }}>
     <View style={{ maxWidth: '100%', flexDirection: 'row', minHeight: 34, alignItems: 'center', paddingHorizontal: 12,

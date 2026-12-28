@@ -32,7 +32,8 @@ import { StartupOverlayContext } from '@/navigation/startup-overlay';
 import { PlanNoticeDialog } from './PlanNoticeDialog';
 import { resumePlanNotices, usePlanNotice } from './use-plan-notice';
 import { TrainingIntroDialog, WeekDatePill, useTrainingIntro } from './WeekDateControls';
-import { mondayOf, trainingDateTargets, trainingWeekStrip, type CalendarPage } from '@/domain/plan/week-strip';
+import { TrainingDateCalendar } from './TrainingDateCalendar';
+import { mondayOf, trainingWeekStrip, type CalendarPage } from '@/domain/plan/week-strip';
 import { localDateText } from '@/domain/plan/workout-date-policy';
 import { ExerciseNoteSheet } from '@/features/chat/ExerciseNoteSheet';
 import { StudentEmptyState } from './StudentEmptyState';
@@ -320,9 +321,11 @@ export function TodayWorkoutView() {
   const warmupOutbox = warmupOutboxFor(studentId, queryClient);
   const savedPlan = savedWorkout.snapshot?.plan.id === selectedPlan?.id ? savedWorkout.snapshot : null;
   const dates = weekDatesFor(studentId, queryClient);
-  const [dragLocked, setDragLocked] = useState(false);
+  const calendar = useStore(dates.state, state => state.calendar);
+  useEffect(() => () => dates.closeCalendar(), [dates]);
   const sourcePlan = editingPlan && editingPlan.id === selectedPlan?.id ? editingPlan : planQuery.data ?? savedPlan?.plan;
   const pendingDates = useStore(dates.state, state => state.pending);
+  const submittingDates = useStore(dates.state, state => state.pending.some(item => !item.saved && item !== state.undoable));
   const refreshedPlan = useMemo(() => dates.preview(sourcePlan, pendingDates), [dates, sourcePlan, pendingDates]);
   const plan = replay?.plan ?? refreshedPlan;
   const outlookKey = `${studentId}:${plan?.id}`;
@@ -370,6 +373,11 @@ export function TodayWorkoutView() {
   const weekStrip = trainingWeekStrip(plan ? { ...plan, days: orderedDays } : undefined,
     requestedDayID ?? initialDayID, today, cursor, calendarMonday);
   const viewedWeek = weekStrip.week;
+  const currentPlanId = plansQuery.data?.current_plan_id;
+  const currentDetail = !otherPlan && (currentPlanId === undefined || currentPlanId === plan?.id);
+  useEffect(() => {
+    if (calendar) dates.refreshCalendar(trainingVisible && currentDetail ? planQuery.data ?? sourcePlan : undefined, orderedDays);
+  }, [calendar, currentDetail, dates, orderedDays, planQuery.data, sourcePlan, trainingVisible]);
   useEffect(() => {
     const item = dates.state.getState().undoable;
     if (item && item.planId !== plan?.id) void dates.flush();
@@ -380,7 +388,7 @@ export function TodayWorkoutView() {
   const warmup = usePreTrainingWarmup(warmupOutbox, studentId, planQuery.data ?? plan, selectedDayID, resolveExerciseMetadata);
   const warmupKey = warmup ? `${studentId}:${selectedDayID}` : undefined;
   if (openWarmup && openWarmup !== warmupKey) setOpenWarmup(undefined);
-  const trainingModalVisible = otherModalVisible || !!openWarmup;
+  const trainingModalVisible = otherModalVisible || !!openWarmup || !!calendar;
   if (completionFlow && completionFlow.dayId !== selectedDayID) setCompletionFlow(null);
   const dayState = planDay
     ? workoutDayState(orderedDays, planDay, clockNow)
@@ -1533,7 +1541,7 @@ export function TodayWorkoutView() {
   }; });
   useEffect(() => {
     reenterAfterGymDay.current = () => {
-      if (transitionLocked()) return;
+      if (calendar || transitionLocked()) return;
       setBrowsing(null); setEditingPlan(null); setRequestedDayID(null);
     };
   });
@@ -1542,7 +1550,8 @@ export function TodayWorkoutView() {
     void dates.flush();
     editor.close(); setEditingPlan(null); setRequestedDayID(dayId); setBrowsing({ summary, edge });
   };
-  const canMove = !otherPlan && !!plan?.date_window && !!viewedWeek?.cells.some(cell => cell.status !== 'done');
+  const calendarEnabled = currentDetail && !dayLocked && !submittingDates && !!plan?.date_window;
+  const canMove = calendarEnabled && !!viewedWeek?.cells.some(cell => cell.status !== 'done');
   const goToPage = ({ monday, dayID }: CalendarPage) => {
     if (dayLocked) return;
     if (dayID) selectDay(dayID);
@@ -1580,7 +1589,7 @@ export function TodayWorkoutView() {
   const safeForIntro = !replay && !startupBlocked && !(bond && restBusy) && !saving && !filling && !completion.isPending &&
     !undoCompletion.isPending && syncCompletionState !== 'syncing' && trainingVisible && foreground && state.kind === 'loaded' &&
     !showEmpty && !trainingModalVisible && !outlookOpen && !confirming && !completionPhase && !editor.editing && !noteRow &&
-    !pickerVisible && phase !== 'during' && !dragLocked && !pendingDates.length;
+    !pickerVisible && phase !== 'during' && !pendingDates.length;
   const planNotice = usePlanNotice({
     today, studentId, binding: bond, handoff: plansQuery, restoredHistory,
     history: historyQuery.isSuccess && historyQuery.fetchStatus === 'idle' ? historyQuery.data.logs : undefined,
@@ -1612,7 +1621,7 @@ export function TodayWorkoutView() {
           <Text style={{ ...font.body(13, 'semibold'), color: colors.textPrimary }}>{t('training.handoff.back')}</Text>
         </Pressable> : null}
       </View>
-      <View style={{ flex: 1 }} onTouchEnd={() => editor.pad.current?.dismiss()}><ScrollView key={`${studentId}:${plan?.id}:${selectedDayID}`} scrollEnabled={!dragLocked} refreshControl={<RefreshControl enabled={!dragLocked} refreshing={refreshing} onRefresh={() => void refreshToday()} tintColor={colors.gold500} />} ref={workoutScroll} innerViewRef={workoutContent}
+      <View style={{ flex: 1 }} onTouchEnd={() => { if (!calendar) editor.pad.current?.dismiss(); }}><ScrollView key={`${studentId}:${plan?.id}:${selectedDayID}`} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refreshToday()} tintColor={colors.gold500} />} ref={workoutScroll} innerViewRef={workoutContent}
         onScrollBeginDrag={() => { setSwipeOffer(null); userScrolling.current = true; }}
         onScrollEndDrag={onScrollEnd}
         onMomentumScrollBegin={() => { userScrolling.current = true; }}
@@ -1624,22 +1633,10 @@ export function TodayWorkoutView() {
         <MeetWeightStrip onEditingChange={onWeightEditing} studentId={studentId} profile={profileQuery.data} today={localDateText(clockNow)} />
         {state.kind !== 'loading' && (!showEmpty || canRevisit || previousPlan) && plan ? (
           <View style={{ marginHorizontal: -spacing.base }} onLayout={event => setRestTop(event.nativeEvent.layout.y + event.nativeEvent.layout.height + 12)}><TrainingWeekStrip remainingByDay={remainingByDay} plan={plan} strip={weekStrip} onSelect={selectDay}
-            onLock={setDragLocked} onHold={held => dates.hold(held)}
+            onHold={held => dates.hold(held)}
             onPage={page => { void dates.flush(); goToPage(page); }}
-            onMove={canMove && viewedWeek ? (id, target) => {
-              if (dayLocked) return;
-              const changes = trainingDateTargets(weekStrip, id).moves.get(target);
-              if (!changes) return;
-              const landedDate = changes.find(change => change.day_id === id)?.to_date
-                ?? viewedWeek.cells.find(cell => cell.day.id === id)?.date;
-              if (!landedDate) return;
-              // A handoff is a snapshot. Follow the query again for the authoritative PUT or conflict refresh.
-              if (editingPlan) {
-                if (!planQuery.data) queryClient.setQueryData(planKeys.detail(plan.id), editingPlan);
-                setEditingPlan(null);
-              }
-              void dates.change(plan, changes, { monday: viewedWeek.monday, dayID: selectedDayID });
-              goToPage({ monday: mondayOf(landedDate), dayID: phase === 'during' || interactionLocked() ? null : id });
+            onOpenCalendar={calendarEnabled && viewedWeek && sourcePlan ? id => {
+              if (dates.openCalendar(sourcePlan, { ...weekStrip, today: calendarToday }, id)) Vibration.vibrate(10);
             } : undefined}
             onPreviousPlan={previousPlan ? () => browsePlan(previousPlan, 'last') : undefined}
             onNextPlan={nextPlan ? () => browsePlan(nextPlan, 'first') : undefined} /></View>
@@ -1710,6 +1707,19 @@ export function TodayWorkoutView() {
         visible={trainingVisible && canTrain && state.kind === 'loaded' && !showEmpty && Boolean(restExercise) && !editor.editing && !completionPhase && !pickerVisible && !noteRow}
         top={restTop} bottom={completionDockHeight - spacing.md} completionSignal={restCompletionSignal} />
       </View>
+      {calendar && plan && <TrainingDateCalendar strip={calendar.strip} source={calendar.source} session={dates}
+        onCancel={() => dates.closeCalendar()} onConfirm={changes => {
+          dates.closeCalendar();
+          // Follow the live detail again for the authoritative PUT or conflict refresh.
+          if (editingPlan) {
+            if (!planQuery.data) queryClient.setQueryData(planKeys.detail(plan.id), editingPlan);
+            setEditingPlan(null);
+          }
+          void dates.change({ ...plan, days: orderedDays }, changes, calendar.origin);
+          const landed = changes.find(day => day.day_id === calendar.source.day.id)?.to_date ?? calendar.source.date;
+          goToPage({ monday: mondayOf(landed),
+            dayID: phase === 'during' || interactionLocked() ? null : calendar.source.day.id });
+        }} />}
       <WeekDatePill session={dates} onUndo={goToPage} bottom={completionDockHeight + 12} />
       {confirming && <FinishConfirmation progress={progress} cancel={() => setConfirmDay(undefined)}
         later={() => requestFinish('later')} confirm={skip => requestFinish('all', skip)} />}

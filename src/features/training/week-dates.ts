@@ -5,15 +5,15 @@ import { coachFeedback } from '@/navigation/student-feedback';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { isDemoMode } from '@/demo/mode';
 import { memoryStorage } from '@/demo/memory-storage';
-import { scheduledDate } from '@/domain/plan/sequence';
+import { recommendedDate, scheduledDate } from '@/domain/plan/sequence';
 import { updateSnapshotPlan } from './set-sync/workout-snapshot';
 import { storageQueue } from './set-sync/queue';
 import { createUUID } from '@/analytics/uuid';
 import { planKeys, plansRepository, type PlanDetail, type TrainingDates } from '@/api/domains/plans';
 import { useSessionStore } from '@/api/session';
-import type { CalendarPage, WeekDateChange } from '@/domain/plan/week-strip';
+import { daysBetween, resetTrainingDates, trainingWeekStrip, type CalendarPage, type TrainingWeekCell, type WeekDateChange } from '@/domain/plan/week-strip';
 import { enqueueWeekDateMessage } from '@/features/chat/exercise-note-outbox';
-import { weekDateLabel } from './week-date-label';
+import { weekDateLabel, weekMoveLabel } from './week-date-label';
 import { t } from '@/i18n';
 
 const storage = isDemoMode() ? memoryStorage : AsyncStorage;
@@ -25,6 +25,7 @@ type Adjustment = {
   clientID: string;
   changes: WeekDateChange[];
   message: string;
+  label?: string;
   saved?: boolean;
 };
 
@@ -39,12 +40,27 @@ function restoreAdjustment(item: LegacyAdjustment | Adjustment): Adjustment {
   return { ...rest, changes: changes.map(change => ({ ...change, week })) };
 }
 
-function message(changes: WeekDateChange[]) {
+function summary(plan: PlanDetail, changes: WeekDateChange[], merged: Map<string, WeekDateChange>) {
+  const cells = trainingWeekStrip(plan).cells;
+  const restored = resetTrainingDates(cells).every(({ day, date }, i) =>
+    date === (merged.get(day.id)?.to_date ?? cells[i].date));
+  if (restored) return { label: t('weekDates.restored'), message: t('weekDates.resetMessage') };
+  const first = changes[0];
+  const line = (day: WeekDateChange, single = false) =>
+    `${single ? '' : 'W' + day.week}D${day.ordinal} ${weekDateLabel(day.from_date)} → ${weekDateLabel(day.to_date)}`;
+  if (changes.length > 2 && changes.every(day => day.to_date > day.from_date)) {
+    const suffix = cells.filter(cell => cell.status !== 'done').slice(-changes.length);
+    const delay = daysBetween(first.from_date, first.to_date);
+    const shifted = changes.every((day, i) => suffix[i]?.day.id === day.day_id && daysBetween(day.from_date, day.to_date) === delay);
+    const tail = shifted ? t('weekDates.shiftMessage', [delay]) : t('weekDates.pushedMessage', [changes.length - 1]);
+    return { label: shifted ? t('weekDates.shifted', [delay]) : t('weekDates.count', [changes.length]),
+      message: [t('weekDates.multiWeek'), line(first), tail].join('\n') };
+  }
   const week = changes[0].week;
   const single = changes.every(day => day.week === week);
   const title = single ? t('weekDates.message', [week]) : t('weekDates.multiWeek');
-  return [title, ...changes.map(day =>
-    `${single ? '' : 'W' + day.week}D${day.ordinal} ${weekDateLabel(day.from_date)} → ${weekDateLabel(day.to_date)}`)].join('\n');
+  return { label: changes.length > 1 ? t('weekDates.count', [changes.length]) : weekMoveLabel(first.from_date, first.to_date),
+    message: [title, ...changes.map(day => line(day, single))].join('\n') };
 }
 
 function applyResult(plan: PlanDetail, result: TrainingDates): PlanDetail {
@@ -55,27 +71,84 @@ function applyResult(plan: PlanDetail, result: TrainingDates): PlanDetail {
   }) };
 }
 
-const intros = ['student_week_dates', 'student_history_picker'] as const;
+const intros = ['student_date_calendar', 'student_history_picker'] as const;
 export type TrainingIntro = typeof intros[number];
 export type HistoryIntroResult = boolean | 'failed';
 export type IntroEligibility = { safe: boolean; defer: boolean; shown: boolean; canMove: boolean; returning: boolean };
 
 export function nextTrainingIntro({ safe, defer, shown, canMove, returning, seen }: IntroEligibility & { seen: readonly string[] }): TrainingIntro | undefined {
   if (!safe || defer || shown) return;
-  if (canMove && !seen.includes('student_week_dates')) return 'student_week_dates';
+  if (canMove && !seen.includes('student_date_calendar')) return 'student_date_calendar';
   if (returning && !seen.includes('student_history_picker')) return 'student_history_picker';
 }
 
+type OpenCalendar = {
+  detail: PlanDetail;
+  source: TrainingWeekCell;
+  strip: ReturnType<typeof trainingWeekStrip>;
+  origin: CalendarPage;
+};
+
 export class WeekDateSession {
-  readonly state = createStore<{ pending: Adjustment[]; undoable?: Adjustment; receipt?: string }>(() => ({ pending: [] }));
+  readonly state = createStore<{ pending: Adjustment[]; undoable?: Adjustment; receipt?: string; shiftRest: boolean; calendar?: OpenCalendar }>(
+    () => ({ pending: [], shiftRest: false }));
   private timer?: ReturnType<typeof setTimeout>;
   private remaining = 0;
   private deadline = 0;
 
+  openCalendar(detail: PlanDetail, strip: OpenCalendar['strip'], id: string) {
+    const { pending, undoable, calendar } = this.state.getState();
+    const source = strip.cells.find(cell => cell.day.id === id);
+    if (calendar || !this.active() || !strip.week || !strip.window || !source || source.status === 'done' ||
+        pending.some(item => item !== undoable && !item.saved)) return false;
+    this.hold(true);
+    const origin = { monday: strip.week.monday, dayID: strip.selectedDay?.id ?? null };
+    this.state.setState({ calendar: { detail, strip, source, origin } });
+    return true;
+  }
+
+  closeCalendar() {
+    if (!this.state.getState().calendar) return;
+    this.state.setState({ calendar: undefined });
+    this.hold(false);
+  }
+
+  // Local previews can mask a coach's update. Compare the underlying server
+  // dates and eligibility as well as any locally completed workouts.
+  refreshCalendar(live?: PlanDetail, days = live?.days) {
+    const { calendar } = this.state.getState();
+    if (!calendar) return;
+    const { detail, source, strip } = calendar;
+    if (!live || live.id !== detail.id) {
+      this.closeCalendar();
+      return;
+    }
+    const fresh = new Map(live.days.map(day => [day.id, day]));
+    const changed = detail.days.length !== live.days.length || detail.days.some(day => {
+      const latest = fresh.get(day.id);
+      return !latest || recommendedDate(detail, day) !== recommendedDate(live, latest)
+        || day.coach_date !== latest.coach_date;
+    });
+    const completed = new Set(days?.filter(day => day.completed_at).map(day => day.id));
+    const unavailable = completed.has(source.day.id) || fresh.get(source.day.id)?.completed_at;
+    const stale = live.date_window?.from !== strip.window?.from || live.date_window?.to !== strip.window?.to ||
+      strip.cells.some(cell => (cell.status === 'done') !== (completed.has(cell.day.id) || !!fresh.get(cell.day.id)?.completed_at));
+    if (changed || unavailable || stale) {
+      this.closeCalendar();
+      if (changed || (stale && !unavailable)) coachFeedback.toast(t('weekDates.conflict'), 'notice');
+    }
+  }
+
+  background() {
+    if (!this.state.getState().calendar) return this.flush();
+  }
+
   hold(paused: boolean) {
-    if (!this.state.getState().undoable) return;
+    const { calendar, undoable } = this.state.getState();
+    if (calendar || !undoable || (paused && !this.timer)) return;
     clearTimeout(this.timer);
     if (paused) {
+      this.timer = undefined;
       this.remaining = Math.max(0, this.deadline - Date.now());
     } else {
       this.deadline = Date.now() + this.remaining;
@@ -90,10 +163,17 @@ export class WeekDateSession {
   constructor(private owner: string, private client: QueryClient) {}
 
   private get key() { return 'training.week-dates.v1.' + this.owner; }
+  private get shiftKey() { return 'training.shift-rest.v1.' + this.owner; }
   private restored?: Promise<void>;
 
+  async setShiftRest(value: boolean) {
+    this.state.setState({ shiftRest: value });
+    await storageQueue(storage, this.shiftKey).enqueue(() => storage.setItem(this.shiftKey, String(value)))
+      .catch(() => { if (this.active()) coachFeedback.toast(t('weekDates.localError'), 'notice'); });
+  }
+
   private introKey(key: TrainingIntro) {
-    return key === 'student_week_dates' ? this.key + '.intro' : 'training.history-picker.v1.' + this.owner;
+    return key === 'student_date_calendar' ? 'training.date-calendar.v1.' + this.owner + '.intro' : 'training.history-picker.v1.' + this.owner;
   }
   private acknowledged = new Set<TrainingIntro>();
   private firstHistory?: HistoryIntroResult;
@@ -119,12 +199,12 @@ export class WeekDateSession {
     } catch { return; }
   }
 
-  async acknowledge(key: TrainingIntro = 'student_week_dates') {
+  async acknowledge(key: TrainingIntro = 'student_date_calendar') {
     this.acknowledged.add(key);
     await storage.setItem(this.introKey(key), 'pending').catch(() => {});
     if (!this.active()) return;
     try {
-      if (key === 'student_week_dates') await plansRepository.acknowledgeWeekDates();
+      if (key === 'student_date_calendar') await plansRepository.acknowledgeWeekDates();
       else await plansRepository.acknowledgeHistoryPicker();
       await storage.setItem(this.introKey(key), 'seen');
     } catch { /* Retry the idempotent receipt on the next launch. */ }
@@ -135,7 +215,10 @@ export class WeekDateSession {
       for (const key of intros) void storage.getItem(this.introKey(key)).then(value => {
         if (value === 'pending' && this.active()) return this.acknowledge(key);
       }).catch(() => {});
-      const raw = await storage.getItem(this.key);
+      const [raw, preference] = await Promise.all([
+        storage.getItem(this.key), storage.getItem(this.shiftKey).catch(() => null),
+      ]);
+      if (this.active()) this.state.setState({ shiftRest: preference === 'true' });
       if (!raw || !this.active()) return;
       const pending: (LegacyAdjustment | Adjustment)[] = JSON.parse(raw);
       if (!Array.isArray(pending) || !pending.length) return;
@@ -149,7 +232,7 @@ export class WeekDateSession {
     const { pending } = this.state.getState();
     const json = JSON.stringify(pending);
     return storageQueue(storage, this.key).enqueue(async () => {
-      // Retry inside the ordered write, so a delayed failure cannot undo a later release.
+      // Retry inside the ordered write, so a delayed failure cannot undo a later confirmation.
       try { await storage.setItem(this.key, json); }
       catch {
         try { await storage.setItem(this.key, json); }
@@ -198,7 +281,7 @@ export class WeekDateSession {
     const days = [...merged.values()].filter(day => day.from_date !== day.to_date).sort((a, b) => a.week - b.week || a.ordinal - b.ordinal);
     if (!days.length) return this.undo();
     const item = { planId: plan.id, origin: base?.origin ?? origin, coachId: plan.coach_id, clientID: base?.clientID ?? createUUID(),
-      changes: days, message: message(days) };
+      changes: days, ...summary(plan, days, merged) };
     this.state.setState(state => ({ pending: [...state.pending.filter(entry => entry !== base), item], undoable: item, receipt: undefined }));
     this.remaining = 5000;
     this.hold(false);

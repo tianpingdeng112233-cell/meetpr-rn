@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { StyleSheet, Text } from 'react-native';
-import { Toast } from '@/design/Toast';
 import { day, plan } from '@/domain/plan/test-fixtures';
 import { trainingWeekStrip } from '@/domain/plan/week-strip';
 import { setLocaleOverride } from '@/i18n';
@@ -15,7 +14,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 
 let renderer: ReactTestRenderer;
 beforeEach(() => setLocaleOverride('en'));
-afterEach(() => { act(() => renderer?.unmount()); setLocaleOverride(null); });
+afterEach(() => { act(() => renderer?.unmount()); jest.useRealTimers(); setLocaleOverride(null); });
 const copy = () => renderer.root.findAllByType(Text).map(node => [node.props.children].flat().join(''));
 
 test('all seven cells show date numbers while retaining day selection and rest accessibility', () => {
@@ -102,202 +101,61 @@ test('rest and training dates reserve the same circle height on narrow and wide 
   }
 });
 
-function adjustableStrip() {
+function adjustableStrip(readOnly = false) {
   const fixture = plan([
     day('done', { completed_at: '2026-09-07T12:00:00Z' }), day('lift', { day_of_week: 3 }),
     day('next', { week_number: 2 }),
-  ], { date_window: { from: '2026-09-09', to: '2026-09-14' } });
-  const select = jest.fn(), move = jest.fn();
+  ], { date_window: { from: '2026-09-07', to: null } });
+  const select = jest.fn(), open = jest.fn();
   act(() => { renderer = create(<TrainingWeekStrip plan={fixture} strip={trainingWeekStrip(fixture, null, '2026-09-08')}
-    onSelect={select} onMove={move} />); });
-  act(() => renderer.root.findAllByProps({ testID: 'week-calendar' })[0].props.onLayout({ nativeEvent: { layout: { width: 292, height: 70 } } }));
-  const touch = (date: string, dx: number, dy = 0) => {
-    const cell = () => renderer.root.findAllByProps({ testID: 'week-cell-' + date })[0].props;
-    const event = (x: number, y: number, timestamp: number) => ({ nativeEvent: { pageX: 140 + x, pageY: 230 + y, locationX: 20 + x, locationY: 46 + y, timestamp } });
-    act(() => cell().onResponderGrant(event(0, 0, 0)));
-    act(() => cell().onResponderMove(event(dx, dy, 28)));
-    act(() => cell().onResponderRelease(event(dx, dy, 55)));
-  };
-  return { select, move, touch };
+    readOnly={readOnly} onSelect={select} onOpenCalendar={open} />); });
+  return { select, open };
 }
 
-test('a 28ms move from an unfinished date drags, even beyond swipe distance, and never changes weeks', () => {
-  const { select, move, touch } = adjustableStrip();
-  touch('2026-09-09', 47);
-  expect(move).toHaveBeenCalledWith('lift', '2026-09-10');
+const pressCell = (date: string) => renderer.root.findAll(node => typeof node.type === 'string' &&
+  node.props.testID === 'week-cell-' + date)[0].props;
+const touch = (x = 0, y = 0) => ({ persist() {}, currentTarget: { measure: (callback: (...args: number[]) => void) => callback(0, 0, 44, 70, 120, 184) }, nativeEvent: {
+  pageX: 140 + x, pageY: 230 + y, locationX: 20 + x, locationY: 46 + y,
+} });
+
+test.each(['2026-09-07', '2026-09-08', '2026-09-09'])('143 holding %s for 400ms opens once without a release tap', date => {
+  jest.useFakeTimers();
+  const { select, open } = adjustableStrip();
+  const cell = pressCell(date);
+  act(() => cell.onResponderGrant(touch()));
+  act(() => { jest.advanceTimersByTime(399); });
+  expect(open).not.toHaveBeenCalled();
+  act(() => { jest.advanceTimersByTime(1); });
+  expect(open).toHaveBeenCalledWith('lift');
+  act(() => cell.onResponderRelease(touch()));
   expect(select).not.toHaveBeenCalled();
+  expect(open).toHaveBeenCalledTimes(1);
 });
 
-test('a tap and up to six points of jitter still select the same training day', () => {
-  const { select, move, touch } = adjustableStrip();
-  touch('2026-09-09', 6);
+test('143 a short tap selects, moving more than 10 points cancels and every cell has Change date', () => {
+  jest.useFakeTimers();
+  const { select, open } = adjustableStrip();
+  const cell = pressCell('2026-09-09');
+  act(() => cell.onResponderGrant(touch()));
+  act(() => cell.onResponderRelease(touch(5)));
   expect(select).toHaveBeenCalledWith('lift');
-  expect(move).not.toHaveBeenCalled();
+  act(() => cell.onResponderGrant(touch()));
+  act(() => cell.onResponderMove(touch(0, 11)));
+  act(() => { jest.advanceTimersByTime(410); });
+  act(() => cell.onResponderRelease(touch(0, 11)));
+  expect(open).not.toHaveBeenCalled();
+  expect(select).toHaveBeenCalledTimes(1);
+  for (const d of ['07', '08', '09', '10', '11', '12', '13']) {
+    const props = pressCell('2026-09-' + d);
+    expect(props.accessibilityActions).toContainEqual({ name: 'changeDate', label: 'Change date' });
+  }
+  act(() => pressCell('2026-09-08').onAccessibilityAction({ nativeEvent: { actionName: 'changeDate' } }));
+  expect(open).toHaveBeenCalledWith('lift');
 });
 
-test.each(['2026-09-07', '2026-09-08'])('a horizontal swipe starting on a completed or blank date %s changes weeks', date => {
-  const { select, move, touch } = adjustableStrip();
-  touch(date, -55);
-  expect(select).toHaveBeenCalledWith('next');
-  expect(move).not.toHaveBeenCalled();
-});
-
-test('accessible moves list only permitted destinations and follow the same drop path', () => {
-  const { move } = adjustableStrip();
-  const cell = renderer.root.findAllByProps({ testID: 'week-cell-2026-09-09' })[0];
-  expect(cell.props.accessibilityActions).toContainEqual({ name: '2026-09-10', label: 'Move to Thu 9/10' });
-  expect(cell.props.accessibilityActions).toHaveLength(5);
-  act(() => cell.props.onAccessibilityAction({ nativeEvent: { actionName: '2026-09-10' } }));
-  expect(move).toHaveBeenCalledWith('lift', '2026-09-10');
-});
-
-test.each([520, -80])('a slow drag highlights and drops on Thursday at pageY %i', y => {
-  const { track, release, move, select } = edgeDrag();
-  track(190, y);
-  expect(renderer.root.findByProps({ testID: 'week-over-2026-09-10' })).toBeTruthy();
-  release(190, y, 400);
-  expect(select).not.toHaveBeenCalled();
-  expect(move).toHaveBeenCalledWith('tue', '2026-09-10');
-});
-
-test('the original responder keeps dragging Sunday after a 450ms arrow turn and drops on Monday', () => {
-  jest.useFakeTimers();
-  try {
-    const fixture = plan([day('first'), day('sun', { day_of_week: 7 }), day('wed', { week_number: 2, day_of_week: 3 })],
-      { date_window: { from: '2026-09-07', to: null } });
-    const move = jest.fn(), select = jest.fn(), lock = jest.fn();
-    act(() => { renderer = create(<TrainingWeekStrip plan={fixture} strip={trainingWeekStrip(fixture)}
-      onSelect={select} onMove={move} onLock={lock} />); });
-    act(() => renderer.root.findByProps({ testID: 'week-calendar' }).props.onLayout({ nativeEvent: { layout: { width: 292, height: 70 } } }));
-    const source = renderer.root.findByProps({ testID: 'week-cell-2026-09-13' });
-    const event = (pageX: number) => ({ nativeEvent: { pageX, pageY: 220, timestamp: Date.now(), locationX: 20, locationY: 46 } });
-    act(() => source.props.onResponderGrant(event(316)));
-    act(() => source.props.onResponderMove(event(360)));
-    act(() => { jest.advanceTimersByTime(449); });
-    expect(copy()).not.toContain('14');
-    act(() => { jest.advanceTimersByTime(1); });
-    expect(copy()).toContain('14');
-    expect(lock).toHaveBeenLastCalledWith(true);
-    expect(select).not.toHaveBeenCalled();
-    act(() => source.props.onResponderMove(event(64)));
-    expect(renderer.root.findByProps({ testID: 'week-over-2026-09-14' })).toBeTruthy();
-    act(() => source.props.onResponderRelease(event(64)));
-    expect(move).toHaveBeenCalledWith('sun', '2026-09-14');
-    expect(lock).toHaveBeenLastCalledWith(false);
-  } finally { jest.useRealTimers(); }
-});
-
-function edgeDrag(to: string | null = null, mondayDone = false) {
-  const fixture = plan([day('tue', { day_of_week: 2 }), day('wed', { day_of_week: 3 }), day('sun', { day_of_week: 7 }),
-    ...(mondayDone ? [day('done', { week_number: 2, completed_at: '2026-09-14T10:00:00Z' })] : [])],
-    { date_window: { from: '2026-09-07', to } });
-  const move = jest.fn(), next = jest.fn(), select = jest.fn();
-  act(() => { renderer = create(<><TrainingWeekStrip plan={fixture} strip={trainingWeekStrip(fixture)}
-    onSelect={select} onMove={move} onNextPlan={next} /><Toast /></>); });
-  act(() => renderer.root.findByProps({ testID: 'week-calendar' }).props.onLayout({ nativeEvent: { layout: { width: 292, height: 70 } } }));
-  const source = renderer.root.findByProps({ testID: 'week-cell-2026-09-08' });
-  const event = (pageX: number, pageY = 220, timestamp = 0) => ({ nativeEvent: { pageX, pageY, timestamp, locationX: 20, locationY: 46 } });
-  act(() => source.props.onResponderGrant(event(106)));
-  return {
-    move, next, select, source,
-    track: (x: number, y?: number) => act(() => source.props.onResponderMove(event(x, y, 100))),
-    release: (x: number, y?: number, timestamp = 600) => act(() => source.props.onResponderRelease(event(x, y, timestamp))),
-  };
-}
-
-test('a vertical swipe released 299ms after lift cancels even over a valid day', () => {
-  const { track, release, move } = edgeDrag();
-  track(148, 520);
-  track(190, 520);
-  release(190, 520, 399);
-  expect(move).not.toHaveBeenCalled();
-});
-
-test('a quick vertical swipe over the blocked arrow skips the next-plan notice', () => {
-  const { track, release, move } = edgeDrag('2026-09-13');
-  track(360, 520);
-  release(360, 520, 399);
-  expect(move).not.toHaveBeenCalled();
-  expect(copy()).not.toContain('Any later would overlap your next plan.');
-});
-
-test('returning to the original day after dragging away cancels silently', () => {
-  const { track, release, move } = edgeDrag();
-  track(190, 520);
-  track(106, 520);
-  release(106, 520);
-  expect(move).not.toHaveBeenCalled();
-  expect(copy()).not.toContain('Any later would overlap your next plan.');
-});
-
-test('hovering over training previews the new training date and offers the same adjacent dates to TalkBack', () => {
-  const { track, release, move, source } = edgeDrag();
-  expect(source.props.accessibilityActions).toContainEqual({ name: '2026-09-14', label: 'Move to Mon 9/14' });
-  track(148);
-  expect(renderer.root.findByProps({ testID: 'week-over-2026-09-09' })).toBeTruthy();
-  expect(renderer.root.findByProps({ testID: 'week-preview-2026-09-10' })).toBeTruthy();
-  release(148);
-  expect(move).toHaveBeenCalledWith('tue', '2026-09-09');
-});
-
-test('edge turns stay within one week, can return and cancel on the arrow without leaving this plan', () => {
-  jest.useFakeTimers();
-  try {
-    const { track, release, move, next } = edgeDrag();
-    const wait = (ms: number) => act(() => { jest.advanceTimersByTime(ms); });
-    track(20); wait(500);
-    expect(copy()).toContain('7');
-    track(360); wait(300); track(300); wait(200);
-    expect(copy()).toContain('7');
-    track(360); wait(450);
-    expect(copy()).toContain('14');
-    expect(renderer.root.findByProps({ testID: 'week-turn-left' })).toBeTruthy();
-    track(361); wait(950);
-    expect(copy()).toContain('14');
-    track(200); track(20); wait(450);
-    expect(copy()).toContain('7');
-    track(200); track(360); wait(450);
-    expect(copy()).toContain('14');
-    release(360);
-    expect(copy()).toContain('7');
-    expect(move).not.toHaveBeenCalled();
-    expect(next).not.toHaveBeenCalled();
-  } finally { jest.useRealTimers(); }
-});
-
-test('a following plan keeps the right edge dark even with an ordinary next-plan arrow', () => {
-  jest.useFakeTimers();
-  try {
-    const { track, release, move, next } = edgeDrag('2026-09-13');
-    track(365);
-    expect(renderer.root.findAllByProps({ testID: 'week-turn-right' })).toHaveLength(0);
-    act(() => { jest.advanceTimersByTime(500); });
-    expect(copy()).not.toContain('14');
-    release(365);
-    expect(next).not.toHaveBeenCalled();
-    expect(move).not.toHaveBeenCalled();
-  } finally { jest.useRealTimers(); }
-});
-
-test('moving beyond the right edge far above the strip keeps the arrow charging', () => {
-  jest.useFakeTimers();
-  try {
-    const { track, release, move } = edgeDrag();
-    track(360, -80); track(395, -80);
-    act(() => { jest.advanceTimersByTime(450); });
-    expect(copy()).toContain('14');
-    track(64, 520);
-    expect(renderer.root.findByProps({ testID: 'week-over-2026-09-14' })).toBeTruthy();
-    release(64, 520);
-    expect(move).toHaveBeenCalledWith('tue', '2026-09-14');
-  } finally { jest.useRealTimers(); }
-});
-
-test('an already completed Monday does not hide the next-plan limit on the rest of that week', () => {
-  const { track, release } = edgeDrag('2026-09-14', true);
-  track(360);
-  release(360);
-  expect(copy()).toContain('Any later would overlap your next plan.');
+test('143 a read-only strip never offers Change date', () => {
+  adjustableStrip(true);
+  expect(pressCell('2026-09-09').accessibilityActions).toBeUndefined();
 });
 
 test('same-date workouts from older plans stay reachable inside a single weekday slot', () => {
@@ -314,22 +172,6 @@ test('same-date workouts from older plans stay reachable inside a single weekday
   expect(copy().filter(value => value === 'Thu')).toHaveLength(1);
 });
 
-test('an unfinished second workout at a shared date can be dragged and has the same TalkBack actions', () => {
-  const fixture = plan([day('first', { day_of_week: 2, completed_at: '2026-09-08T12:00:00Z' }),
-    day('second', { day_of_week: 3, shifted_to_date: '2026-09-08' })], { date_window: { from: '2026-09-07', to: null } });
-  const move = jest.fn();
-  act(() => { renderer = create(<TrainingWeekStrip plan={fixture} strip={trainingWeekStrip(fixture, 'first')}
-    onSelect={jest.fn()} onMove={move} />); });
-  act(() => renderer.root.findByProps({ testID: 'week-calendar' }).props.onLayout({ nativeEvent: { layout: { width: 292, height: 114 } } }));
-  const second = renderer.root.findAll(node => node.props.accessibilityLabel?.startsWith('W1D2,'))[0];
-  expect(second.props.accessibilityActions).toContainEqual({ name: '2026-09-14', label: 'Move to Mon 9/14' });
-  const touch = (pageX: number) => ({ nativeEvent: { pageX, pageY: 200, timestamp: 0, locationX: 20, locationY: 22 } });
-  act(() => second.props.onResponderGrant(touch(106)));
-  act(() => second.props.onResponderMove(touch(148)));
-  act(() => second.props.onResponderRelease(touch(148)));
-  expect(move).toHaveBeenCalledWith('second', '2026-09-09');
-});
-
 test('135 a two-digit open count replaces the check and is announced until the last set', () => {
   const fixture = plan([day('past', { completed_at: '2026-09-07T12:00:00Z' })]);
   setLocaleOverride('zh');
@@ -344,4 +186,25 @@ test('135 a two-digit open count replaces the check and is announced until the l
   act(() => renderer.update(render(0)));
   expect(renderer.root.findAllByProps({ testID: 'week-open-past' })).toHaveLength(0);
   expect(renderer.root.findAllByProps({ name: 'check' }).length).toBeGreaterThan(0);
+});
+
+test('143 a quick horizontal swipe pages from a workout while a vertical swipe stays with the scroll view', () => {
+  const { select, open } = adjustableStrip();
+  const cell = pressCell('2026-09-09');
+  const row = renderer.root.findAll(node => typeof node.type === 'string' && !!node.props.onMoveShouldSetResponderCapture)[0].props;
+  const move = (dx: number, dy: number, time: number) => ({ ...touch(dx, dy), touchHistory: {
+    numberActiveTouches: 1, indexOfSingleActiveTouch: 0, mostRecentTimeStamp: time, touchBank: [{
+      touchActive: true, previousPageX: 140, previousPageY: 230, currentPageX: 140 + dx, currentPageY: 230 + dy, currentTimeStamp: time,
+    }],
+  } });
+  act(() => cell.onResponderGrant(touch()));
+  expect(row.onMoveShouldSetResponderCapture(move(2, 50, 1))).toBe(false);
+  act(() => cell.onResponderTerminate(touch(2, 50)));
+  act(() => cell.onResponderGrant(touch()));
+  const swipe = move(-52, 1, 2);
+  row.onStartShouldSetResponderCapture({ nativeEvent: { touches: [touch().nativeEvent] }, touchHistory: swipe.touchHistory });
+  expect(row.onMoveShouldSetResponderCapture(swipe)).toBe(true);
+  act(() => { cell.onResponderTerminate(swipe); row.onResponderGrant(swipe); row.onResponderRelease(swipe); });
+  expect(select).toHaveBeenCalledWith('next');
+  expect(open).not.toHaveBeenCalled();
 });
