@@ -1135,7 +1135,6 @@
   "self.history.start": {"zh": "开始训练", "en": "Start workout"},
   "self.history.noneThatDay": {"zh": "没有训练", "en": "No workout"},
   "self.history.logDay": {"zh": "补记这天", "en": "Log this day"},
-  "self.history.coachTag": {"zh": "跟教练", "en": "With a coach"},
   "self.history.again": {"zh": "再练一次", "en": "Do it again"},
   "self.history.resume": {"zh": "接着练", "en": "Keep going"},
   "self.history.resumeNamed": {"zh": "接着练{name}", "en": "Continue {name}"},

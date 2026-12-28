@@ -333,11 +333,6 @@ export function Day({ items, date, back, open, locked, begin, resume, start, reo
                   </Label>
                 )}
                 <View style={[layout.row, { flexWrap: 'wrap' }]}>
-                  {w.coached && (
-                    <Label size={13} style={{ padding: 4, backgroundColor: c.bgDeep, borderRadius: 6 }}>
-                      {t('self.history.coachTag')}
-                    </Label>
-                  )}
                   <Label size={14} color={c.textSecondary}>
                     {t('self.workout.sets', [totals(checked(w)).setCount])}
                     {minutes ? ' · ' + t('self.review.minutes', [minutes]) : ''}

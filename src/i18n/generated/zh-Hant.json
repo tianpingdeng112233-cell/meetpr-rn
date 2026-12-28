@@ -3127,7 +3127,6 @@
   "self.history.start": "開始訓練",
   "self.history.noneThatDay": "沒有訓練",
   "self.history.logDay": "補記這天",
-  "self.history.coachTag": "跟教練",
   "self.history.again": "再練一次",
   "self.history.resume": "接著練",
   "self.history.resumeNamed": "接著練{name}",
