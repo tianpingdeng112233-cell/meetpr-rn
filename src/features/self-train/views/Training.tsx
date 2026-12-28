@@ -156,6 +156,8 @@ export function Training({ w, collapse, finished, notify, openPicker, busy, dism
   const [input, setInput] = useState<string>();
   const [showHistory, setHistory] = useState<string>();
   const [camera, record] = useState<ReturnType<typeof rowTarget>>();
+  const recording = !!camera;
+  useEffect(() => recording ? store.holdRecorder() : undefined, [recording, store]);
   const [dialog, ask] = useState(false);
   const [always, setAlways] = useState(false);
   const [drag, dragging] = useState(false);

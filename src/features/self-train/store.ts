@@ -263,6 +263,20 @@ export class SelfStore {
       this.restListener = undefined;
     };
   }
+  private recorder?: Promise<void>;
+  /** An unsaved recording lives only on the recorder page. Hold navigation away until it closes. */
+  holdRecorder() {
+    let release!: () => void;
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    this.recorder = hold;
+    return () => {
+      if (this.recorder === hold) this.recorder = undefined;
+      release();
+    };
+  }
+  recorderClosed() {
+    return this.recorder;
+  }
   async openRest(id: string) {
     await this.settled();
     if (!this.alive() || this.snapshot().active?.id !== id) return false;
@@ -547,6 +561,8 @@ export class SelfStore {
         const active = link(current, target.key);
         return active ? { ...s, active } : s;
       }
+      // Discarding a continue restores the record it started from. Its late videos belong to nothing.
+      if (source.original && (current.original ?? current).finished_at === source.original.finished_at) return s;
       const undo = s.undo?.kind === 'complete' && s.undo.targetId === id ? s.undo : undefined;
       const sameEdit = undo && undo.before.original === source.original;
       const before = sameEdit ? undo.before : source;

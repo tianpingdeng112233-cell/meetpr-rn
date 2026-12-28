@@ -145,6 +145,54 @@ test('late album link from a discarded continue is refused even when the rows lo
   }
 });
 
+test('late album link from a discarded continue never replaces a completed set video', async () => {
+  const [a, b, c] = ['1', '2', '3'].map(n => 'content://media/external/video/media/13' + n);
+  const now = Date.now();
+  const store = new SelfStore('late-done', disk, api());
+  const target = { workoutId: 'done', exerciseId: 'squat', key: 0 };
+  try {
+    await store.ready;
+    await store.replace(start('done', ['squat'], now, []));
+    await store.act({ type: 'set', i: 0, j: 0, values: { weight_kg: 80, reps: 5, rpe: 7 } });
+    await store.act({ type: 'addSet', i: 0 });
+    await store.act({ type: 'set', i: 0, j: 1, values: { weight_kg: 80, reps: 5, rpe: 8 } });
+    await store.attachVideo(target, a);
+    await store.attachVideo({ ...target, key: 1 }, b);
+    await store.complete(now);
+    await store.continue('done', now + 1000);
+    await store.act({ type: 'set', i: 0, j: 0, values: { rpe: 8 } });
+    const source = store.snapshot().active!;
+    await store.discard();
+    expect(await store.attachVideo(target, c, source)).toBe(false);
+    expect(store.snapshot().workouts.done.exercises[0].sets.map(row => row.videoUri)).toEqual([a, b]);
+    await store.continue('done', now + 2000);
+    expect(await store.attachVideo(target, c, source)).toBe(false);
+    expect(store.snapshot().active!.exercises[0].sets.map(row => row.videoUri)).toEqual([a, b]);
+  } finally {
+    store.stop();
+  }
+});
+
+test('a rewind that failed on a full disk is saved before a new workout replaces the corrupt one', async () => {
+  let store = new SelfStore('full-active', disk, api());
+  await store.ready;
+  await store.pull();
+  await store.replace({ ...w, id: 'running' });
+  store.stop();
+  jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  await fs.writeFile(root('full-active') + '/active.json', '{');
+  mockMove.mockImplementationOnce(async () => { throw Error('ENOSPC'); });
+  store = new SelfStore('full-active', disk, api());
+  await store.ready;
+  await store.replace(start('next', ['squat'], Date.now(), []));
+  store.stop();
+  store = new SelfStore('full-active', disk, api());
+  await store.ready;
+  expect(store.snapshot().active?.id).toBe('next');
+  expect(store.snapshot().cursor).toBe(0);
+  store.stop();
+});
+
 test('late album link after discarding a continued workout never lands on another warm-up', async () => {
   const first = 'content://media/external/video/media/125';
   const now = Date.now();

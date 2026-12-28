@@ -160,10 +160,11 @@ export class Storage {
         if (key.startsWith('workouts/') || key === 'active') reload = true;
         if (key === 'active') {
           // The server copy may sit behind the saved cursor. Rewind durably before setting the file
-          // aside. If that fails, leave it so the next launch finds it and rewinds again.
+          // aside. If that fails, leave it for the next launch, and queue the rewind so that
+          // it is saved before a new workout replaces this file.
           s.cursor = 0;
-          try { await this.put('profile', prefs(s)); }
-          catch { this.warn(); return; }
+          await this.derive('profile', prefs(s));
+          if (this.repairs.has('profile')) return;
         }
         const suffix = files.has(name + '.bad') ? '.' + Date.now() : '';
         await fs.moveAsync({ from: path, to: path + suffix + '.bad' }).catch(() => this.blocked.add(key));
@@ -229,7 +230,7 @@ export class Storage {
       for (const date of before.keys()) await this.put('coached/' + date, null);
     }
     if (JSON.stringify(prefs(old)) !== JSON.stringify(prefs(s))) {
-      const write = this.put('profile', prefs(s));
+      const write = this.put('profile', prefs(s)).then(() => { this.repairs.delete('profile'); });
       await (from && !to ? write.catch(this.warn) : write);
     }
   }
