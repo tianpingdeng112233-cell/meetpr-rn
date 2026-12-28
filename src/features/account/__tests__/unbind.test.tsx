@@ -31,7 +31,7 @@ afterEach(async () => {
   act(() => renderer?.unmount()); client.clear(); useSessionStore.setState({ user: null }); jest.restoreAllMocks(); await AsyncStorage.clear();
 });
 
-test.each(['self', 'coached'] as const)('unbind failure is visible from %s settings', async mode => {
+test.each(['self', 'coached'] as const)('unbinding is offered only with a coach, and its failure is visible (%s)', async mode => {
   const studentId = 'unbind-' + mode;
   const binding = { id: 'bound', student_id: studentId, status: 'accepted', coach_display_name: 'Alex' } as BindRequest;
   useSessionStore.setState({ user: { id: studentId, role: 'coached_student', phone: null, created_at: '' } });
@@ -54,6 +54,10 @@ test.each(['self', 'coached'] as const)('unbind failure is visible from %s setti
         </QueryClientProvider>,
       );
     });
+    if (mode === 'self') {
+      expect(renderer.root.findAll(n => /coach|Alex/i.test(n.props.accessibilityLabel ?? ''))).toHaveLength(0);
+      return;
+    }
     for (const label of ['Unbind coach, Alex', 'Unbind']) {
       await act(async () => renderer.root.findAll(n => n.props.accessibilityLabel === label && n.props.onPress)[0].props.onPress());
     }
