@@ -11,6 +11,7 @@ import { accountSetSync, ensureVideoSet } from '../set-sync/runtime';
 import { saveWorkoutSnapshot, readWorkoutSnapshot } from '../set-sync/workout-snapshot';
 import { EMPTY_VIDEO_UPLOAD } from '../video-upload/model';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { ApiError } from '@/api/client';
 import { authenticatedRequest, useSessionStore } from '@/api/session';
 import { useStudentTabsStore } from '@/features/student-tabs';
 import { WorkoutCompletionFlowView } from '../CompletionControls';
@@ -654,6 +655,113 @@ function delayedPlan(to: string | null = null) {
   jest.useFakeTimers({ doNotFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'nextTick', 'queueMicrotask', 'requestAnimationFrame'] });
   jest.setSystemTime(new Date(2026, 11, 28, 12));
 }
+
+async function moveDate(from: string, to: string) {
+  await longPressDate(from);
+  await chooseDate(to);
+  await confirmDate();
+  expect(weekCell(to).accessibilityState.selected).toBe(true);
+}
+
+function failDateSave(error = new ApiError('network', 'offline')) {
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path.endsWith('/training-dates')) throw error;
+    return original(path, options);
+  });
+}
+
+test('143 offline rollback returns to the workout selected before the first of two moves', async () => {
+  delayedPlan();
+  failDateSave();
+  await mountCalendarPlan();
+  expect(weekCell('2026-12-16').accessibilityState.selected).toBe(true);
+  await moveDate('2026-12-18', '2026-12-28');
+  await moveDate('2026-12-29', '2027-01-04');
+  await act(async () => { await weekDatesFor(studentId, client).flush(); });
+  expect(copy()).toContain(t('weekDates.offline'));
+  expect(weekCell('2026-12-16').accessibilityState.selected).toBe(true);
+});
+
+test('143 tapping the already selected workout still allows offline rollback', async () => {
+  delayedPlan();
+  failDateSave();
+  await mountCalendarPlan();
+  await moveDate('2026-12-18', '2026-12-28');
+  await act(async () => weekCell('2026-12-28').onPress());
+  await act(async () => { await weekDatesFor(studentId, client).flush(); });
+  expect(weekCell('2026-12-16').accessibilityState.selected).toBe(true);
+});
+
+test.each(['page', 'workout'])('143 offline rollback respects a later choice of %s', async choice => {
+  delayedPlan();
+  failDateSave();
+  await mountCalendarPlan();
+  await moveDate('2026-12-18', '2026-12-28');
+  if (choice === 'page') await press('Previous week');
+  else await act(async () => weekCell('2026-12-30').onPress());
+  await act(async () => { await weekDatesFor(studentId, client).flush(); });
+  expect(copy()).toContain(t('weekDates.offline'));
+  // Paging selected the completed Sunday. The tapped workout returns from Dec 30 to Dec 23.
+  expect(weekCell(choice === 'page' ? '2026-12-27' : '2026-12-23').accessibilityState.selected).toBe(true);
+});
+
+test.each(['rescheduled', 'removed', 'rescheduled while editing'])('143 a 409 follows the refreshed plan when the original workout was %s', async change => {
+  delayedPlan();
+  failDateSave(new ApiError('network', 'changed', { status: 409 }));
+  await mountCalendarPlan();
+  await act(async () => weekCell('2026-12-19').onPress());
+  await moveDate('2026-12-18', '2026-12-28');
+  const editing = change === 'rescheduled while editing';
+  if (editing) {
+    await expandFirst();
+    await press('Edit set 1');
+  }
+  servedPlan = { ...servedPlan, days: change === 'removed'
+    ? servedPlan.days.filter(day => day.week_number !== 2)
+    : servedPlan.days.map(day => day.id === 'training-5' ? { ...day, shifted_to_date: '2026-12-22' } : day) };
+  await act(async () => { await weekDatesFor(studentId, client).flush(); });
+  await waitForCalendarView(() => !renderer.root.findByType(TrainingWeekStrip).props.plan.days
+    .some((day: PlanDetail['days'][number]) => day.id === 'training-5' && !day.shifted_to_date));
+  expect(copy()).toContain(t('weekDates.conflict'));
+  expect(weekCell(change === 'removed' ? '2026-12-23' : '2026-12-22').accessibilityState.selected).toBe(!editing);
+  if (editing) expect(renderer.root.findAllByType(NumberPad)).toHaveLength(1);
+});
+
+test('143 offline rollback only turns the page if the student has started editing the moved workout', async () => {
+  delayedPlan();
+  failDateSave();
+  await mountCalendarPlan();
+  await moveDate('2026-12-18', '2026-12-28');
+  await expandFirst();
+  await press('Edit set 1');
+  await act(async () => { await weekDatesFor(studentId, client).flush(); });
+  expect(weekCell('2026-12-18').accessibilityState.selected).toBe(true);
+  expect(renderer.root.findAllByType(NumberPad)).toHaveLength(1);
+});
+
+test('143 a 409 with unchanged dates restores the blank week the student was viewing', async () => {
+  delayedPlan();
+  servedPlan = { ...servedPlan, days: servedPlan.days.filter(day => day.week_number === 2 || day.week_number === 4) };
+  failDateSave(new ApiError('network', 'changed', { status: 409 }));
+  await mountCalendarPlan();
+  await press('Next week');
+  await moveDate('2026-12-21', '2026-12-28');
+  await act(async () => { await weekDatesFor(studentId, client).flush(); });
+  expect(weekCell('2026-12-21').accessibilityState.selected).toBeFalsy();
+  expect(renderer.root.findAllByProps({ testID: 'week-day-ring' })).toHaveLength(0);
+});
+
+test('143 a late failure leaves the next plan on screen', async () => {
+  delayedPlan();
+  servedPlan = { ...servedPlan, days: servedPlan.days.filter(day => day.week_number === 2) };
+  failDateSave();
+  await mountCalendarPlan();
+  await moveDate('2026-12-18', '2026-12-28');
+  await press('Next week');
+  await waitForCalendarView(() => copy().includes('New cycle') && copy().includes(t('weekDates.offline')));
+  expect(weekCell('2026-10-01').accessibilityState.selected).toBe(true);
+});
 
 test.each([false, true])('143 native preview moves in order, can be interrupted and respects reduced motion (%s)', async reduced => {
   delayedPlan();
