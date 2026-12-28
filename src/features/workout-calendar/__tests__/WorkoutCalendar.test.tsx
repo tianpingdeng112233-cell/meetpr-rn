@@ -104,7 +104,7 @@ test('days in a short week keep the columns of a full week', async () => {
   expect(cells.map(cell => [cell.flex, cell.paddingHorizontal])).toEqual(Array(7).fill([1, 1]));
 });
 
-test('zooming twice keeps the week even when the first scroll stops at the old end', async () => {
+test('zooming keeps the week even when the scroll stops at the end of the old content', async () => {
   const days: Record<string, WorkoutCalendarProps['days'][string]> = {};
   for (let i = 1; i < 340; i += 2) {
     const date = new Date(Date.UTC(2026, 0, i)).toISOString().slice(0, 10);
@@ -112,7 +112,7 @@ test('zooming twice keeps the week even when the first scroll stops at the old e
       moves: ['a', 'b', 'c', 'd'].map(name => ({ name, segments: [{ setsReps: '3×5', weight: '100' }] })) }] };
   }
   const scrollTo = jest.spyOn(ScrollView.prototype as unknown as { scrollTo: (to: { y: number }) => void }, 'scrollTo').mockImplementation(() => undefined);
-  const view = () => tree.root.findAllByType(ScrollView).find(x => x.props.onContentSizeChange)!;
+  const view = () => tree.root.findAllByType(ScrollView).find(x => x.props.scrollEventThrottle === 16)!;
   const zoom = (mode: string) => { press('calendar-mode'); press('mode-' + mode); };
   const run = async (short: number) => {
     await AsyncStorage.clear();
@@ -124,8 +124,10 @@ test('zooming twice keeps the week even when the first scroll stops at the old e
     const aim = target();
     settle(aim - short); // Android stops at the end of the shorter content.
     scrollTo.mockClear();
-    act(() => { view().props.onContentSizeChange(400, 99999); });
-    if (short) expect(target()).toBe(aim);
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))); });
+    if (short) expect(target()).toBe(aim); // Asks again until a scroll event confirms it.
+    else expect(scrollTo).not.toHaveBeenCalled();
+    settle(aim);
     zoom('detail');
     const end = target();
     act(() => tree.unmount());
