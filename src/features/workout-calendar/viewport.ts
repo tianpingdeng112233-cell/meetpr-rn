@@ -58,17 +58,19 @@ export type GridLayout = {
 
 // The same line budget drives text and row geometry, so no offscreen measurements
 // are needed for a jump, even across several years of uneven weeks.
-function lines(text: string, width: number, size: number) {
-  let units = 0;
-  for (const char of text) units += char.charCodeAt(0) > 255 ? 1 : 0.61;
-  return units * size > width ? 2 : 1;
+function units(text: string) {
+  let total = 0;
+  for (const char of text) total += char.charCodeAt(0) > 255 ? 1 : 0.61;
+  return total;
 }
+const lines = (text: string, width: number, size: number) => units(text) * size > width ? 2 : 1;
 
 export const maxSegments = 3;
 export const cellWidth = (width: number) => (width - 8) / 7 - 2;
 export const segmentHeight = (scale: number) => 13 * scale;
 export function labelSize(text: string, width: number, scale: number) {
-  const count = lines(text, width - 2, 11.5 * scale);
+  // Up to five characters stay on one line. The label shrinks a little to fit them.
+  const count = units(text) <= 5 ? 1 : lines(text, width - 2, 11.5 * scale);
   return { count, height: 6 + count * 14 * scale };
 }
 export function moveSize(move: WorkoutMove, width: number, scale: number, mode: GridMode) {
