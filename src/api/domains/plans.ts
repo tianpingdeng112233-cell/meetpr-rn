@@ -290,8 +290,7 @@ async function updateTrainingDates(planId: string, changes: WeekDateChange[]) {
 export const plansRepository = {
   updateTrainingDates, detail, list, handoff, completeDay, completeWarmup, undoDayCompletion,
   seenIntros: () => authenticatedRequest('/me/intros', { schema: z.object({ seen: z.array(z.string()) }) }),
-  acknowledgeHistoryPicker: () => authenticatedRequest('/me/intros/student_history_picker', { method: 'PUT' }),
-  acknowledgeWeekDates: () => authenticatedRequest('/me/intros/student_date_calendar', { method: 'PUT' }),
+  acknowledgeUpdate: (version: number) => authenticatedRequest(`/me/intros/student_update_${version}`, { method: 'PUT' }),
 };
 
 export const planKeys = {

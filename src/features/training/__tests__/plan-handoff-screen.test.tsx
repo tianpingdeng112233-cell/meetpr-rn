@@ -20,6 +20,7 @@ import { ColorSchemeProvider } from '@/design/theme';
 import { DeferMotionPreference } from '@/design/useReducedMotion';
 import { PlanNoticeDialog } from '../PlanNoticeDialog';
 import { StartupOverlayContext } from '@/navigation/startup-overlay';
+import { coachAlert } from '@/navigation/student-visibility';
 import { bindKeys } from '@/api/domains/bind';
 import { VideoPlayback } from '../video-upload/VideoPlayback';
 import { AllDayBody } from '../AllDayBody';
@@ -29,15 +30,15 @@ import { TrainingWeekStrip } from '../TrainingWeekStrip';
 import { resumePlanNotices } from '../use-plan-notice';
 import { RestTimer, type RestTimerHandle } from '../RestTimer';
 import { TodayWorkoutView } from '../TodayWorkoutView';
-import { planKeys, type PlanDetail } from '@/api/domains/plans';
+import { planKeys, plansRepository, type PlanDetail } from '@/api/domains/plans';
 import { setLocaleOverride, t } from '@/i18n';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFocusEffect } from 'expo-router';
-import { AccessibilityInfo, Alert, Animated, AppState, Modal, ScrollView, Text, View } from 'react-native';
+import { AccessibilityInfo, Alert, Animated, AppState, Keyboard, Modal, ScrollView, Text, View } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { FinishWorkoutButton } from '../FinishWorkoutButton';
 import { resetVideoUploadStoreForTests, useVideoUploadStore } from '../video-upload/store';
-import { trainingIntroLaunch } from '../WeekDateControls';
+import { updateLaunch } from '@/features/update-notes/use-update-notes';
 import { VideoAttachmentControls } from '../video-upload/VideoAttachmentControls';
 import { BodyWeightSheet } from '@/features/history/BodyWeightSheet';
 import { writeDailyWeight } from '@/features/settings/daily-weight';
@@ -91,7 +92,7 @@ let currentPlanID = plan.id;
 
 
 beforeEach(() => {
-  trainingIntroLaunch.shown = false;
+  updateLaunch.used = false;
   jest.mocked(authenticatedRequest).mockClear();
   setLocaleOverride('en');
   mockNavigate.mockClear();
@@ -584,24 +585,6 @@ async function mountCalendarPlan() {
   await waitForCalendarView(() => renderer.root.findAllByType(TrainingWeekStrip).length === 1);
 }
 
-test('143 active plan introduces the calendar and acknowledges once', async () => {
-  servedPlan = { ...plan, date_window: { from: '2026-09-01', to: null } };
-  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
-  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
-    if (path === '/me/intros') return { seen: [] } as never;
-    if (path === '/me/intros/student_date_calendar') return undefined as never;
-    return original(path, options);
-  });
-  await mountCalendarPlan();
-  await waitForCalendarView(() => copy().includes('Got it'));
-  expect(copy()).toContain('Long press to change training dates');
-  expect(copy()).not.toContain('32');
-  expect(copy().join(' ')).toContain('Long press a date, choose another day, then tap Confirm.');
-  await press('Got it');
-  expect(jest.mocked(authenticatedRequest).mock.calls.filter(([path, options]) =>
-    path === '/me/intros/student_date_calendar' && options?.method === 'PUT')).toHaveLength(1);
-});
-
 test('131 a cold PUT before the initial plan query updates both the offline snapshot and the first view', async () => {
   await saveWorkoutSnapshot(studentId, plan);
   const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
@@ -989,7 +972,6 @@ test('132 moving Sunday across a plan week selects it, undo returns to Tuesday a
   servedPlan = { ...plan, days: [...plan.days, sunday], date_window: { from: '2026-09-01', to: null } };
   const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
   jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
-    if (path === '/me/intros') return { seen: ['student_date_calendar'] } as never;
     if (path.endsWith('/training-dates')) return { date_window: servedPlan.date_window, days: [
       { day_id: sunday.id, date: '2026-09-07', coach_date: '2026-09-06' },
       { day_id: plan.days[0].id, date: '2026-09-01', coach_date: null },
@@ -1035,13 +1017,12 @@ test('143 changing another workout pages without changing selection or closing a
   await press('Undo');
 });
 
-test('132 a CN28 plan without a date window has calendar paging but no introduction or moves', async () => {
+test('132 a CN28 plan without a date window has calendar paging but no moves', async () => {
   const legacy = { ...plan, week_date_options: [{ week_number: 1, dates: ['2026-09-01', '2026-09-02'] }] };
   servedPlan = legacy;
   await mountCalendarPlan();
   expect(copy()).toContain('31');
   expect(copy()).toContain('6');
-  expect(jest.mocked(authenticatedRequest).mock.calls.some(([path]) => path === '/me/intros')).toBe(false);
   expect(renderer.root.findAll(node => node.props.accessibilityActions?.some((a: { name: string }) => a.name === 'changeDate'))).toHaveLength(0);
 });
 
@@ -1051,7 +1032,6 @@ test('132 a deep-linked workout reflects the entire saved plan and loss of a dat
   useStudentTabsStore.setState({ trainingHandoff: { plan: servedPlan, dayID: servedPlan.days[0].id, existingLogs: [] } });
   const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
   jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
-    if (path === '/me/intros') return { seen: ['student_date_calendar'] } as never;
     if (path.endsWith('/training-dates')) return { days: [
       { day_id: plan.days[0].id, date: '2026-08-31', coach_date: '2026-09-01' },
       { day_id: 'wed', date: '2026-09-04', coach_date: null },
@@ -1081,6 +1061,8 @@ function noticeFixture(id: string) {
   jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
     if (path === '/bind-requests/mine') return { bind_request: { ...fixture.binding } } as never;
     if (path === '/me/intros') return { seen: [] } as never;
+    if (path === '/me/intros/student_update_1') return undefined as never;
+    if (path.startsWith('/self-train/workouts?')) return { workouts: [], has_more: false, next: 0 } as never;
     if (path.includes('/sets?')) return { logs: fixture.history } as never;
     if (path === '/plans/' + upcoming.id) return fixture.upcoming as never;
     if (path.endsWith('/plan-handoff')) {
@@ -1100,22 +1082,23 @@ async function openNotices() {
   await mount(); await settle(); await settle();
 }
 
-test('134 first plan wins over date intro, accept stays on the same day and persists across a cold mount', async () => {
-  noticeFixture('first');
+test('134 first plan wins over update sheet, accept stays on the same day and persists across a cold mount', async () => {
+  const first = noticeFixture('first');
+  first.history = [{ student_id: studentId, logged_date: '2026-07-01', logged_at: '2026-07-01T12:00:00Z', plan_day_id: 'prior', completed: true }];
   await openNotices();
   expect(copy()).toContain('Alex published a new plan');
   expect(copy()).toContain('Strength · W1 · 1 session');
-  expect(copy()).not.toContain('Long press to change training dates');
+  expect(copy()).not.toContain('What’s new');
   await press('Accept plan');
   await settle();
   expect(copy()).toContain('New plan accepted');
-  expect(copy()).not.toContain('Long press to change training dates');
+  expect(copy()).not.toContain('What’s new');
   expect(copy()).toContain('Strength · 4 weeks');
   act(() => renderer.unmount());
   client.clear();
   await openNotices();
   expect(copy()).not.toContain('Accept plan');
-  expect(copy()).toContain('Long press to change training dates');
+  expect(copy()).not.toContain('What’s new');
 });
 
 async function reloadPlans() {
@@ -1228,6 +1211,8 @@ test('134 upgrade with a previous failed set silently accepts, then introduces o
   await openNotices();
   expect(copy()).not.toContain('Accept plan');
   expect(await AsyncStorage.getItem(receiptKey('upgrade'))).toBe(noticeRecord(w1));
+  await press('Next');
+  await press('Next');
   await press('Got it');
   servedPlan = { ...servedPlan, days: [...servedPlan.days, { ...plan.days[0], id: 'added', day_of_week: 3, shifted_to_date: '2026-12-30' }] };
   await reloadPlans();
@@ -1285,7 +1270,7 @@ test('134 recording during handoff fallback immediately receives only the known 
   expect(await AsyncStorage.getItem(receiptKey('offline'))).toBe(noticeRecord(known, { ...known, [upcoming.id]: [1, 1, 0] }));
 });
 
-test('134 startup overlay holds both introductions, then the next cycle is accepted without switching days', async () => {
+test('134 startup overlay holds both dialogs, then the next cycle is accepted without switching days', async () => {
   const fixture = noticeFixture('overlay');
   fixture.next = true;
   await AsyncStorage.setItem(receiptKey('overlay'), noticeRecord(w1));
@@ -1296,14 +1281,14 @@ test('134 startup overlay holds both introductions, then the next cycle is accep
   await act(async () => { renderer = create(tree(true)); });
   await settle(); await settle();
   expect(copy()).not.toContain('Accept plan');
-  expect(copy()).not.toContain('Long press to change training dates');
+  expect(copy()).not.toContain('What’s new');
   act(() => renderer.update(tree(false)));
   await settle();
   expect(copy()).toContain('Next block · W1 · 1 session');
   await press('Accept plan');
   expect(copy()).toContain('Strength · 4 weeks');
   expect(renderer.root.findByProps({ testID: 'week-cell-2026-09-01' }).props.accessibilityState.selected).toBe(true);
-  expect(copy()).not.toContain('Long press to change training dates');
+  expect(copy()).not.toContain('What’s new');
   await press('Next week');
   await settle();
   expect(copy()).toContain('Next block · 4 weeks');
@@ -1398,16 +1383,31 @@ test('134 traditional Chinese half-week receipt and compact layout for eight ses
   expect(accept).toHaveBeenCalledWith('已接收，W5 新增 8 節');
 });
 
-test('134 a publication arriving during an open date intro waits for the next safe entry', async () => {
+test('134 a publication arriving during an open update sheet waits for the next safe entry', async () => {
   const fixture = twoSetNotice('busy-intro');
+  fixture.history = [{ student_id: studentId, logged_date: '2026-08-21', logged_at: '2026-08-21T16:00:00Z', plan_day_id: 'earlier', completed: true }];
   servedPlan = { ...servedPlan, date_window: { from: plan.start_date, to: null } };
   await AsyncStorage.setItem(receiptKey('busy-intro'), noticeRecord(w1));
   await openNotices();
-  expect(copy()).toContain('Long press to change training dates');
+  expect(copy()).toContain('What’s new');
+  await press('Next');
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  let resume!: () => void;
+  const delayed = new Promise<void>(resolve => { resume = resolve; });
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path === '/bind-requests/mine') await delayed;
+    return original(path, options);
+  });
+  act(() => { void client.invalidateQueries({ queryKey: bindKeys.mine }); });
+  await settle();
+  expect(renderer.root.findAllByProps({ accessibilityLabel: 'Page 2 of 3' }).length).toBeGreaterThan(0);
+  resume();
+  await settle();
   fixture.next = true;
   await reloadPlans();
-  expect(copy()).toContain('Long press to change training dates');
+  expect(copy()).toContain('What’s new');
   expect(copy()).not.toContain('Accept plan');
+  await press('Next');
   await press('Got it');
   await settle();
   expect(copy()).not.toContain('Accept plan');
@@ -1894,46 +1894,286 @@ test('135 filling a past cycle never completes it again or moves the next plan�
   expect(jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path.endsWith('/complete'))).toEqual([]);
 });
 
-test('141 returning athlete sees history after dates were seen, dismisses once, and cannot chain intros', async () => {
-  const fixture = noticeFixture('history');
-  fixture.history = [{ student_id: studentId, logged_date: '2026-08-21', logged_at: '2026-08-21T16:00:00Z', plan_day_id: 'earlier', completed: true }];
+test.each(['new plan', 'accepted', 'fallback', 'error', 'detail error', 'retry handoff', 'retry detail'])(
+  '144 a restored workout waits for the first plan check: %s',
+  async outcome => {
+    const fixture = noticeFixture('restored-' + outcome);
+    fixture.history = [
+      { student_id: studentId, logged_date: '2026-07-01', logged_at: '2026-07-01T12:00:00Z', plan_day_id: 'prior', completed: true },
+    ];
+    fixture.offline = outcome === 'fallback' || outcome === 'error';
+    if (outcome === 'accepted') await AsyncStorage.setItem(receiptKey(fixture.binding.id), noticeRecord(w1));
+    await saveWorkoutSnapshot(studentId, servedPlan, []);
+    const detailPath = '/plans/' + plan.id;
+    if (outcome.startsWith('retry')) {
+      // Other tabs share the query cache. A failed refetch leaves both old data and an error.
+      const detail = outcome === 'retry detail';
+      const queryKey = detail ? planKeys.detail(plan.id) : planKeys.handoff(studentId);
+      client.setQueryData(queryKey, detail ? servedPlan : await plansRepository.handoff(studentId));
+      await client.prefetchQuery({
+        queryKey,
+        queryFn: async () => {
+          throw new Error('prior refresh failed');
+        },
+      });
+    }
+    const request = jest.mocked(authenticatedRequest).getMockImplementation()!;
+    let resume!: () => void;
+    const delayed = new Promise<void>(resolve => {
+      resume = resolve;
+    });
+    jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+      if (outcome === 'retry detail' ? path === detailPath : path.endsWith('/plan-handoff')) await delayed;
+      if (outcome === 'error' && path.endsWith('/plans')) throw new Error('offline');
+      if (outcome === 'detail error' && path === detailPath) throw new Error('unavailable');
+      return request(path, options);
+    });
+    await openNotices();
+    expect(copy()).toContain('Strength · 4 weeks');
+    expect(copy().includes('What’s new')).toBe(false);
+    resume();
+    const planFirst = outcome === 'new plan' || outcome.startsWith('retry');
+    await waitForCalendarView(() => copy().includes(planFirst ? 'Accept plan' : 'What’s new'));
+    if (planFirst) {
+      await press('Accept plan');
+      await settle();
+      expect(copy()).not.toContain('What’s new');
+    }
+  },
+);
+
+function holdUpdateReceipt(fixture = noticeFixture('late-receipt')) {
+  fixture.history = [
+    { student_id: studentId, logged_date: '2026-08-21', logged_at: '2026-08-21T16:00:00Z', plan_day_id: 'earlier', completed: true },
+  ];
   const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  let resume!: () => void;
+  const delayed = new Promise<void>(resolve => {
+    resume = resolve;
+  });
   jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
-    if (path === '/me/intros') return { seen: ['student_date_calendar'] } as never;
-    if (path === '/me/intros/student_history_picker') return undefined as never;
+    if (path === '/me/intros') await delayed;
     return original(path, options);
   });
+  return resume;
+}
+
+test.each(['keyboard', 'rest', 'camera', 'RPE help', 'video recovery'])('144 a late receipt waits for %s to close', async busy => {
+  const resume = holdUpdateReceipt(twoSetNotice('blocked-' + busy));
+  if (busy === 'RPE help') {
+    // Suggested weight fields offer help without first opening the number pad.
+    serveCompetitionCatalog();
+    const exercise = servedPlan.days[0].exercises[0];
+    exercise.sets = exercise.sets.map(set => ({ ...set, load_mode: 'rpe', intensity_mode: 'rpe', target_value: '8', target_rpe: '8' }));
+    const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+    jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+      if (path.endsWith('/onboarding')) return { squat_1rm_kg: '150' } as never;
+      return original(path, options);
+    });
+  }
+  await AsyncStorage.setItem('video_upload_consent_v1', 'true');
+  const listeners = jest.spyOn(Keyboard, 'addListener');
+  const keyEvent = (event: string) =>
+    act(() => {
+      listeners.mock.calls.forEach(([name, fn]) => {
+        if (name === event) fn({} as never);
+      });
+    });
   await openNotices();
-  expect(copy()).toContain('New History and exercise picker');
-  expect(copy()).not.toContain('Accept plan');
-  await press('Got it');
+  if (busy === 'rest') startCheckedRest();
+  else if (busy === 'keyboard') keyEvent('keyboardDidShow');
+  else if (busy === 'RPE help') {
+    await expandFirst();
+    await press(t('training.explainer.rpe.help'));
+    expect(copy()).toContain(t('training.explainer.rpe.title'));
+  } else if (busy === 'video recovery') {
+    const id = plan.days[0].exercises[0].sets[0].id;
+    act(() => useVideoUploadStore.setState({ records: { [studentId + ':' + id]: { ...EMPTY_VIDEO_UPLOAD, status: 'failed' } } }));
+    const retry = renderer.root.findAll(
+      node =>
+        node.props.onPress &&
+        node.props.accessibilityRole === 'button' &&
+        node.findAllByType(Text).some(text => text.props.children === t('student.videoDelivery.retryNow')),
+    )[0];
+    await act(async () => retry.props.onPress());
+    expect(copy()).toContain(t('student.videoDelivery.missingTitle'));
+  } else {
+    await expandFirst();
+    await press(t('student.videoAttachmentV3Controls.copy001'));
+    await settle();
+    expect(renderer.root.findAllByType(CameraRecorder)).toHaveLength(1);
+  }
+  resume();
   await settle();
-  expect(copy()).not.toContain('New History and exercise picker');
-  expect(jest.mocked(authenticatedRequest).mock.calls.some(([path, options]) =>
-    path === '/me/intros/student_history_picker' && options?.method === 'PUT')).toBe(true);
+  expect(copy().includes('What’s new')).toBe(false);
+  if (busy === 'rest') {
+    await press('Expand rest timer');
+    await press('End');
+  } else if (busy === 'keyboard') keyEvent('keyboardDidHide');
+  else if (busy === 'RPE help') await press(t('training.explainer.close'));
+  else if (busy === 'video recovery') await press(t('student.videoDelivery.later'));
+  else
+    act(() => {
+      renderer.root.findByType(CameraRecorder).props.onClose();
+    });
+  await waitForCalendarView(() => copy().includes('What’s new'));
+  expect(copy()).toContain('What’s new');
 });
 
-test('fix1 only today’s records mark history seen without opening the intro', async () => {
+test.each(['cancel', 'confirm', 'dismiss'])('144 a native coach alert holds the update until closed by %s', async action => {
+  const resume = holdUpdateReceipt();
+  await openNotices();
+  const dismissed = jest.fn();
+  act(() => {
+    coachAlert(
+      'Remove set?',
+      undefined,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Remove', style: 'destructive', onPress: () => coachAlert('Could not remove set') },
+      ],
+      { cancelable: true, onDismiss: dismissed },
+    );
+  });
+  const [, , buttons, options] = jest.mocked(Alert.alert).mock.lastCall!;
+  expect(options?.cancelable).toBe(true);
+  resume();
+  await settle();
+  expect(copy().includes('What’s new')).toBe(false);
+  act(() => {
+    if (action === 'dismiss') options?.onDismiss?.();
+    else buttons?.[action === 'cancel' ? 0 : 1].onPress?.();
+  });
+  if (action === 'confirm') {
+    const followUp = jest.mocked(Alert.alert).mock.lastCall!;
+    expect(followUp[0]).toBe('Could not remove set');
+    // A late dismissal from the first dialog must not release its successor.
+    act(() => options?.onDismiss?.());
+    expect(copy().includes('What’s new')).toBe(false);
+    act(() => followUp[2]?.[0].onPress?.());
+  }
+  expect(dismissed).toHaveBeenCalledTimes(action === 'dismiss' ? 1 : 0);
+  await waitForCalendarView(() => copy().includes('What’s new'));
+});
+
+test('144 coach alerts pass through unchanged after leaving training', async () => {
+  await mount();
+  act(() => renderer.unmount());
+  coachAlert('No coach yet');
+  expect(Alert.alert).toHaveBeenLastCalledWith('No coach yet');
+});
+
+async function prepareDateFailure() {
+  const resume = holdUpdateReceipt();
+  jest.spyOn(plansRepository, 'updateTrainingDates').mockRejectedValue(new Error('offline'));
+  await AsyncStorage.setItem('meetpr.rest-ring.intro.v1.' + studentId, '{"settingsSeen":true}');
+  await mountCalendarPlan();
+  await settle();
+  const dates = weekDatesFor(studentId, client);
+  jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] });
+  await act(async () => {
+    await dates.change(servedPlan, [
+      { week: 1, day_id: plan.days[0].id, from_date: '2026-09-01', to_date: '2026-09-02', ordinal: 1, coach_date: '2026-09-01' },
+    ]);
+  });
+  return { dates, resume };
+}
+
+test('144 a failed date change notice stays above the workout until it expires, then the update opens', async () => {
+  const { dates, resume } = await prepareDateFailure();
+  await act(async () => dates.flush());
+  expect(copy()).toContain(t('weekDates.offline'));
+  await act(async () => {
+    resume();
+    await jest.advanceTimersByTimeAsync(2599);
+  });
+  expect(copy()).toContain(t('weekDates.offline'));
+  expect(copy().includes('What’s new')).toBe(false);
+  await act(async () => jest.advanceTimersByTimeAsync(1));
+  expect(copy()).not.toContain(t('weekDates.offline'));
+  expect(copy()).toContain('What’s new');
+});
+
+test('144 a failed date change notice arriving after a slow write preserves the current update page', async () => {
+  const { dates, resume } = await prepareDateFailure();
+  const storage = jest.mocked(AsyncStorage.setItem);
+  const write = storage.getMockImplementation()!;
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  storage.mockImplementationOnce(async (key, value) => {
+    if (key === 'training.week-dates.v1.' + studentId && value === '[]') await blocked;
+    await write(key, value);
+  });
+  let submitted!: Promise<void>;
+  await act(async () => {
+    resume();
+    submitted = dates.flush();
+  });
+  try {
+    expect(copy()).toContain('What’s new');
+    await press('Next');
+  } finally {
+    await act(async () => {
+      release();
+      await submitted;
+    });
+  }
+  expect(copy()).toContain(t('weekDates.offline'));
+  expect(copy().includes('What’s new')).toBe(false);
+  await act(async () => jest.advanceTimersByTimeAsync(2600));
+  expect(copy()).not.toContain(t('weekDates.offline'));
+  expect(copy().includes('What’s new')).toBe(true);
+  expect(renderer.root.findAllByProps({ accessibilityLabel: 'Page 2 of 3' }).length).toBeGreaterThan(0);
+});
+
+test('144 unfinished pages restart at page one, only Got it acknowledges', async () => {
+  const fixture = noticeFixture('history');
+  fixture.history = [{ student_id: studentId, logged_date: '2026-08-21', logged_at: '2026-08-21T16:00:00Z', plan_day_id: 'earlier', completed: true }];
+  const writes = () => jest.mocked(authenticatedRequest).mock.calls.filter(([path, options]) =>
+    path === '/me/intros/student_update_1' && options?.method === 'PUT');
+  await openNotices();
+  expect(copy()).toContain('What’s new');
+  const page = (i: number) => renderer.root.findAllByProps({ accessibilityLabel: `Page ${i} of 3` }).length;
+  expect(page(1)).toBeGreaterThan(0);
+  await press('Next');
+  expect(page(2)).toBeGreaterThan(0);
+  expect(writes()).toHaveLength(0);
+  act(() => renderer.unmount());
+  client.clear();
+  await openNotices();
+  expect(copy()).not.toContain('What’s new');
+  act(() => renderer.unmount());
+  client.clear();
+  updateLaunch.used = false;
+  await openNotices();
+  expect(page(1)).toBeGreaterThan(0);
+  await press('Next');
+  await press('Next');
+  expect(page(3)).toBeGreaterThan(0);
+  expect(writes()).toHaveLength(0);
+  await press('Got it');
+  await settle();
+  expect(copy()).not.toContain('What’s new');
+  expect(writes()).toHaveLength(1);
+});
+
+test('144 today’s records alone skip the update', async () => {
   jest.useFakeTimers({ doNotFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'nextTick', 'queueMicrotask'] });
   jest.setSystemTime(new Date(2026, 8, 7, 12));
   const fixture = noticeFixture('today-only');
   fixture.history = [{ student_id: studentId, logged_date: '2026-09-07', logged_at: '2026-09-07T09:00:00Z',
     plan_day_id: 'earlier', completed: true }];
-  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
-  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
-    if (path === '/me/intros') return { seen: ['student_date_calendar'] } as never;
-    if (path === '/me/intros/student_history_picker') return undefined as never;
-    return original(path, options);
-  });
   await AsyncStorage.setItem('meetpr.rest-ring.intro.v1.' + studentId, '{"settingsSeen":true}');
   await act(async () => { renderer = create(<QueryClientProvider client={client}><TodayWorkoutView /></QueryClientProvider>); });
-  const key = 'training.history-picker.v1.' + studentId;
-  const title = 'New History and exercise picker';
+  const key = 'training.update-notes.v1.' + studentId;
+  const title = 'What’s new';
   const deadline = jest.getRealSystemTime() + 2000;
-  while (!copy().includes(title) && await AsyncStorage.getItem(key) !== 'seen' && jest.getRealSystemTime() < deadline) {
+  while (!copy().includes(title) && await AsyncStorage.getItem(key) !== '1' && jest.getRealSystemTime() < deadline) {
     await act(async () => { await new Promise(resolve => setImmediate(resolve)); });
   }
-  expect([copy().includes(title), await AsyncStorage.getItem(key)]).toEqual([false, 'seen']);
+  expect([copy().includes(title), await AsyncStorage.getItem(key)]).toEqual([false, '1']);
 });
 
 test('fix1 video recovery during receipt storage waits for the disk id', async () => {

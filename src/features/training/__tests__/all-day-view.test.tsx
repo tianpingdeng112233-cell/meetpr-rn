@@ -2089,14 +2089,15 @@ test.each([true, false])('112 removable row action preserves cancellation and de
   expect(removeAction().props.accessibilityActions).toContainEqual({ name: 'remove', label: t('student.added.removeSet') });
   const request = async () => act(async () => removeAction().props.onAccessibilityAction({ nativeEvent: { actionName: 'remove' } }));
   await request();
-  expect(Alert.alert).toHaveBeenLastCalledWith(t('student.added.confirmSet'), undefined, expect.any(Array));
+  const options = expect.objectContaining({ onDismiss: expect.any(Function) });
+  expect(Alert.alert).toHaveBeenLastCalledWith(t('student.added.confirmSet'), undefined, expect.any(Array), options);
   expect(sheetRows()).toHaveLength(2);
   expect(jest.mocked(authenticatedRequest).mock.calls.some(([, options]) => options?.method === 'DELETE')).toBe(false);
   await act(async () => { jest.mocked(Alert.alert).mock.calls.at(-1)?.[2]?.find(button => button.style === 'cancel')?.onPress?.(); });
   expect(sheetRows()).toHaveLength(2);
   // The revealed swipe button shares the same confirmation path as TalkBack.
   await press(t('student.added.removeSet'));
-  expect(Alert.alert).toHaveBeenLastCalledWith(t('student.added.confirmSet'), undefined, expect.any(Array));
+  expect(Alert.alert).toHaveBeenLastCalledWith(t('student.added.confirmSet'), undefined, expect.any(Array), options);
   await act(async () => {
     jest.mocked(Alert.alert).mock.calls.at(-1)?.[2]?.find(button => button.style === 'destructive')?.onPress?.();
     await new Promise(resolve => setTimeout(resolve, 80));
@@ -3778,7 +3779,12 @@ test('134F1 rows belonging to a different day abort finish with the existing sav
   await tapFinish();
   expect(logBodies()).toHaveLength(0);
   expect(jest.mocked(authenticatedRequest).mock.calls.some(([path]) => path.endsWith('/complete'))).toBe(false);
-  expect(Alert.alert).toHaveBeenCalledWith(t('student.setEntrySheet.copy010'), t('student.todayWorkoutViewModelRecordingError.copy004'));
+  expect(Alert.alert).toHaveBeenCalledWith(
+    t('student.setEntrySheet.copy010'),
+    t('student.todayWorkoutViewModelRecordingError.copy004'),
+    [expect.objectContaining({ onPress: expect.any(Function) })],
+    expect.objectContaining({ onDismiss: expect.any(Function) }),
+  );
 });
 
 test.each([false, true])('134C1 leaving D1 while it syncs cancels its finish, and a later finish sends only the latest weight (reduced motion: %s)', async reduced => {
@@ -5649,6 +5655,15 @@ test.each(['set', 'exercise', 'index'])('136R2 refreshed %s makes missing-file r
   expect(jest.mocked(authenticatedRequest).mock.calls.some(([path]) => path === '/sets/log')).toBe(false);
 });
 
+function expectVideoFailureAlert() {
+  expect(Alert.alert).toHaveBeenCalledWith(
+    '',
+    t('student.videoAttachmentViewModel.copy001'),
+    [expect.objectContaining({ text: t('student.cameraRecorderView.copy005'), onPress: expect.any(Function) })],
+    expect.objectContaining({ onDismiss: expect.any(Function) }),
+  );
+}
+
 test('136R2 reopened replay shares pending delete and receives its failure', async () => {
   serveBoundReplay();
   let fail!: () => void;
@@ -5673,7 +5688,7 @@ test('136R2 reopened replay shares pending delete and receives its failure', asy
     expect(renderer.root.findAllByProps({ testID: 'replay-confirm-delete' })).toHaveLength(0);
   } finally { await act(async () => { fail(); }); }
   expect(remove).toHaveBeenCalledTimes(1);
-  expect(Alert.alert).toHaveBeenCalledWith('', t('student.videoAttachmentViewModel.copy001'), expect.anything());
+  expectVideoFailureAlert();
   expect(control('replay-delete').props.disabled).toBe(false);
   expect(renderer.root.findAllByType(VideoPlayback)).toHaveLength(1);
 });
@@ -5695,7 +5710,7 @@ test('136R3 a delete that fails after the replay closed still tells the student'
   await press(t('chat.closePlayback'));
   jest.mocked(Alert.alert).mockClear();
   await act(async () => { fail(); });
-  expect(Alert.alert).toHaveBeenCalledWith('', t('student.videoAttachmentViewModel.copy001'), expect.anything());
+  expectVideoFailureAlert();
 });
 
 test('136 reopened replay closes when the first delete finally removes the record', async () => {
