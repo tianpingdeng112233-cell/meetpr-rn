@@ -1,5 +1,5 @@
 import { expect, test } from '@jest/globals';
-import { gridLayout, anchoredOffset, openingOffset, todayVisible, pinchMode, monthsBetween, monthWeeks, defaultDay } from '../viewport';
+import { gridLayout, anchoredOffset, openingOffset, todayVisible, pinchMode, monthsBetween, monthWeeks, defaultDay, cellWidth, labelSize } from '../viewport';
 
 test('local calendar month boundaries include leap day and split a Monday week at New Year', () => {
   const months = monthsBetween('2027-12', '2028-02');
@@ -50,4 +50,11 @@ test('when a pinch starts on a month heading the new layout still has a valid of
   const original = gridLayout(['2026-11', '2026-12'], {}, 'names', 390, 1);
   const cropped = gridLayout(['2026-12'], {}, 'moves', 390, 1);
   expect(anchoredOffset(original, cropped, 0, 10)).toBe(0);
+});
+
+test('a workout name of five characters keeps to one line at every width and text size', () => {
+  for (const width of [360, 393, 430]) for (const scale of [1, 1.3]) {
+    expect(labelSize('深蹲卧推日', cellWidth(width), scale)).toEqual({ count: 1, height: 6 + 14 * scale });
+  }
+  expect(labelSize('深蹲卧推辅助日', cellWidth(393), 1).count).toBe(2);
 });
