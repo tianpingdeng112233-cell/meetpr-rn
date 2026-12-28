@@ -144,7 +144,7 @@ export async function ensureVideoSet(studentId: string, stableSetId: string, req
   const { queue } = accountSetSync(studentId); await queue.ready;
   if (queue.pending().some(entry => entry.stableSetId === stableSetId)) return queue.waitForSet(stableSetId);
   const receipt = queue.snapshot().confirmed[stableSetId];
-  if (receipt && !receipt.remove) return receipt.log.id;
+  if (receipt && !receipt.remove) return queue.waitForSet(stableSetId);
   if (existingId && !existingId.startsWith('local:')) return existingId;
   if (!request) throw new Error('Set log unavailable');
   let dayId: string; let exerciseId: string;

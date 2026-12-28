@@ -55,6 +55,17 @@ function applyResult(plan: PlanDetail, result: TrainingDates): PlanDetail {
   }) };
 }
 
+const intros = ['student_week_dates', 'student_history_picker'] as const;
+export type TrainingIntro = typeof intros[number];
+export type HistoryIntroResult = boolean | 'failed';
+export type IntroEligibility = { safe: boolean; defer: boolean; shown: boolean; canMove: boolean; returning: boolean };
+
+export function nextTrainingIntro({ safe, defer, shown, canMove, returning, seen }: IntroEligibility & { seen: readonly string[] }): TrainingIntro | undefined {
+  if (!safe || defer || shown) return;
+  if (canMove && !seen.includes('student_week_dates')) return 'student_week_dates';
+  if (returning && !seen.includes('student_history_picker')) return 'student_history_picker';
+}
+
 export class WeekDateSession {
   readonly state = createStore<{ pending: Adjustment[]; undoable?: Adjustment; receipt?: string }>(() => ({ pending: [] }));
   private timer?: ReturnType<typeof setTimeout>;
@@ -81,31 +92,48 @@ export class WeekDateSession {
   private get key() { return 'training.week-dates.v1.' + this.owner; }
   private restored?: Promise<void>;
 
-  private get introKey() { return this.key + '.intro'; }
-  private acknowledged = false;
+  private introKey(key: TrainingIntro) {
+    return key === 'student_week_dates' ? this.key + '.intro' : 'training.history-picker.v1.' + this.owner;
+  }
+  private acknowledged = new Set<TrainingIntro>();
+  private firstHistory?: HistoryIntroResult;
 
-  async shouldIntroduce() {
-    try {
-      if (this.acknowledged || await storage.getItem(this.introKey) || !this.active()) return false;
-      const { seen } = await plansRepository.seenIntros();
-      return this.active() && !this.acknowledged && !seen.includes('student_week_dates');
-    } catch { return false; }
+  async rememberHistory(returning: HistoryIntroResult) {
+    if (this.firstHistory !== undefined || !this.active()) return;
+    this.firstHistory = returning;
+    if (returning === false && !await storage.getItem(this.introKey('student_history_picker')).catch(() => 'unknown')) {
+      await this.acknowledge('student_history_picker');
+    }
   }
 
-  async acknowledge() {
-    this.acknowledged = true;
-    await storage.setItem(this.introKey, 'pending').catch(() => {});
+  async introduce(input: IntroEligibility) {
+    if (this.firstHistory === 'failed' || this.firstHistory === false) input = { ...input, returning: false };
+    if (!nextTrainingIntro({ ...input, seen: [...this.acknowledged] })) return;
+    try {
+      const local = await Promise.all(intros.map(key => storage.getItem(this.introKey(key))));
+      intros.forEach((key, i) => { if (local[i]) this.acknowledged.add(key); });
+      if (!this.active() || !nextTrainingIntro({ ...input, seen: [...this.acknowledged] })) return;
+      const { seen } = await plansRepository.seenIntros();
+      if (!this.active()) return;
+      return nextTrainingIntro({ ...input, seen: [...seen, ...this.acknowledged] });
+    } catch { return; }
+  }
+
+  async acknowledge(key: TrainingIntro = 'student_week_dates') {
+    this.acknowledged.add(key);
+    await storage.setItem(this.introKey(key), 'pending').catch(() => {});
     if (!this.active()) return;
     try {
-      await plansRepository.acknowledgeWeekDates();
-      await storage.setItem(this.introKey, 'seen');
+      if (key === 'student_week_dates') await plansRepository.acknowledgeWeekDates();
+      else await plansRepository.acknowledgeHistoryPicker();
+      await storage.setItem(this.introKey(key), 'seen');
     } catch { /* Retry the idempotent receipt on the next launch. */ }
   }
 
   restore() {
     return this.restored ??= storageQueue(storage, this.key).enqueue(async () => {
-      void storage.getItem(this.introKey).then(value => {
-        if (value === 'pending' && this.active()) return this.acknowledge();
+      for (const key of intros) void storage.getItem(this.introKey(key)).then(value => {
+        if (value === 'pending' && this.active()) return this.acknowledge(key);
       }).catch(() => {});
       const raw = await storage.getItem(this.key);
       if (!raw || !this.active()) return;

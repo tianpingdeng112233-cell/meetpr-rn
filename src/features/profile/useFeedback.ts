@@ -1,10 +1,10 @@
-import { t } from '@/i18n';
 import { useEffect, useRef, useState } from 'react';
 import { feedbackCategories, submitFeedback } from '@/api/domains/student-feedback';
 
-export function useFeedback(onSent: () => void, missing?: string, fromPicker = false) {
-  const [category, setCategory] = useState<typeof feedbackCategories[number] | undefined>(missing ? 'catalog' : fromPicker ? undefined : 'usage');
-  const [message, setMessage] = useState(missing ? t('self.feedback.missing', [missing]).slice(0, 500) : '');
+export function useFeedback(onSent: () => void, initialMessage?: string, catalog = false) {
+  const [category, setCategory] = useState<typeof feedbackCategories[number] | undefined>(
+    initialMessage === undefined ? 'usage' : catalog && initialMessage ? 'catalog' : undefined);
+  const [message, setMessage] = useState(initialMessage?.slice(0, 500) ?? '');
   const [screenshots, setScreenshots] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);

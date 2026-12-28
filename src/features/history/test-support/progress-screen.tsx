@@ -18,14 +18,22 @@ jest.mock('expo-router', () => ({ useLocalSearchParams: () => mockParams(), useR
 jest.mock('@/analytics', () => ({ AnalyticsScreen: {}, AnalyticsEvent: { ProgressViewed: 'ProgressViewed' }, screen: jest.fn(), track: jest.fn() }));
 
 export let renderer: ReactTestRenderer;
-let client: QueryClient;
+export let client: QueryClient;
 export const textOf = (node: { children: readonly unknown[] }): string => node.children.map(child => typeof child === 'string' ? child : child && typeof child === 'object' && 'children' in child ? textOf(child as { children: unknown[] }) : '').join('');
 export const texts = () => renderer.root.findAllByType(Text).map(textOf);
 export const buttons = () => renderer.root.findAll(node => node.props.accessibilityRole === 'button', { deep: false });
 export const button = (label: string) => buttons().find(node => node.props.accessibilityLabel === label || textOf(node) === label)!;
-export async function render(element: ReactElement) {
+export async function render(element: ReactElement, ready?: () => boolean) {
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
   await act(async () => { renderer = create(<QueryClientProvider client={client}>{element}</QueryClientProvider>); });
+  if (ready) {
+    const deadline = jest.getRealSystemTime() + 2000;
+    while (!ready()) {
+      if (jest.getRealSystemTime() >= deadline) throw new Error('History screen did not become ready');
+      await act(async () => { await new Promise(resolve => setImmediate(resolve)); });
+    }
+    return;
+  }
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
 }
 export function seedPoints(count = 3, families: readonly LiftFamily[] = LIFT_FAMILIES, old = false) {

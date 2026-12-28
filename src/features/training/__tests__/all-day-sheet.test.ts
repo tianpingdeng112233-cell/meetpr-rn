@@ -4,7 +4,7 @@ import { isAsPrescribed } from '@/features/coach/student-detail/presentation';
 import { expect, test } from '@jest/globals';
 import { day, set } from '@/domain/plan/test-fixtures';
 import type { SetLog } from '@/api/domains/sets';
-import { addExtraDraft, addStudentExercise } from '../drafts';
+import { addExtraDraft, addStudentExercises } from '../drafts';
 import { indexAccessoryWeights } from '../accessory-history-weight';
 import { buildAllDaySheet, completionWrites, nextUnfinishedExercise } from '../all-day-sheet';
 
@@ -85,7 +85,7 @@ test('all exercises start collapsed while the first unfinished remains current, 
 test('zero required fields: null planned weights are saved, wholly empty added and extra rows are skipped', () => {
   const planned = day('day', { exercises: [{ ...exercise, sets: [set({ id: 'free', load_mode: 'free_weight' }), set({ id: 'rpe', set_number: 2, load_mode: 'rpe', target_rpe: '8' })] }] });
   const base = buildAllDaySheet(planned, [], []).exercises[0].rows;
-  const added = addStudentExercise(planned, 'other', base)!;
+  const added = addStudentExercises(planned, ['other'], base)![0];
   const extra = { ...addExtraDraft(planned.exercises[0], base)!, weightText: '', repsText: '', rpeText: '' };
   const sheet = buildAllDaySheet(planned, [], [], { drafts: [...base, added, extra] });
   expect(completionWrites(sheet)).toEqual([]);

@@ -1,3 +1,4 @@
+import { historyOffline, useHistoryCache } from './history-cache';
 import type { PropsWithChildren } from 'react';
 import { useRouter } from 'expo-router';
 import { useSetLogs } from '@/api/domains/sets';
@@ -24,9 +25,11 @@ function PersonalHistory({ page, children }: PropsWithChildren<{ page: HistoryPr
   const records = useShellHistoryRecords();
   const studentId = useSessionStore(state => state.user?.id);
   const router = useRouter();
-  if (!records.data) return <Screen>
+  const cache = useHistoryCache(studentId ?? '', undefined, page === 'history' && !records.data && historyOffline(records));
+  const logs = records.data?.logs ?? (records.isPending || historyOffline(records) ? cache : undefined);
+  if (!logs) return <Screen>
     <ProgressPageHeader title={previewTitle(page)} onBack={() => router.back()} />
     <ProgressLoadState failed={records.isError} onRetry={() => void records.refetch()} />
   </Screen>;
-  return growthRowsLocked(records.data.logs.filter(log => log.student_id === studentId).length) ? <ShellPreview page={page} /> : children;
+  return growthRowsLocked(logs.filter(log => log.student_id === studentId).length) ? <ShellPreview page={page} /> : children;
 }
