@@ -404,6 +404,18 @@
    "zh": "存到相册",
    "en": "Save to Photos"
   },
+  "video.watch": {
+   "zh": "看视频",
+   "en": "Watch video"
+  },
+  "video.gone": {
+   "zh": "相册里没有这条视频了",
+   "en": "This video is no longer in your album"
+  },
+  "video.needAccess": {
+   "zh": "允许访问相册才能看",
+   "en": "Allow photo access to watch"
+  },
   "workout.bodyweight": {
    "zh": "自重",
    "en": "Bodyweight"
