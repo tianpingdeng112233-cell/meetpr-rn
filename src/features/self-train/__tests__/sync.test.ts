@@ -9,6 +9,7 @@ import { PageSchema, SelfStateSchema, selfApi } from '@/api/domains/self-train';
 import { SelfStore, history } from '../store';
 import { accept, initial } from '../sync';
 import { toWire, fromWire, start, historyFor } from '../engine';
+import { trainingLogCSV } from '../../account/csv';
 jest.mock('@react-native-async-storage/async-storage', () =>
   jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'),
 );
@@ -49,6 +50,125 @@ const api = () => ({
   workouts: jest.fn(async () => PageSchema.parse(samples.twoWorkouts.response)),
 });
 const w = fromWire(samples.evening.response);
+test('gallery links survive cold reads, active and finished 409, undo and continue without crossing the wire', async () => {
+  const remote = api();
+  const { id } = w;
+  const exerciseId = w.exercises[0].exercise_id;
+  const target = { workoutId: id, exerciseId, key: 0 };
+  const videoUri = 'content://media/external/video/media/88';
+  const now = Date.now();
+  let store = new SelfStore('video', disk, remote);
+  const restart = async () => {
+    store.stop();
+    store = new SelfStore('video', disk, remote);
+    await store.ready;
+  };
+  try {
+    await store.ready;
+    await store.replace(start(id, [exerciseId], now, []));
+    await store.act({ type: 'set', i: 0, j: 0, values: { reps: 5 } });
+    await store.attachVideo(target, videoUri);
+    await restart();
+    expect(store.snapshot().active!.exercises[0].sets[0].videoUri).toBe(videoUri);
+    await store.act({ type: 'check', i: 0, j: 0, seconds: null }, now);
+    await store.act({ type: 'addSet', i: 0 });
+    remote.put.mockRejectedValueOnce({ status: 409, envelope: { current: { ...samples.evening.response, revision: 10 } } })
+      .mockResolvedValue(samples.evening.response);
+    await store.flush();
+    expect(store.snapshot().active!.revision).toBe(11);
+    const result = await store.complete(now + 1000);
+    await store.flush();
+    expect(await result!.undo()).toBe(true);
+    expect(store.snapshot().active!.exercises[0].sets.map(r => r.videoUri)).toEqual([videoUri, undefined]);
+    await store.complete(now + 2000);
+    await store.flush();
+    const finished = store.snapshot().workouts[id];
+    expect(trainingLogCSV([], new Map(), [finished])).not.toContain('content://');
+    const server = { ...toWire(finished), id, revision: 25, sync_seq: 5 };
+    server.exercises[0].sets.reverse();
+    server.exercises[0].sets[1].weight_kg = 135;
+    remote.put.mockRejectedValueOnce({ status: 409, envelope: { current: server } });
+    await store.reflect(id, 'goal', 'local');
+    await store.flush();
+    expect(store.snapshot().workouts[id].revision).toBe(25);
+    await restart();
+    expect(store.snapshot().workouts[id].exercises[0].sets.map(r => r.videoUri)).toEqual([undefined, videoUri]);
+    expect(await store.continue(id, now + 3000)).toBe(true);
+    await store.flush();
+    await restart();
+    expect(store.snapshot().active!.exercises[0].sets[1]).toMatchObject({ videoUri, weight_kg: 135 });
+    expect(JSON.stringify(remote.put.mock.calls)).not.toMatch(/videoUri|content:\/\//);
+  } finally {
+    store.stop();
+  }
+});
+
+test('pull preserves duplicate check slots and unfinished videos, never another exercise, check or workout', async () => {
+  const remote = api();
+  remote.put.mockResolvedValue(samples.morning.response);
+  let store = new SelfStore('clips', disk, remote);
+  const now = Date.now();
+  const clip = 'content://media/external/video/media/13';
+  const draft = 'content://media/external/video/media/14';
+  try {
+    await store.ready;
+    await store.replace(start('day', ['sq', 'bp'], now, []));
+    for (const i of [0, 1]) await store.act({ type: 'set', i, j: 0, values: { reps: 5 } });
+    await store.act({ type: 'addSet', i: 0 });
+    await store.act({ type: 'addSet', i: 0 });
+    await store.act({ type: 'set', i: 0, j: 2, values: { reps: null } });
+    await store.flush();
+    const target = { workoutId: 'day', exerciseId: 'sq', key: 2 };
+    await store.attachVideo(target, clip);
+    await store.attachVideo({ ...target, key: 3 }, draft);
+    expect(store.snapshot().pending).toEqual({});
+    const before = store.snapshot().active!;
+    await store.act({ type: 'removeSet', i: 0, j: 1 });
+    await store.undoRemoval(before, 0, 1);
+    await store.complete(now);
+    await store.flush();
+    const wire = toWire(store.snapshot().workouts.day);
+    wire.exercises.reverse();
+    const sq = wire.exercises[1].sets;
+    sq[1].completed_at = sq[1].completed_at.replace('Z', '+00:00');
+    sq.push({ ...sq[1], completed_at: new Date(now + 2000).toISOString() });
+    const current = { ...wire, id: 'day', revision: 51, sync_seq: 1 };
+    remote.workouts.mockResolvedValue({
+      workouts: [current, { ...current, id: 'other', sync_seq: 2 }], next: 2, has_more: false,
+    });
+    await store.pull();
+    store.stop();
+    store = new SelfStore('clips', disk, remote);
+    await store.ready;
+    expect(JSON.stringify(store.snapshot().workouts.other)).not.toContain('content://');
+    const repeat = start('repeat', ['sq'], now, history(store.snapshot()));
+    expect(repeat.exercises[0].sets.map(r => r.videoUri)).toEqual([undefined, undefined, undefined]);
+    expect(await store.continue('day', now + 4000)).toBe(true);
+    expect(store.snapshot().active!.exercises.map(e => e.sets.map(r => r.videoUri)))
+      .toEqual([[undefined], [undefined, clip, draft, undefined]]);
+  } finally {
+    store.stop();
+  }
+});
+
+test.each([false, true])('removing a simultaneous warm-up keeps only the working set video, filmed warm-up=%s', filmedWarmup => {
+  const previous = fromWire(samples.morning.response);
+  const { id } = previous;
+  const move = previous.exercises[0];
+  const videoUri = 'content://media/external/video/media/15';
+  const warmup = { ...move.sets[0], is_warmup: true, weight_kg: 60, videoUri: filmedWarmup ? videoUri : undefined };
+  const working = { ...warmup, key: 1, is_warmup: false, weight_kg: 140, videoUri: filmedWarmup ? undefined : videoUri };
+  move.sets = [warmup, working];
+  const state = { ...initial(), workouts: { [id]: previous } };
+  const incoming = { ...toWire(previous), id, revision: previous.revision + 1, sync_seq: 20 };
+  incoming.exercises[0].sets.shift();
+  const merged = accept(state, [incoming]);
+  expect(merged.workouts[id].exercises[0].sets[0].videoUri).toBe(working.videoUri);
+  incoming.exercises[0].sets[0].weight_kg = 145;
+  const edited = accept(state, [incoming]);
+  expect(edited.workouts[id].exercises[0].sets[0].videoUri).toBe(working.videoUri);
+});
+
 test('offline mode and edits survive restart, coalesce per workout, account isolation', async () => {
   const remote = api();
   remote.mode.mockRejectedValueOnce(Error());

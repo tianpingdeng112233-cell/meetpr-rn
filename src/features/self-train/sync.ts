@@ -1,5 +1,5 @@
-import { ChangeSchema, type Change, type Mode, type Day, type PrEntry, type Profile, type selfApi } from '@/api/domains/self-train';
-import { fromWire, toWire, type Workout } from './engine';
+import { ChangeSchema, type Change, type Mode, type Day, type PrEntry, type Profile, type WireWorkout, type selfApi } from '@/api/domains/self-train';
+import { fromWire, toWire, type Row, type Workout } from './engine';
 import type { CalendarMode } from '../workout-calendar';
 import type { Catalog } from './history';
 
@@ -92,10 +92,56 @@ export function enqueue(s: State, id: string, revision: number) {
 
 // Remote rows have no stable keys. Timestamps can repeat when Complete All
 // checks several sets together, so compare the full multiset, not the last tick.
+const checkKey = (exerciseId: string, at: string) => exerciseId + ':' + Date.parse(at);
 function checkTimes(w: { exercises: { exercise_id: string; sets: { completed_at: string | null }[] }[] }) {
   return w.exercises.flatMap(e => e.sets.flatMap(row =>
-    row.completed_at ? [e.exercise_id + ':' + Date.parse(row.completed_at)] : [],
+    row.completed_at ? [checkKey(e.exercise_id, row.completed_at)] : [],
   )).sort();
+}
+
+function rowsByCheck(w: Workout) {
+  const groups = new Map<string, Row[]>();
+  for (const move of w.exercises) {
+    for (const row of move.sets) {
+      if (!row.completed_at) continue;
+      const key = checkKey(move.exercise_id, row.completed_at);
+      const group = groups.get(key) ?? [];
+      group.push(row);
+      groups.set(key, group);
+    }
+  }
+  return groups;
+}
+
+function matchClips(rows: Row[], candidates: Row[], matches: (old: Row, row: Row) => boolean) {
+  const unmatched: Row[] = [];
+  for (const row of rows) {
+    const index = candidates.findIndex(old => matches(old, row));
+    if (index < 0) {
+      unmatched.push(row);
+      continue;
+    }
+    const [old] = candidates.splice(index, 1);
+    if (old.videoUri) row.videoUri = old.videoUri;
+  }
+  return unmatched;
+}
+
+function mergeWorkout(remote: WireWorkout, previous?: Workout) {
+  const workout = fromWire(remote);
+  if (!previous?.exercises.some(move => move.sets.some(row => row.videoUri))) return workout;
+  const local = rowsByCheck(previous);
+  for (const [key, rows] of rowsByCheck(workout)) {
+    const candidates = local.get(key);
+    if (!candidates) continue;
+    // Complete All can stamp several sets together. Reserve unchanged sets
+    // (even unfilmed ones) before matching edits, then allow a change of kind.
+    const edited = matchClips(rows, candidates, (old, row) => old.is_warmup === row.is_warmup &&
+      old.weight_kg === row.weight_kg && old.reps === row.reps && old.rpe === row.rpe);
+    const reclassified = matchClips(edited, candidates, (old, row) => old.is_warmup === row.is_warmup);
+    matchClips(reclassified, candidates, () => true);
+  }
+  return workout;
 }
 
 // Copy once per page, including when applying a single deferred update after a PUT.
@@ -122,7 +168,7 @@ export function accept(s: State, page: Change[], force = false): State {
     if ('deleted' in c) {
       next.deleted[id] = revision;
       delete next.drafts[id];
-    } else next.workouts[id] = fromWire(c);
+    } else next.workouts[id] = mergeWorkout(c, previous);
   }
   return next;
 }

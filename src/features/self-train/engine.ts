@@ -6,7 +6,7 @@ export type Row = Omit<WireSet, 'completed_at' | 'failed' | 'reps'> & {
   completed_at: string | null;
   key: number;
   edited?: Partial<Record<'weight_kg' | 'reps', boolean>>;
-  saved?: boolean;
+  videoUri?: string;
   pausedAtCheck?: number;
 };
 export type Move = { exercise_id: string; note: string | null; sets: Row[] };
@@ -29,7 +29,7 @@ export type Action =
       type: 'set';
       i: number;
       j: number;
-      values: Partial<Pick<Row, 'reps' | 'weight_kg' | 'rpe' | 'is_warmup' | 'saved'>>;
+      values: Partial<Pick<Row, 'reps' | 'weight_kg' | 'rpe' | 'is_warmup'>>;
     }
   | { type: 'fill'; i: number; j: number; direction: 1 | -1; field: 'weight_kg' | 'reps' }
   | { type: 'check'; i: number; j: number; seconds: number | null; body?: string }

@@ -106,6 +106,14 @@ function expireDrafts(s: State, now: number) {
 }
 type ChangeState = (s: State) => State | Promise<State>;
 export type Target = { workoutId: string; exerciseId: string; key?: number };
+function locate(w: Workout, target: Target) {
+  if (w.id !== target.workoutId) return;
+  const i = w.exercises.findIndex(e => e.exercise_id === target.exerciseId);
+  if (i < 0) return;
+  const j = w.exercises[i].sets.findIndex(row => row.key === target.key);
+  if (target.key !== undefined && j < 0) return;
+  return { i, j };
+}
 const closing = new Map<string, Promise<void>>();
 export class SelfStore {
   private state = createStore<State>(() => initial());
@@ -503,15 +511,28 @@ export class SelfStore {
   async apply(target: Target, action: (i: number, j: number, w: Workout) => Action | undefined | Promise<Action | undefined>) {
     let result: { before: Workout; after: Workout; i: number; j: number } | undefined;
     await this.editActive(w => {
-      if (w.id !== target.workoutId) return;
-      const i = w.exercises.findIndex(e => e.exercise_id === target.exerciseId);
-      if (i < 0) return;
-      const j = w.exercises[i].sets.findIndex(row => row.key === target.key);
-      if (target.key !== undefined && j < 0) return;
+      const position = locate(w, target);
+      if (!position) return;
+      const { i, j } = position;
       result = { before: w, after: w, i, j };
       return action(i, j, w);
     }, undefined, after => { if (result) result.after = after; }).catch(() => { result = undefined; });
     return this.alive() ? result : undefined;
+  }
+  // An album link belongs to this device. Persist without advancing the server revision.
+  attachVideo(target: Required<Target>, videoUri: string) {
+    return this.commit(s => {
+      const w = s.active;
+      if (!w) return s;
+      const position = locate(w, target);
+      if (!position) return s;
+      const { i, j } = position;
+      const exercises = [...w.exercises];
+      const sets = [...exercises[i].sets];
+      sets[j] = { ...sets[j], videoUri };
+      exercises[i] = { ...exercises[i], sets };
+      return { ...s, active: { ...w, exercises } };
+    });
   }
   undoRemoval(before: Workout, i: number, j?: number) {
     return this.commit((s) => {

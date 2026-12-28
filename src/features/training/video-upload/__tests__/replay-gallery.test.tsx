@@ -24,7 +24,7 @@ const mockBitmap = { release: jest.fn() };
 const mockCapture = jest.fn(async (_tag: number) => mockBitmap);
 const mockBurn = jest.fn(async () => ({ uri: 'file:///cache/badged.mp4' }));
 const mockPermission = jest.fn(async () => ({ granted: true, canAskAgain: false }));
-const mockSave = jest.fn(async (_uri: string) => {});
+const mockSave = jest.fn(async (_uri: string): Promise<{ id?: string; uri?: string } | undefined> => undefined);
 const mockDownload = jest.fn();
 jest.mock('expo-media-library', () => ({ getPermissionsAsync: () => mockPermission(), Asset: { create: (uri: string) => mockSave(uri) } }));
 jest.mock('expo-file-system', () => ({
@@ -152,6 +152,17 @@ test.each(['back before capture', 'close during capture'] as const)('%s keeps th
   expect(toast.mock.calls.map(call => call[0])).toEqual([t('chat.videoExport.saved')]);
   expect(mockBurn).toHaveBeenCalledTimes(1);
   expect(mockSave.mock.calls).toEqual([['file:///cache/badged.mp4']]);
+});
+
+test.each(['china', 'global-id', 'global-uri'] as const)('badge export returns the published %s video address', async track => {
+  const address = 'content://media/external/video/media/42';
+  jest.replaceProperty(buildTrack, 'BUILD_TRACK', track === 'china' ? 'china' : 'global');
+  const saveToGallery = jest.fn(async () => address);
+  jest.spyOn(jest.requireMock<typeof import('expo-modules-core')>('expo-modules-core'), 'requireNativeModule')
+    .mockReturnValue({ saveToGallery, trimInfo: mockInfo, burnBadge: mockBurn });
+  if (track !== 'china') mockSave.mockResolvedValueOnce(track === 'global-id' ? { id: address } : { uri: address });
+  await expect(saveReplayVideo(source, currentSet, async () => mockBitmap, async () => true)).resolves.toBe(address);
+  expect(track === 'china' ? saveToGallery : mockSave).toHaveBeenCalledWith('file:///cache/badged.mp4');
 });
 
 test('CN on Android 10+ saves through MediaStore without checking gallery permission', async () => {

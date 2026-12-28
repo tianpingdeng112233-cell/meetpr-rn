@@ -581,6 +581,39 @@ test('P19 cleared PR stops at the clear date without a gain to today', async () 
   expect(tree.root.findByType(Curve).props.endDate).toBe('2026-12-22');
 });
 
+test('A12 list groups only working sets with compact dividers, day detail still includes warm-ups', async () => {
+  store.stop();
+  const seed = demoState('regular');
+  seed.calendar = 'list';
+  const workout = seed.workouts.demo21;
+  workout.exercises.push({ exercise_id: 'demo-1', note: null, sets: [{ ...workout.exercises[0].sets[0], key: 99 }] });
+  store = new SelfStore('a12', undefined, undefined, seed);
+  await store.ready;
+  await mount();
+  await press('tab-history');
+  await press('day-' + workout.workout_date);
+  expect(screenText('热')).toBeUndefined();
+  expect(screenText('竞技卧推')).toBeUndefined();
+  expect(screenText('竞技深蹲')).toBeDefined();
+  expect(screenText('腿举')).toBeDefined();
+  expect(tree.root.findAllByType(Text).filter(n => [n.props.children].flat().join('') === '140 × 5')).toHaveLength(4);
+  expect(tree.root.findAllByType(Text).filter(n => [n.props.children].flat().join('') === '180 × 10')).toHaveLength(3);
+  const blocks = tree.root.findAllByType(View).filter(node => {
+    const style = StyleSheet.flatten(node.props.style);
+    return style?.borderTopWidth === 1 && style.paddingVertical === 11 && style.gap === 8;
+  });
+  expect(blocks).toHaveLength(2);
+  const groups = tree.root.findAllByType(View).filter(node => {
+    const style = StyleSheet.flatten(node.props.style);
+    return style?.flexWrap === 'wrap' && style.gap === 6 && style.alignContent === 'flex-start';
+  });
+  expect(groups).toHaveLength(2);
+  await press('history-title-demo21');
+  expect(screenText('热')).toBeDefined();
+  expect(screenText('竞技卧推')).toBeDefined();
+  expect(screenText('60 kg × 8')).toBeDefined();
+});
+
 test('P18 active list shows unchecked numbers and the title returns to training', async () => {
   await store.choose('self');
   await store.replace(start('active', ['demo-0'], Date.now(), [], 'Draft'));

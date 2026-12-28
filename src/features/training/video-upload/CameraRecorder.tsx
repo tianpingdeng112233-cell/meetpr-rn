@@ -42,7 +42,7 @@ type CameraRecorderProps = {
   onLibrary?: () => void;
   onClose: () => void;
   onUse?: (uri: string, photoSave: Promise<boolean>) => void;
-  onSavedToAlbum?: () => void;
+  onSavedToAlbum?: (videoUri: string) => Promise<void>;
   maxDurationSeconds?: number;
 };
 
@@ -275,8 +275,9 @@ export function CameraRecorder({
           return;
         }
         // The replay exporter only publishes a successfully badged file. Never hand off to uploads.
-        await saveReplayVideo(review, badgeAtUse, capture, async () => true);
-        if (!closed.current) onSavedToAlbum();
+        const videoUri = await saveReplayVideo(review, badgeAtUse, capture, async () => true);
+        if (!videoUri?.startsWith('content://')) throw new Error('Missing gallery video URI');
+        if (!closed.current) await onSavedToAlbum(videoUri);
       } catch (error) {
         if (!(error instanceof GallerySaveCancelled)) feedback.android(t('self.record.error'), ToastAndroid.LONG);
       } finally {

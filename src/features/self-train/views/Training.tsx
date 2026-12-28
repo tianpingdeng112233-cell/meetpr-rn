@@ -154,7 +154,7 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
   const [focus, select] = useState<Focus>();
   const [input, setInput] = useState<string>();
   const [showHistory, setHistory] = useState<string>();
-  const [camera, record] = useState<Target>();
+  const [camera, record] = useState<ReturnType<typeof rowTarget>>();
   const [dialog, ask] = useState(false);
   const [always, setAlways] = useState(false);
   const [drag, dragging] = useState(false);
@@ -514,14 +514,14 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
                                   width: '19%',
                                   minHeight: 42,
                                   borderRadius: 10,
-                                  backgroundColor: s.saved ? c.coachAcceptedBorder : c.setCameraBackground,
+                                  backgroundColor: s.videoUri ? c.coachAcceptedBorder : c.setCameraBackground,
                                 },
                               ]}
                             >
                               <Icon
                                 name="video-outline"
                                 size={26}
-                                color={s.saved ? c.success : c.setCameraIcon}
+                                color={s.videoUri ? c.success : c.setCameraIcon}
                               />
                             </Pressable>
                           </View>
@@ -837,10 +837,10 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
             reps: activeRow.reps,
           }}
           onClose={() => record(undefined)}
-          onSavedToAlbum={() => {
-            void store.apply(camera, (i, j) => ({ type: 'set', i, j, values: { saved: true } }));
+          onSavedToAlbum={async videoUri => {
+            const linked = await store.attachVideo(camera, videoUri);
             record(undefined);
-            notify({ message: t('self.workout.savedVideo') });
+            if (linked) notify({ message: t('self.workout.savedVideo') });
           }}
         />
       )}

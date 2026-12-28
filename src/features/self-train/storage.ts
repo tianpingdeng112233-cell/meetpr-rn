@@ -11,6 +11,7 @@ const wireMove = WorkoutSchema.shape.exercises.element;
 const wireSet = wireMove.shape.sets.element;
 const row = wireSet.omit({ failed: true }).extend({
   key: z.int(), reps: wireSet.shape.reps.nullable(), completed_at: wireSet.shape.completed_at.nullable(),
+  videoUri: z.string().startsWith('content://').optional(),
 });
 const moves = wireMove.extend({ exercise_id: z.string(), sets: row.array() }).array();
 const workout = WorkoutSchema.omit({ sync_seq: true }).extend({

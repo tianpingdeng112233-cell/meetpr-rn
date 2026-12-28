@@ -42,12 +42,13 @@ jest.mock('../../training/video-upload/native', () => ({
   localVideoSize: () => 100,
 }));
 jest.mock('../../training/video-upload/gallery-save', () => ({
+  GallerySaveCancelled: class extends Error {},
   galleryPermission: async () => true,
   saveReplayVideo: jest.fn(async () => undefined),
   saveRecordingVideo: jest.fn(),
 }));
 jest.mock('@/features/video-player/BadgeCaptureHost', () => ({ useBadgeCapture: () => jest.fn() }));
-test('warm-up recording uses only badge export, retake deletes the source and saving marks the row', async () => {
+test('warm-up recording keeps only the last successful gallery URI on its own row', async () => {
   setLocaleOverride('zh');
   const store = new SelfStore('cam', undefined, undefined, demoState('regular'));
   await store.ready;
@@ -82,6 +83,14 @@ test('warm-up recording uses only badge export, retake deletes the source and sa
     await tap('self.workout.retake');
     expect(deleteLocalVideo).toHaveBeenCalledWith('file:///self.mp4');
     await record();
+    const first = 'content://media/external/video/media/11';
+    const second = 'content://media/external/video/media/12';
+    const save = jest.mocked(saveReplayVideo);
+    save.mockResolvedValueOnce(undefined);
+    await tap('self.workout.saveVideo');
+    expect(store.snapshot().active!.exercises[0].sets[0]).not.toHaveProperty('videoUri');
+    save.mockResolvedValueOnce(first);
+    const revision = store.snapshot().active!.revision;
     await tap('self.workout.saveVideo');
     expect(saveReplayVideo).toHaveBeenCalledWith(
       'file:///self.mp4',
@@ -90,7 +99,21 @@ test('warm-up recording uses only badge export, retake deletes the source and sa
       expect.any(Function),
     );
     expect(saveRecordingVideo).not.toHaveBeenCalled();
-    expect(store.snapshot().active?.exercises[0].sets[0]).toMatchObject({ is_warmup: true, saved: true });
+    const rows = () => store.snapshot().active!.exercises[0].sets;
+    expect(rows()[0]).toMatchObject({ is_warmup: true, videoUri: first });
+    expect(rows()[1]).not.toHaveProperty('videoUri');
+    await tap('camera-0');
+    await record();
+    save.mockRejectedValueOnce(Error('write failed'));
+    await tap('self.workout.saveVideo');
+    expect(rows()[0].videoUri).toBe(first);
+    save.mockResolvedValueOnce('file:///cache/badged.mp4');
+    await tap('self.workout.saveVideo');
+    expect(rows()[0].videoUri).toBe(first);
+    save.mockResolvedValueOnce(second);
+    await tap('self.workout.saveVideo');
+    expect(rows()[0].videoUri).toBe(second);
+    expect(store.snapshot().active!.revision).toBe(revision);
   } finally {
     await act(async () => tree?.unmount());
     store.stop();

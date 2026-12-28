@@ -10,8 +10,36 @@ class GalleryPublicationTest {
   private val gallery = GalleryPublication({ uri ->
     if (uri == "badged") duringCopy()
     if (uri == "failed") error("copy failed")
-    PendingVideo({ published.add(uri) }, { discarded.add(uri) })
+    PendingVideo({ published.add(uri); uri }, { discarded.add(uri) })
   }) {}
+
+  @Test fun directSaveReturnsInsertedAddressOnlyAfterWriteAndPublication() {
+    val address = "content://media/external/video/media/17"
+    val events = mutableListOf<String>()
+    val pending = PendingVideo.stage(address,
+      write = { events.add("written") },
+      clearPending = { events.add("published"); 1 },
+      discard = { events.add("discarded") },
+    )
+    assertEquals(listOf("written"), events)
+    assertEquals(address, pending.publishOrDiscard())
+    assertEquals(listOf("written", "published"), events)
+  }
+
+  @Test fun failedWriteOrMissingPendingRowDiscardsWithoutReturningAnAddress() {
+    for (failWrite in listOf(true, false)) {
+      val events = mutableListOf<String>()
+      val result = runCatching {
+        PendingVideo.stage("content://media/external/video/media/18",
+          write = { if (failWrite) error("short write") },
+          clearPending = { events.add("update"); 0 },
+          discard = { events.add("discard") },
+        ).publishOrDiscard()
+      }
+      assertTrue(result.isFailure)
+      assertEquals(if (failWrite) listOf("discard") else listOf("update", "discard"), events)
+    }
+  }
 
   @Test fun successPublishesOnlyReplacementEvenAfterLatePause() {
     gallery.stage("original")
@@ -51,7 +79,11 @@ class GalleryPublicationTest {
         assertTrue(runCatching { job.finish(null) }.isFailure)
         assertTrue(job.discardUnpublished())
       }
-      PendingVideo({ if (source == "original") error("provider failed") else published.add(source) }, {})
+      PendingVideo({
+        if (source == "original") error("provider failed")
+        published.add(source)
+        source
+      }, {})
     }) {}
     job.stage("original")
     runCatching { job.finish("badged") }

@@ -223,13 +223,13 @@ function SetLine({ row, number, compact }: { row: Row; number: number; compact: 
       {failed ? (
         <Icon name="close" color={color} size={16} />
       ) : (
-        (!compact || row.is_warmup) && (
+        !compact && (
           <Label mono size={13} style={{ minWidth: 27 }}>
             {row.is_warmup ? t('self.workout.warmupMark') : number}
           </Label>
         )
       )}
-      <Label size={compact ? 14 : 16} bold mono color={color} style={{ flexGrow: 1 }}>
+      <Label size={compact ? 14 : 16} bold mono color={color} style={{ flexGrow: compact ? 0 : 1 }}>
         {row.weight_kg ? row.weight_kg + (compact ? '' : ' kg') : t('self.workout.bodyweight')} ×{' '}
         {row.reps ?? '—'}
       </Label>
@@ -296,8 +296,8 @@ export function Day({ items, date, back, open, locked, begin, resume, start, reo
       {items.map((w) => {
         const minutes = durationMinutes(w);
         return (
-          <View key={w.id} style={{ gap: 12 }}>
-            <View style={[layout.row, { flexWrap: 'wrap' }]}>
+          <View key={w.id} style={{ gap: compact ? 0 : 12 }}>
+            <View style={[layout.row, { flexWrap: 'wrap', paddingBottom: compact ? 8 : 0 }]}>
               <Pressable
                 testID={'history-title-' + w.id}
                 disabled={!compact}
@@ -324,8 +324,10 @@ export function Day({ items, date, back, open, locked, begin, resume, start, reo
               {compact && last === w && action}
             </View>
             {w.exercises.map((e) => {
-              const sets = w.id === active?.id ? e.sets : e.sets.filter((row) => row.completed_at);
-              if (!sets.length && w.finished_at) return null;
+              const sets = e.sets.filter(row =>
+                (!compact || !row.is_warmup) && (w.id === active?.id || row.completed_at),
+              );
+              if (!sets.length && (compact || w.finished_at)) return null;
               let number = 0;
               return (
                 <Panel
@@ -335,7 +337,7 @@ export function Day({ items, date, back, open, locked, begin, resume, start, reo
                       ? {
                           backgroundColor: c.bgBase,
                           padding: 0,
-                          paddingTop: 10,
+                          paddingVertical: 11,
                           borderTopWidth: 1,
                           borderColor: c.borderHairline,
                           borderRadius: 0,
@@ -347,7 +349,9 @@ export function Day({ items, date, back, open, locked, begin, resume, start, reo
                     {exerciseTitle(catalog, e.exercise_id)}
                   </Label>
                   {!!e.note && <Label color={c.textSecondary}>{e.note}</Label>}
-                  <View style={compact ? { flexDirection: 'row', flexWrap: 'wrap', gap: 6 } : { gap: 6 }}>
+                  <View style={compact
+                    ? { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', alignContent: 'flex-start', gap: 6 }
+                    : { gap: 6 }}>
                     {sets.map((row) => (
                       <SetLine
                         key={row.key}

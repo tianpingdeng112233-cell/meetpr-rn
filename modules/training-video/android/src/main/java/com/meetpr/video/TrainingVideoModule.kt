@@ -60,9 +60,7 @@ class TrainingVideoModule : Module() {
     }
     AsyncFunction("saveToGallery") Coroutine { uri: String ->
       withContext(Dispatchers.IO) {
-        val pending = PendingVideo.copy(requireNotNull(appContext.reactContext), uri)
-        try { pending.publish() }
-        catch (e: Exception) { pending.discard(); throw e }
+        PendingVideo.copy(requireNotNull(appContext.reactContext), uri).publishOrDiscard()
       }
     }
     AsyncFunction("reserveGalleryOriginal") Coroutine { uri: String, timeoutMs: Long, jobId: String ->
