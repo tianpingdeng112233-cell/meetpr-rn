@@ -1,3 +1,4 @@
+import { TrainingAddButton } from './TrainingAddButton';
 import { VideoFailureSummary, useVideoFailures } from './video-upload/VideoFailureSummary';
 import { LoadTypeSummary } from './LoadTypeSummary';
 import { metricDisplay, POUNDS_PER_KG } from '@/domain/measurement';
@@ -218,7 +219,7 @@ export function WorkoutBody({
       </> : null}
       <SetVideoUploadIndicator studentId={studentId} stableSetId={draft.stableSetId} />
     </View>)}
-    {editable && onAddSet ? <AppButton variant="link" label={t('student.added.addSet')} disabled={rows.filter(row => row.kind === 'extra').length >= 10} onPress={() => onAddSet(exercise)} /> : null}
+    {editable && onAddSet ? <TrainingAddButton kind="set" disabled={rows.filter(row => row.kind === 'extra').length >= 10} onPress={() => onAddSet(exercise)} /> : null}
     {editable || rows.some(row => row.kind === 'extra') ? <Text style={{ ...font.body(fontMetrics.size12), color: colors.textMuted }}>{t('student.added.extraHint')}</Text> : null}
   </View>;
   const addedGroups = [...new Set(drafts.filter(draft => draft.kind === 'added').map(draft => draft.exercise.id))].map(id => ({ exercise: drafts.find(draft => draft.exercise.id === id)!.exercise, rows: drafts.filter(draft => draft.exercise.id === id) }));
@@ -650,9 +651,7 @@ export function WorkoutBody({
         {inlineCard(exercise, rows)}
       </Card>) : null}
       {editable && recording && onAddExercise ? <>
-        <Pressable accessibilityRole="button" accessibilityLabel={t('student.added.addExercise')} disabled={addedGroups.length >= 10} onPress={onAddExercise} style={{ minHeight: spacing.minimumHitTarget, borderWidth: spacing.point1, borderColor: colors.borderStrong, borderStyle: 'dashed', borderRadius: radius.control, alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ ...font.body(fontMetrics.size15), color: colors.goldText }}>＋ {t('student.added.addExercise')}</Text>
-        </Pressable>
+        <TrainingAddButton kind="exercise" onPress={onAddExercise} />
         <Text style={{ ...font.body(fontMetrics.size12), color: colors.textMuted, textAlign: 'center' }}>{t('student.added.addedHint')}</Text>
       </> : null}
     </>

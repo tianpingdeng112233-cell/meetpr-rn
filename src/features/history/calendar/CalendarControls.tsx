@@ -35,7 +35,7 @@ export function dateName(date: string) {
   return t('student.calendar.dateLabel', [getLocale() === 'en' ? monthName(date) : Number(date.slice(5, 7)), Number(date.slice(8))]);
 }
 export const weekdayName = (column: number) => new Date(2026, 0, 5 + column).toLocaleDateString(getLocale(), { weekday: 'short' });
-export const numberText = (value: number) => value.toLocaleString('en-US', { maximumFractionDigits: 2 });
+export const numberText = (value: number) => value.toLocaleString('en-US', { maximumFractionDigits: 2, useGrouping: false });
 
 export function Marker({ status, size = 14 }: { status: TrainingStatus; size?: number }) {
   const colors = useColors();
@@ -65,12 +65,10 @@ export function PageBar({ title, onBack }: { title: string; onBack: () => void }
   </View>;
 }
 
-export function ScopeSwitch({ scope, change, focused }: { scope: Scope; change: (scope: Scope) => void; focused?: boolean }) {
+export function ScopeSwitch({ scope, change }: { scope: Scope; change: (scope: Scope) => void }) {
   const colors = useColors();
   return <View style={[styles.row, { padding: 3, borderRadius: 22, backgroundColor: colors.surfaceRaised }]}>
     {(['month', 'year'] as const).map(option => <Pressable accessibilityRole="button" accessibilityState={{ selected: option === scope }}
-      accessibilityHint={option === 'month' && scope === 'month' && focused != null
-        ? t(focused ? 'student.calendar.showMonth' : 'student.calendar.showDay') : undefined}
       key={option} onPress={() => change(option)} hitSlop={6} testID={'calendar-' + option}
       style={[styles.tab, option === scope && { backgroundColor: colors.surfaceElevated, elevation: 2 }]}>
       <Label muted={option !== scope} strong={option === scope} size={13}>{t(option === 'month' ? 'student.calendar.month' : 'student.calendar.year')}</Label>
@@ -78,23 +76,23 @@ export function ScopeSwitch({ scope, change, focused }: { scope: Scope; change: 
   </View>;
 }
 
-export function PeriodPicker({ date, scope, stats, select }: {
-  date: string; scope: Scope; stats?: boolean; select: (next: string) => void;
+export function PeriodPicker({ date, scope, select }: {
+  date: string; scope: Scope; select: (next: string) => void;
 }) {
   const colors = useColors();
   const [picker, setPicker] = useState<{ year: number; years: boolean } | null>(null);
   const year = Number(date.slice(0, 4));
   const label = t('student.calendar.yearLabel', [year]);
-  const heading = scope === 'year' ? label : !stats ? monthName(date) :
+  const heading = scope === 'year' ? label :
     getLocale() === 'en' ? monthName(date) + ' ' + label : label + monthName(date);
   const base = picker?.years ? picker.year - picker.year % 12 : picker?.year ?? year;
   return <>
     <Pressable testID="calendar-picker" onPress={() => setPicker({ year, years: scope === 'year' })}
       accessibilityRole="button" accessibilityLabel={heading} style={[styles.row, { minHeight: 44, minWidth: 65, gap: 2 }]}>
-      <Label strong size={stats ? 21 : 25}>{heading}</Label><MaterialCommunityIcons name="chevron-down" color={colors.textSecondary} size={18} />
+      <Label strong size={21}>{heading}</Label><MaterialCommunityIcons name="chevron-down" color={colors.textSecondary} size={18} />
     </Pressable>
     {picker && <Modal transparent animationType="fade" visible onRequestClose={() => setPicker(null)}>
-      <Pressable feedback="none" style={{ flex: 1, backgroundColor: colors.cardShadow, paddingHorizontal: 12, paddingTop: stats ? 110 : 60 }}
+      <Pressable feedback="none" style={{ flex: 1, backgroundColor: colors.cardShadow, paddingHorizontal: 12, paddingTop: 110 }}
         onPress={() => setPicker(null)}>
         <View style={{ width: '95%', maxWidth: 350, padding: 12, backgroundColor: colors.surfaceElevated, borderRadius: 23, elevation: 12 }}>
           <View style={styles.between}>

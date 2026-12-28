@@ -565,3 +565,15 @@ test('a live revocation immediately clears the offline grant and preserves the c
   expect(mine).toHaveBeenCalledTimes(1);
   client.clear();
 });
+
+test('141 unbound demo retains a separate training preview with a pending sample day', async () => {
+  const previous = process.env.EXPO_PUBLIC_DEMO_COACHED_HISTORY;
+  process.env.EXPO_PUBLIC_DEMO_COACHED_HISTORY = 'unbound';
+  try {
+    await act(async () => { renderer = create(<BindGate studentId={STUDENT_ID}><ShellPreview page="training" /></BindGate>); });
+    expect(hasText(t('shell.example'))).toBe(true);
+  } finally {
+    if (previous === undefined) delete process.env.EXPO_PUBLIC_DEMO_COACHED_HISTORY;
+    else process.env.EXPO_PUBLIC_DEMO_COACHED_HISTORY = previous;
+  }
+});

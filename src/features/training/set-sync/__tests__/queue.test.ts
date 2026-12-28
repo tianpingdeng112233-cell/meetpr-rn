@@ -421,3 +421,114 @@ test('analytics runs only on durable result transitions and never invalidates a 
   expect(q.pending()).toHaveLength(0);
   s.stop();
 });
+
+test('141 batch is durable in one write or invisible, including after offline restart', async () => {
+  const s = setup(); s.offline();
+  const q = s.create(); await q.ready;
+  const batch = ['c', 'b', 'a'].map(stableSetId => ({ stableSetId, kind: 'added', exercise: { plan_day_id: 'day', exercise_id: stableSetId } } as import('../../model').WorkoutSetDraft));
+  const write = jest.spyOn(s.storage, 'setItem').mockRejectedValueOnce(new Error('full'));
+  const published: string[][] = [];
+  q.subscribe(() => published.push(Object.keys(q.snapshot().drafts ?? {})));
+  await expect(q.saveDraftBatch(batch)).rejects.toThrow('full');
+  expect(published).toEqual([]);
+  expect(q.snapshot().drafts).toBeUndefined();
+  await q.saveDraftBatch(batch);
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(published).toEqual([['c', 'b', 'a']]);
+  q.dispose();
+  const restored = s.create(); await restored.ready;
+  expect(Object.values(restored.snapshot().drafts!)).toEqual(batch);
+  s.stop();
+});
+
+test('141 twelve added exercises keep selection order through reverse logging, restart and reconnect', async () => {
+  const s = setup(); s.offline();
+  const q = s.create(); await q.ready;
+  const ids = Array.from({ length: 12 }, (_, i) => '90000000-0000-4000-8000-' + String(i).padStart(12, '0'));
+  const dayId = '70000000-0000-4000-8000-000000000000';
+  const batch = ids.map(id => ({ stableSetId: id, setIndex: 0, kind: 'added',
+    exercise: { id: 'added:' + dayId + ':' + id, exercise_id: id, plan_day_id: dayId } } as import('../../model').WorkoutSetDraft));
+  await q.saveDraftBatch(batch);
+  for (const exerciseId of [...ids].reverse()) {
+    const loggedDate = '2026-11-05';
+    await q.enqueue({ exerciseId, dayId, stableSetId: exerciseId, loggedDate, request: {
+      plan_day_id: dayId, exercise_id: exerciseId, logged_date: loggedDate, set_index: 0, weight_kg: '10', reps: 5, completed: true,
+    } });
+  }
+  q.dispose();
+  const restored = s.create(); await restored.ready;
+  expect(restored.snapshot().addedOrder?.[dayId]).toEqual(ids);
+  expect(Object.keys(restored.snapshot().drafts ?? {})).toHaveLength(0);
+  s.reconnect();
+  for (let i = 0; i < 12; i++) await flush();
+  expect(s.send.mock.calls.map(([entry]) => entry.exerciseId)).toEqual([...ids].reverse());
+  expect(restored.pending()).toHaveLength(0);
+  s.stop();
+});
+
+function gate() {
+  let open!: () => void;
+  const reached = new Promise<void>(resolve => { open = resolve; });
+  return { open, reached };
+}
+
+const added = { stableSetId: 'added', kind: 'added', exercise: { plan_day_id: 'day', exercise_id: 'curl' } } as import('../../model').WorkoutSetDraft;
+
+test.each([true, false])('fix1 re-login retains a concurrent set when batch succeeds=%s', async success => {
+  const s = setup(); s.offline();
+  const q = s.create(); await q.ready;
+  const started = gate(), release = gate(), edited = gate();
+  const write = s.storage.setItem;
+  jest.spyOn(s.storage, 'setItem').mockImplementationOnce(async (key, value) => {
+    started.open(); await release.reached;
+    if (!success) throw new Error('full');
+    await write(key, value);
+  });
+  const batch = q.saveDraftBatch([added]);
+  await started.reached;
+  q.subscribe(() => { if (q.pending().length) edited.open(); });
+  const edit = q.enqueue(input());
+  await edited.reached;
+  q.dispose();
+  const fresh = s.create();
+  release.open();
+  if (success) await batch;
+  else await expect(batch).rejects.toThrow('full');
+  await Promise.all([fresh.ready, edit]);
+  expect(fresh.pending().map(row => row.stableSetId)).toEqual(['one']);
+  expect(fresh.snapshot().drafts?.added).toEqual(success ? added : undefined);
+  s.stop();
+});
+
+test.each([false, true])('fix1 batch completion waits for durable video receipt, first write fails=%s', async fails => {
+  const s = setup();
+  const sending = gate(), reply = gate(), batchStarted = gate(), finishBatch = gate(), saving = gate(), finishReceipt = gate();
+  s.send.mockImplementationOnce(async () => {
+    sending.open(); await reply.reached;
+    return { id: 'server-one', logged_at: '2026-11-05T12:00:00Z' };
+  });
+  const q = s.create(); await q.ready; await q.enqueue(input()); await sending.reached;
+  const write = s.storage.setItem;
+  let attempts = 0;
+  s.storage.setItem = async (key, value) => {
+    if (JSON.parse(value).confirmed.one) {
+      if (++attempts === 1 && fails) throw new Error('full');
+      saving.open(); await finishReceipt.reached;
+    }
+    else { batchStarted.open(); await finishBatch.reached; }
+    await write(key, value);
+  };
+  const waiting = q.waitForSet('one').then(async id => {
+    const disk = JSON.parse((await s.storage.getItem('training.set-sync.v1.alice'))!);
+    return [id, disk.confirmed.one?.log.id];
+  });
+  const batch = q.saveDraftBatch([added]); await batchStarted.reached;
+  reply.open();
+  await s.send.mock.results[0].value;
+  expect(q.snapshot().confirmed.one.log.id).toBe('server-one');
+  finishBatch.open(); await batch; await saving.reached;
+  finishReceipt.open();
+  expect(await waiting).toEqual(['server-one', 'server-one']);
+  expect(attempts).toBe(fails ? 2 : 1);
+  s.stop();
+});

@@ -1,4 +1,6 @@
+import { buildCalendar } from '@/features/history/calendar/calendar-model';
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
+import { Image } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import { uploadFileParts } from '@/features/training/video-upload/multipart';
 import { uploadsRepository } from '@/api/domains/uploads';
@@ -29,7 +31,8 @@ import { ChatSetCardPresentation } from '@/features/chat/set-ref';
 import { exerciseDisplayName, setLocaleOverride } from '@/i18n';
 
 jest.mock('expo-secure-store');
-jest.mock('expo-file-system/legacy', () => ({ createUploadTask: jest.fn() }));
+jest.mock('expo-file-system/legacy', () => ({ createUploadTask: jest.fn(), cacheDirectory: 'file:///cache/', copyAsync: jest.fn() }));
+jest.mock('../../../modules/training-video/android/src/test/resources/base.mp4', () => 42);
 const originalFetch = global.fetch;
 const originalFlag = process.env.EXPO_PUBLIC_DEMO_MODE;
 const storage = new Map<string, string>();
@@ -391,5 +394,51 @@ test.each(['now', 'later', 'silent', 'zero'])('135 %s demo starts at the prototy
     setLocaleOverride(null);
     if (initial === undefined) delete process.env.EXPO_PUBLIC_DEMO_FINISH_LATER;
     else process.env.EXPO_PUBLIC_DEMO_FINISH_LATER = initial;
+  }
+});
+
+test.each(['normal', 'active', 'moved', 'double', 'later', 'new', 'noplan', 'unbound'])('141 coached history demo %s', async scene => {
+  const before = process.env.EXPO_PUBLIC_DEMO_COACHED_HISTORY;
+  try {
+    process.env.EXPO_PUBLIC_DEMO_COACHED_HISTORY = scene;
+    resetDemoBackend('2026-12-27');
+    await useSessionStore.getState().bootstrap();
+    const student = useSessionStore.getState().user!.id;
+    const handoff = await plansRepository.handoff(student);
+    const bound = scene !== 'unbound';
+    expect((await bindRepository.mine()).bind_request?.status === 'accepted').toBe(bound);
+    expect(handoff.plans).toHaveLength(!bound || scene === 'noplan' ? 0 : 1);
+    const plans = handoff.current_plan_id ? [await plansRepository.detail(handoff.current_plan_id)] : [];
+    const { logs } = await setsRepository.range(student, { from: '1970-01-01', to: '2026-12-28', scope: 'all' });
+    const model = buildCalendar({ plans, logs, exerciseNames: new Map() }, '2026-12-27');
+    expect((await exercisesRepository.list()).exercises).toHaveLength(1234);
+    if (scene === 'new' || scene === 'noplan') {
+      expect(logs).toEqual([]);
+      expect(model.sessions).toHaveLength(scene === 'new' ? 16 : 0);
+    } else {
+      expect(model.sessions.every(item => !!item.code)).toBe(true);
+      const clips = (await videosRepository.list(student)).videos;
+      expect(clips.length).toBeGreaterThan(0);
+      if (scene === 'normal') {
+        const source = jest.spyOn(Image, 'resolveAssetSource').mockReturnValue({ uri: 'asset_base', width: 640, height: 360, scale: 1 });
+        try {
+          const { url } = await uploadsRepository.url(clips[0].id);
+          expect(url).toBe('file:///cache/demo-training.mp4');
+          expect(FileSystem.copyAsync).toHaveBeenCalledWith({ from: 'asset_base', to: url });
+        } finally { source.mockRestore(); }
+      }
+      expect(model.days.get('2026-12-10')?.sessions[0].exercises.some(ex => ex.added)).toBe(true);
+      if (!bound) expect(model.sessions.every(item => item.status === 'complete')).toBe(true);
+      if (scene === 'moved') expect(model.days.get('2026-12-23')?.moved[0].date).toBe('2026-12-24');
+      if (scene === 'double') expect(model.days.get('2026-12-26')?.sessions.map(item => item.code)).toEqual(['W4D3', 'W4D4']);
+      if (scene === 'later') expect(model.days.get('2026-12-25')?.sessions[0]).toMatchObject({ status: 'complete', completedSets: 4, setCount: 10, minutes: 48 });
+      if (scene === 'active' || scene === 'normal') expect(model.days.get('2026-12-27')?.sessions[0]).toMatchObject({
+        code: 'W4D4', status: scene === 'active' ? 'active' : 'pending', setCount: 10 });
+    }
+    await plansRepository.acknowledgeHistoryPicker();
+    expect((await plansRepository.seenIntros()).seen).toContain('student_history_picker');
+  } finally {
+    if (before === undefined) delete process.env.EXPO_PUBLIC_DEMO_COACHED_HISTORY;
+    else process.env.EXPO_PUBLIC_DEMO_COACHED_HISTORY = before;
   }
 });

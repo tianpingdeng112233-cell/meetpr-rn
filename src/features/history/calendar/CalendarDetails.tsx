@@ -10,9 +10,8 @@ import { t } from '@/i18n';
 import { useUnboundShell } from '@/navigation/unbound-shell';
 import type { CalendarExercise, CalendarSet, Session } from './calendar-model';
 import { dateName, Label, Marker, numberText, PageBar, StatusLabel, styles, weekdayName } from './CalendarControls';
-import { calendarCamera } from './viewport';
 
-function badge(row: CalendarSet, name: string) {
+export function badge(row: CalendarSet, name: string) {
   return { exerciseName: name, setOrdinal: (row.log?.set_index ?? 0) + 1,
     weightKg: row.log?.weight_kg == null ? null : Number(row.log.weight_kg), reps: row.log?.reps,
     rpe: row.log?.rpe == null ? null : Number(row.log.rpe) };
@@ -53,7 +52,7 @@ export function CalendarDetails({ studentId, sessions, initial, onBack, locate }
         <View style={styles.between}>
           <View style={[styles.row, { gap: 9 }]}>
             <Label strong size={25}>{dateName(item.date)}</Label>
-            <Label strong size={17}>{weekdayName(Math.floor(calendarCamera(item.date, true).column))}</Label>
+            <Label strong size={17}>{weekdayName((new Date(item.date).getUTCDay() + 6) % 7)}</Label>
           </View>
           <StatusLabel extended status={item.status} />
         </View>
@@ -144,7 +143,7 @@ function SetRow({ row, ordinal, name, planned, mixed }: {
         <Label muted size={12}>{ordinal ?? t('student.calendar.set')}</Label>
         {row?.extra && <Label muted size={9}>{t('student.added.extra')}</Label>}
       </View>
-      {log && row && <CompletedSetVideo compact setLogId={log.id} stableSetId={row.stableId} badge={badge(row, name ?? '')} />}
+      {log && row && <CompletedSetVideo compact setLogId={log.id} readyVideoId={row.log?.ready_video_id} stableSetId={row.stableId} badge={badge(row, name ?? '')} />}
     </View>
     <View style={[styles.center, { width: '25%' }]}>
       <Label strong={Boolean(row)} size={size} muted={!row}>{row?.weight ?? t('student.calendar.kg')}</Label>

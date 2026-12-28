@@ -70,14 +70,14 @@ export function CompletedVideoReplayProvider({ studentId, children, onNavigate, 
   </ReplayContext.Provider>;
 }
 
-type ReplaySet = { setLogId: string | null; stableSetId?: string };
+type ReplaySet = { setLogId: string | null; stableSetId?: string; readyVideoId?: string | null };
 const VideoColumnContext = createContext(0);
 
 function resolveSetVideo(studentId: string, videos: readonly StudentVideo[], records: Record<string, VideoUploadRecord>, { setLogId, stableSetId }: ReplaySet) {
   const direct = stableSetId ? records[`${studentId}:${stableSetId}`] : undefined;
   const entry = direct && (!direct.setLogId || direct.setLogId === setLogId)
     ? direct : Object.entries(records).find(([key, record]) => key.startsWith(`${studentId}:`) && setLogId && record.setLogId === setLogId)?.[1] ?? EMPTY_VIDEO_UPLOAD;
-  const indicatorSetId = stableSetId ?? Object.keys(records).find(key => records[key] === entry)?.slice(studentId.length + 1);
+  const indicatorSetId = direct === entry ? stableSetId : Object.keys(records).find(key => records[key] === entry)?.slice(studentId.length + 1);
   const localUri = entry.localUri ?? entry.source?.uri;
   let exists = false;
   try { exists = Boolean(localUri && new File(localUri).exists); } catch { /* Missing retained file falls back to remote. */ }
@@ -96,7 +96,7 @@ export function CompletedVideoGroup({ sets, children, compact = false }: { sets:
   return <VideoColumnContext.Provider value={width}>{children(hasVideo)}</VideoColumnContext.Provider>;
 }
 
-export function CompletedSetVideo({ setLogId, stableSetId, badge, compact = false }: ReplaySet & { badge: VideoBadgeInfo; compact?: boolean }) {
+export function CompletedSetVideo({ setLogId, stableSetId, readyVideoId, badge, compact = false, historyChip = false }: ReplaySet & { badge: VideoBadgeInfo; compact?: boolean; historyChip?: boolean }) {
   const { studentId, videos, play } = useContext(ReplayContext);
   const reserveColumn = useContext(VideoColumnContext);
   const shell = useUnboundShell();
@@ -106,12 +106,26 @@ export function CompletedSetVideo({ setLogId, stableSetId, badge, compact = fals
   const resolved = resolveSetVideo(studentId, videos, records, { setLogId, stableSetId });
   const { entry, indicatorSetId } = resolved;
   // After unbinding, a local failed retry must neither expose a write control nor hide a prior delivered clip.
-  const video = resolved.video ?? (shell ? playableSetVideo(setLogId, videos, EMPTY_VIDEO_UPLOAD, false) : null);
+  // A set can outlive the 100 most recent clips returned by the video wall.
+  const ready = readyVideoId && (shell || entry.status === 'none') ? { attachmentId: readyVideoId, localUri: null } : null;
+  const video = resolved.video ?? (shell ? playableSetVideo(setLogId, videos, EMPTY_VIDEO_UPLOAD, false) : null) ?? ready;
   if (compact) {
     // Upload completion alone is not delivery: the selected clip must belong to this set.
-    const delivered = video && (videos.some(remote => remote.id === video.attachmentId && setLogId && remote.set_log_id === setLogId)
+    const delivered = video && (video === ready || videos.some(remote => remote.id === video.attachmentId && setLogId && remote.set_log_id === setLogId)
       || (entry.status === 'uploaded' && entry.setLogId && entry.attachmentId));
     if (shell && !delivered) return null;
+    if (historyChip) {
+      const failed = !shell && hasVideoDeliveryFailure(entry) && indicatorSetId;
+      if (!delivered && !failed) return null;
+      return <>
+        <Pressable accessibilityRole="button" hitSlop={3} style={{ width: 38, height: 44, marginVertical: -6, marginRight: -10, alignItems: 'center', justifyContent: 'center' }}
+          accessibilityLabel={failed ? t('student.videoDelivery.notUploaded') + ' · ' + t('student.videoAttachmentV3Controls.copy009') : t('chat.playVideo')}
+          onPress={() => failed ? void retry([{ stableSetId: failed, badge }]) : video && play({ ...video, badge })}>
+          <MaterialCommunityIcons name={failed ? 'alert' : 'video'} color={failed ? colors.videoFailure : colors.success} size={17} />
+        </Pressable>
+        {recovery}
+      </>;
+    }
     if (!video && entry.status === 'none') return reserveColumn ? <View testID="completed-video-placeholder" style={{ width: reserveColumn }} /> : null;
     // Only the training page reserves a column; history keeps its small icon.
     const large = reserveColumn > 0;

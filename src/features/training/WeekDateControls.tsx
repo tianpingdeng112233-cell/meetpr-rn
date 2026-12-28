@@ -1,5 +1,5 @@
 import { useContext, useEffect, useState } from 'react';
-import { Animated, Modal, ScrollView, Text, View } from 'react-native';
+import { Animated, Keyboard, Modal, ScrollView, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { useStore } from 'zustand';
 import { font, radius, useColors } from '@/design';
@@ -9,22 +9,41 @@ import { t } from '@/i18n';
 import { StartupOverlayContext } from '@/navigation/startup-overlay';
 import type { CalendarPage } from '@/domain/plan/week-strip';
 import { weekDateLabel, weekMoveLabel } from './week-date-label';
-import type { WeekDateSession } from './week-dates';
+import { HistoryPickerDemo } from './HistoryPickerDemo';
+import type { HistoryIntroResult, TrainingIntro, WeekDateSession } from './week-dates';
 
-export function useWeekDateIntro(session: WeekDateSession, eligible: boolean, deferOpening = false) {
+// A new account session or a remounted training tab does not start a new app launch.
+export const trainingIntroLaunch = { shown: false };
+
+export function useTrainingIntro(session: WeekDateSession, eligible: boolean, defer: boolean,
+  canMove: boolean, returning: HistoryIntroResult | undefined) {
   const blocked = useContext(StartupOverlayContext);
-  const [show, setShow] = useState(false);
-  if (show && (!eligible || blocked)) setShow(false);
+  const [keyboard, setKeyboard] = useState(() => Keyboard.isVisible());
+  const [show, setShow] = useState<TrainingIntro>();
+  const safe = eligible && !blocked && !keyboard;
+  if (show && !safe) setShow(undefined);
   useEffect(() => {
-    // A notification may arrive after this dialog is already open. Let the athlete finish it.
-    if (!eligible || blocked || deferOpening || show) return;
+    const opened = Keyboard.addListener('keyboardDidShow', () => setKeyboard(true));
+    const closed = Keyboard.addListener('keyboardDidHide', () => setKeyboard(false));
+    return () => { opened.remove(); closed.remove(); };
+  }, []);
+  useEffect(() => {
+    if (returning !== undefined) void session.rememberHistory(returning);
+  }, [returning, session]);
+  useEffect(() => {
+    if (show || trainingIntroLaunch.shown) return;
     let active = true;
-    void session.shouldIntroduce().then(visible => { if (active) setShow(visible); });
+    void session.introduce({ safe, defer, shown: trainingIntroLaunch.shown, canMove, returning: returning === true }).then(key => {
+      if (!active || !key || trainingIntroLaunch.shown) return;
+      trainingIntroLaunch.shown = true;
+      setShow(key);
+    });
     return () => { active = false; };
-  }, [session, eligible, blocked, deferOpening, show]);
+  }, [session, safe, defer, canMove, returning, show]);
   return {
-    visible: show && eligible && !blocked,
-    dismiss: () => { setShow(false); void session.acknowledge(); },
+    visible: !!show && safe,
+    history: show === 'student_history_picker',
+    dismiss: () => { setShow(undefined); if (show) void session.acknowledge(show); },
   };
 }
 
@@ -73,18 +92,20 @@ function Demonstration() {
   </View>;
 }
 
-export function WeekDateIntro({ dismiss }: { dismiss: () => void }) {
+export function TrainingIntroDialog({ dismiss, history }: { dismiss: () => void; history: boolean }) {
   const colors = useColors();
   return <Modal transparent visible animationType="none" statusBarTranslucent onRequestClose={dismiss}>
     <View style={{ flex: 1, backgroundColor: 'rgba(17,24,39,0.42)', justifyContent: 'center', paddingHorizontal: 28 }}>
-      <View accessibilityViewIsModal style={{ alignSelf: 'center', width: '100%', maxWidth: 340, maxHeight: '90%',
+      <View accessibilityViewIsModal style={{ alignSelf: 'center', width: '100%', maxWidth: history ? 334 : 340, maxHeight: '90%',
         borderRadius: 24, backgroundColor: colors.surfaceCard }}>
         <ScrollView contentContainerStyle={{ padding: 20, paddingTop: 22 }}>
+          {history ? <HistoryPickerDemo /> : <>
           <Demonstration />
           <Text accessibilityRole="header" style={{ ...font.body(19, 'semibold'), color: colors.textPrimary, marginTop: 20, marginBottom: 6, textAlign: 'center' }}>{t('weekDates.title')}</Text>
           <Text style={{ ...font.body(15), lineHeight: 23, textAlign: 'center', color: colors.textSecondary }}>{t('weekDates.body')}{'\n'}{t('weekDates.arrows')}{'\n'}{t('weekDates.coach')}</Text>
+          </>}
           <Pressable accessibilityRole="button" accessibilityLabel={t('weekDates.ok')} onPress={dismiss}
-            style={{ marginTop: 20, minHeight: 50, justifyContent: 'center', alignItems: 'center', borderRadius: radius.pill, backgroundColor: colors.ctaBackground }}>
+            style={{ marginTop: history ? 0 : 20, minHeight: 50, justifyContent: 'center', alignItems: 'center', borderRadius: radius.pill, backgroundColor: colors.ctaBackground }}>
             <Text style={{ ...font.body(16, 'semibold'), color: colors.ctaText }}>{t('weekDates.ok')}</Text>
           </Pressable>
         </ScrollView>

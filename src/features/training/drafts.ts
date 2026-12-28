@@ -140,11 +140,19 @@ function studentExercise(dayId: string, exerciseId: string, ordinal: number): Pl
   return { id: `added:${dayId}:${exerciseId}`, plan_day_id: dayId, exercise_id: exerciseId, is_main_lift: false, sort_order: ordinal, notes: null, sets: [] };
 }
 
-export function addStudentExercise(day: PlanDay, exerciseId: string, drafts: readonly WorkoutSetDraft[]): WorkoutSetDraft | null {
-  const added = drafts.filter(draft => draft.kind === 'added' && draft.exercise.plan_day_id === day.id);
-  const ids = new Set(added.map(draft => draft.exercise.exercise_id));
-  if (ids.size >= 10 || ids.has(exerciseId) || day.exercises.some(exercise => exercise.exercise_id === exerciseId)) return null;
-  return unprescribedDraft(studentExercise(day.id, exerciseId, ids.size), 0, 'added', ids.size);
+export function addStudentExercises(day: PlanDay, exerciseIds: readonly string[], drafts: readonly WorkoutSetDraft[]): WorkoutSetDraft[] | null {
+  const existing = new Set(drafts.filter(row => row.kind === 'added' && row.exercise.plan_day_id === day.id)
+    .map(row => row.exercise.exercise_id));
+  const blocked = new Set([...existing, ...day.exercises.map(exercise => exercise.exercise_id)]);
+  if (!exerciseIds.length) return null;
+  const batch: WorkoutSetDraft[] = [];
+  for (const id of exerciseIds) {
+    if (!id || blocked.has(id)) return null;
+    blocked.add(id);
+    const ordinal = existing.size + batch.length;
+    batch.push(unprescribedDraft(studentExercise(day.id, id, ordinal), 0, 'added', ordinal));
+  }
+  return batch;
 }
 
 export function addStudentSet(exercise: PlanExercise, drafts: readonly WorkoutSetDraft[]): WorkoutSetDraft | null {

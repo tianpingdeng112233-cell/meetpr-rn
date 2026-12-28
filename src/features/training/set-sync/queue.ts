@@ -16,7 +16,7 @@ export type PendingSet = Omit<SetWrite, 'request'> & {
   awaitingCorrection?: true;
   status: 'pending' | 'failed'; attempts: number; retryAt: number;
 };
-export type SetSyncSnapshot = { originalWeights?: Readonly<Record<string, { weightText: string; loggedDate: string }>>; drafts?: Readonly<Record<string, WorkoutSetDraft>>; pending: readonly PendingSet[]; confirmed: Readonly<Record<string, PendingSet>> };
+export type SetSyncSnapshot = { addedOrder?: Readonly<Record<string, readonly string[]>>; originalWeights?: Readonly<Record<string, { weightText: string; loggedDate: string }>>; drafts?: Readonly<Record<string, WorkoutSetDraft>>; pending: readonly PendingSet[]; confirmed: Readonly<Record<string, PendingSet>> };
 export type SetSender = (entry: PendingSet, replaceRequest: (request: SetLogUpsertRequest) => Promise<void>) => Promise<SetLogUpsertResponse | void>;
 export type QueueDependencies = {
   storage: SyncStorage; send: SetSender; clock?: SyncClock;
@@ -59,10 +59,10 @@ export class SetSyncQueue {
   private lastWrite?: { snapshot: SetSyncSnapshot; done: Promise<void> };
   private listeners = new Set<() => void>();
   private writes: SerialTaskQueue;
-  private waiters = new Set<() => void>();
+  private waiters = new Set<{ stop(): void; check(): void }>();
   private sends = new SerialTaskQueue();
   private scheduled = false;
-  private confirmingSetId?: string;
+  private durableConfirmed?: SetSyncSnapshot['confirmed'];
   private disposed = false;
   private timer?: ReturnType<typeof setTimeout>;
   private priorityDay?: string;
@@ -81,6 +81,7 @@ export class SetSyncQueue {
       const repaired = this.validateStoredRequests();
       const retiredDrafts = this.pruneRecordedDrafts();
       if (this.pruneReceipts() || retiredDrafts || repaired) await deps.storage.setItem(this.key, JSON.stringify(this.state));
+      this.durableConfirmed = this.state.confirmed;
       this.lastWrite = { snapshot: this.state, done: Promise.resolve() };
       this.emit(); this.kick();
     });
@@ -146,7 +147,7 @@ export class SetSyncQueue {
     const oldestDate = localDateText(cutoff);
     const pendingIds = new Set(this.state.pending.map(item => item.stableSetId));
     const confirmed = Object.fromEntries(Object.entries(this.state.confirmed).filter(([stableSetId, entry]) => {
-      if (stableSetId === this.confirmingSetId) return true;
+      if (this.durableConfirmed && this.durableConfirmed[stableSetId] !== entry) return true;
       if (entry.log.logged_date < oldestDate) return false;
       if (entry.remove || pendingIds.has(stableSetId)) return true;
       return !server.some(log => sameSet(log, entry) && Date.parse(log.logged_at) >= Date.parse(entry.log.logged_at));
@@ -156,13 +157,23 @@ export class SetSyncQueue {
     return true;
   }
   private emit() { this.listeners.forEach(listener => listener()); }
-  private persist() {
+  private addingDrafts = false;
+  private async writeSnapshot(snapshot: SetSyncSnapshot) {
+    await this.deps.storage.setItem(this.key, JSON.stringify(snapshot));
+    // UI notifications can precede a receipt write, or follow a failed one.
+    // Only successful writes (including retries) can release video waiters.
+    this.durableConfirmed = snapshot.confirmed;
+    this.waiters.forEach(waiter => waiter.check());
+  }
+  private persist(): Promise<void> {
     // Every edit replaces the snapshot. A send waits on that exact write,
     // including when it is still in flight, without serializing it again.
     const snapshot = this.state;
     if (this.lastWrite?.snapshot === snapshot) return this.lastWrite.done;
-    const value = JSON.stringify(snapshot);
-    const done = this.writes.enqueue(() => this.deps.storage.setItem(this.key, value));
+    // Reserve the account queue slot now, before a subsequent login can read.
+    // A staged batch has committed or failed by the time this slot runs.
+    const behindBatch = this.addingDrafts;
+    const done = this.writes.enqueue(() => this.writeSnapshot(behindBatch ? this.state : snapshot));
     this.lastWrite = { snapshot, done };
     void done.catch(() => { if (this.lastWrite?.done === done) this.lastWrite = undefined; });
     return done;
@@ -211,6 +222,28 @@ export class SetSyncQueue {
       return;
     this.state = { ...this.state, originalWeights: { ...this.state.originalWeights, [stableSetId]: { weightText, loggedDate } } };
     this.emit(); await this.persist();
+  }
+  async saveDraftBatch(rows: readonly WorkoutSetDraft[], existing: readonly string[] = []) {
+    await this.ready;
+    if (this.disposed || this.addingDrafts) throw new Error('Set sync unavailable');
+    const day = rows[0]?.exercise.plan_day_id;
+    if (!day || rows.some(row => row.kind !== 'added' || row.exercise.plan_day_id !== day)) throw new Error('Invalid exercise batch');
+    const additions = Object.fromEntries(rows.map(row => [row.stableSetId, row]));
+    // Recording a later exercise first retires its empty draft. Keep order independently of server timestamps.
+    const order = [...new Set([...existing, ...rows.map(row => row.exercise.exercise_id)])];
+    const addedOrder = { ...this.state.addedOrder, [day]: order };
+    const withBatch = (state: SetSyncSnapshot) => ({ ...state, addedOrder, drafts: { ...state.drafts, ...additions } });
+    const snapshot = withBatch(this.state);
+    this.addingDrafts = true;
+    await this.writes.enqueue(async () => {
+      try {
+        await this.writeSnapshot(snapshot);
+        this.state = withBatch(this.state);
+      } finally {
+        this.addingDrafts = false;
+      }
+      this.emit();
+    });
   }
   async saveDraft(draft: WorkoutSetDraft) {
     await this.ready;
@@ -262,18 +295,18 @@ export class SetSyncQueue {
     void this.persist().then(() => this.kick()).catch(() => { /* Keep the outbox in memory; never send before a durable write. */ });
   }
   async waitForSet(stableSetId: string, signal?: AbortSignal): Promise<string> {
-    await this.ready;
+    if (!this.durableConfirmed) await this.ready;
     if (this.disposed || signal?.aborted) throw new Error('Set sync stopped');
     return new Promise((resolve, reject) => {
-      const cleanup = () => { unsubscribe(); this.waiters.delete(stop); signal?.removeEventListener('abort', stop); };
+      const cleanup = () => { this.waiters.delete(waiter); signal?.removeEventListener('abort', stop); };
       const stop = () => { cleanup(); reject(new Error('Set sync stopped')); };
       const check = () => {
-        if (this.pending().some(entry => entry.stableSetId === stableSetId)) return;
+        if (this.state.pending.some(entry => entry.stableSetId === stableSetId)) return;
         const entry = this.state.confirmed[stableSetId];
-        if (entry && !entry.remove) { cleanup(); resolve(entry.log.id); }
+        if (entry && !entry.remove && this.durableConfirmed?.[stableSetId] === entry) { cleanup(); resolve(entry.log.id); }
       };
-      const unsubscribe = this.subscribe(check);
-      this.waiters.add(stop); signal?.addEventListener('abort', stop, { once: true }); check();
+      const waiter = { stop, check };
+      this.waiters.add(waiter); signal?.addEventListener('abort', stop, { once: true }); check();
     });
   }
   private kick() {
@@ -324,18 +357,13 @@ export class SetSyncQueue {
         });
         if (this.disposed || this.deps.isActive?.() === false) return;
         const saved = { ...sending, log: response ? { ...sending.log, ...response } : sending.log };
-        this.confirmingSetId = entry.stableSetId;
         this.state = { ...this.state, pending: this.state.pending.filter(item => item.id !== entry.id), confirmed: { ...this.state.confirmed, [entry.stableSetId]: saved } };
-        // Keep the receipt until its durable success has reached video waiters.
-        try {
-          await this.persist();
-          if (saved.remove) this.deps.onRemoved?.(saved);
-          else if (response && hasNewSetResult(setResultStatus(confirmed?.log), setResultStatus(saved.log))) {
-            try { this.deps.onSaved?.(saved); } catch { /* The receipt is already durable. */ }
-          }
-          this.emit();
+        await this.persist();
+        if (saved.remove) this.deps.onRemoved?.(saved);
+        else if (response && hasNewSetResult(setResultStatus(confirmed?.log), setResultStatus(saved.log))) {
+          try { this.deps.onSaved?.(saved); } catch { /* The receipt is already durable. */ }
         }
-        finally { this.confirmingSetId = undefined; }
+        this.emit();
       } catch (error) {
         if (this.disposed || this.deps.isActive?.() === false) return;
         if (sending.remove && error instanceof ApiError && error.kind === 'backend' && error.status === 409 &&
@@ -358,5 +386,5 @@ export class SetSyncQueue {
       }
     }
   }
-  dispose() { this.disposed = true; this.waiters.forEach(stop => stop()); this.unsubscribe(); if (this.timer) this.clock.clearTimeout(this.timer); }
+  dispose() { this.disposed = true; this.waiters.forEach(waiter => waiter.stop()); this.unsubscribe(); if (this.timer) this.clock.clearTimeout(this.timer); }
 }

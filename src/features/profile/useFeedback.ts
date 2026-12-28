@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { feedbackCategories, submitFeedback } from '@/api/domains/student-feedback';
 
-export function useFeedback(onSent: () => void) {
-  const [category, setCategory] = useState<typeof feedbackCategories[number]>('usage');
-  const [message, setMessage] = useState('');
+export function useFeedback(onSent: () => void, initialMessage?: string) {
+  const [category, setCategory] = useState<typeof feedbackCategories[number] | undefined>(initialMessage === undefined ? 'usage' : undefined);
+  const [message, setMessage] = useState(initialMessage?.slice(0, 500) ?? '');
   const [screenshots, setScreenshots] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -15,7 +15,7 @@ export function useFeedback(onSent: () => void) {
   }, []);
 
   async function submit() {
-    if (!message.trim() || locked.current) return;
+    if (!category || !message.trim() || locked.current) return;
     locked.current = true;
     setPending(true);
     setFailed(false);

@@ -1,0 +1,19 @@
+{
+  "squat": "竞技深蹲",
+  "legPress": "腿举",
+  "curl": "腿弯举",
+  "bench": "竞技卧推",
+  "close": "窄握卧推",
+  "pushdown": "绳索三头下压",
+  "deadlift": "传统硬拉",
+  "row": "杠铃划船",
+  "extension": "山羊挺身",
+  "pause": "暂停卧推",
+  "incline": "上斜哑铃卧推",
+  "lat": "高位下拉",
+  "lateral": "哑铃侧平举",
+  "sumo": "相扑硬拉",
+  "squatNote": "顶组留一次，后面几组下放放慢。",
+  "benchNote": "胸口停稳再推。",
+  "deadliftNote": "起杠前把背收紧。"
+}

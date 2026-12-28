@@ -15,7 +15,7 @@ import { WorkoutCompletionFlowView } from '../CompletionControls';
 import type { WorkoutSetDraft } from '../model';
 import { accountSetSync } from '../set-sync/runtime';
 import { trainingE1RMRepository } from '../storage';
-import { StudentExercisePicker } from '../StudentExercisePicker';
+import { ExercisePicker } from '@/features/exercise-picker';
 import { TrainingWeekStrip } from '../TrainingWeekStrip';
 import { EMPTY_VIDEO_UPLOAD } from '../video-upload/model';
 import { resetVideoUploadStoreForTests, useVideoUploadStore } from '../video-upload/store';
@@ -164,7 +164,7 @@ test('102: an offline student-added accessory keeps its catalog metadata after c
   const body = () => renderer.root.findByType(AllDayBody);
   jest.mocked(authenticatedRequest).mockRejectedValue(new ApiError('network', 'Offline'));
   await act(async () => body().props.onAddExercise());
-  await act(async () => renderer.root.findByType(StudentExercisePicker).props.onSelect(exerciseId));
+  await act(async () => renderer.root.findByType(ExercisePicker).props.onConfirm([exerciseId]));
   const added = body().props.sheet.exercises.flatMap((block: { rows: WorkoutSetDraft[] }) => block.rows).find((draft: { kind?: string }) => draft.kind === 'added');
   await act(async () => body().props.onSave({ ...added, weightText: '12.5', repsText: '12', rpeText: '2', effortKind: 'rir' }));
   act(() => renderer.unmount()); client.clear();
@@ -309,8 +309,8 @@ test('extra and student-added saves retain their identities and card date across
   expect(requests[0]).toMatchObject({ plan_exercise_id: plan.days[0].exercises[0].id, set_index: 1 });
   expect(body().props.sheet.exercises.flatMap((block: { rows: WorkoutSetDraft[] }) => block.rows).filter((draft: { kind?: string; status: string }) => !draft.kind && draft.status === 'pending')).toHaveLength(1);
   await act(async () => body().props.onAddExercise());
-  const picker = renderer.root.findByType(StudentExercisePicker);
-  await act(async () => picker.props.onSelect('60000000-0000-4000-8000-000000000009'));
+  const picker = renderer.root.findByType(ExercisePicker);
+  await act(async () => picker.props.onConfirm(['60000000-0000-4000-8000-000000000009']));
   let added = body().props.sheet.exercises.flatMap((block: { rows: WorkoutSetDraft[] }) => block.rows).find((draft: { kind?: string }) => draft.kind === 'added');
   jest.useFakeTimers({ now: new Date(2026, 9, 15, 3, 59) });
   await act(async () => body().props.onSave({ ...added, weightText: '12.5', repsText: '12' }));
@@ -328,7 +328,7 @@ test('extra and student-added saves retain their identities and card date across
   expect(body().props.sheet.exercises.flatMap((block: { rows: WorkoutSetDraft[] }) => block.rows).filter((draft: { kind?: string }) => draft.kind === 'added')).toHaveLength(0);
   expect(storedLogs).toHaveLength(1);
   await act(async () => body().props.onAddExercise());
-  await act(async () => renderer.root.findByType(StudentExercisePicker).props.onSelect(added.exercise.exercise_id));
+  await act(async () => renderer.root.findByType(ExercisePicker).props.onConfirm([added.exercise.exercise_id]));
   const replacement = body().props.sheet.exercises.flatMap((block: { rows: WorkoutSetDraft[] }) => block.rows).find((draft: { kind?: string }) => draft.kind === 'added');
   await act(async () => body().props.onSave({ ...replacement, weightText: '10', repsText: '10' }));
   expect(requests.at(-1)?.logged_date).toBe('2026-10-15');
