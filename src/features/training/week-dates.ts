@@ -71,17 +71,6 @@ function applyResult(plan: PlanDetail, result: TrainingDates): PlanDetail {
   }) };
 }
 
-const intros = ['student_date_calendar', 'student_history_picker'] as const;
-export type TrainingIntro = typeof intros[number];
-export type HistoryIntroResult = boolean | 'failed';
-export type IntroEligibility = { safe: boolean; defer: boolean; shown: boolean; canMove: boolean; returning: boolean };
-
-export function nextTrainingIntro({ safe, defer, shown, canMove, returning, seen }: IntroEligibility & { seen: readonly string[] }): TrainingIntro | undefined {
-  if (!safe || defer || shown) return;
-  if (canMove && !seen.includes('student_date_calendar')) return 'student_date_calendar';
-  if (returning && !seen.includes('student_history_picker')) return 'student_history_picker';
-}
-
 type OpenCalendar = {
   detail: PlanDetail;
   source: TrainingWeekCell;
@@ -172,49 +161,8 @@ export class WeekDateSession {
       .catch(() => { if (this.active()) coachFeedback.toast(t('weekDates.localError'), 'notice'); });
   }
 
-  private introKey(key: TrainingIntro) {
-    return key === 'student_date_calendar' ? 'training.date-calendar.v1.' + this.owner + '.intro' : 'training.history-picker.v1.' + this.owner;
-  }
-  private acknowledged = new Set<TrainingIntro>();
-  private firstHistory?: HistoryIntroResult;
-
-  async rememberHistory(returning: HistoryIntroResult) {
-    if (this.firstHistory !== undefined || !this.active()) return;
-    this.firstHistory = returning;
-    if (returning === false && !await storage.getItem(this.introKey('student_history_picker')).catch(() => 'unknown')) {
-      await this.acknowledge('student_history_picker');
-    }
-  }
-
-  async introduce(input: IntroEligibility) {
-    if (this.firstHistory === 'failed' || this.firstHistory === false) input = { ...input, returning: false };
-    if (!nextTrainingIntro({ ...input, seen: [...this.acknowledged] })) return;
-    try {
-      const local = await Promise.all(intros.map(key => storage.getItem(this.introKey(key))));
-      intros.forEach((key, i) => { if (local[i]) this.acknowledged.add(key); });
-      if (!this.active() || !nextTrainingIntro({ ...input, seen: [...this.acknowledged] })) return;
-      const { seen } = await plansRepository.seenIntros();
-      if (!this.active()) return;
-      return nextTrainingIntro({ ...input, seen: [...seen, ...this.acknowledged] });
-    } catch { return; }
-  }
-
-  async acknowledge(key: TrainingIntro = 'student_date_calendar') {
-    this.acknowledged.add(key);
-    await storage.setItem(this.introKey(key), 'pending').catch(() => {});
-    if (!this.active()) return;
-    try {
-      if (key === 'student_date_calendar') await plansRepository.acknowledgeWeekDates();
-      else await plansRepository.acknowledgeHistoryPicker();
-      await storage.setItem(this.introKey(key), 'seen');
-    } catch { /* Retry the idempotent receipt on the next launch. */ }
-  }
-
   restore() {
     return this.restored ??= storageQueue(storage, this.key).enqueue(async () => {
-      for (const key of intros) void storage.getItem(this.introKey(key)).then(value => {
-        if (value === 'pending' && this.active()) return this.acknowledge(key);
-      }).catch(() => {});
       const [raw, preference] = await Promise.all([
         storage.getItem(this.key), storage.getItem(this.shiftKey).catch(() => null),
       ]);

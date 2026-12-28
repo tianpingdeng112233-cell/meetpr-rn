@@ -27,7 +27,8 @@ const older = (k: number): Lift[][] => [
 
 // Day 27 in the approved prototype follows the local gym day.
 export function seedCoachedHistory(plan: PlanDetail, logs: SetLog[], exercises: Exercise[], id: () => string, date: (d: number) => string) {
-  const scene = process.env.EXPO_PUBLIC_DEMO_COACHED_HISTORY;
+  const scene = process.env.EXPO_PUBLIC_DEMO_MODE === '1' && process.env.EXPO_PUBLIC_DEMO_UPDATE_NOTES === '1'
+    ? 'normal' : process.env.EXPO_PUBLIC_DEMO_COACHED_HISTORY;
   if (!scene || !scenes.includes(scene)) return;
   exercises.length = logs.length = plan.days.length = 0;
   for (const { name, name_en, category, equipment, pattern, competition } of catalog) {

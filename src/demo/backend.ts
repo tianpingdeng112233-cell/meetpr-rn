@@ -1,3 +1,4 @@
+import { latestUpdate } from '@/features/update-notes/catalog';
 import { memoryStorage } from './memory-storage';
 import { createUUID } from '@/analytics/uuid';
 import { seedDemoVideos, demoVideoUrl, demoVideos, resetDemoUploads, uploadRoute } from './uploads';
@@ -22,8 +23,8 @@ let serial = 100000;
 function seed(today: string) {
   const data = buildDemoSeed(today, { coachedHistoryDemo: true });
   const { notice, user, plan, binding } = data;
+  if (process.env.EXPO_PUBLIC_DEMO_MODE !== '1' || process.env.EXPO_PUBLIC_DEMO_UPDATE_NOTES !== '1') intros.add('student_update_' + latestUpdate);
   if (data.coachedHistory) {
-    intros.add('student_date_calendar');
     seedDemoVideos(data.logs);
   }
   if (data.finishLater || data.coachedHistory) {
@@ -126,7 +127,7 @@ export async function demoResponse(path: string, options: ApiRequestOptions<unkn
     current_plan_id: current.id, plans: plans.map(plan => ({ ...plan, completed_training_days: plan.days.filter(day => day.completed_at).length, total_training_days: plan.days.length, handoff_status: plan.id === current.id ? 'current' : plan.id === state.upcoming.id ? 'upcoming' : 'past' })),
   };
   else if (method === 'GET' && route === '/me/intros') payload = { seen: [...intros] };
-  else if (method === 'PUT' && ['/me/intros/student_date_calendar', '/me/intros/student_history_picker'].includes(route)) {
+  else if (method === 'PUT' && /^\/me\/intros\/student_update_[1-9]\d*$/.test(route)) {
     intros.add(route.split('/').at(-1)!);
     status = 204;
   } else if (method === 'PUT' && route === `/plans/${state.plan.id}/training-dates`) {

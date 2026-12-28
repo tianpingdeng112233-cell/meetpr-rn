@@ -1,6 +1,9 @@
 import { Stack } from 'expo-router';
+import { plansRepository } from '@/api/domains/plans';
+import { selfApi } from '@/api/domains/self-train';
+import { setsRepository } from '@/api/domains/sets';
 import { onboardingRepository } from '@/api/domains/onboarding';
-import { expect, jest, test, afterEach } from '@jest/globals';
+import { expect, jest, test, beforeEach, afterEach } from '@jest/globals';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useSessionStore } from '@/api/session';
@@ -46,6 +49,9 @@ jest.mock('expo-router', () => ({
 }));
 let tree: ReactTestRenderer, store: SelfStore;
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+beforeEach(() => {
+  jest.spyOn(plansRepository, 'seenIntros').mockResolvedValue({ seen: ['student_update_1'] });
+});
 afterEach(async () => {
   await act(async () => tree?.unmount());
   store?.stop();
@@ -55,13 +61,13 @@ afterEach(async () => {
   mockNavigate.mockClear();
   await AsyncStorage.clear();
 });
-async function render(role: 'self_train_student' | 'coached_student', accepted = false) {
+async function render(role: 'self_train_student' | 'coached_student', accepted = false, persona: 'new' | 'regular' = 'regular') {
   const user = { id: 'student', role, phone: null, created_at: '' };
   useSessionStore.setState({ status: 'authenticated', bootstrapped: true, user });
   jest.spyOn(bindRepository, 'mine').mockResolvedValue({
     bind_request: accepted ? ({ student_id: user.id, status: 'accepted', ended_at: null } as BindRequest) : null,
   });
-  store = new SelfStore(user.id, undefined, undefined, demoState('regular'));
+  store = new SelfStore(user.id, undefined, undefined, demoState(persona));
   await store.ready;
   await act(async () => {
     tree = create(
@@ -184,4 +190,16 @@ test('P26 a failed binding refresh cannot stop the existing live chat session', 
     await store.choose('coached');
   });
   expect(mockOutbox).toHaveBeenCalledTimes(1);
+});
+
+test.each(['new', 'regular'] as const)('144 unbound %s account checks history before the coached tab mounts', async (persona) => {
+  const seen = jest.mocked(plansRepository.seenIntros).mockResolvedValue({ seen: [] });
+  const put = jest.spyOn(plansRepository, 'acknowledgeUpdate').mockResolvedValue(undefined);
+  jest.spyOn(setsRepository, 'range').mockResolvedValue({ logs: [] });
+  jest.spyOn(selfApi, 'workouts').mockResolvedValue({ workouts: [], has_more: false, next: 0 });
+  await render('coached_student', false, persona);
+  expect(tree.toJSON()).not.toContain('(student)');
+  expect(seen).toHaveBeenCalledTimes(1);
+  if (persona === 'new') expect(put).toHaveBeenCalledWith(1);
+  else expect(put).not.toHaveBeenCalled();
 });

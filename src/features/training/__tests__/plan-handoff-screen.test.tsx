@@ -32,11 +32,11 @@ import { planKeys, type PlanDetail } from '@/api/domains/plans';
 import { setLocaleOverride, t } from '@/i18n';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFocusEffect } from 'expo-router';
-import { AccessibilityInfo, Alert, Animated, AppState, Modal, ScrollView, Text, View } from 'react-native';
+import { AccessibilityInfo, Alert, Animated, AppState, Keyboard, Modal, ScrollView, Text, View } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { FinishWorkoutButton } from '../FinishWorkoutButton';
 import { resetVideoUploadStoreForTests, useVideoUploadStore } from '../video-upload/store';
-import { trainingIntroLaunch } from '../WeekDateControls';
+import { updateLaunch } from '@/features/update-notes/use-update-notes';
 import { VideoAttachmentControls } from '../video-upload/VideoAttachmentControls';
 import { BodyWeightSheet } from '@/features/history/BodyWeightSheet';
 import { writeDailyWeight } from '@/features/settings/daily-weight';
@@ -90,7 +90,7 @@ let currentPlanID = plan.id;
 
 
 beforeEach(() => {
-  trainingIntroLaunch.shown = false;
+  updateLaunch.used = false;
   jest.mocked(authenticatedRequest).mockClear();
   setLocaleOverride('en');
   mockNavigate.mockClear();
@@ -583,24 +583,6 @@ async function mountCalendarPlan() {
   await waitForCalendarView(() => renderer.root.findAllByType(TrainingWeekStrip).length === 1);
 }
 
-test('143 active plan introduces the calendar and acknowledges once', async () => {
-  servedPlan = { ...plan, date_window: { from: '2026-09-01', to: null } };
-  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
-  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
-    if (path === '/me/intros') return { seen: [] } as never;
-    if (path === '/me/intros/student_date_calendar') return undefined as never;
-    return original(path, options);
-  });
-  await mountCalendarPlan();
-  await waitForCalendarView(() => copy().includes('Got it'));
-  expect(copy()).toContain('Long press to change training dates');
-  expect(copy()).not.toContain('32');
-  expect(copy().join(' ')).toContain('Long press a date, choose another day, then tap Confirm.');
-  await press('Got it');
-  expect(jest.mocked(authenticatedRequest).mock.calls.filter(([path, options]) =>
-    path === '/me/intros/student_date_calendar' && options?.method === 'PUT')).toHaveLength(1);
-});
-
 test('131 a cold PUT before the initial plan query updates both the offline snapshot and the first view', async () => {
   await saveWorkoutSnapshot(studentId, plan);
   const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
@@ -881,7 +863,6 @@ test('132 moving Sunday across a plan week selects it, undo returns to Tuesday a
   servedPlan = { ...plan, days: [...plan.days, sunday], date_window: { from: '2026-09-01', to: null } };
   const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
   jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
-    if (path === '/me/intros') return { seen: ['student_date_calendar'] } as never;
     if (path.endsWith('/training-dates')) return { date_window: servedPlan.date_window, days: [
       { day_id: sunday.id, date: '2026-09-07', coach_date: '2026-09-06' },
       { day_id: plan.days[0].id, date: '2026-09-01', coach_date: null },
@@ -927,13 +908,12 @@ test('143 changing another workout pages without changing selection or closing a
   await press('Undo');
 });
 
-test('132 a CN28 plan without a date window has calendar paging but no introduction or moves', async () => {
+test('132 a CN28 plan without a date window has calendar paging but no moves', async () => {
   const legacy = { ...plan, week_date_options: [{ week_number: 1, dates: ['2026-09-01', '2026-09-02'] }] };
   servedPlan = legacy;
   await mountCalendarPlan();
   expect(copy()).toContain('31');
   expect(copy()).toContain('6');
-  expect(jest.mocked(authenticatedRequest).mock.calls.some(([path]) => path === '/me/intros')).toBe(false);
   expect(renderer.root.findAll(node => node.props.accessibilityActions?.some((a: { name: string }) => a.name === 'changeDate'))).toHaveLength(0);
 });
 
@@ -943,7 +923,6 @@ test('132 a deep-linked workout reflects the entire saved plan and loss of a dat
   useStudentTabsStore.setState({ trainingHandoff: { plan: servedPlan, dayID: servedPlan.days[0].id, existingLogs: [] } });
   const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
   jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
-    if (path === '/me/intros') return { seen: ['student_date_calendar'] } as never;
     if (path.endsWith('/training-dates')) return { days: [
       { day_id: plan.days[0].id, date: '2026-08-31', coach_date: '2026-09-01' },
       { day_id: 'wed', date: '2026-09-04', coach_date: null },
@@ -973,6 +952,8 @@ function noticeFixture(id: string) {
   jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
     if (path === '/bind-requests/mine') return { bind_request: { ...fixture.binding } } as never;
     if (path === '/me/intros') return { seen: [] } as never;
+    if (path === '/me/intros/student_update_1') return undefined as never;
+    if (path.startsWith('/self-train/workouts?')) return { workouts: [], has_more: false, next: 0 } as never;
     if (path.includes('/sets?')) return { logs: fixture.history } as never;
     if (path === '/plans/' + upcoming.id) return fixture.upcoming as never;
     if (path.endsWith('/plan-handoff')) {
@@ -992,22 +973,23 @@ async function openNotices() {
   await mount(); await settle(); await settle();
 }
 
-test('134 first plan wins over date intro, accept stays on the same day and persists across a cold mount', async () => {
-  noticeFixture('first');
+test('134 first plan wins over update sheet, accept stays on the same day and persists across a cold mount', async () => {
+  const first = noticeFixture('first');
+  first.history = [{ student_id: studentId, logged_date: '2026-07-01', logged_at: '2026-07-01T12:00:00Z', plan_day_id: 'prior', completed: true }];
   await openNotices();
   expect(copy()).toContain('Alex published a new plan');
   expect(copy()).toContain('Strength · W1 · 1 session');
-  expect(copy()).not.toContain('Long press to change training dates');
+  expect(copy()).not.toContain('What’s new');
   await press('Accept plan');
   await settle();
   expect(copy()).toContain('New plan accepted');
-  expect(copy()).not.toContain('Long press to change training dates');
+  expect(copy()).not.toContain('What’s new');
   expect(copy()).toContain('Strength · 4 weeks');
   act(() => renderer.unmount());
   client.clear();
   await openNotices();
   expect(copy()).not.toContain('Accept plan');
-  expect(copy()).toContain('Long press to change training dates');
+  expect(copy()).not.toContain('What’s new');
 });
 
 async function reloadPlans() {
@@ -1120,6 +1102,8 @@ test('134 upgrade with a previous failed set silently accepts, then introduces o
   await openNotices();
   expect(copy()).not.toContain('Accept plan');
   expect(await AsyncStorage.getItem(receiptKey('upgrade'))).toBe(noticeRecord(w1));
+  await press('Next');
+  await press('Next');
   await press('Got it');
   servedPlan = { ...servedPlan, days: [...servedPlan.days, { ...plan.days[0], id: 'added', day_of_week: 3, shifted_to_date: '2026-12-30' }] };
   await reloadPlans();
@@ -1177,7 +1161,7 @@ test('134 recording during handoff fallback immediately receives only the known 
   expect(await AsyncStorage.getItem(receiptKey('offline'))).toBe(noticeRecord(known, { ...known, [upcoming.id]: [1, 1, 0] }));
 });
 
-test('134 startup overlay holds both introductions, then the next cycle is accepted without switching days', async () => {
+test('134 startup overlay holds both dialogs, then the next cycle is accepted without switching days', async () => {
   const fixture = noticeFixture('overlay');
   fixture.next = true;
   await AsyncStorage.setItem(receiptKey('overlay'), noticeRecord(w1));
@@ -1188,14 +1172,14 @@ test('134 startup overlay holds both introductions, then the next cycle is accep
   await act(async () => { renderer = create(tree(true)); });
   await settle(); await settle();
   expect(copy()).not.toContain('Accept plan');
-  expect(copy()).not.toContain('Long press to change training dates');
+  expect(copy()).not.toContain('What’s new');
   act(() => renderer.update(tree(false)));
   await settle();
   expect(copy()).toContain('Next block · W1 · 1 session');
   await press('Accept plan');
   expect(copy()).toContain('Strength · 4 weeks');
   expect(renderer.root.findByProps({ testID: 'week-cell-2026-09-01' }).props.accessibilityState.selected).toBe(true);
-  expect(copy()).not.toContain('Long press to change training dates');
+  expect(copy()).not.toContain('What’s new');
   await press('Next week');
   await settle();
   expect(copy()).toContain('Next block · 4 weeks');
@@ -1290,16 +1274,31 @@ test('134 traditional Chinese half-week receipt and compact layout for eight ses
   expect(accept).toHaveBeenCalledWith('已接收，W5 新增 8 節');
 });
 
-test('134 a publication arriving during an open date intro waits for the next safe entry', async () => {
+test('134 a publication arriving during an open update sheet waits for the next safe entry', async () => {
   const fixture = twoSetNotice('busy-intro');
+  fixture.history = [{ student_id: studentId, logged_date: '2026-08-21', logged_at: '2026-08-21T16:00:00Z', plan_day_id: 'earlier', completed: true }];
   servedPlan = { ...servedPlan, date_window: { from: plan.start_date, to: null } };
   await AsyncStorage.setItem(receiptKey('busy-intro'), noticeRecord(w1));
   await openNotices();
-  expect(copy()).toContain('Long press to change training dates');
+  expect(copy()).toContain('What’s new');
+  await press('Next');
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  let resume!: () => void;
+  const delayed = new Promise<void>(resolve => { resume = resolve; });
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path === '/bind-requests/mine') await delayed;
+    return original(path, options);
+  });
+  act(() => { void client.invalidateQueries({ queryKey: bindKeys.mine }); });
+  await settle();
+  expect(renderer.root.findAllByProps({ accessibilityLabel: 'Page 2 of 3' }).length).toBeGreaterThan(0);
+  resume();
+  await settle();
   fixture.next = true;
   await reloadPlans();
-  expect(copy()).toContain('Long press to change training dates');
+  expect(copy()).toContain('What’s new');
   expect(copy()).not.toContain('Accept plan');
+  await press('Next');
   await press('Got it');
   await settle();
   expect(copy()).not.toContain('Accept plan');
@@ -1786,46 +1785,88 @@ test('135 filling a past cycle never completes it again or moves the next plan�
   expect(jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path.endsWith('/complete'))).toEqual([]);
 });
 
-test('141 returning athlete sees history after dates were seen, dismisses once, and cannot chain intros', async () => {
-  const fixture = noticeFixture('history');
+test.each(['keyboard', 'rest', 'camera'])('144 a late receipt waits for %s to close', async busy => {
+  const fixture = twoSetNotice('blocked-' + busy);
   fixture.history = [{ student_id: studentId, logged_date: '2026-08-21', logged_at: '2026-08-21T16:00:00Z', plan_day_id: 'earlier', completed: true }];
+  await AsyncStorage.setItem('video_upload_consent_v1', 'true');
   const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  let resume!: () => void;
+  const delayed = new Promise<void>(resolve => { resume = resolve; });
   jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
-    if (path === '/me/intros') return { seen: ['student_date_calendar'] } as never;
-    if (path === '/me/intros/student_history_picker') return undefined as never;
+    if (path === '/me/intros') await delayed;
     return original(path, options);
   });
+  const listeners = jest.spyOn(Keyboard, 'addListener');
+  const keyEvent = (event: string) => act(() => {
+    listeners.mock.calls.forEach(([name, fn]) => { if (name === event) fn({} as never); });
+  });
   await openNotices();
-  expect(copy()).toContain('New History and exercise picker');
-  expect(copy()).not.toContain('Accept plan');
-  await press('Got it');
+  if (busy === 'rest') startCheckedRest();
+  else if (busy === 'keyboard') keyEvent('keyboardDidShow');
+  else {
+    await expandFirst();
+    await press(t('student.videoAttachmentV3Controls.copy001'));
+    await settle();
+    expect(renderer.root.findAllByType(CameraRecorder)).toHaveLength(1);
+  }
+  resume();
   await settle();
-  expect(copy()).not.toContain('New History and exercise picker');
-  expect(jest.mocked(authenticatedRequest).mock.calls.some(([path, options]) =>
-    path === '/me/intros/student_history_picker' && options?.method === 'PUT')).toBe(true);
+  expect(copy()).not.toContain('What’s new');
+  if (busy === 'rest') {
+    await press('Expand rest timer');
+    await press('End');
+  } else if (busy === 'keyboard') keyEvent('keyboardDidHide');
+  else act(() => { renderer.root.findByType(CameraRecorder).props.onClose(); });
+  await waitForCalendarView(() => copy().includes('What’s new'));
+  expect(copy()).toContain('What’s new');
 });
 
-test('fix1 only today’s records mark history seen without opening the intro', async () => {
+test('144 unfinished pages restart at page one, only Got it acknowledges', async () => {
+  const fixture = noticeFixture('history');
+  fixture.history = [{ student_id: studentId, logged_date: '2026-08-21', logged_at: '2026-08-21T16:00:00Z', plan_day_id: 'earlier', completed: true }];
+  const writes = () => jest.mocked(authenticatedRequest).mock.calls.filter(([path, options]) =>
+    path === '/me/intros/student_update_1' && options?.method === 'PUT');
+  await openNotices();
+  expect(copy()).toContain('What’s new');
+  const page = (i: number) => renderer.root.findAllByProps({ accessibilityLabel: `Page ${i} of 3` }).length;
+  expect(page(1)).toBeGreaterThan(0);
+  await press('Next');
+  expect(page(2)).toBeGreaterThan(0);
+  expect(writes()).toHaveLength(0);
+  act(() => renderer.unmount());
+  client.clear();
+  await openNotices();
+  expect(copy()).not.toContain('What’s new');
+  act(() => renderer.unmount());
+  client.clear();
+  updateLaunch.used = false;
+  await openNotices();
+  expect(page(1)).toBeGreaterThan(0);
+  await press('Next');
+  await press('Next');
+  expect(page(3)).toBeGreaterThan(0);
+  expect(writes()).toHaveLength(0);
+  await press('Got it');
+  await settle();
+  expect(copy()).not.toContain('What’s new');
+  expect(writes()).toHaveLength(1);
+});
+
+test('144 today’s records alone skip the update', async () => {
   jest.useFakeTimers({ doNotFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'nextTick', 'queueMicrotask'] });
   jest.setSystemTime(new Date(2026, 8, 7, 12));
   const fixture = noticeFixture('today-only');
   fixture.history = [{ student_id: studentId, logged_date: '2026-09-07', logged_at: '2026-09-07T09:00:00Z',
     plan_day_id: 'earlier', completed: true }];
-  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
-  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
-    if (path === '/me/intros') return { seen: ['student_date_calendar'] } as never;
-    if (path === '/me/intros/student_history_picker') return undefined as never;
-    return original(path, options);
-  });
   await AsyncStorage.setItem('meetpr.rest-ring.intro.v1.' + studentId, '{"settingsSeen":true}');
   await act(async () => { renderer = create(<QueryClientProvider client={client}><TodayWorkoutView /></QueryClientProvider>); });
-  const key = 'training.history-picker.v1.' + studentId;
-  const title = 'New History and exercise picker';
+  const key = 'training.update-notes.v1.' + studentId;
+  const title = 'What’s new';
   const deadline = jest.getRealSystemTime() + 2000;
-  while (!copy().includes(title) && await AsyncStorage.getItem(key) !== 'seen' && jest.getRealSystemTime() < deadline) {
+  while (!copy().includes(title) && await AsyncStorage.getItem(key) !== '1' && jest.getRealSystemTime() < deadline) {
     await act(async () => { await new Promise(resolve => setImmediate(resolve)); });
   }
-  expect([copy().includes(title), await AsyncStorage.getItem(key)]).toEqual([false, 'seen']);
+  expect([copy().includes(title), await AsyncStorage.getItem(key)]).toEqual([false, '1']);
 });
 
 test('fix1 video recovery during receipt storage waits for the disk id', async () => {

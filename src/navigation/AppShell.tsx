@@ -1,3 +1,4 @@
+import { useUpdateCheck } from '@/features/update-notes/use-update-notes';
 import { SelfSession } from '@/features/self-train/Session';
 import { bindKeys } from '@/api/domains/bind';
 import { loadTrainingBinding } from '@/features/onboarding/offline-binding';
@@ -168,6 +169,7 @@ function SelfLaunch() {
 }
 
 function StudentNavigation({ children, owner, covered }: PropsWithChildren<{ owner: string | null; covered: boolean }>) {
+  useUpdateCheck();
   const client = useQueryClient();
   const self = useSelfRoute() === 'self';
   const opened = useStudentOpened();
