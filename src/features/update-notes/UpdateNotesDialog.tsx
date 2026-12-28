@@ -12,7 +12,7 @@ import { Modal } from '@/navigation/student-visibility';
 import type { UpdatePage } from './catalog';
 import { demos } from './demos';
 
-export function UpdateNotesDialog({ pages, finish }: { pages: readonly UpdatePage[]; finish: () => void }) {
+export function UpdateNotesDialog({ pages, finish, visible = true }: { pages: readonly UpdatePage[]; finish: () => void; visible?: boolean }) {
   const colors = useColors();
   const reduced = useReducedMotion();
   const insets = useSafeAreaInsets();
@@ -44,6 +44,8 @@ export function UpdateNotesDialog({ pages, finish }: { pages: readonly UpdatePag
       if (next !== index) scheduleOnRN(setIndex, next);
       else offset.set(withTiming(-width * index, { duration: reduced ? 0 : 250 }));
     });
+  // A date change can report a failure after the sheet opened. Keep the page while the notice is visible.
+  if (!visible) return null;
   return (
     <Modal visible transparent statusBarTranslucent animationType="none" onRequestClose={() => setIndex((i) => Math.max(0, i - 1))}>
       <GestureHandlerRootView style={{ flex: 1 }}>

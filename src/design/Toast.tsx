@@ -17,6 +17,10 @@ export function dismissToast() {
   useToast.setState({ message: null });
 }
 
+export function useNoticeToastVisible() {
+  return useToast(state => state.variant === 'notice' && !!state.message);
+}
+
 export function Toast() {
   const { message, revision, variant } = useToast();
   useEffect(() => {

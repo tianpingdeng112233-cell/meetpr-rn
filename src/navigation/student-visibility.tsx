@@ -19,7 +19,22 @@ export function StudentSurface({ hidden, children }: PropsWithChildren<{ hidden:
 }
 
 // Screens can defer introductions while a descendant owns a visible dialog.
-export const ModalActivityContext = createContext<(() => () => void) | null>(null);
+type RegisterModal = () => () => void;
+const ModalActivityContext = createContext<RegisterModal | null>(null);
+
+// Imperative alerts (including sync failures) need the same registrar as the focused screen's Modals.
+let registerCoachAlert: RegisterModal | null = null;
+export function ModalActivityProvider({ register, focused, children }: PropsWithChildren<{ register: RegisterModal; focused: boolean }>) {
+  const hidden = useStudentHidden();
+  useLayoutEffect(() => {
+    if (!focused || hidden) return;
+    registerCoachAlert = register;
+    return () => {
+      if (registerCoachAlert === register) registerCoachAlert = null;
+    };
+  }, [focused, hidden, register]);
+  return <ModalActivityContext.Provider value={register}>{children}</ModalActivityContext.Provider>;
+}
 
 // Android dialogs are separate windows and ignore the parent View's visibility.
 export function Modal(props: ModalProps) {
@@ -49,5 +64,27 @@ export function useNativeVisibility(dismissToast: () => void) {
   }, [store, dismissToast]);
 }
 export function coachAlert(...args: Parameters<typeof Alert.alert>) {
-  if (!isSelfVisible()) Alert.alert(...args);
+  if (isSelfVisible()) return;
+  if (!registerCoachAlert) return Alert.alert(...args);
+
+  const [title, message, buttons, options] = args;
+  const release = registerCoachAlert();
+  let closed = false;
+  const close = (callback?: () => void) => {
+    if (closed) return;
+    closed = true;
+    try {
+      callback?.();
+    } finally {
+      release();
+    }
+  };
+  // Android delivers either the button press or onDismiss. Its implicit OK needs a handler too.
+  const actions = buttons?.length ? buttons.map(button => ({ ...button, onPress: () => close(button.onPress) })) : [{ onPress: () => close() }];
+  try {
+    Alert.alert(title, message, actions, { ...options, onDismiss: () => close(options?.onDismiss) });
+  } catch (error) {
+    close();
+    throw error;
+  }
 }

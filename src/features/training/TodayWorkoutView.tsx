@@ -1,4 +1,4 @@
-import { coachAlert, ModalActivityContext } from '@/navigation/student-visibility';
+import { coachAlert, ModalActivityProvider } from '@/navigation/student-visibility';
 import { historySetRange } from '@/features/history/summary-model';
 import { historyOffline, useHistoryCache } from '@/features/history/history-cache';
 import { studentScope, studentAction } from '@/analytics/student-action';
@@ -15,6 +15,7 @@ import { useExerciseCatalog } from '@/api/domains/exercises';
 import { useOnboardingProfile } from '@/api/domains/onboarding';
 import type { SetLog, SetLogUpsertRequest } from '@/api/domains/sets';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
+import { useNoticeToastVisible } from '@/design/Toast';
 import {
   canWriteTrainingDay,
   completedToday,
@@ -1605,10 +1606,11 @@ export function TodayWorkoutView() {
     setChildModals(count => count + 1);
     return () => setChildModals(count => count - 1);
   }, []);
+  const noticeVisible = useNoticeToastVisible();
   const updates = useUpdateNotes({
     idle: safeForIntro && childModals === 0,
     bound: bond?.student_id === studentId && bond.status === 'accepted' && !bond.ended_at,
-    deferred: planNotice.deferIntro || !binding.isSuccess || binding.isFetching,
+    deferred: noticeVisible || planNotice.deferIntro || !binding.isSuccess || binding.isFetching,
     planVisible: !!planNotice.notice,
   });
   const backToCurrent = () => {
@@ -1841,9 +1843,12 @@ export function TodayWorkoutView() {
   );
   return (
     <>
-      <ModalActivityContext.Provider value={registerModal}>{workout}</ModalActivityContext.Provider>
+      <ModalActivityProvider register={registerModal} focused={trainingVisible}>
+        {workout}
+      </ModalActivityProvider>
       {updates && (
         <UpdateNotesDialog
+          visible={!noticeVisible}
           pages={updates.pages}
           finish={() => {
             planNotice.pauseAfterIntro();

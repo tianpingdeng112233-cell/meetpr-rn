@@ -19,6 +19,7 @@ import { ColorSchemeProvider } from '@/design/theme';
 import { DeferMotionPreference } from '@/design/useReducedMotion';
 import { PlanNoticeDialog } from '../PlanNoticeDialog';
 import { StartupOverlayContext } from '@/navigation/startup-overlay';
+import { coachAlert } from '@/navigation/student-visibility';
 import { bindKeys } from '@/api/domains/bind';
 import { VideoPlayback } from '../video-upload/VideoPlayback';
 import { AllDayBody } from '../AllDayBody';
@@ -1833,18 +1834,10 @@ test.each(['new plan', 'accepted', 'fallback', 'error', 'detail error', 'retry h
   },
 );
 
-test.each(['keyboard', 'rest', 'camera', 'RPE help', 'video recovery'])('144 a late receipt waits for %s to close', async busy => {
-  const fixture = twoSetNotice('blocked-' + busy);
-  if (busy === 'RPE help') {
-    // Suggested weight fields offer help without first opening the number pad.
-    serveCompetitionCatalog();
-    const exercise = servedPlan.days[0].exercises[0];
-    exercise.sets = exercise.sets.map(set => ({ ...set, load_mode: 'rpe', intensity_mode: 'rpe', target_value: '8', target_rpe: '8' }));
-  }
+function holdUpdateReceipt(fixture = noticeFixture('late-receipt')) {
   fixture.history = [
     { student_id: studentId, logged_date: '2026-08-21', logged_at: '2026-08-21T16:00:00Z', plan_day_id: 'earlier', completed: true },
   ];
-  await AsyncStorage.setItem('video_upload_consent_v1', 'true');
   const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
   let resume!: () => void;
   const delayed = new Promise<void>(resolve => {
@@ -1852,9 +1845,25 @@ test.each(['keyboard', 'rest', 'camera', 'RPE help', 'video recovery'])('144 a l
   });
   jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
     if (path === '/me/intros') await delayed;
-    if (busy === 'RPE help' && path.endsWith('/onboarding')) return { squat_1rm_kg: '150' } as never;
     return original(path, options);
   });
+  return resume;
+}
+
+test.each(['keyboard', 'rest', 'camera', 'RPE help', 'video recovery'])('144 a late receipt waits for %s to close', async busy => {
+  const resume = holdUpdateReceipt(twoSetNotice('blocked-' + busy));
+  if (busy === 'RPE help') {
+    // Suggested weight fields offer help without first opening the number pad.
+    serveCompetitionCatalog();
+    const exercise = servedPlan.days[0].exercises[0];
+    exercise.sets = exercise.sets.map(set => ({ ...set, load_mode: 'rpe', intensity_mode: 'rpe', target_value: '8', target_rpe: '8' }));
+    const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+    jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+      if (path.endsWith('/onboarding')) return { squat_1rm_kg: '150' } as never;
+      return original(path, options);
+    });
+  }
+  await AsyncStorage.setItem('video_upload_consent_v1', 'true');
   const listeners = jest.spyOn(Keyboard, 'addListener');
   const keyEvent = (event: string) =>
     act(() => {
@@ -1901,6 +1910,114 @@ test.each(['keyboard', 'rest', 'camera', 'RPE help', 'video recovery'])('144 a l
     });
   await waitForCalendarView(() => copy().includes('What’s new'));
   expect(copy()).toContain('What’s new');
+});
+
+test.each(['cancel', 'confirm', 'dismiss'])('144 a native coach alert holds the update until closed by %s', async action => {
+  const resume = holdUpdateReceipt();
+  await openNotices();
+  const dismissed = jest.fn();
+  act(() => {
+    coachAlert(
+      'Remove set?',
+      undefined,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Remove', style: 'destructive', onPress: () => coachAlert('Could not remove set') },
+      ],
+      { cancelable: true, onDismiss: dismissed },
+    );
+  });
+  const [, , buttons, options] = jest.mocked(Alert.alert).mock.lastCall!;
+  expect(options?.cancelable).toBe(true);
+  resume();
+  await settle();
+  expect(copy().includes('What’s new')).toBe(false);
+  act(() => {
+    if (action === 'dismiss') options?.onDismiss?.();
+    else buttons?.[action === 'cancel' ? 0 : 1].onPress?.();
+  });
+  if (action === 'confirm') {
+    const followUp = jest.mocked(Alert.alert).mock.lastCall!;
+    expect(followUp[0]).toBe('Could not remove set');
+    // A late dismissal from the first dialog must not release its successor.
+    act(() => options?.onDismiss?.());
+    expect(copy().includes('What’s new')).toBe(false);
+    act(() => followUp[2]?.[0].onPress?.());
+  }
+  expect(dismissed).toHaveBeenCalledTimes(action === 'dismiss' ? 1 : 0);
+  await waitForCalendarView(() => copy().includes('What’s new'));
+});
+
+test('144 coach alerts pass through unchanged after leaving training', async () => {
+  await mount();
+  act(() => renderer.unmount());
+  coachAlert('No coach yet');
+  expect(Alert.alert).toHaveBeenLastCalledWith('No coach yet');
+});
+
+async function prepareDateFailure() {
+  const resume = holdUpdateReceipt();
+  jest.spyOn(plansRepository, 'updateTrainingDates').mockRejectedValue(new Error('offline'));
+  await AsyncStorage.setItem('meetpr.rest-ring.intro.v1.' + studentId, '{"settingsSeen":true}');
+  await mountCalendarPlan();
+  await settle();
+  const dates = weekDatesFor(studentId, client);
+  jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] });
+  await act(async () => {
+    await dates.change(servedPlan, [
+      { week: 1, day_id: plan.days[0].id, from_date: '2026-09-01', to_date: '2026-09-02', ordinal: 1, coach_date: '2026-09-01' },
+    ]);
+  });
+  return { dates, resume };
+}
+
+test('144 a failed date change notice stays above the workout until it expires, then the update opens', async () => {
+  const { dates, resume } = await prepareDateFailure();
+  await act(async () => dates.flush());
+  expect(copy()).toContain(t('weekDates.offline'));
+  await act(async () => {
+    resume();
+    await jest.advanceTimersByTimeAsync(2599);
+  });
+  expect(copy()).toContain(t('weekDates.offline'));
+  expect(copy().includes('What’s new')).toBe(false);
+  await act(async () => jest.advanceTimersByTimeAsync(1));
+  expect(copy()).not.toContain(t('weekDates.offline'));
+  expect(copy()).toContain('What’s new');
+});
+
+test('144 a failed date change notice arriving after a slow write preserves the current update page', async () => {
+  const { dates, resume } = await prepareDateFailure();
+  const storage = jest.mocked(AsyncStorage.setItem);
+  const write = storage.getMockImplementation()!;
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  storage.mockImplementationOnce(async (key, value) => {
+    if (key === 'training.week-dates.v1.' + studentId && value === '[]') await blocked;
+    await write(key, value);
+  });
+  let submitted!: Promise<void>;
+  await act(async () => {
+    resume();
+    submitted = dates.flush();
+  });
+  try {
+    expect(copy()).toContain('What’s new');
+    await press('Next');
+  } finally {
+    await act(async () => {
+      release();
+      await submitted;
+    });
+  }
+  expect(copy()).toContain(t('weekDates.offline'));
+  expect(copy().includes('What’s new')).toBe(false);
+  await act(async () => jest.advanceTimersByTimeAsync(2600));
+  expect(copy()).not.toContain(t('weekDates.offline'));
+  expect(copy().includes('What’s new')).toBe(true);
+  expect(renderer.root.findAllByProps({ accessibilityLabel: 'Page 2 of 3' }).length).toBeGreaterThan(0);
 });
 
 test('144 unfinished pages restart at page one, only Got it acknowledges', async () => {

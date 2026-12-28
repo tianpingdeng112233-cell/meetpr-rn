@@ -184,7 +184,12 @@ const expectRetryable = () => {
   expect(completedRow()).toHaveLength(0);
   expect(renderer.root.findAllByProps({ testID: 'finish-workout' })[0].props.accessibilityState.disabled).toBe(false);
   expect(copy()).toContain('80');
-  expect(Alert.alert).toHaveBeenCalledWith(t('student.todayWorkoutScreen.copy001'), t('student.todayWorkoutViewModel.copy001'));
+  expect(Alert.alert).toHaveBeenCalledWith(
+    t('student.todayWorkoutScreen.copy001'),
+    t('student.todayWorkoutViewModel.copy001'),
+    [expect.objectContaining({ onPress: expect.any(Function) })],
+    expect.objectContaining({ onDismiss: expect.any(Function) }),
+  );
 };
 
 test('a 503 closes celebration, restores completion eligibility and keeps the recorded set for retry', async () => {
