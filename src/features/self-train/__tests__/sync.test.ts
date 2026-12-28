@@ -121,6 +121,51 @@ test('late album link reaches an unchecked warm-up kept in the same-day draft, u
   }
 });
 
+test('late album link after discarding a continued workout never lands on another warm-up', async () => {
+  const first = 'content://media/external/video/media/125';
+  const now = Date.now();
+  const store = new SelfStore('late-discard', disk, api());
+  const target = { workoutId: 'discard', exerciseId: 'squat', key: 1 };
+  try {
+    await store.ready;
+    await store.replace(start('discard', ['squat'], now, []));
+    for (let j = 0; j < 3; j++) await store.act({ type: 'addSet', i: 0 });
+    await store.act({ type: 'removeSet', i: 0, j: 0 });
+    await store.act({ type: 'set', i: 0, j: 0, values: { is_warmup: true, weight_kg: 20, reps: 5 } });
+    await store.act({ type: 'set', i: 0, j: 1, values: { is_warmup: true, weight_kg: 30, reps: 5 } });
+    await store.act({ type: 'set', i: 0, j: 2, values: { weight_kg: 140, reps: 5 } });
+    await store.act({ type: 'check', i: 0, j: 2, seconds: null }, now);
+    await store.attachVideo(target, first);
+    await store.complete(now);
+    await store.continue('discard', now + 1000);
+    const source = store.snapshot().active!;
+    const key = source.exercises[0].sets.find(row => row.weight_kg === 30)!.key;
+    await store.discard();
+    await store.attachVideo({ ...target, key }, first + '9', source);
+    expect(store.snapshot().drafts.discard.exercises[0].sets.map(row => row.videoUri)).toEqual([first, undefined, undefined]);
+  } finally {
+    store.stop();
+  }
+});
+
+test('a corrupt active workout is refilled from the first server page, even after an offline restart', async () => {
+  const offline = api();
+  let store = new SelfStore('bad-active', disk, offline);
+  await store.ready;
+  await store.pull();
+  expect(store.snapshot().cursor).toBeGreaterThan(0);
+  await store.replace({ ...w, id: 'running' });
+  store.stop();
+  jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  await fs.writeFile(root('bad-active') + '/active.json', '{');
+  for (let i = 0; i < 2; i++) {
+    store = new SelfStore('bad-active', disk, offline);
+    await store.ready;
+    expect(store.snapshot().cursor).toBe(0);
+    store.stop();
+  }
+});
+
 test('gallery links survive cold reads, active and finished 409, undo and continue without crossing the wire', async () => {
   const remote = api();
   const { id } = w;

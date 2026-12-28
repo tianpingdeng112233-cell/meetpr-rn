@@ -312,7 +312,8 @@ export function BindGate({ children, client, studentId: explicitStudentId, hidde
 function ReturnToSelfTraining({ studentId }: { studentId: string }) {
   const store = useContext(SelfContext);
   // Students who never trained on their own keep this page exactly as it was.
-  const used = useSelfValue(s => s.available && !!(s.active || s.days.length || Object.keys(s.workouts).length));
+  const used = useSelfValue(s => s.available &&
+    !!(s.modePending || s.active || s.days.length || s.entries.length || Object.keys(s.workouts).length));
   if (!used || store?.owner !== studentId) return null;
   return <AppButton variant="secondary" label={t('self.mode.nameSelf')} onPress={() => void store.choose('self')} />;
 }

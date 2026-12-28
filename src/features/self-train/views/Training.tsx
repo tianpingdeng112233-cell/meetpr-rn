@@ -181,8 +181,12 @@ export function Training({ w, collapse, finished, notify, openPicker, busy, dism
     setLastDismiss(dismissSignal);
     closePad();
     setHistory(undefined);
+    setEditingName(false);
     ask(false);
   }
+  useEffect(() => {
+    if (dismissSignal) Keyboard.dismiss();
+  }, [dismissSignal]);
   const pad = (target: ReturnType<typeof rowTarget>, field: Field) => {
     Keyboard.dismiss();
     expand(target.exerciseId);

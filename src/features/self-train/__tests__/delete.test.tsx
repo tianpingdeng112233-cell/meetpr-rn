@@ -1,4 +1,4 @@
-import { initial } from '../sync';
+import { initial, type State } from '../sync';
 import { test, expect, jest, afterEach } from '@jest/globals';
 import { BindGate } from '@/navigation/BindGate';
 import { bindRepository, onboardingRepository } from '@/api/domains';
@@ -204,7 +204,7 @@ test('P13 remount during a check unlocks the sheet and stale requests cannot res
   expect(del).not.toHaveBeenCalled();
 });
 
-test.each([[true, true], [true, false], [false, true]])('offline binding error offers self mode when available=%s and used=%s', async (available, used) => {
+test.each([[true, 'days'], [true, 'entries'], [true, 'pending'], [true, ''], [false, 'days']])('offline binding error offers self mode when available=%s and used=%s', async (available, used) => {
   useSessionStore.setState({
     user: { id: 'me', role: 'coached_student', phone: null, created_at: '' },
     bootstrapped: true, status: 'authenticated',
@@ -214,8 +214,10 @@ test.each([[true, true], [true, false], [false, true]])('offline binding error o
   jest.spyOn(onboardingRepository, 'get').mockRejectedValue(offline);
   for (const method of ['mode', 'workouts', 'logs', 'catalog'] as const)
     jest.spyOn(selfApi, method).mockRejectedValue(offline);
-  const days = used ? [{ id: 'day', name: 'Squat', exercise_ids: ['squat'], position: 0 }] : [];
-  let saved = { ...initial(), available, days };
+  const days = used === 'days' ? [{ id: 'day', name: 'Squat', exercise_ids: ['squat'], position: 0 }] : [];
+  const entries = used === 'entries'
+    ? [{ id: 'pr', lift: 'squat' as const, entry_date: '2026-12-27', weight_kg: 140, recorded_at: '2026-12-27T10:00:00.000Z' }] : [];
+  let saved: State = { ...initial(), available, days, entries, modePending: used === 'pending' };
   store = new SelfStore('me', {
     read: async () => saved,
     write: async (_, next) => { saved = next; },

@@ -9,7 +9,7 @@ import { RestRingIntroduction } from '../../training/rest-timer-session';
 import { workoutDate } from '../calculations';
 import { offsetDate } from '@/domain/plan/week-strip';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { Alert, Dimensions, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Dimensions, Keyboard, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { setLocaleOverride, t } from '@/i18n';
 import { SelfStore } from '../store';
 import { demoState } from '../demo';
@@ -263,6 +263,23 @@ test.each(['picker', 'terms', 'finish', 'countdown', 'profile'])(
     expect(store.snapshot().active!.exercises).toHaveLength(workout.exercises.length);
   },
 );
+
+test('rest notification leaves workout name editing', async () => {
+  await (await RestRingIntroduction.load(store.owner)).markSettingsShown();
+  const dismiss = jest.spyOn(Keyboard, 'dismiss');
+  await store.choose('self');
+  await mount();
+  await press('play-day0');
+  const ring = () => tree.root.findAllByProps({ testID: 'rest-ring' }).length;
+  expect(ring()).toBeGreaterThan(0);
+  const name = tree.root.findAll(x => x.props.onFocus && x.props.selectTextOnFocus && x.props.defaultValue)[0];
+  await act(async () => name.props.onFocus());
+  expect(ring()).toBe(0);
+  dismiss.mockClear();
+  await act(async () => { await store.openRest(store.snapshot().active!.id); await store.settled(); });
+  expect(dismiss).toHaveBeenCalled();
+  expect(ring()).toBeGreaterThan(0);
+});
 
 test('center starts the selected exercises, add blocks duplicates, exercises tab joins active', async () => {
   await store.choose('self');
