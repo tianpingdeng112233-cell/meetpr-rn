@@ -307,6 +307,23 @@ const openExtras = async () => {
   });
   return onCompleted;
 };
+test('a first-time student can choose a single-lift target once the saved profile advertises events', async () => {
+  setLocaleOverride('en');
+  const profile = { ...completedProfile(), competition_event: 'three_lift' as const };
+  const upsert = jest.spyOn(onboardingRepository, 'upsert').mockResolvedValue(profile);
+  await openExtras();
+  fill(retainedForm());
+  for (let step = 1; step <= 3; step++) await act(async () => press(t('student.onboardingWizardView.copy014')));
+  fill({ isCompeting: true });
+  act(() => press('Single-lift'));
+  act(() => press('Deadlift only'));
+  act(() => press('IPF'));
+  act(() => press('83 kg'));
+  await act(async () => renderer.root.findByType(Modal).props.onRequestClose());
+  expect(upsert.mock.lastCall?.[0]).toMatchObject({ competition_event: 'deadlift', target_weight_class: 'IPF · 83 kg' });
+  expect((await onboardingDraftStorage.read(STUDENT_ID))?.form.competitionEvent).toBe('deadlift');
+});
+
 const consentLabel = 'I agree to MeetPR processing my injury information';
 const toggleConsent = () => act(async () => press(consentLabel));
 const finishWizard = () => act(async () => press(t('student.onboardingWizardView.copy013')));

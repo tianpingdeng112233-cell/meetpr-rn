@@ -33,11 +33,15 @@ export function MeetWeightStrip({ studentId, profile, today, readOnly = false, o
     setPreview(null);
   };
   const value = editing === 'weight' && preview !== null ? preview : model.weight;
+  const countdownKey = profile?.competition_event === 'bench' ? 'student.weightStrip.untilBench'
+    : profile?.competition_event === 'deadlift' ? 'student.weightStrip.untilDeadlift' : 'student.weightStrip.untilMeet';
+  const countdown = model.kind !== 'meet-weight' ? undefined : model.days === 0
+    ? t('student.weightStrip.meetToday') : t(countdownKey, [model.days]);
   return <>
     {model.kind !== 'hidden' && <View testID="training.meetWeightStrip" style={{ minHeight: 48, borderRadius: 14, borderWidth: 1, borderColor: colors.borderHairline, backgroundColor: colors.surfaceCard, flexDirection: 'row', overflow: 'hidden' }}>
-      {model.kind === 'meet-weight' ? <Pressable disabled={readOnly} accessibilityState={{ disabled: readOnly }} accessibilityRole="button" accessibilityLabel={model.days === 0 ? t('student.weightStrip.meetToday') : t('student.weightStrip.untilMeet', [model.days])} onPress={() => startEditing('competition')} style={{ flex: 1, minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, borderRightWidth: 1, borderRightColor: colors.borderHairline }}>
+      {model.kind === 'meet-weight' ? <Pressable disabled={readOnly} accessibilityState={{ disabled: readOnly }} accessibilityRole="button" accessibilityLabel={countdown} onPress={() => startEditing('competition')} style={{ flex: 1, minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, borderRightWidth: 1, borderRightColor: colors.borderHairline }}>
         <MaterialCommunityIcons name="flag-outline" size={16} color={colors.textSecondary} />
-        <Text style={{ flex: 1, ...font.body(15, 'bold'), fontVariant: ['tabular-nums'], color: colors.textPrimary }}>{model.days === 0 ? t('student.weightStrip.meetToday') : t('student.weightStrip.untilMeet', [model.days])}</Text>
+        <Text style={{ flex: 1, ...font.body(15, 'bold'), fontVariant: ['tabular-nums'], color: colors.textPrimary }}>{countdown}</Text>
       </Pressable> : null}
       <Pressable disabled={readOnly} accessibilityState={{ disabled: readOnly }} accessibilityRole="button" accessibilityLabel={model.weight ? `${t('student.weightStrip.today')} ${model.weight} kg` : t('student.weightStrip.log')} onPress={() => startEditing('weight')} style={{ flex: 1, minHeight: 48, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
         <Text style={{ ...font.body(12), color: colors.textSecondary, flexShrink: 1 }}>{t('student.weightStrip.today')}</Text>

@@ -14,7 +14,7 @@ import { removeMeetPatch } from '@/features/onboarding/meet';
 import { t, type TranslationKey } from '@/i18n';
 import { InjuryEditor } from './InjuryEditor';
 import { ProfileModal, ProfileText } from './components';
-import { ProfilePageStatus } from './ProfilePage';
+import { MeetButton, MeetLoadState } from '@/features/meet-results/ui';
 import { profilePatch, profileSteps, type ProfileSection } from './model';
 export const profileTitles: Record<ProfileSection, TranslationKey> = { weight: 'student.dashboardProfileMetricsView.copy001', note: 'student.rn.profile.note', basics: 'student.myProfileView.copy009', background: 'student.myProfileView.copy011', injuries: 'student.myProfileView.copy005', competition: 'student.rn.meet.title' };
 const profileEditorTitles: Record<ProfileSection, TranslationKey> = {
@@ -30,7 +30,7 @@ export function TargetMeetEditor({ onClose }: { onClose: () => void }) {
   const studentId = useSessionStore(state => state.user?.id ?? '');
   const profile = useOnboardingProfile(studentId);
   if (profile.data === undefined) return <ProfileModal title={t(profileEditorTitles.competition)} onClose={onClose}>
-    <ProfilePageStatus pending={profile.isPending} failed={profile.isError} retry={() => void profile.refetch()} />
+    <MeetLoadState failed={profile.isError} onRetry={() => void profile.refetch()} />
   </ProfileModal>;
   return <ProfileEditor key={studentId} section="competition" profile={profile.data} onClose={onClose} />;
 }
@@ -58,6 +58,7 @@ function ModalEditor({ section, profile, onClose }: {
   const saveWeight = useSaveBodyWeight(studentId);
   const busy = save.isPending || saveWeight.isPending;
   const Content = sections[section];
+  const SaveButton = section === 'competition' ? MeetButton : AppButton;
   const saveTargetMeet = async (patch: OnboardingUpsertInput) => {
     await save.mutateAsync(patch);
     void client.invalidateQueries({ queryKey: meetListKey(studentId) });
@@ -91,7 +92,7 @@ function ModalEditor({ section, profile, onClose }: {
   const removeMeet = () => Alert.alert(t('student.rn.meet.confirmRemove'), undefined, [
     { text: t('student.accountSecuritySheets.copy013'), style: 'cancel' },
     { text: t('student.rn.meet.removeAction'), style: 'destructive', onPress: async () => {
-      try { await saveTargetMeet(removeMeetPatch()); onClose(); }
+      try { await saveTargetMeet(removeMeetPatch(form.competitionEvent)); onClose(); }
       catch { setError(t('student.myProfileViewModel.copy002')); }
     } },
   ]);
@@ -101,7 +102,7 @@ function ModalEditor({ section, profile, onClose }: {
       setForm((current) => ({ ...current, ...patch }));
     }} />
     {error ? <ProfileText error>{error}</ProfileText> : null}
-    <AppButton label={t('student.profileCardsSection.copy013')} disabled={busy} onPress={() => void submit()} />
+    <SaveButton label={t('student.profileCardsSection.copy013')} disabled={busy} onPress={() => void submit()} />
     {section === 'competition' && profile?.is_competing && profile.competition_date ? <FeedbackPressable accessibilityRole="button" disabled={busy} onPress={removeMeet} style={{ padding: spacing.sm, alignItems: 'center' }}>
       <Text style={{ color: colors.danger, ...typography.bodyEmphasis }}>{t('student.rn.meet.remove')}</Text>
     </FeedbackPressable> : null}
