@@ -12,7 +12,6 @@ import { useChatVideoSession } from '@/features/chat/chat-videos';
 import { weekDatesFor } from '@/features/training/week-dates';
 import { startExerciseNoteOutbox } from '@/features/chat/exercise-note-outbox';
 import { RestTimerNotificationSession } from '@/features/training/RestTimerNotificationSession';
-import { restTimerNotifications } from '@/features/training/rest-timer-notification';
 import { trainingVideoTrim } from '@/features/training/video-upload/training-video-module';
 import { VideoUploadNotificationSession } from '@/features/training/video-upload/VideoUploadNotificationSession';
 import { MinimumVersionGate } from '@/features/updates/MinimumVersionGate';
@@ -330,7 +329,6 @@ export default function AppShell(props: LaunchProps) {
       gallerySweepStarted = true;
       void Promise.resolve().then(() => trainingVideoTrim().cleanGalleryOrphans()).catch(() => undefined);
     }
-    restTimerNotifications.hide();
     void firstMeetRun().catch(() => undefined);
   }, []);
   const [loaded, error] = useFonts(fontAssets);

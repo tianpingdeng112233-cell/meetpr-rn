@@ -7,7 +7,7 @@ import { t } from '@/i18n';
 import type { ExerciseRef } from '@/api/domains/chat';
 import { isContentBlocked } from '@/api/client';
 import { blockedExerciseDraft, enqueueExerciseNote, exerciseNoteBody, reportNote, type NoteVisit } from './exercise-note-outbox';
-import { showToast } from '@/design/Toast';
+import { coachFeedback } from '@/navigation/student-feedback';
 
 type EditorProps = { phase?:NoteVisit['phase']; studentId: string; coachId: string; reference: ExerciseRef; onClose: () => void };
 
@@ -52,7 +52,7 @@ function ExerciseNoteEditor({ studentId, coachId, reference, onClose, phase = 'u
       else await enqueueExerciseNote(studentId, coachId, reference, text);
       if (active.current) {
         close();
-        showToast(t('training.allDay.noteSent'), true);
+        coachFeedback.toast(t('training.allDay.noteSent'), true);
       }
     } catch (cause) {
       if (active.current) {

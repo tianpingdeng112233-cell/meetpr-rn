@@ -33,8 +33,8 @@ class RestTimerNotificationModule : Module() {
       RestTimerNotifications.show(context, endAtEpochMs.toLong(), body, labels, alerts)
     }
     Function("playCompletionSound") { RestTimerNotifications.playCompletionSound(context) }
-    Function("hide") { RestTimerNotifications.hide(context) }
-    Function("consumeState") { RestTimerNotifications.consumeState(context) }
+    Function("hide") { origin: Map<String, String> -> RestTimerNotifications.hide(context, origin) }
+    Function("consumeState") { origin: Map<String, String> -> RestTimerNotifications.consumeState(context, origin) }
   }
 
   private fun takeOpenRequest(intent: Intent?): Map<String, String>? {

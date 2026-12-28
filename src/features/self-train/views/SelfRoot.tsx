@@ -5,10 +5,10 @@ import { Screen, useColors } from '@/design';
 import { RestTimer } from '@/features/training/RestTimer';
 import { t } from '@/i18n';
 import { useSelf } from '../context';
-import { currentMove, checked, start } from '../engine';
-import { history } from '../store';
+import { currentMove, start } from '../engine';
+import { history, inHistory } from '../store';
 import { Choice } from './Mode';
-import { Shell, type Tab, type Begin } from './Shell';
+import { Shell, trainingDays, type Tab, type Begin } from './Shell';
 import { Label, layout, titleOf, type Notice } from './common';
 import { Training } from './Training';
 import { Completion } from './Completion';
@@ -27,7 +27,11 @@ export function SelfRoot({ focused = true }: { focused?: boolean }) {
   const [notice, notify] = useState<Notice>();
   const [busy, setBusy] = useState(false);
   const w = s.active;
-  const done = s.workouts[result];
+  const done = inHistory(s.workouts[result]) ? s.workouts[result] : undefined;
+  if ((screen === 'reward' || screen === 'review') && !done) {
+    show('tabs');
+    notify(undefined);
+  }
   const home = useCallback(() => {
     show('tabs');
     setTab('home');
@@ -37,8 +41,8 @@ export function SelfRoot({ focused = true }: { focused?: boolean }) {
   const resume = useCallback(async () => {
     const active = store.snapshot().active;
     if (!active) return;
-    if (active.pausedAt !== null)
-      await store.act({ type: 'resume' }, Date.now(), active).catch(() => undefined);
+    await store.act(latest => latest.pausedAt !== null ? { type: 'resume' } : undefined, Date.now(), active)
+      .catch(() => undefined);
     if (store.snapshot().active?.id === active.id) show('workout');
   }, [store]);
   useEffect(
@@ -74,15 +78,29 @@ export function SelfRoot({ focused = true }: { focused?: boolean }) {
     show('workout');
     if (previous)
       notify({
-        switching: !next.original,
+        switching: true,
         message: t('self.home.switched', [titleOf(next, s.catalog)]),
-        undo: () => store.undoSwitch(next, previous),
+        undo: () => store.undoSwitch(next.id),
       });
   }
-  const begin: Begin = (ids, name, dayId, past, repeat) =>
-    openWorkout(
-      start(uuid.v4(), ids, Date.now(), repeat ? [repeat] : history(store.snapshot()), name, past, dayId),
-    );
+  const begin: Begin = request => openWorkout(latest => {
+    const list = history(latest);
+    const id = uuid.v4();
+    const now = Date.now();
+    if ('repeatId' in request) {
+      const repeat = list.find(w => w.id === request.repeatId);
+      if (!repeat) return;
+      const ids = repeat.exercises.filter(e => e.sets.some(r => r.completed_at)).map(e => e.exercise_id);
+      return start(id, ids, now, [repeat], repeat.name);
+    }
+    if ('dayId' in request) {
+      const day = trainingDays(list, latest.catalog, latest.days).find(d => d.id === request.dayId);
+      if (!day) return;
+      const ids = [...day.exercise_ids, ...(day.last?.exercises.map(e => e.exercise_id) ?? [])];
+      return start(id, ids, now, list, day.name, undefined, day.id);
+    }
+    return start(id, request.ids, now, list, null, request.past);
+  });
   const move = w && currentMove(w);
   const toast = notice && (
     <View
@@ -102,11 +120,10 @@ export function SelfRoot({ focused = true }: { focused?: boolean }) {
         <Pressable
           testID="undo"
           hitSlop={6}
-          onPress={() => {
-            notice.undo?.();
-            notify(undefined);
+          onPress={async () => {
+            if (await notice.undo?.()) notify(current => current === notice ? undefined : current);
           }}
-          disabled={!!w && !!checked(w).length && notice.switching}
+          disabled={notice.switching && s.undo?.kind !== 'switch'}
         >
           <Label bold color={c.gold300}>
             {t('self.home.undo')}
@@ -146,8 +163,9 @@ export function SelfRoot({ focused = true }: { focused?: boolean }) {
             ? {
                 message: filled ? t('self.workout.filled', [filled]) : '',
                 undo: async () => {
-                  if (!(await undo())) return;
+                  if (!(await undo())) return false;
                   show('workout');
+                  return true;
                 },
               }
             : undefined,
@@ -197,7 +215,10 @@ export function SelfRoot({ focused = true }: { focused?: boolean }) {
           onDeadline={(deadline) => {
             if (w.rest)
               void store
-                .act({ type: 'rest', rest: deadline ? { ...w.rest, ...deadline } : null }, Date.now(), w)
+                .act(latest => ({
+                  type: 'rest',
+                  rest: deadline && latest.rest ? { ...latest.rest, ...deadline } : null,
+                }), Date.now(), w)
                 .catch(() => undefined);
           }}
         />

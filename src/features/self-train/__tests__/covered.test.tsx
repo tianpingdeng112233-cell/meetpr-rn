@@ -8,8 +8,11 @@ import { useNotice, showPermissionNotice } from '../../permissions/notice-store'
 import { StudentSurface } from '@/navigation/student-visibility';
 import { RestRingIntroduction } from '../../training/rest-timer-session';
 import { create, act, type ReactTestRenderer } from 'react-test-renderer';
-import { useState, createRef } from 'react';
-import { AppState, Modal, Text, View } from 'react-native';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
+import { useState, createRef, useLayoutEffect } from 'react';
+import { coachFeedback, useStudentFeedback } from '@/navigation/student-feedback';
+import { Toast } from '@/design/Toast';
+import { AppState, Modal, Text, ToastAndroid, View } from 'react-native';
 import { ThemeProvider } from '@/design';
 import { RestTimer, type RestTimerHandle } from '../../training/RestTimer';
 import { PlanNoticeDialog } from '../../training/PlanNoticeDialog';
@@ -157,4 +160,40 @@ test('unbound coach shell stays with student tabs and never covers self tools', 
   });
   store.stop();
   expect(tree.root.findAllByType(Text).map((n) => n.props.children)).toEqual(['shell', 'full']);
+});
+
+test('P39 late native feedback stays with its originating surface and switching clears a live toast', async () => {
+  const store = new SelfStore('me', undefined, undefined, demoState('regular'));
+  await store.ready;
+  await store.choose('coached');
+  const android = jest.spyOn(ToastAndroid, 'show').mockImplementation(() => {});
+  let send!: typeof coachFeedback.android;
+  function SharedPage() {
+    const { android } = useStudentFeedback();
+    useLayoutEffect(() => { send = android; }, [android]);
+    return null;
+  }
+  try {
+    await act(async () => {
+      tree = create(<ThemeProvider><SelfContext.Provider value={store}>
+        <PermissionNoticeHost /><SharedPage />
+        <SafeAreaInsetsContext.Provider value={{ top: 0, bottom: 0, left: 0, right: 0 }}><Toast /></SafeAreaInsetsContext.Provider>
+      </SelfContext.Provider></ThemeProvider>);
+    });
+    const previous = send;
+    await act(async () => coachFeedback.toast('coach'));
+    const labels = () => tree.root.findAllByType(Text).map(n => n.props.children);
+    expect(labels()).toContain('coach');
+    await act(async () => { await store.choose('self'); });
+    expect(labels()).not.toContain('coach');
+    previous('late', ToastAndroid.SHORT);
+    send('current', ToastAndroid.SHORT);
+    const fromSelf = send;
+    await act(async () => { await store.choose('coached'); });
+    fromSelf('late self', ToastAndroid.SHORT);
+    expect(android.mock.calls).toEqual([['current', ToastAndroid.SHORT]]);
+  } finally {
+    android.mockRestore();
+    store.stop();
+  }
 });

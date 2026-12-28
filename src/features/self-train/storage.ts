@@ -21,7 +21,17 @@ const record = z.object({
   revision: z.int().positive(), acked: z.int().nonnegative(), remote: ChangeSchema.optional(),
   workout: workout.extend({ original: workout.optional() }).optional(), deleted: z.literal(true).optional(),
 });
-const activeFile = record.extend({ replaced: record.extend({ id: workout.shape.id }).optional() });
+const draft = z.object({ date: z.string(), exercises: moves });
+const activeWorkout = record.shape.workout.unwrap();
+const activeFile = record.extend({
+  workout: activeWorkout,
+  replaced: record.extend({ id: workout.shape.id }).optional(),
+  priorDraft: draft.nullish(),
+  undo: z.object({
+    kind: z.literal('switch'), targetId: workout.shape.id, before: activeWorkout,
+    highest: z.int().positive(), priorDraft: draft.optional(),
+  }).optional(),
+});
 type Saved = State['pending'][string] & { workout?: State['workouts'][string]; deleted?: true };
 function saved(s: State, id: string): Saved {
   const workout = local(s, id);
@@ -38,7 +48,6 @@ const rows = {
   days: item.extend({ value: SelfStateSchema.shape.days.element.extend({ id: z.string() }).nullable() }).array(),
   entries: item.extend({ value: SelfStateSchema.shape.pr_entries.element.extend({ id: z.string() }) }).array()
 };
-const draft = z.object({ date: z.string(), exercises: moves });
 const catalog = z.record(z.string(), ExerciseSchema);
 const groups = ['', 'workouts/', 'drafts/', 'coached/'] as const;
 export type Disk = Pick<Storage, 'read' | 'write'>;
@@ -46,7 +55,7 @@ export type Disk = Pick<Storage, 'read' | 'write'>;
 export class Storage {
   private root: string;
   private blocked = new Set<string>();
-  private repair?: { key: string; value: unknown };
+  private repairs = new Map<string, unknown>();
   constructor(owner: string, private warn: () => void) { this.root = fs.documentDirectory + 'self.140.' + owner + '/'; }
   // SDK 57 Android moveAsync(file://) uses renameTo. File.rename rejects an existing destination.
   private async put(name: string, value: unknown) {
@@ -60,8 +69,8 @@ export class Storage {
   // Once the primary rename succeeds the new state wins. Preserve its recovery
   // source until the derived file exists, even if the device runs out of space.
   private async derive(key: string, value: unknown) {
-    try { await this.put(key, value); }
-    catch { this.repair = { key, value }; this.warn(); }
+    try { await this.put(key, value); this.repairs.delete(key); }
+    catch { this.repairs.set(key, value); this.warn(); }
   }
   async read() {
     const s = initial();
@@ -74,8 +83,8 @@ export class Storage {
     let reload = false;
     const restore = (id: string, value: Saved, active = false) => {
       const { revision, acked, remote, workout: w, deleted } = value;
-      if (acked > revision || (remote && remote.id !== id)) throw Error('Invalid revision');
-      if (deleted ? w || active : !w || w.id !== id || w.revision !== revision) throw Error('Invalid workout');
+      if (acked > revision || (remote && remote.id !== id)) throw new SyntaxError('Invalid revision');
+      if (deleted ? w || active : !w || w.id !== id || w.revision !== revision) throw new SyntaxError('Invalid workout');
       if (active) s.active = w ?? null;
       else if (w) s.workouts[id] = w;
       else s.deleted[id] = revision;
@@ -92,8 +101,9 @@ export class Storage {
       const path = this.root + name;
       const key = name.slice(0, -5);
       const id = key.split('/')[1];
+      const contents = await fs.readAsStringAsync(path);
       try {
-        const value = JSON.parse(await fs.readAsStringAsync(path));
+        const value = JSON.parse(contents);
         if (key === 'profile') Object.assign(s, profile.parse(value));
         else if (key === 'catalog') s.catalog = catalog.parse(value);
         else if (key === 'days' || key === 'entries') {
@@ -121,6 +131,12 @@ export class Storage {
           const existing = s.workouts[w.id];
           if ((existing?.revision ?? s.deleted[w.id] ?? 0) < value.revision) {
             restore(w.id, value, true);
+            s.undo = value.undo;
+            if ('priorDraft' in value && JSON.stringify(s.drafts[w.id] ?? null) !== JSON.stringify(value.priorDraft)) {
+              if (value.priorDraft) s.drafts[w.id] = value.priorDraft;
+              else delete s.drafts[w.id];
+              await this.derive('drafts/' + w.id, value.priorDraft);
+            }
             delete s.workouts[w.id];
             delete s.deleted[w.id];
             return;
@@ -135,9 +151,10 @@ export class Storage {
               await this.derive('drafts/' + w.id, draft);
             }
           }
-          if (!this.repair) await this.put('active', null).catch(this.warn);
+          if (!this.repairs.size) await this.put('active', null).catch(this.warn);
         }
-      } catch {
+      } catch (error) {
+        if (!(error instanceof SyntaxError || error instanceof z.ZodError)) throw error;
         if (important) s.damaged = true;
         if (key.startsWith('workouts/')) reload = true;
         const suffix = files.has(name + '.bad') ? '.' + Date.now() : '';
@@ -160,26 +177,34 @@ export class Storage {
     const from = old.active?.id, to = s.active?.id;
     if (from && !to) ids.add(from);
     const writeActive = to && (s.active !== old.active || old.pending[to] !== s.pending[to]);
-    if (this.repair && (from !== to || ids.has(this.repair.key.split('/')[1]) || writeActive)) {
-      await this.put(this.repair.key, this.repair.value);
-      this.repair = undefined;
+    for (const [key, value] of this.repairs) {
+      if (from !== to || ids.has(key.split('/')[1]) || writeActive) {
+        await this.put(key, value);
+        this.repairs.delete(key);
+      }
     }
     // When replacing an unchecked day, active owns the outcome of the old day
     // until its tombstone (or restored original) has been materialized.
-    if (from && to && from !== to) {
+    const active = to && { ...saved(s, to), undo: s.undo, priorDraft: s.drafts[to] ?? null };
+    if (from && to && from !== to && active) {
       const replaced = { id: from, ...saved(s, from) };
-      await this.put('active', { ...saved(s, to), replaced });
-      return this.derive('workouts/' + from, replaced);
+      await this.put('active', { ...active, replaced });
+      await this.derive('workouts/' + from, replaced);
     }
     for (const id of ids) {
       if (to === id || (!s.workouts[id] && !s.deleted[id])) continue;
       if (old.workouts[id] !== s.workouts[id] || old.deleted[id] !== s.deleted[id] || old.pending[id] !== s.pending[id])
         await this.put('workouts/' + id, saved(s, id));
     }
-    if (to && writeActive) await this.put('active', saved(s, to));
+    if (from === to || !from) {
+      if (writeActive) await this.put('active', active);
+      // A remote revision is already durable in workouts/<id>. Its copy in the
+      // switch record is recoverable from that file and must not roll back the ACK.
+      else if (to && old.undo !== s.undo) await this.derive('active', active);
+    }
     if (old.drafts !== s.drafts) for (const id of new Set([...Object.keys(old.drafts), ...Object.keys(s.drafts)]))
       if (old.drafts[id] !== s.drafts[id]) await this.derive('drafts/' + id, s.drafts[id]);
-    if (from && !to && !this.repair) await this.put('active', null).catch(this.warn);
+    if (from && !to && !this.repairs.size) await this.put('active', null).catch(this.warn);
     for (const kind of ['days', 'entries'] as const) {
       if (old[kind] === s[kind] && old.marks[kind] === s.marks[kind]) continue;
       const values = new Map(s[kind].map(row => [row.id, row] as const));

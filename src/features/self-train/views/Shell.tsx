@@ -9,6 +9,7 @@ import { durationText } from '@/features/settings/rest-timer';
 import { workoutDate, topSet } from '../calculations';
 import { currentMove, checked, prefill, elapsed, type Workout } from '../engine';
 import { useSelf } from '../context';
+import type { State } from '../sync';
 import { DAY_LIMIT, history } from '../store';
 import { successful } from '../history';
 
@@ -34,13 +35,30 @@ import { Picker, type Selection } from './Picker';
 export type Tab = 'exercises' | 'home' | 'history' | 'profile';
 // Spec 141 owns selection and search. Only the host supplies navigation.
 export type OpenPicker = (intent: Selection['intent'], confirm: Selection['confirm']) => void;
-export type Begin = (
-  ids: string[],
-  name?: string | null,
-  dayId?: string,
-  past?: string,
-  repeat?: Workout,
-) => void;
+export type Begin = (request: { ids: string[]; past?: string } | { dayId: string } | { repeatId: string }) => void;
+
+export function trainingDays(list: Workout[], catalog: State['catalog'], days: State['days']) {
+  const latest = new Map<string, Workout>();
+  for (const item of list) {
+    const name = titleOf(item, catalog);
+    if (!latest.has(name)) latest.set(name, item);
+  }
+  const rows = days.map((d) => ({ ...d, last: latest.get(d.name) }));
+  const saved = new Set(rows.map((d) => d.name));
+  // History is newest first. Reverse only after keeping each name’s latest workout.
+  for (const [name, item] of [...latest].reverse()) {
+    if (!saved.has(name) && (item.name || catalog[item.exercises[0]?.exercise_id]?.main_lift_family))
+      rows.push({
+        id: item.id,
+        name,
+        position: rows.length,
+        exercise_ids: item.exercises.map((e) => e.exercise_id),
+        last: item,
+      });
+  }
+  return rows;
+}
+
 type Props = {
   notify: (notice: Notice) => void;
   tab: Tab;
@@ -158,29 +176,9 @@ export function Shell({ reopen, notify, tab, setTab, begin, resume, openPicker }
   const locked = w && checked(w).length > 0;
   const pause = w?.pausedAt != null;
   const toggle = () =>
-    w && store.act({ type: pause ? 'resume' : 'pause' }, Date.now(), w).catch(() => undefined);
-  const days = useMemo(() => {
-    const latest = new Map<string, Workout>();
-    for (const item of list) {
-      const name = titleOf(item, catalog);
-      if (!latest.has(name)) latest.set(name, item);
-    }
-    const rows = s.days.map((d) => ({ ...d, last: latest.get(d.name) }));
-    const saved = new Set(rows.map((d) => d.name));
-    // History is newest first. Reverse only after keeping each name’s latest workout.
-    for (const [name, item] of [...latest].reverse()) {
-      if (!saved.has(name) && (item.name || catalog[item.exercises[0]?.exercise_id]?.main_lift_family))
-        rows.push({
-          id: item.id,
-          name,
-          position: rows.length,
-          exercise_ids: item.exercises.map((e) => e.exercise_id),
-          last: item,
-        });
-    }
-    return rows;
-  }, [list, catalog, s.days]);
-  const startDefault = (date?: string) => openPicker('start', (ids) => begin(ids, null, undefined, date));
+    w && store.act(active => ({ type: active.pausedAt !== null ? 'resume' : 'pause' }), Date.now(), w).catch(() => undefined);
+  const days = useMemo(() => trainingDays(list, catalog, s.days), [list, catalog, s.days]);
+  const startDefault = (date?: string) => openPicker('start', (ids) => begin({ ids, past: date }));
   const actions = { reopen, start: startDefault, begin, resume, locked: !!locked };
   const weekCount = useMemo(
     () => list.filter((x) => x.workout_date >= monday && x.workout_date <= today).length,
@@ -189,6 +187,8 @@ export function Shell({ reopen, notify, tab, setTab, begin, resume, openPicker }
   const [trend, setTrend] = useState(false);
   const openTrend = () => setTrend(true);
   const showHistory = setSelected;
+  const detail = selected ? list.filter(w => w.workout_date === selected).reverse() : [];
+  if (selected && !detail.length) setSelected(undefined);
   return (
     <>
       {month && (
@@ -210,11 +210,11 @@ export function Shell({ reopen, notify, tab, setTab, begin, resume, openPicker }
           <Trend list={list} back={() => setTrend(false)} />
         </Modal>
       )}
-      {selected && (
+      {selected && detail.length > 0 && (
         <Modal onRequestClose={() => setSelected(undefined)}>
           <Day
             date={selected}
-            items={list.filter((w) => w.workout_date === selected).reverse()}
+            items={detail}
             {...actions}
             back={() => setSelected(undefined)}
           />
@@ -226,9 +226,9 @@ export function Shell({ reopen, notify, tab, setTab, begin, resume, openPicker }
         <Picker
           intent="exercises"
           confirm={async (ids) => {
-            if (!w) return begin(ids);
+            if (!w) return begin({ ids });
             const saved = await store
-              .act({ type: 'add', moves: prefill(ids, history(store.snapshot())) }, Date.now(), w)
+              .act((_, latest) => ({ type: 'add', moves: prefill(ids, history(latest)) }), Date.now(), w)
               .then(
                 () => true,
                 () => false,
@@ -345,12 +345,12 @@ export function Shell({ reopen, notify, tab, setTab, begin, resume, openPicker }
                   const current = w && (w.dayId === id || (!w.dayId && titleOf(w, catalog) === name));
                   const top = topSet(last?.exercises[0]?.sets.filter(successful) ?? []);
                   const diff = last ? (Date.parse(today) - Date.parse(last.workout_date)) / 86400000 : 0;
-                  const play = () => begin(ids, name, id);
+                  const play = () => begin({ dayId: id });
                   const day = s.days.find((d) => d.id === id);
                   async function remove() {
                     if (!day) return;
-                    if (!(await store.setDay(id, null))) return;
-                    notify({ message: t('self.home.deleted', [name]), undo: () => store.setDay(id, day) });
+                    const removed = await store.removeDay(id);
+                    if (removed) notify({ message: t('self.home.deleted', [removed.day.name]), undo: removed.undo });
                   }
                   const row = (
                     <View

@@ -1,3 +1,4 @@
+import { useStudentFeedback } from '@/navigation/student-feedback';
 import { PendingSetsSignOut } from '@/features/training/set-sync/PendingSetsSignOut';
 import { CoachQueuesPaused, SelfContext } from '@/features/self-train/context';
 import { UnbindCoachRow } from './UnbindCoachRow';
@@ -34,6 +35,7 @@ function utf8Length(value: string): number {
   return [...value].reduce((count, char) => { const code = char.codePointAt(0)!; return count + (code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4); }, 0);
 }
 function ChangePasswordSheet({ onClose }: { onClose: () => void }) {
+  const feedback = useStudentFeedback();
   const [oldPassword, setOldPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -45,7 +47,7 @@ function ChangePasswordSheet({ onClose }: { onClose: () => void }) {
   const submit = async () => {
     if (!valid || submitting.current) return;
     submitting.current = true; setBusy(true); setError('');
-    try { await accountRepository.changePassword({ old_password: oldPassword, new_password: newPassword }); ToastAndroid.show(t('student.accountSecuritySheets.copy004'), ToastAndroid.LONG); onClose(); }
+    try { await accountRepository.changePassword({ old_password: oldPassword, new_password: newPassword }); feedback.android(t('student.accountSecuritySheets.copy004'), ToastAndroid.LONG); onClose(); }
     catch (failure) { setError(t(failure instanceof ApiError && failure.code === 'PASSWORD_MISMATCH' ? 'student.accountSecurityViewModels.copy005' : 'student.accountSecurityViewModels.copy006')); }
     finally { submitting.current = false; setBusy(false); }
   };
@@ -83,6 +85,7 @@ function DeleteAccountScreen({ onClose }: { onClose: () => void }) {
   </ProfileModal>;
 }
 export function ExportDataSheet({ studentId, onClose }: { studentId: string; onClose: () => void }) {
+  const feedback = useStudentFeedback();
   const self = useContext(SelfContext);
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [attempt, setAttempt] = useState(0);
@@ -107,7 +110,7 @@ export function ExportDataSheet({ studentId, onClose }: { studentId: string; onC
     try {
       if (BUILD_TRACK === 'china') {
         const saved = await systemDocuments().saveCsv(file.current.uri);
-        if (saved) ToastAndroid.show(t('compliance.csvSaved'), ToastAndroid.SHORT);
+        if (saved) feedback.android(t('compliance.csvSaved'), ToastAndroid.SHORT);
       } else await shareGlobalCsv(file.current.uri, t('student.exportDataSheet.copy007'));
     }
     catch { setState('failed'); }

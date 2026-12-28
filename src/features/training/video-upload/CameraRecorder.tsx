@@ -1,3 +1,4 @@
+import { useStudentFeedback } from '@/navigation/student-feedback';
 import { studentAction, operationId, studentScope, type StudentContext } from '@/analytics/student-action';
 import { TrimMetrics } from './telemetry';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -10,7 +11,7 @@ import { videoBadgeLayout } from '@/features/video-player/video-badge-layout';
 import { GallerySaveCancelled, galleryPermission, saveRecordingVideo, saveReplayVideo } from './gallery-save';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Modal } from '@/navigation/student-visibility';
-import { Alert, AppState, Linking, StatusBar, StyleSheet, Text, ToastAndroid, useWindowDimensions, View } from 'react-native';
+import { AppState, Linking, StatusBar, StyleSheet, Text, ToastAndroid, useWindowDimensions, View } from 'react-native';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import Video from 'react-native-video';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -51,6 +52,7 @@ export function CameraRecorder({
   onUse, onSavedToAlbum,
   maxDurationSeconds = VIDEO_MAX_DURATION_SECONDS,
 }: CameraRecorderProps) {
+  const feedback = useStudentFeedback();
   const colors = useColors();
   const capture = useBadgeCapture();
   const window = useWindowDimensions();
@@ -266,7 +268,7 @@ export function CameraRecorder({
       setUsing(true);
       try {
         if (!(await galleryPermission(true))) {
-          Alert.alert(t('compliance.gallery.title'), t('compliance.gallery.body'), [
+          feedback.alert(t('compliance.gallery.title'), t('compliance.gallery.body'), [
             { text: t('self.workout.cancel'), style: 'cancel' },
             { text: t('student.cameraRecorderView.copy004'), onPress: () => void Linking.openSettings() },
           ]);
@@ -276,7 +278,7 @@ export function CameraRecorder({
         await saveReplayVideo(review, badgeAtUse, capture, async () => true);
         if (!closed.current) onSavedToAlbum();
       } catch (error) {
-        if (!(error instanceof GallerySaveCancelled)) ToastAndroid.show(t('self.record.error'), ToastAndroid.LONG);
+        if (!(error instanceof GallerySaveCancelled)) feedback.android(t('self.record.error'), ToastAndroid.LONG);
       } finally {
         usingRef.current = false;
         if (!closed.current) setUsing(false);
@@ -306,7 +308,7 @@ export function CameraRecorder({
         if (!closed.current && current.active) {
           trimMetrics.report('failed',selection); onProcessingError?.();
           warnTrimPreparation('export', error);
-          ToastAndroid.show(t('student.cameraRecorderView.copy011'), ToastAndroid.LONG);
+          feedback.android(t('student.cameraRecorderView.copy011'), ToastAndroid.LONG);
           usingRef.current = false;
           setUsing(false);
         }
@@ -320,7 +322,7 @@ export function CameraRecorder({
         studentAction('album',{stage:'saved'},captureSession.owner); return true;
       }, () => {
         void photoPermission.then(allowed=>studentAction('album',{stage:allowed?'failed':'denied'},captureSession.owner));
-        ToastAndroid.show(t('student.cameraRecorderView.copy013'), ToastAndroid.LONG);
+        feedback.android(t('student.cameraRecorderView.copy013'), ToastAndroid.LONG);
         return false;
       })
       : Promise.resolve(false);
@@ -434,7 +436,7 @@ export function CameraRecorder({
                 studentAction('camera',{...captureSession.context,stage:previous?'flip_failed':'failed',lens:facing},captureSession.owner);
                 if (previous) {
                   switchingFrom.current = null;
-                  ToastAndroid.show(t('student.camera.switchFailed'), ToastAndroid.SHORT);
+                  feedback.android(t('student.camera.switchFailed'), ToastAndroid.SHORT);
                   setCanFlip(false);
                   setReady(false);
                   setFacing(previous);

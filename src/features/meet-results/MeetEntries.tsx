@@ -1,8 +1,9 @@
+import { useStudentFeedback } from '@/navigation/student-feedback';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import { Alert, View } from 'react-native';
+import { View } from 'react-native';
 import { AppButton, font, useColors } from '@/design';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
 import { useMeetList, type MeetList } from '@/api/domains/meet-results';
@@ -43,6 +44,7 @@ export function MeetGrowthRow({ studentId, today = localDateText(new Date()) }: 
 }
 
 export function MeetReminder({ studentId, today = localDateText(new Date()) }: Props) {
+  const feedback = useStudentFeedback();
   const router = useRouter();
   const client = useQueryClient();
   const c = useColors();
@@ -56,7 +58,7 @@ export function MeetReminder({ studentId, today = localDateText(new Date()) }: P
     try {
       await AsyncStorage.setItem(key, '1');
       client.setQueryData(['meet-reminder', key], { ...preference.data, dismissed: true });
-    } catch { Alert.alert(t('meet.dismissError')); }
+    } catch { feedback.alert(t('meet.dismissError')); }
   };
   return <View style={{ padding: 16, gap: 12, borderRadius: 20, borderWidth: 1, borderColor: c.goldSoft, backgroundColor: c.reviewHeroTop }}>
     <View style={row}><MaterialCommunityIcons name="trophy-outline" size={26} color={c.goldText} />

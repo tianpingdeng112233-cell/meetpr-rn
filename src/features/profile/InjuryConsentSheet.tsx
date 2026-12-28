@@ -1,3 +1,4 @@
+import { useStudentFeedback } from '@/navigation/student-feedback';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { type ReactNode, useContext, useEffect, useState } from 'react';
@@ -15,6 +16,7 @@ import { injuryLabels } from './model';
 import { useInjuryActions } from './useInjuryActions';
 
 export function InjuryConsentSheet({ studentId, children }: { studentId: string; children?: ReactNode }) {
+  const feedback = useStudentFeedback();
   const colors = useColors();
   const blocked = useContext(StartupOverlayContext);
   const profile = useOnboardingProfile(studentId);
@@ -46,7 +48,7 @@ export function InjuryConsentSheet({ studentId, children }: { studentId: string;
   const close = () => {
     if (busy) return;
     setSeen(true);
-    ToastAndroid.show(t('injury.dismissed'), ToastAndroid.SHORT);
+    feedback.android(t('injury.dismissed'), ToastAndroid.SHORT);
   };
   return <>{tabs}<Modal visible transparent animationType="slide" onRequestClose={close} statusBarTranslucent>
     <View style={{ flex: 1, justifyContent: 'flex-end' }}>

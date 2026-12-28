@@ -254,13 +254,7 @@ export function Day({ items, date, back, open, locked, begin, resume, start, reo
   function repeat(w: Workout) {
     if (w.id === active?.id) return resume();
     if (continuing) return reopen(w.id);
-    return begin(
-      w.exercises.filter((e) => e.sets.some((r) => r.completed_at)).map((e) => e.exercise_id),
-      w.name,
-      undefined,
-      undefined,
-      w,
-    );
+    return begin({ repeatId: w.id });
   }
   const action =
     last && (!locked || last.id === active?.id) ? (

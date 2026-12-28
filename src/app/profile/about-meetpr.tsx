@@ -1,3 +1,4 @@
+import { useStudentFeedback } from '@/navigation/student-feedback';
 import { openWebPage } from '@/analytics/legal';
 import { systemDocuments } from '@/features/account/system-documents';
 import { Text, View, ToastAndroid } from 'react-native';
@@ -11,6 +12,7 @@ import { ProfilePage, ProfilePageRow } from '@/features/profile/ProfilePage';
 import { t } from '@/i18n';
 
 export default function AboutMeetPRPage() {
+  const feedback = useStudentFeedback();
   const colors = useColors();
   const version = getMarketingVersion();
   return <ProfilePage title={t('compliance.about')}>
@@ -26,7 +28,7 @@ export default function AboutMeetPRPage() {
       {BUILD_TRACK === 'china' && <><MyProfileDivider inset />
         <ProfilePageRow title={t('compliance.filing')} value={publisher.appRegistration} onPress={async () => {
           try { if (await systemDocuments().openFiling()) return; } catch { /* No browser available. */ }
-          ToastAndroid.show(t('compliance.filingFailed'), ToastAndroid.LONG);
+          feedback.android(t('compliance.filingFailed'), ToastAndroid.LONG);
         }} />
       </>}
       <MyProfileDivider inset />

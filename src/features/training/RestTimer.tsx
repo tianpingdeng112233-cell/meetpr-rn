@@ -1,4 +1,4 @@
-import { Modal, useStudentHidden } from '@/navigation/student-visibility';
+import { isSelfVisible, Modal, useStudentHidden } from '@/navigation/student-visibility';
 import { studentAction } from "@/analytics/student-action";
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import {
@@ -178,7 +178,7 @@ export function RestTimer({
   });
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
   const [session] = useState(
-    () => new RestTimerSession(notificationsFor(studentId, selfWorkoutId)),
+    () => new RestTimerSession(notificationsFor(studentId, selfWorkoutId, () => isSelfVisible() === !!selfWorkoutId)),
   );
   const deadlineListener = useRef(onDeadline);
   useEffect(() => { deadlineListener.current = onDeadline; }, [onDeadline]);

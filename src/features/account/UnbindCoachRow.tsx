@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { bindKeys, useMineBindRequest, type BindRequest } from '@/api/domains/bind';
 import { useSessionStore } from '@/api/session';
 import { AppButton } from '@/design';
-import { showToast } from '@/design/Toast';
+import { coachFeedback } from '@/navigation/student-feedback';
 import { MyProfileDivider } from '@/features/profile/components';
 import { ProfilePageRow } from '@/features/profile/ProfilePage';
 import { pendingSetCount, useSetSync } from '@/features/training/set-sync/runtime';
@@ -40,7 +40,7 @@ function BoundCoachRow({ studentId, binding }: { studentId: string; binding: Bin
       if (!response || useSessionStore.getState().user?.id !== studentId) return;
       setStep('idle');
       if (response.bind_request?.status === 'accepted' && !response.bind_request.ended_at) {
-        showToast(t('account.unbind.failed'), true);
+        coachFeedback.toast(t('account.unbind.failed'), true);
       } else {
         chatVideoOutbox.setContext(studentId, null);
       }
@@ -48,7 +48,7 @@ function BoundCoachRow({ studentId, binding }: { studentId: string; binding: Bin
       if (useSessionStore.getState().user?.id !== studentId) return;
       client.setQueryData(bindKeys.mine, response);
     } catch {
-      setStep('idle'); showToast(t('account.unbind.failed'), true);
+      setStep('idle'); coachFeedback.toast(t('account.unbind.failed'), true);
     } finally { sending.current = false; setBusy(false); }
   }, [binding.id, client, queue, studentId]);
   useEffect(() => {

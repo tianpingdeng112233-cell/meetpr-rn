@@ -1,3 +1,4 @@
+import { useStudentFeedback } from '@/navigation/student-feedback';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useRef, useState } from 'react';
@@ -12,12 +13,13 @@ import { SettingsSectionTitle } from '@/features/settings/SettingsPage';
 import { t } from '@/i18n';
 
 export default function FeedbackPage() {
+  const feedback = useStudentFeedback();
   const router = useRouter();
   const colors = useColors();
   const { missing, from } = useLocalSearchParams<{ missing?: string; from?: string }>();
   const form = useFeedback(() => {
     router.back();
-    ToastAndroid.show(t('compliance.sent'), ToastAndroid.LONG);
+    feedback.android(t('compliance.sent'), ToastAndroid.LONG);
   }, missing, from === 'picker');
   const pickingRef = useRef(false);
   const [picking, setPicking] = useState(false);
@@ -32,7 +34,7 @@ export default function FeedbackPage() {
       });
       if (!result.canceled) form.setScreenshots(prev => [...prev, ...result.assets.map(asset => asset.uri)].slice(0, 3));
     } catch {
-      ToastAndroid.show(t('compliance.failed'), ToastAndroid.LONG);
+      feedback.android(t('compliance.failed'), ToastAndroid.LONG);
     } finally { pickingRef.current = false; setPicking(false); }
   }
 

@@ -5,7 +5,16 @@ import type { Catalog } from './history';
 
 type Mark = { dirty: boolean; generation: number };
 export type Kind = 'days' | 'entries';
+type Draft = { date: string; exercises: Workout['exercises'] };
+export type Undo = {
+  kind: 'switch' | 'complete';
+  targetId: string;
+  before: Workout;
+  priorDraft?: Draft;
+  highest: number;
+};
 export type State = {
+  undo?: Undo;
   calendar: CalendarMode;
   damaged?: boolean;
   marks: Record<Kind, Record<string, Mark>>;
@@ -15,7 +24,7 @@ export type State = {
   mode: Mode;
   modePending: boolean;
   active: Workout | null;
-  drafts: Record<string, { date: string; exercises: Workout['exercises'] }>;
+  drafts: Record<string, Draft>;
   workouts: Record<string, Workout>;
   coached: Workout[];
   catalog: Catalog;
@@ -58,22 +67,35 @@ export function profile(s: State, p: Profile, since: State) {
     const changed = ({ id }: T) => s.marks[kind][id]?.dirty || s.marks[kind][id] !== since.marks[kind][id];
     return incoming.filter((row) => !changed(row)).concat(current.filter(changed));
   }
+  const reuse = <T>(previous: T, next: T) => JSON.stringify(previous) === JSON.stringify(next) ? previous : next;
   return {
     ...s,
     available: true,
     mode: s.modePending ? s.mode : p.training_mode,
     choice: !s.modePending && p.needs_choice,
-    days: merge('days', p.days, s.days).sort((a, b) => a.position - b.position),
-    entries: merge('entries', p.pr_entries, s.entries),
-    catalog: p.exercises.length ? { ...s.catalog, ...Object.fromEntries(p.exercises.map((e) => [e.id, e])) } : s.catalog,
+    days: reuse(s.days, merge('days', p.days, s.days).sort((a, b) => a.position - b.position)),
+    entries: reuse(s.entries, merge('entries', p.pr_entries, s.entries)),
+    catalog: p.exercises.length ? reuse(s.catalog, { ...s.catalog, ...Object.fromEntries(p.exercises.map((e) => [e.id, e])) }) : s.catalog,
   };
 }
 export function local(s: State, id: string) {
   return s.active?.id === id ? s.active : s.workouts[id];
 }
+export function highest(s: State, id: string) {
+  const item = s.pending[id];
+  return Math.max(local(s, id)?.revision ?? 0, s.deleted[id] ?? 0, item?.revision ?? 0, item?.acked ?? 0, item?.remote?.revision ?? 0);
+}
 export function enqueue(s: State, id: string, revision: number) {
   const previous = s.pending[id] ?? { acked: local(s, id)?.revision ?? s.deleted[id] ?? 0 };
   return { ...s.pending, [id]: { ...previous, revision } };
+}
+
+// Remote rows have no stable keys. Timestamps can repeat when Complete All
+// checks several sets together, so compare the full multiset, not the last tick.
+function checkTimes(w: { exercises: { exercise_id: string; sets: { completed_at: string | null }[] }[] }) {
+  return w.exercises.flatMap(e => e.sets.flatMap(row =>
+    row.completed_at ? [e.exercise_id + ':' + Date.parse(row.completed_at)] : [],
+  )).sort();
 }
 
 // Copy once per page, including when applying a single deferred update after a PUT.
@@ -83,6 +105,12 @@ export function accept(s: State, page: Change[], force = false): State {
   for (const c of page) {
     const { id, revision } = c;
     const queued = next.pending[id];
+    const previous = next.workouts[id];
+    if (next.undo?.kind === 'complete' && next.undo.targetId === id && previous &&
+        (force || revision > Math.max(queued?.remote?.revision ?? 0, previous.revision)) &&
+        ('deleted' in c || JSON.stringify(checkTimes(previous)) !== JSON.stringify(checkTimes(c)))) {
+      next.undo = undefined;
+    }
     if (!force && queued) {
       if (revision > (queued.remote?.revision ?? queued.acked)) next.pending[id] = { ...queued, remote: c };
       continue;
@@ -113,7 +141,10 @@ export async function sendWorkout(api: typeof selfApi, s: State, id: string) {
   }
   return (latest: State): State => {
     const item = latest.pending[id];
-    if (!item || item.revision !== revision) return latest;
+    if (!item) return latest;
+    // A response to an older write cannot acknowledge its replacement, but
+    // the server's higher revision still counts just like an incremental pull.
+    if (item.revision !== revision) return conflict ? accept(latest, [conflict]) : latest;
     const remote = item.remote && item.remote.revision > (conflict?.revision ?? revision) ? item.remote : conflict;
     if (remote) {
       if (latest.active?.id !== id) return accept(latest, [remote], true);

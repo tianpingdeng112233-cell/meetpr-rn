@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { createStore } from 'zustand/vanilla';
 import { ApiError } from '@/api/client';
-import { showToast } from '@/design/Toast';
+import { coachFeedback } from '@/navigation/student-feedback';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { isDemoMode } from '@/demo/mode';
 import { memoryStorage } from '@/demo/memory-storage';
@@ -132,7 +132,7 @@ export class WeekDateSession {
         }
       }
     }).catch(() => {
-      if (this.active()) showToast(t('weekDates.localError'), 'notice');
+      if (this.active()) coachFeedback.toast(t('weekDates.localError'), 'notice');
     });
   }
 
@@ -203,7 +203,7 @@ export class WeekDateSession {
       this.writes.set(item.planId, done);
       const flight = writing.then(saved => saved && this.notify(saved)).catch(() => {
         // A failed hand-off stays in the account journal for the next flush.
-        if (this.active()) showToast(t('weekDates.localError'), 'notice');
+        if (this.active()) coachFeedback.toast(t('weekDates.localError'), 'notice');
       }).finally(() => {
         if (this.writes.get(item.planId) === done) this.writes.delete(item.planId);
         this.flights.delete(item.clientID);
@@ -229,7 +229,7 @@ export class WeekDateSession {
       const conflict = error instanceof ApiError && error.status === 409;
       await this.remove(item);
       if (conflict) void this.client.invalidateQueries({ queryKey });
-      showToast(t(conflict ? 'weekDates.conflict' : 'weekDates.offline'), 'notice');
+      coachFeedback.toast(t(conflict ? 'weekDates.conflict' : 'weekDates.offline'), 'notice');
       return;
     }
     if (!this.active()) return;

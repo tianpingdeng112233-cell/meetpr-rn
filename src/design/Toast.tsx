@@ -13,11 +13,15 @@ export function showToast(message: string | null, variant: ToastStyle = false) {
   if (message) useToast.setState(state => ({ message, variant, revision: state.revision + 1 }));
 }
 
+export function dismissToast() {
+  useToast.setState({ message: null });
+}
+
 export function Toast() {
   const { message, revision, variant } = useToast();
   useEffect(() => {
     if (!message) return;
-    const timer = setTimeout(() => useToast.setState({ message: null }), typeof variant === 'string' ? 2600 : variant ? 2000 : 3000);
+    const timer = setTimeout(dismissToast, typeof variant === 'string' ? 2600 : variant ? 2000 : 3000);
     return () => clearTimeout(timer);
   }, [message, revision, variant]);
   return message ? <ToastMessage message={message} variant={variant} /> : null;

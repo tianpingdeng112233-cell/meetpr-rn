@@ -14,7 +14,8 @@ import { SelfStore } from '../store';
 import { demoState } from '../demo';
 import { SelfContext } from '../context';
 import { SelfRoot } from '../views/SelfRoot';
-import { start } from '../engine';
+import { start, toWire } from '../engine';
+import { selfApi } from '@/api/domains/self-train';
 import { colors, font, ThemeProvider } from '@/design';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ExercisePicker } from '@/features/exercise-picker';
@@ -1293,4 +1294,94 @@ test('walkthrough complete all still offers undo when only a warmup has reps', a
   expect(texts()).not.toContain(t('self.workout.filled', [1]));
   await press('undo');
   expect(store.snapshot().active!.exercises[0].sets[0].completed_at).toBeNull();
+});
+
+test.each(['report', 'detail'])('P33 losing the last checked row closes %s and stays closed', async page => {
+  store.stop();
+  const state = { ...demoState('new'), choice: false, mode: 'self' as const };
+  const workouts = jest.fn<typeof selfApi.workouts>();
+  store = new SelfStore('report', { read: async () => state, write }, {
+    ...selfApi, workouts, put: async (id, body) => ({ ...body, id, sync_seq: 1 }),
+  });
+  await store.ready;
+  await store.replace(start('one', ['demo-0'], Date.now(), []));
+  await store.act({ type: 'set', i: 0, j: 0, values: { reps: 5 } });
+  await mount();
+  await press('return');
+  await press('finish');
+  await press('complete-all');
+  await act(async () => { await store.flush(); });
+  await press('report');
+  if (page === 'detail') {
+    await press('home');
+    await press('tab-history');
+    await press('day-' + workoutDate());
+  }
+  const label = page === 'report' ? '训练反思' : '接着练';
+  expect(texts()).toContain(label);
+  const wire = { ...toWire(store.snapshot().workouts.one), id: 'one', revision: 20, sync_seq: 5 };
+  workouts.mockResolvedValueOnce({ workouts: [{ ...wire, exercises: [], finished_at: null }], next: 5, has_more: false });
+  await act(async () => { await store.pull(); });
+  expect(tree.root.findAllByProps({ testID: 'page-back' })).toHaveLength(0);
+  workouts.mockResolvedValueOnce({ workouts: [{ ...wire, revision: 21 }], next: 6, has_more: false });
+  await act(async () => { await store.pull(); });
+  expect(texts()).not.toContain(label);
+});
+
+test('queued PR steps use the latest saved weight even before rerender', async () => {
+  await store.choose('self');
+  await mount();
+  await press('tab-profile');
+  await press('profile-bench');
+  const plus = tree.root.findByProps({ testID: 'plus-bench' }).props.onPress;
+  await act(async () => { await Promise.all([plus(), plus(), plus()]); });
+  expect(store.snapshot().entries.map(p => p.weight_kg)).toEqual([25]);
+});
+
+test.each(['undo', 'start'])('queued training day %s uses the latest template inside the write', async action => {
+  await store.choose('self');
+  await mount();
+  const updated = { ...store.snapshot().days[0], name: 'latest', exercise_ids: ['demo-2'] };
+  const remove = tree.root.findByProps({ testID: 'day-row-day0' }).props.onAccessibilityAction;
+  const play = tree.root.findByProps({ testID: 'play-day0' }).props.onPress;
+  await act(async () => {
+    void store.setDay('day0', updated);
+    if (action === 'undo') await remove({ nativeEvent: { actionName: 'delete' } });
+    else await play();
+  });
+  if (action === 'undo') {
+    await press('undo');
+    expect(store.snapshot().days[0]).toEqual(updated);
+  } else {
+    expect(store.snapshot().active?.name).toBe('latest');
+    expect(store.snapshot().active?.exercises.map(e => e.exercise_id)).toEqual(['demo-2']);
+  }
+});
+
+test('queued pause then return resumes the same workout before showing it', async () => {
+  await store.choose('self');
+  await store.replace(start('one', ['demo-0'], Date.now(), []));
+  await mount();
+  await act(async () => {
+    void tree.root.findByProps({ testID: 'center' }).props.onPress();
+    await tree.root.findByProps({ testID: 'return' }).props.onPress();
+    await store.settled();
+  });
+  expect(store.snapshot().active?.pausedAt).toBeNull();
+});
+
+test('failed removal undo keeps the action available until the write succeeds', async () => {
+  await store.choose('self');
+  await store.replace(start('one', ['demo-0'], Date.now(), []));
+  await mount();
+  await press('return');
+  await act(async () => {
+    await tree.root.findAllByType(Swipe).find(node => node.props.move)!.props.remove();
+    await store.settled();
+  });
+  write.mockRejectedValueOnce(Error('full'));
+  await press('undo');
+  expect(tree.root.findAllByProps({ testID: 'undo' }).length).toBeGreaterThan(0);
+  await press('undo');
+  expect(store.snapshot().active?.exercises).toHaveLength(1);
 });

@@ -1,3 +1,4 @@
+import { useStudentFeedback } from '@/navigation/student-feedback';
 import { SelfContext, useSelfValue } from '@/features/self-train/context';
 import { useContext, useState } from 'react';
 import { Alert, Text, ToastAndroid, View } from 'react-native';
@@ -70,6 +71,7 @@ function WithdrawConsentRow({ request }: { request: () => void }) {
 }
 
 function PrivacyRows({ studentId }: { studentId: string }) {
+  const feedback = useStudentFeedback();
   const reset = useContext(PrivacyResetContext);
   const withdraw = async () => {
     const failureMessage = t('compliance.withdrawFailed');
@@ -82,7 +84,7 @@ function PrivacyRows({ studentId }: { studentId: string }) {
         if (useSessionStore.getState().user?.id === studentId) await useSessionStore.getState().logout();
       }
     } catch {
-      ToastAndroid.show(failureMessage, ToastAndroid.LONG);
+      feedback.android(failureMessage, ToastAndroid.LONG);
     }
   };
   return <>

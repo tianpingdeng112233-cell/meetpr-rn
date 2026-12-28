@@ -38,7 +38,15 @@ function Field({ lift, value, focus }: { lift: LiftFamily; value: number | null;
         accessibilityRole="button"
         accessibilityLabel={name + (add ? ' +2.5 kg' : ' −2.5 kg')}
         style={[layout.middle, { backgroundColor: c.surfaceRaised, width: 48, height: 48, borderRadius: 14 }]}
-        onPress={() => save(!kg && add ? 20 : Math.max(0, kg + (add ? 2.5 : -2.5)))}
+        onPress={() => {
+          const typed = unsaved.current;
+          unsaved.current = undefined;
+          write(undefined);
+          return store.setPR(lift, current => {
+            const base = typed ?? current;
+            return !base && add ? 20 : Math.max(0, base + (add ? 2.5 : -2.5));
+          });
+        }}
       >
         <Icon name={add ? 'plus' : 'minus'} size={22} color={!kg && !add ? c.textDisabled : c.textPrimary} />
       </Pressable>
@@ -96,7 +104,7 @@ function Field({ lift, value, focus }: { lift: LiftFamily; value: number | null;
                 write(v);
               }
             }}
-            onBlur={() => (draft !== undefined ? save(kg) : undefined)}
+            onBlur={() => unsaved.current !== undefined ? save(unsaved.current) : write(undefined)}
           />
           {!!text && (
             <Label size={12} color={c.textSecondary}>

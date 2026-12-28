@@ -83,3 +83,42 @@ test('P11 native timers carry account and source, coach actions do not alter sel
     module.mockRestore();
   }
 });
+
+test.each([true, false])('P38 another session cannot cancel or consume a rest action, skip=%s', skipped => {
+  type Origin = { source: string; owner: string; workoutId: string };
+  let shown: Origin | undefined;
+  let waiting = false;
+  const matches = (origin?: Origin) => !origin || (!!shown && origin.owner === shown.owner &&
+    origin.workoutId === shown.workoutId && origin.source === shown.source);
+  const native = {
+    show: (_: number, body: string, labels: Origin) => { shown = labels; },
+    hide: (origin?: Origin) => { if (matches(origin)) shown = undefined; },
+    consumeState: (origin?: Origin) => {
+      if (!waiting || !matches(origin)) return null;
+      waiting = false;
+      return { ...shown, endAtEpochMs: skipped ? null : 75000, skipped };
+    },
+  };
+  const module = jest.spyOn(jest.requireMock<typeof import('expo-modules-core')>('expo-modules-core'),
+    'requireOptionalNativeModule').mockReturnValue(native);
+  try {
+    const coached = new RestTimerSession(notificationsFor('me'), () => 0);
+    const self = new RestTimerSession(notificationsFor('me', 'workout'), () => 0);
+    self.restore({ end: 60000, total: 60, body: 'squat', trigger: 1 });
+    self.setActive(false, true);
+    coached.setActive(false, true);
+    notificationsFor('me', 'other').hide();
+    expect(shown?.workoutId).toBe('workout');
+    waiting = true;
+    coached.setActive(true, true);
+    notificationsFor('other', 'workout').consumeState();
+    self.setActive(true, true);
+    expect(self.snapshot().remaining).toBe(skipped ? 0 : 75);
+    coached.start(60, 'bench', { plan_day_id: 'day' }, 'set');
+    coached.setActive(false, true);
+    self.close();
+    expect(shown).toMatchObject({ source: 'coached', owner: 'me', workoutId: 'day' });
+  } finally {
+    module.mockRestore();
+  }
+});

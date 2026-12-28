@@ -26,6 +26,7 @@ import { ColorSchemeProvider } from '@/design/theme';
 import { FeedbackPressable } from '@/design/FeedbackPressable';
 import { NumberPad } from '@/design/NumberPad';
 import { ExerciseNoteSheet } from '@/features/chat/ExerciseNoteSheet';
+import * as visibility from '@/navigation/student-visibility';
 import { ChatExerciseNoteCard } from '@/features/chat/ChatExerciseNoteCard';
 import { TodayWorkoutView } from '@/features/training/TodayWorkoutView';
 import { CoachDayDetailView } from '@/features/coach/student-detail/CoachDayDetailView';
@@ -6126,4 +6127,17 @@ test('139 foreground retries a transient first read of pending warmups', async (
     expect(control('pre-warmup-entry').props.accessibilityLabel).toBe('Warm-up, 1 item, completed');
     expect(jest.mocked(authenticatedRequest).mock.calls.some(([path]) => path === warmupPath)).toBe(true);
   } finally { jest.mocked(AsyncStorage.getItem).mockImplementation(read); }
+});
+
+test('P39 switching modes during the swipe hint delay suppresses TalkBack and keeps the hint eligible', async () => {
+  const mode = jest.spyOn(visibility, 'isSelfVisible').mockReturnValue(false);
+  jest.spyOn(AccessibilityInfo, 'isScreenReaderEnabled').mockResolvedValue(true);
+  const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {}).mockClear();
+  await mount();
+  await expandFirst();
+  await press('Add warm-up set');
+  mode.mockReturnValue(true);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 340)); });
+  expect(announce).not.toHaveBeenCalled();
+  expect(await AsyncStorage.getItem(`training.added-set-swipe-hint.${studentId}`)).toBeNull();
 });

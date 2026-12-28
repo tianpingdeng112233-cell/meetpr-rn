@@ -1,3 +1,4 @@
+import { coachFeedback } from '@/navigation/student-feedback';
 import { t } from '@/i18n';
 
 import { useEffect, useState, useMemo, useRef } from 'react';
@@ -167,7 +168,7 @@ export function OnboardingWizard({
     setEditing(true);
     try {
       await clearInjuries();
-      if (current()) ToastAndroid.show(t('injury.cleared'), ToastAndroid.SHORT);
+      if (current()) coachFeedback.android(t('injury.cleared'), ToastAndroid.SHORT);
     } catch {
       if (current()) setCompletionError(t('injury.error'));
     } finally {
@@ -241,7 +242,7 @@ export function OnboardingWizard({
       void track(AnalyticsEvent.OnboardingComplete, {
         n_steps_filled: ONBOARDING_STEP_COUNT, used_draft_resume: usedDraft,
       });
-      ToastAndroid.show(t(consent.checked ? 'injury.finished' : 'injury.skipped'), ToastAndroid.SHORT);
+      coachFeedback.android(t(consent.checked ? 'injury.finished' : 'injury.skipped'), ToastAndroid.SHORT);
       onCompleted(profileAfterWrite(completed, confirmedConsent.current));
     } catch (error) {
       const validation = completionValidationResult(error);

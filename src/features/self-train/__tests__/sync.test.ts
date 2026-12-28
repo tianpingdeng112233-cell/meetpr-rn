@@ -22,6 +22,7 @@ afterEach(async () => {
 });
 const disk = undefined;
 const root = (owner: string) => mockDir + '/self.140.' + owner;
+const mockRead = jest.fn((path: string) => fs.readFile(path, 'utf8'));
 const mockMove = jest.fn(async ({ from, to }: { from: string; to: string }) => fs.rename(from, to));
 jest.mock('expo-file-system/legacy', () => {
   const fs = jest.requireActual<typeof import('node:fs/promises')>('node:fs/promises');
@@ -32,7 +33,7 @@ jest.mock('expo-file-system/legacy', () => {
     moveAsync: (paths: { from: string; to: string }) => mockMove(paths),
     makeDirectoryAsync: (path: string) => fs.mkdir(path, { recursive: true }),
     readDirectoryAsync: (path: string) => fs.readdir(path),
-    readAsStringAsync: (path: string) => fs.readFile(path, 'utf8'),
+    readAsStringAsync: (path: string) => mockRead(path),
     writeAsStringAsync: (path: string, value: string) => fs.writeFile(path, value),
     deleteAsync: (path: string) => fs.rm(path, { force: true }),
   };
@@ -788,7 +789,7 @@ test('S3 undoing a switch saves the last visible failed input', async () => {
   mockMove.mockRejectedValueOnce(Error('full'));
   await store.act({ type: 'set', i: 0, j: 0, values: { reps: 7 } }).catch(() => {});
   const switched = (await store.switchWorkout(start('two', ['b'], Date.now(), [])))!;
-  await store.undoSwitch(switched.next, switched.previous!);
+  await store.undoSwitch(switched.next.id);
   expect(store.snapshot().active?.exercises[0].sets[0].reps).toBe(7);
   store.stop();
 });
@@ -1099,17 +1100,14 @@ test('S2 temporarily empty remote workout does not erase the local draft on rest
   expect(cold.snapshot().active?.exercises[1]?.note).toBe('still here');
 });
 
-test.each(['read', 'isolate'])('S1 %s failure on one file keeps other files editable', async (fault) => {
+test('S1 isolation failure on a corrupt file keeps other files editable', async () => {
   const store = new SelfStore('isolate', disk, api());
   await store.ready;
   await store.replace(start('good', ['sq'], Date.now(), []));
   store.stop();
   const path = root('isolate') + '/workouts/bad.json';
-  if (fault === 'read') await fs.mkdir(path);
-  else {
-    await fs.writeFile(path, '{');
-    mockMove.mockRejectedValueOnce(Error('full'));
-  }
+  await fs.writeFile(path, '{');
+  mockMove.mockRejectedValueOnce(Error('full'));
   const cold = new SelfStore('isolate', disk, api());
   await cold.ready;
   await cold.act({ type: 'name', name: 'editable' });
@@ -1207,4 +1205,241 @@ test('P25 a delayed PUT response applies the higher revision pulled in flight', 
   store.stop();
   expect(store.snapshot().workouts[id].name).toBe('device B');
   expect(store.snapshot().pending).toEqual({});
+});
+
+test('S1 transient read preserves the file and retry recovers unsent edits', async () => {
+  const remote = api();
+  const store = new SelfStore('retry', disk, remote);
+  await store.ready;
+  await store.replace(start('one', ['squat'], Date.now(), []));
+  await store.act({ type: 'set', i: 0, j: 0, values: { weight_kg: 99 } });
+  store.stop();
+  const path = root('retry') + '/active.json';
+  const bytes = await fs.readFile(path);
+  mockRead.mockRejectedValueOnce(Error('temporary'));
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const cold = new SelfStore('retry', disk, remote);
+  await cold.ready;
+  expect(cold.readFailed).toBe(true);
+  expect(await fs.readFile(path)).toEqual(bytes);
+  expect(await cold.replace(start('two', [], Date.now(), []))).toBe(false);
+  const retry = alert.mock.calls.at(-1)?.[2]?.find(b => b.text === t('student.setSync.retry'));
+  expect(retry).toBeDefined();
+  await retry?.onPress?.();
+  await cold.settled();
+  expect(cold.readFailed).toBe(false);
+  expect(cold.snapshot().active?.exercises[0].sets[0].weight_kg).toBe(99);
+  expect(cold.snapshot().pending.one.revision).toBe(2);
+  cold.stop();
+  alert.mockRestore();
+});
+
+test('S2 repeated profiles skip unchanged days and PR files', async () => {
+  const remote = api();
+  const store = new SelfStore('same-state', disk, remote);
+  await store.ready;
+  for (const sample of [samples.newStudent.response, samples.mode.response]) {
+    remote.state.mockImplementation(async () => SelfStateSchema.parse(sample));
+    await store.refreshMode();
+    mockMove.mockClear();
+    await store.refreshMode();
+    expect(mockMove.mock.calls.map(([{ to }]) => to)).toEqual([]);
+  }
+  store.stop();
+});
+
+test('P36 continue sends server order and cleared notes while retaining unfinished slots', async () => {
+  const remote = api();
+  remote.put.mockResolvedValue(samples.morning.response);
+  const store = new SelfStore('order', disk, remote);
+  await store.ready;
+  await store.replace(start('day', ['sq', 'bp', 'row'], Date.now(), []));
+  for (const i of [0, 1]) await store.act({ type: 'set', i, j: 0, values: { reps: 5 } });
+  await store.act({ type: 'note', i: 0, note: 'old' });
+  await store.act({ type: 'note', i: 2, note: 'local' });
+  await store.act({ type: 'addSet', i: 0 });
+  await store.act({ type: 'set', i: 0, j: 1, values: { reps: null } });
+  await store.complete();
+  await store.flush();
+  const wire = toWire(store.snapshot().workouts.day);
+  wire.exercises[0].note = null;
+  wire.exercises.reverse();
+  remote.workouts.mockResolvedValue({ workouts: [{ ...wire, id: 'day', revision: 21, sync_seq: 9 }], next: 9, has_more: false });
+  await store.pull();
+  await store.continue('day');
+  await store.flush();
+  store.stop();
+  expect(remote.put.mock.calls.at(-1)?.[1].exercises).toEqual(wire.exercises);
+  const moves = store.snapshot().active!.exercises;
+  expect(moves[1].sets.map(r => r.reps)).toEqual([5, null]);
+  expect(moves[2].note).toBe('local');
+});
+
+test('P34 folding a continued workout still allows undo after restart, a new check expires it', async () => {
+  let store = new SelfStore('fold', disk, api());
+  await store.ready;
+  await store.replace(start('b', ['sq'], Date.now(), []));
+  await store.act({ type: 'set', i: 0, j: 0, values: { reps: 4 } });
+  await store.complete();
+  await store.flush();
+  await store.replace(start('a', ['row'], Date.now(), []));
+  await store.act({ type: 'set', i: 0, j: 0, values: { weight_kg: 99 } });
+  const change = (await store.switchWorkout('b'))!;
+  await store.expand('b');
+  store.stop();
+  store = new SelfStore('fold', disk, api());
+  await store.ready;
+  expect(await store.undoSwitch(change.next.id)).toBe(true);
+  expect(store.snapshot().active?.exercises[0].sets[0].weight_kg).toBe(99);
+  expect(store.snapshot().deleted.a).toBeUndefined();
+  await store.continue('b');
+  const toggle = { type: 'check', i: 0, j: 0, seconds: null } as const;
+  await store.act(toggle);
+  await store.act(toggle);
+  await store.act(toggle);
+  expect(await store.undoSwitch('b')).toBe(false);
+  expect(store.snapshot().active?.id).toBe('b');
+  store.stop();
+});
+
+test.each([false, true])('P37 switching back after a 409 beats the highest revision on cold read, active write fails=%s', async fail => {
+  const remote = api();
+  const store = new SelfStore('rebase', disk, remote);
+  await store.ready;
+  await store.pull();
+  await store.continue(w.id, Date.parse(w.started_at));
+  await store.act({ type: 'check', i: 0, j: 0, seconds: null });
+  await store.act({ type: 'set', i: 0, j: 0, values: { weight_kg: 99 } });
+  const change = (await store.switchWorkout(start('other', ['sq'], Date.now(), [])))!;
+  remote.put.mockRejectedValueOnce({ status: 409, envelope: { current: { ...samples.evening.response, revision: 33 } } });
+  if (fail) mockMove.mockImplementationOnce(({ from, to }) => fs.rename(from, to)).mockRejectedValueOnce(Error('full'));
+  await store.flush();
+  expect(store.snapshot().workouts[w.id].revision).toBe(33);
+  await store.undoSwitch(change.next.id);
+  store.stop();
+  const cold = new SelfStore('rebase', disk, remote);
+  await cold.ready;
+  cold.stop();
+  expect(cold.snapshot().active?.revision).toBe(34);
+  expect(cold.snapshot().active?.exercises[0].sets[0].weight_kg).toBe(99);
+  expect(cold.snapshot().pending[w.id].acked).toBe(33);
+});
+
+test('P35 interrupted undo carries the prior continuation draft through abandon and restart', async () => {
+  const store = new SelfStore('restore', disk, api());
+  await store.ready;
+  await store.replace(start('day', ['sq', 'bp'], Date.now(), []));
+  await store.act({ type: 'set', i: 0, j: 0, values: { reps: 4 } });
+  await store.act({ type: 'note', i: 1, note: 'plan' });
+  await store.complete();
+  await store.continue('day');
+  await store.act({ type: 'set', i: 1, j: 0, values: { reps: 2 } });
+  const done = await store.complete();
+  await store.flush();
+  mockMove.mockImplementationOnce(({ from, to }) => fs.rename(from, to)).mockRejectedValueOnce(Error('full'));
+  expect(await done!.undo()).toBe(true);
+  store.stop();
+  const cold = new SelfStore('restore', disk, api());
+  await cold.ready;
+  await cold.discard();
+  cold.stop();
+  const again = new SelfStore('restore', disk, api());
+  await again.ready;
+  await again.continue('day');
+  again.stop();
+  expect(again.snapshot().active?.exercises[1]?.note).toBe('plan');
+});
+
+test.each(['new check', 'reflection', 'another finish'])('completion undo observes %s without relying on object identity', async reason => {
+  const remote = api();
+  const store = new SelfStore('new-check', disk, remote);
+  await store.ready;
+  const latest: Awaited<ReturnType<typeof selfApi.put>> = { ...samples.evening.response, revision: 40 };
+  if (reason === 'new check') latest.exercises = latest.exercises.map(e => ({ ...e, sets: [...e.sets, e.sets[0]] }));
+  if (reason === 'reflection') latest.reflection = { goal: 'new', achieved: null, improve: null };
+  remote.put.mockRejectedValueOnce({ status: 409, envelope: { current: latest } });
+  await store.replace(w);
+  const done = await store.complete();
+  await store.flush();
+  if (reason === 'another finish') {
+    await store.continue(w.id, Date.parse(w.started_at));
+    await store.complete();
+    await store.flush();
+  }
+  expect(await done!.undo()).toBe(reason === 'reflection');
+  if (reason === 'reflection') expect(store.snapshot().active?.reflection?.goal).toBe('new');
+  else expect(store.snapshot().active).toBeNull();
+  store.stop();
+});
+
+test('S1 retry runs missed foreground expiry and incremental refresh', async () => {
+  const remote = api();
+  remote.state.mockResolvedValue(SelfStateSchema.parse(samples.mode.response));
+  const seed = initial();
+  seed.mode = 'self';
+  seed.active = start('old', ['squat'], Date.now() - 86400000, []);
+  const read = jest.fn(async () => seed).mockRejectedValueOnce(Error('busy'));
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const store = new SelfStore('expired', { read, write: async () => {} }, remote);
+  await store.refresh('foreground');
+  const retry = alert.mock.calls.at(-1)?.[2]?.find(b => b.text === t('student.setSync.retry'));
+  await retry?.onPress?.();
+  await store.settled();
+  expect(store.snapshot().active).toBeNull();
+  expect(remote.workouts).toHaveBeenCalledWith(0);
+  store.stop();
+  alert.mockRestore();
+});
+
+test('P37 a late 409 during switch contributes to undo even when the local request changed', async () => {
+  const remote = api();
+  const store = new SelfStore('delayed', disk, remote);
+  await store.ready;
+  await store.pull();
+  await store.continue(w.id, Date.parse(w.started_at));
+  await store.act({ type: 'check', i: 0, j: 0, seconds: null });
+  let reject!: (reason: unknown) => void;
+  const started = new Promise<void>(resolve => {
+    remote.put.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; resolve(); }));
+  });
+  const sending = store.flush();
+  await started;
+  await store.act({ type: 'set', i: 0, j: 0, values: { weight_kg: 99 } });
+  await store.switchWorkout(start('other', [], Date.now(), []));
+  reject({ status: 409, envelope: { current: { ...samples.evening.response, revision: 33 } } });
+  await sending;
+  await store.undoSwitch('other');
+  store.stop();
+  expect(store.snapshot().active?.revision).toBe(34);
+  expect(store.snapshot().active?.exercises[0].sets[0].weight_kg).toBe(99);
+});
+
+test('P37 a failed cursor write cannot lower the revision already learned during a switch', async () => {
+  const remote = api();
+  remote.put.mockResolvedValue(samples.evening.response);
+  const store = new SelfStore('cursor', disk, remote);
+  await store.ready;
+  await store.pull();
+  await store.continue(w.id, Date.parse(w.started_at));
+  await store.act({ type: 'check', i: 0, j: 0, seconds: null });
+  await store.act({ type: 'set', i: 0, j: 0, values: { weight_kg: 99 } });
+  await store.switchWorkout(start('other', [], Date.now(), []));
+  await store.flush();
+  remote.workouts.mockResolvedValue({ workouts: [{ ...samples.evening.response, revision: 33 }], next: 9, has_more: false });
+  mockMove.mockImplementation(async ({ from, to }) => {
+    if (to.endsWith('profile.json')) throw Error('cursor');
+    await fs.rename(from, to);
+  });
+  try {
+    await expect(store.pull()).rejects.toThrow('cursor');
+  } finally {
+    mockMove.mockImplementation(({ from, to }) => fs.rename(from, to));
+  }
+  expect(await store.undoSwitch('other')).toBe(true);
+  store.stop();
+  const cold = new SelfStore('cursor', disk, remote);
+  await cold.ready;
+  cold.stop();
+  expect(cold.snapshot().active?.revision).toBe(34);
+  expect(cold.snapshot().active?.exercises[0].sets[0].weight_kg).toBe(99);
 });

@@ -256,7 +256,7 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
         j === undefined
           ? t('self.workout.removed', [exerciseTitle(catalog, w.exercises[i].exercise_id)])
           : t('self.workout.setDeleted'),
-      undo: () => void store.undoRemoval(result.before, result.i, j === undefined ? undefined : result.j),
+      undo: () => store.undoRemoval(result.before, result.i, j === undefined ? undefined : result.j),
     });
   };
   const historyRows = showHistory ? historyFor(list, showHistory) : [];
@@ -572,7 +572,7 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
               'add',
               (ids) =>
                 void store
-                  .act({ type: 'add', moves: prefill(ids, history(store.snapshot())) }, Date.now(), w)
+                  .act((_, latest) => ({ type: 'add', moves: prefill(ids, history(latest)) }), Date.now(), w)
                   .catch(() => undefined),
             )
           }

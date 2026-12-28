@@ -1,3 +1,4 @@
+import { dismissToast } from '@/design/Toast';
 import { useNativeVisibility } from '@/navigation/student-visibility';
 import { useSelfRoute } from '@/features/self-train/context';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
@@ -13,7 +14,7 @@ const icons: Record<PermissionNoticeKind, ComponentProps<typeof MaterialCommunit
 };
 
 export function PermissionNoticeHost() {
-  useNativeVisibility();
+  useNativeVisibility(dismissToast);
   const route = useSelfRoute();
   const notice = useNotice(state => state.notice);
   const colors = useColors();

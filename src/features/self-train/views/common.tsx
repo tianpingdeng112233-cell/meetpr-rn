@@ -139,7 +139,7 @@ export function progress(w: Workout) {
   const done = sets.filter((s) => s.completed_at).length;
   return { done, all: sets.length, width: `${(100 * done) / Math.max(1, sets.length)}%` as const };
 }
-export type Notice = { message: string; switching?: boolean; undo?: () => void };
+export type Notice = { message: string; switching?: boolean; undo?: () => Promise<boolean> };
 
 export function PageHeader({
   title,

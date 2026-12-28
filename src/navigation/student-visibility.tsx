@@ -26,12 +26,18 @@ export function Modal(props: ModalProps) {
 // Native dialogs outlive React event handlers. Check the live account at presentation.
 let visibleSelf = () => false;
 export const isSelfVisible = () => visibleSelf();
-export function useNativeVisibility() {
+export function useNativeVisibility(dismissToast: () => void) {
   const store = useContext(SelfContext);
   useLayoutEffect(() => {
     visibleSelf = () => !!store && (store.snapshot().choice || store.snapshot().mode === 'self');
-    return () => { visibleSelf = () => false; };
-  }, [store]);
+    const unsubscribe = store?.subscribe((next, previous) => {
+      if (next.mode !== previous.mode || next.choice !== previous.choice) dismissToast();
+    });
+    return () => {
+      unsubscribe?.();
+      visibleSelf = () => false;
+    };
+  }, [store, dismissToast]);
 }
 export function coachAlert(...args: Parameters<typeof Alert.alert>) {
   if (!isSelfVisible()) Alert.alert(...args);

@@ -71,8 +71,8 @@ export function Completion({
   const c = useColors();
   const { catalog, entries } = state;
   const list = trainingHistory(state);
+  const current = list.find((item) => item.id === w.id) ?? w;
   const { nth, sum, moves } = useMemo(() => {
-    const current = list.find((item) => item.id === w.id)!;
     const others = list.filter((item) => item.id !== current.id);
     const prior = others.filter((x) => newest(x, current) > 0);
     const nth = prior.filter((x) => mondayOf(x.workout_date) === mondayOf(current.workout_date)).length + 1;
@@ -100,7 +100,7 @@ export function Completion({
         };
       });
     return { nth, sum, moves };
-  }, [list, w.id, catalog, entries]);
+  }, [list, current, catalog, entries]);
   const avg = sum.average?.toFixed(1);
   const duration = durationMinutes(w);
   const name = titleOf(w, catalog);

@@ -356,18 +356,22 @@ export function foreground(w: Workout, now: number) {
   return complete(w, now, true);
 }
 export function reopen(w: Workout, now: number, draft?: Move[]) {
-  // Remote rows have no local key. Replace checked slots in order and keep unsent blanks.
-  const remaining = new Map(w.exercises.map(e => [e.exercise_id, e]));
-  const moves = (draft ?? []).flatMap(e => {
-    const saved = remaining.get(e.exercise_id);
-    remaining.delete(e.exercise_id);
-    const checked = saved?.sets ?? [];
-    let i = 0;
-    const sets = e.sets.flatMap(row => row.completed_at ? checked[i++] ?? [] : row).concat(checked.slice(i));
-    return sets.length || !e.sets.length ? [{ ...e, note: saved?.note ?? e.note, sets }] : [];
-  });
+  // Keep blank slots local. Fill the practiced slots in server order, including null notes.
+  const moves = [...w.exercises];
+  for (const [index, local] of (draft ?? []).entries()) {
+    const i = moves.findIndex(e => e.exercise_id === local.exercise_id);
+    if (i < 0) {
+      const sets = local.sets.filter(row => !row.completed_at);
+      if (sets.length || !local.sets.length) moves.splice(index, 0, { ...local, sets });
+      continue;
+    }
+    const saved = moves[i];
+    let j = 0;
+    const sets = local.sets.flatMap(row => row.completed_at ? saved.sets[j++] ?? [] : row);
+    moves[i] = { ...saved, sets: sets.concat(saved.sets.slice(j)) };
+  }
   let nextKey = 0;
-  const exercises = moves.concat([...remaining.values()]).map(e => ({ ...e, sets: e.sets.map(row => ({ ...row, key: nextKey++ })) }));
+  const exercises = moves.map(e => ({ ...e, sets: e.sets.map(row => ({ ...row, key: nextKey++ })) }));
   return edit(
     { ...w, exercises, nextKey, original: w, pausedAt: savedEnd(w), finished_at: null, ended_at: null },
     { type: 'resume' },

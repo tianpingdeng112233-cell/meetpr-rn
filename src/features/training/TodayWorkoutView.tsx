@@ -72,7 +72,7 @@ import { plansRepository, planKeys, useDayCompletion, usePlan, usePlanHandoff, c
 import { setKeys, useSetLogs, useUpsertSetLog, useWeightSuggestions } from '@/api/domains/sets';
 import { useSessionStore } from '@/api/session';
 import { Card, Screen, font, radius, spacing, typography, useColors, type Colors } from '@/design';
-import { showToast } from '@/design/Toast';
+import { coachFeedback } from '@/navigation/student-feedback';
 import { E1RMRecorder, buildE1RMSeries, type E1RMHistoryPoint, type LiftFamily } from '@/domain/e1rm';
 import { useStudentTabsStore } from '@/features/student-tabs';
 import { t } from '@/i18n';
@@ -1470,12 +1470,12 @@ export function TodayWorkoutView() {
             if (!latest || !canWriteTrainingDay(latest, original.exercise.plan_day_id)) throw new Error('Selected day is no longer writable');
             const draft = accessoryDraftsRef.current.find(row => row.stableSetId === original.stableSetId) ?? original;
             const attachment = useVideoUploadStore.getState().records[`${studentId}:${draft.stableSetId}`];
-            if (attachment && attachment.status !== 'none') { showToast(t('student.added.hasVideo')); return; }
+            if (attachment && attachment.status !== 'none') { coachFeedback.toast(t('student.added.hasVideo')); return; }
             if (draft.sourceLog) {
               const result = await setSyncQueue.remove({ stableSetId: draft.stableSetId, dayId: draft.exercise.plan_day_id, log: draft.sourceLog },
                 !wholeExercise && draft.kind === 'added' ? 'afterConfirmation' : 'queued');
               if (useSessionStore.getState().user?.id !== studentId) return;
-              if (result === 'syncing') { showToast(t('training.swipeHint.waitForSync')); return; }
+              if (result === 'syncing') { coachFeedback.toast(t('training.swipeHint.waitForSync')); return; }
               if (!wholeExercise && draft.kind === 'added') {
                 await removeRecordedE1RM(draft, draft.sourceLog.id);
                 await removeRecordedE1RM(draft, `local:${draft.stableSetId}`);
@@ -1723,7 +1723,7 @@ export function TodayWorkoutView() {
       {noteRow && binding.data?.bind_request?.status === 'accepted' ? <ExerciseNoteSheet phase={phase} studentId={studentId} coachId={binding.data.bind_request.coach_id}
         reference={{ v: 1, exercise_name: exerciseTitle(resolveExerciseMetadata(noteRow.exercise.exercise_id)), day_date: noteRow.sourceLog?.logged_date ?? today, plan_day_id: noteRow.exercise.plan_day_id, plan_exercise_id: noteRow.kind === 'added' ? null : noteRow.exercise.id, exercise_id: noteRow.exercise.exercise_id }} onClose={() => setNoteRow(null)} /> : null}
       {pickerVisible && editable && planDay ? <StudentExercisePicker planned={planDay.exercises.map(exercise => exercise.exercise_id)} added={liveDrafts.filter(draft => draft.kind === 'added').map(draft => draft.exercise.exercise_id)} onClose={() => setPickerVisible(false)} onSelect={exerciseId => {
-        if (availableLogs.some(log => log.adhoc && log.exercise_id === exerciseId && log.logged_date === today && log.plan_day_id && log.plan_day_id !== planDay.id)) { showToast(t('student.added.dayConflict')); return; }
+        if (availableLogs.some(log => log.adhoc && log.exercise_id === exerciseId && log.logged_date === today && log.plan_day_id && log.plan_day_id !== planDay.id)) { coachFeedback.toast(t('student.added.dayConflict')); return; }
         if (rowsLocked.current) return;
         const draft = addStudentExercise(planDay, exerciseId, liveDrafts);
         if (draft) { setDraftOverrides(current => ({ ...current, [draft.stableSetId]: draft })); void setSyncQueue.saveDraft(draft); setPickerVisible(false); }
