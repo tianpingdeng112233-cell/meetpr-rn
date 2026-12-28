@@ -13,12 +13,13 @@ jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn(), back: jes
 let tree: ReactTestRenderer;
 afterEach(() => { act(() => tree?.unmount()); });
 
-test.each<['self' | 'coached' | null, boolean]>([['self', false], ['coached', true], [null, true]])('help offers coach binding in %s mode: %s', (mode, shown) => {
+test.each<['self' | 'coached' | null, boolean]>([['self', false], ['coached', true], [null, true]])('help offers coach binding and uploads in %s mode: %s', (mode, shown) => {
   const state = { ...initial(), ready: true, choice: false, mode: mode ?? 'coached' };
   const store = mode === null ? null : { subscribe: () => () => {}, snapshot: () => state } as unknown as SelfStore;
   act(() => { tree = create(<SelfContext.Provider value={store}><HelpPage /></SelfContext.Provider>); });
   const texts = tree.root.findAllByType(Text).map(node => String(node.props.children));
   expect(texts.includes(t('compliance.bind.q'))).toBe(shown);
+  expect(texts.includes(t('compliance.video.q'))).toBe(shown);
   expect(texts).toContain(t('compliance.data.q'));
   if (!shown) expect(texts.filter(text => /教练|coach/i.test(text))).toEqual([]);
 });

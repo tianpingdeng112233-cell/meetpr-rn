@@ -9,6 +9,8 @@ import { useSelfRoute } from '@/features/self-train/context';
 import { t } from '@/i18n';
 
 const topics = ['bind', 'video', 'phone', 'data'] as const;
+// Training alone has no coach to connect with, and its videos never leave the gallery.
+const selfTopics = ['phone', 'data'] as const;
 
 export default function HelpPage() {
   const colors = useColors();
@@ -17,7 +19,7 @@ export default function HelpPage() {
   return <ProfilePage title={t('compliance.help')}>
     <SettingsSectionTitle>{t('compliance.faq')}</SettingsSectionTitle>
     <MyProfileGroupCard>
-      {topics.filter(topic => !self || topic !== 'bind').map((topic, index) => <Fragment key={topic}>
+      {(self ? selfTopics : topics).map((topic, index) => <Fragment key={topic}>
         {index > 0 && <MyProfileDivider inset />}
         <View style={{ padding: spacing.base, gap: spacing.xs }}>
           <Text style={{ ...font.body(16, 'semibold'), color: colors.textPrimary }}>{t(`compliance.${topic}.q`)}</Text>
