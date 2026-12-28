@@ -175,13 +175,13 @@ test('training dates PUT sends only changed day wire fields and reads the whole 
 });
 
 test('intro receipt is read across devices and acknowledged with an empty PUT', async () => {
-  jest.mocked(fetch).mockResolvedValueOnce(mockResponse(200, { seen: ['student_date_calendar'] }))
+  jest.mocked(fetch).mockResolvedValueOnce(mockResponse(200, { seen: ['student_update_12'] }))
     .mockResolvedValueOnce(mockResponse(204));
-  await expect(plansRepository.seenIntros()).resolves.toEqual({ seen: ['student_date_calendar'] });
-  await plansRepository.acknowledgeWeekDates();
+  await expect(plansRepository.seenIntros()).resolves.toEqual({ seen: ['student_update_12'] });
+  await plansRepository.acknowledgeUpdate(12);
   expect(String(jest.mocked(fetch).mock.calls[0][0])).toMatch(/\/me\/intros$/);
   const [url, init] = jest.mocked(fetch).mock.calls[1];
-  expect(String(url)).toMatch(/\/me\/intros\/student_date_calendar$/);
+  expect(String(url)).toMatch(/\/me\/intros\/student_update_12$/);
   expect(init?.method).toBe('PUT');
   expect(init?.body).toBeUndefined();
 });

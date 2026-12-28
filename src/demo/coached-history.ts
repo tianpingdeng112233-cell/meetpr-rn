@@ -3,6 +3,7 @@ import type { PlanDetail, PlanExercise } from '@/api/domains/plans';
 import type { SetLog } from '@/api/domains/sets';
 import { EMPTY_VIDEO_UPLOAD } from '@/features/training/video-upload/model';
 import { memoryStorage } from './memory-storage';
+import { isUpdateNotesDemo } from './mode';
 import sample from './coached-sample.json';
 import catalog from './coached-exercises.json';
 
@@ -27,7 +28,7 @@ const older = (k: number): Lift[][] => [
 
 // Day 27 in the approved prototype follows the local gym day.
 export function seedCoachedHistory(plan: PlanDetail, logs: SetLog[], exercises: Exercise[], id: () => string, date: (d: number) => string) {
-  const scene = process.env.EXPO_PUBLIC_DEMO_COACHED_HISTORY;
+  const scene = isUpdateNotesDemo() ? 'normal' : process.env.EXPO_PUBLIC_DEMO_COACHED_HISTORY;
   if (!scene || !scenes.includes(scene)) return;
   exercises.length = logs.length = plan.days.length = 0;
   for (const { name, name_en, category, equipment, pattern, competition } of catalog) {

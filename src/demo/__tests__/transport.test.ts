@@ -313,8 +313,6 @@ test.each(['2026-12-28', '2027-01-02'])('143 demo on %s lets a late athlete catc
       .rejects.toMatchObject({ status: 409 });
     const fresh = await plansRepository.detail(plan.id);
     expect(fresh.days.find(day => day.id === pending[1].id)).toMatchObject({ coach_date: offsetDate(today, -10), shifted_to_date: offsetDate(today, 2) });
-    await plansRepository.acknowledgeWeekDates();
-    expect(await plansRepository.seenIntros()).toEqual({ seen: ['student_date_calendar'] });
     expect(global.fetch).not.toHaveBeenCalled();
   } finally {
     if (flag === undefined) delete process.env.EXPO_PUBLIC_DEMO_WEEK_DATES;
@@ -437,10 +435,28 @@ test.each(['normal', 'active', 'moved', 'double', 'later', 'new', 'noplan', 'unb
       if (scene === 'active' || scene === 'normal') expect(model.days.get('2026-12-27')?.sessions[0]).toMatchObject({
         code: 'W4D4', status: scene === 'active' ? 'active' : 'pending', setCount: 10 });
     }
-    await plansRepository.acknowledgeHistoryPicker();
-    expect((await plansRepository.seenIntros()).seen).toContain('student_history_picker');
   } finally {
     if (before === undefined) delete process.env.EXPO_PUBLIC_DEMO_COACHED_HISTORY;
     else process.env.EXPO_PUBLIC_DEMO_COACHED_HISTORY = before;
+  }
+});
+
+test('144 demo opens as a bound returning student with unread notes and supports numbered receipts', async () => {
+  const original = process.env.EXPO_PUBLIC_DEMO_UPDATE_NOTES;
+  try {
+    process.env.EXPO_PUBLIC_DEMO_UPDATE_NOTES = '1';
+    resetDemoBackend('2026-12-27');
+    await useSessionStore.getState().bootstrap();
+    const student = useSessionStore.getState().user!.id;
+    expect((await bindRepository.mine()).bind_request?.status).toBe('accepted');
+    const history = await setsRepository.range(student, { from: '1970-01-01', to: '2026-12-27', scope: 'all' });
+    expect(history.logs.length).toBeGreaterThan(0);
+    expect(await plansRepository.seenIntros()).toEqual({ seen: [] });
+    await plansRepository.acknowledgeUpdate(1);
+    expect(await plansRepository.seenIntros()).toEqual({ seen: ['student_update_1'] });
+    expect(global.fetch).not.toHaveBeenCalled();
+  } finally {
+    if (original === undefined) delete process.env.EXPO_PUBLIC_DEMO_UPDATE_NOTES;
+    else process.env.EXPO_PUBLIC_DEMO_UPDATE_NOTES = original;
   }
 });

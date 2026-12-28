@@ -69,6 +69,7 @@ type Input = {
   binding?: BindRequest | null;
   handoff: ReturnType<typeof usePlanHandoff>;
   selected?: PlanDetail;
+  detailUnavailable: boolean;
   history?: readonly SetLog[];
   restoredHistory: Promise<RestoredHistory>;
   eligible: boolean;
@@ -89,7 +90,7 @@ function updateReceipts(key: string, active: () => boolean,
   });
 }
 
-export function usePlanNotice({ today, studentId, binding, handoff, selected, history, restoredHistory, eligible }: Input) {
+export function usePlanNotice({ today, studentId, binding, handoff, selected, detailUnavailable, history, restoredHistory, eligible }: Input) {
   const client = useQueryClient();
   const login = useSessionStore(state => state.user);
   const key = login?.role === 'coached_student' && binding?.student_id === studentId && binding.id &&
@@ -195,7 +196,10 @@ export function usePlanNotice({ today, studentId, binding, handoff, selected, hi
     return true;
   }
 
-  const waiting = key && !current && (!snapshot || failed !== snapshot) && !handoff.isError && handoff.data?.source === 'network';
+  // A snapshot can render before the first handoff. While retrying with cached
+  // data, the previous error is still present until the new request settles.
+  const evaluating = handoff.data?.source === 'network' && !detailUnavailable && !current && (!snapshot || failed !== snapshot);
+  const waiting = key && !handoff.isPaused && (handoff.isFetching || (handoff.isSuccess && evaluating));
   const deferIntro = paused || !!notice || !!waiting;
   return { notice, dismiss, accept, trained, deferIntro, pauseAfterIntro: () => setPause(contents ?? 'until-safe') };
 }

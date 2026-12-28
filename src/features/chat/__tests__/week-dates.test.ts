@@ -8,7 +8,7 @@ import { useSessionStore } from '@/api/session';
 import { trainingWeekStrip } from '@/domain/plan/week-strip';
 import { day, plan } from '@/domain/plan/test-fixtures';
 import { setLocaleOverride } from '@/i18n';
-import { WeekDateSession, nextTrainingIntro } from '@/features/training/week-dates';
+import { WeekDateSession } from '@/features/training/week-dates';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
@@ -142,24 +142,6 @@ test('after PUT succeeded, a restart during chat sends the stored text without r
   expect(chatRepository.send).toHaveBeenCalledTimes(1);
 });
 
-const eligible = { safe: true, defer: false, shown: false, canMove: true, returning: false };
-
-test('intro stays hidden when unreadable, remembers acknowledgement locally and retries a failed write on restart', async () => {
-  const get = jest.spyOn(plansRepository, 'seenIntros').mockRejectedValueOnce(new Error('offline'))
-    .mockResolvedValueOnce({ seen: ['student_date_calendar'] }).mockResolvedValue({ seen: [] });
-  const put = jest.spyOn(plansRepository, 'acknowledgeWeekDates').mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined);
-  const session = new WeekDateSession('student', client);
-  expect(await session.introduce(eligible)).toBeUndefined();
-  expect(await session.introduce(eligible)).toBeUndefined();
-  expect(await session.introduce(eligible)).toBe('student_date_calendar');
-  await session.acknowledge();
-  expect(await session.introduce(eligible)).toBeUndefined();
-  const next = new WeekDateSession('student', client);
-  await next.restore();
-  expect(put).toHaveBeenCalledTimes(2);
-  expect(get).toHaveBeenCalledTimes(3);
-});
-
 test('unbound student keeps the successful change and receives a date-only receipt', async () => {
   jest.mocked(chatRepository.open).mockRejectedValue(new ApiError('backend', 'unbound', { status: 403, code: 'CHAT_BIND_REQUIRED' }));
   const session = new WeekDateSession('student', client);
@@ -282,48 +264,6 @@ test.each([false, true])('a CN28 week record resumes with its text and client ID
   if (!saved) expect(plansRepository.updateTrainingDates).toHaveBeenCalledWith('plan', [move]);
   expect(chatRepository.send).toHaveBeenCalledTimes(1);
   expect(chatRepository.send).toHaveBeenCalledWith('chat', 'stored text', 'prior-id');
-});
-
-test('141 introduction priority and safety allow only one per launch', () => {
-  const ready = { safe: true, defer: false, shown: false, canMove: true, returning: true, seen: [] as string[] };
-  expect(nextTrainingIntro(ready)).toBe('student_date_calendar');
-  const second = { ...ready, seen: ['student_date_calendar'] };
-  expect(nextTrainingIntro(second)).toBe('student_history_picker');
-  for (const block of [{ safe: false }, { defer: true }, { shown: true }, { returning: false }, { seen: [...second.seen, 'student_history_picker'] }]) {
-    expect(nextTrainingIntro({ ...second, ...block })).toBeUndefined();
-  }
-});
-
-test('141 history receipt survives old server rejection and retries on restart', async () => {
-  jest.spyOn(plansRepository, 'seenIntros').mockResolvedValue({ seen: ['student_date_calendar'] });
-  const put = jest.spyOn(plansRepository, 'acknowledgeHistoryPicker')
-    .mockRejectedValueOnce(new ApiError('backend', 'unknown', { status: 400 })).mockResolvedValue(undefined);
-  const session = new WeekDateSession('student', client);
-  expect(await session.introduce({ ...eligible, returning: true })).toBe('student_history_picker');
-  await session.acknowledge('student_history_picker');
-  const next = new WeekDateSession('student', client);
-  await next.restore();
-  expect(await next.introduce({ ...eligible, returning: true })).toBeUndefined();
-  expect(put).toHaveBeenCalledTimes(2);
-});
-
-test('141 new student is marked seen even if a plan notice defers the history intro', async () => {
-  const put = jest.spyOn(plansRepository, 'acknowledgeHistoryPicker').mockResolvedValue(undefined);
-  const session = new WeekDateSession('student', client);
-  await session.rememberHistory(false);
-  expect(put).toHaveBeenCalledTimes(1);
-  expect(await session.introduce({ ...eligible, returning: true, canMove: false })).toBeUndefined();
-});
-
-test('fix1 failed first history query neither shows nor acknowledges on a later refresh', async () => {
-  const session = new WeekDateSession('student', client);
-  jest.spyOn(plansRepository, 'seenIntros').mockResolvedValue({ seen: ['student_date_calendar'] });
-  const put = jest.spyOn(plansRepository, 'acknowledgeHistoryPicker').mockResolvedValue(undefined);
-  await session.rememberHistory('failed');
-  await session.rememberHistory(false);
-  expect(await session.introduce({ ...eligible, returning: true, canMove: false })).toBeUndefined();
-  expect(put).not.toHaveBeenCalled();
-  expect(await AsyncStorage.getItem('training.history-picker.v1.student')).toBeNull();
 });
 
 const block = plan([1, 3, 4].map((n, index) => day('p' + index, { week_number: 2, day_of_week: n })),
@@ -464,18 +404,6 @@ test('143 shift preference survives restart for this account only', async () => 
   const other = new WeekDateSession('second', client);
   await other.restore();
   expect(other.state.getState().shiftRest).toBe(false);
-});
-
-test('143 an older local introduction does not suppress the calendar or cause a second card on the same launch', async () => {
-  await AsyncStorage.setItem('training.week-dates.v1.student.intro', 'seen');
-  jest.spyOn(plansRepository, 'seenIntros').mockResolvedValue({ seen: [] });
-  const put = jest.spyOn(plansRepository, 'acknowledgeWeekDates').mockResolvedValue(undefined);
-  const session = new WeekDateSession('student', client);
-  expect(await session.introduce({ ...eligible, returning: true })).toBe('student_date_calendar');
-  await session.acknowledge();
-  expect(put).toHaveBeenCalledTimes(1);
-  expect(await session.introduce({ ...eligible, returning: true, shown: true })).toBeUndefined();
-  expect(await new WeekDateSession('student', client).introduce(eligible)).toBeUndefined();
 });
 
 test('143 restoring the last outstanding adjustments sends just the reset message even across batches', async () => {
