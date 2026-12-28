@@ -1,11 +1,11 @@
 /**
  * All e1RM formula boundaries and product thresholds live here. Values are
- * mirrored from iOS release/1.0 @ 3799f67; eligibility follows 03021ff6.
+ * based on iOS release/1.0 @ 3799f67 and 03021ff6, with the Dec 2026 deadlift limit.
  * Do not duplicate them in UI.
  */
 export const E1RM_POLICY = Object.freeze({
   maximumEligibleReps: 10,
-  maximumEligibleDeadliftReps: 5,
+  maximumEligibleDeadliftReps: 6,
   rollingWindowDays: 28,
   chartWindowDays: 90,
   minimumPRImprovementKg: 0.5,

@@ -47,9 +47,13 @@ async function readSnapshot(storage: SyncStorage, key: string): Promise<SetSyncS
   return stored;
 }
 
-export function readPendingSets(storage: SyncStorage, userId: string) {
+export function readSetSyncSnapshot(storage: SyncStorage, userId: string) {
   const key = setSyncKey(userId);
-  return storageQueue(storage, key).enqueue(async () => (await readSnapshot(storage, key)).pending);
+  return storageQueue(storage, key).enqueue(() => readSnapshot(storage, key));
+}
+
+export async function readPendingSets(storage: SyncStorage, userId: string) {
+  return (await readSetSyncSnapshot(storage, userId)).pending;
 }
 
 /** One durable outbox per account. The existing serial queue owns all sends. */

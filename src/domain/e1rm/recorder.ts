@@ -28,7 +28,7 @@ export class E1RMRecorder {
   private readonly idFactory: E1RMIdFactory;
 
   constructor(
-    private readonly repository: E1RMRepository,
+    private readonly repository: Pick<E1RMRepository, 'fetchHistory' | 'historySnapshot' | 'upsertPoint' | 'recordPR'>,
     { now = () => new Date(), idFactory = createE1RMId, resolveFamily }: E1RMRecorderOptions = {},
   ) {
     this.now = now;

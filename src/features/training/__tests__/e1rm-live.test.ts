@@ -60,7 +60,7 @@ describe('training recorder family wiring', () => {
         exerciseId: SUMO_DEADLIFT_ID,
         setLogId: 'set-1',
         weightKg: 180,
-        reps: 6,
+        reps: 7,
         rpe: 9,
         completed: true,
         failed: false,

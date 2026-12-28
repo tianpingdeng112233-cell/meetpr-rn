@@ -5,7 +5,7 @@ import { studentScope, studentAction } from '@/analytics/student-action';
 import { meetListKey } from '@/api/domains/meet-results';
 import { MeetReminder } from '@/features/meet-results/MeetEntries';
 import { CycleOutlookSheet } from './CycleOutlookSheet';
-import { useCurrentE1RM } from './use-current-e1rm';
+import { loadTrainingHistory, useCurrentE1RM } from './use-current-e1rm';
 import { indexAccessoryWeights } from './accessory-history-weight';
 import { useEffortChoices, historicalEffortChoices } from './effort-preferences';
 import { decodePrescription } from '@/domain/plan/prescription';
@@ -274,9 +274,6 @@ export function TodayWorkoutView() {
   ), [catalogQuery.data, savedWorkout.snapshot?.exercises, workoutProfile]);
   const resolveE1RMFamily = useCallback((exerciseId: string) =>
     resolveExerciseMetadata(exerciseId)?.competitionFamily ?? null, [resolveExerciseMetadata]);
-  const recorder = useMemo(() => new E1RMRecorder(trainingE1RMRepository, {
-    resolveFamily: resolveE1RMFamily,
-  }), [resolveE1RMFamily]);
   const { queue: setSyncQueue, gate: completionGate, restoredHistory, completionIntents, snapshot: syncSnapshot, setCompletionHandler, dayVideos } = useSetSync(studentId);
   const [syncReadyOwner, setSyncReadyOwner] = useState<string | null>(null);
   useEffect(() => { let active = true; void Promise.all([setSyncQueue.ready, completionGate.ready]).then(() => { if (active) setSyncReadyOwner(studentId); }); return () => { active = false; }; }, [studentId, setSyncQueue, completionGate]);
@@ -493,6 +490,20 @@ export function TodayWorkoutView() {
     Boolean(plan) || binding.data?.bind_request?.status === 'accepted',
   );
   const savedHistory = useHistoryCache(studentId, historyQuery.data?.logs, historyOffline(historyQuery));
+  const estimateLogs = historyQuery.data?.logs ?? savedHistory ?? serverLogs;
+  // The recorder and the displayed estimate must compare against the same history.
+  // Only actual new records go through the repository's write methods.
+  const estimatesRepository = useMemo(() => {
+    const historySnapshot = (owner: string) => loadTrainingHistory(owner, estimateLogs, resolveExerciseMetadata);
+    return {
+      historySnapshot,
+      fetchHistory: async (owner: string, exerciseId: string) => resolveE1RMFamily(exerciseId) === 'deadlift'
+        ? (await historySnapshot(owner)).points.filter(point => point.exerciseId === exerciseId)
+        : trainingE1RMRepository.fetchHistory(owner, exerciseId),
+      upsertPoint: trainingE1RMRepository.upsertPoint.bind(trainingE1RMRepository),
+      recordPR: trainingE1RMRepository.recordPR.bind(trainingE1RMRepository),
+    };
+  }, [estimateLogs, resolveExerciseMetadata, resolveE1RMFamily]);
   const pickerHistory = useMemo(() => pickerVisible
     ? overlaySetLogs(historyQuery.data?.logs ?? savedHistory ?? serverLogs ?? [], syncSnapshot) : [],
   [pickerVisible, historyQuery.data?.logs, savedHistory, serverLogs, syncSnapshot]);
@@ -729,7 +740,7 @@ export function TodayWorkoutView() {
     if (!studentId || !planDay) return;
     const key = `${studentId}:${planDay.id}`;
     // One local snapshot covers all competition stances, including lifts absent from this day.
-    void trainingE1RMRepository.historySnapshot(studentId)
+    void estimatesRepository.historySnapshot(studentId)
       .then(({ points }) => {
         if (!loadGeneration.current.isCurrent('e1rm', generation)) return;
         const next: Record<string, number | null> = {};
@@ -748,7 +759,7 @@ export function TodayWorkoutView() {
         // Percentage estimates keep their last successful read for this day.
         setRangeHistory({ studentId, points: [] });
       });
-  }, [planDay, resolveExerciseMetadata, studentId, removalRevision]);
+  }, [planDay, resolveExerciseMetadata, studentId, removalRevision, estimatesRepository]);
 
   const refresh = useCallback(
     async (mode: 'full' | 'volatileOnly' = 'full') => {
@@ -894,7 +905,7 @@ export function TodayWorkoutView() {
     await trainingE1RMRepository.removeSetLog(studentId, setLogId);
     const exerciseId = draft.exercise.exercise_id;
     if (estimateIds.includes(exerciseId)) void estimates.refetch();
-    const history = await trainingE1RMRepository.fetchHistory(studentId, exerciseId);
+    const history = await estimatesRepository.fetchHistory(studentId, exerciseId);
     const metadata = resolveExerciseMetadata(exerciseId);
     const value = metadata ? buildE1RMSeries(history, metadata.competitionFamily).currentKg : null;
     const key = `${studentId}:${draft.exercise.plan_day_id}`;
@@ -1249,8 +1260,11 @@ export function TodayWorkoutView() {
         setEditingPlan(null);
         if (draft.kind !== 'warmup' && !input.failed && completed && weight !== null) {
           const e1rm = await recordTrainingSetE1RM({
-            recorder: input.quickLogDate ? new E1RMRecorder(trainingE1RMRepository, { now: () => localNoon(input.quickLogDate!), resolveFamily: resolveE1RMFamily }) : recorder,
-            repository: trainingE1RMRepository,
+            recorder: new E1RMRecorder(estimatesRepository, {
+              now: input.quickLogDate ? () => localNoon(input.quickLogDate!) : undefined,
+              resolveFamily: resolveE1RMFamily,
+            }),
+            repository: estimatesRepository,
             resolveExerciseMetadata,
             input: {
               studentId,
@@ -1276,7 +1290,7 @@ export function TodayWorkoutView() {
               },
             }));
             // Queued sets already count; this keeps their points once the receipts are pruned.
-            void trainingE1RMRepository.historySnapshot(studentId).then(({ points }) => {
+            void estimatesRepository.historySnapshot(studentId).then(({ points }) => {
               if (useSessionStore.getState().user?.id === studentId) setRangeHistory({ studentId, points });
             }).catch(() => undefined);
           }

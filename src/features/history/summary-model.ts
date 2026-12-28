@@ -207,6 +207,9 @@ export function replayE1RMHistoryPoints(
     )
     .sort((left, right) => new Date(left.logged_at).getTime() - new Date(right.logged_at).getTime() || left.id.localeCompare(right.id));
 
+  // Already chronological and eligible. Keep the trusted record without rebuilding
+  // every rolling window for each prefix of the student's history.
+  let previousBest: number | null = null;
   for (const log of sorted) {
     if (log.weight_kg == null) continue;
     const effectiveRPE = log.coach_rpe ?? log.rpe;
@@ -219,11 +222,9 @@ export function replayE1RMHistoryPoints(
     if (value === null) {
       continue;
     }
-    const trusted = buildE1RMSeries(points, family).records;
-    const previousBest =
-      trusted.length === 0 ? null : Math.max(...trusted.map((point) => point.valueKg));
     const confidence =
       classifyE1RMAnomaly(value, previousBest) === 'normal' ? 'normal' : 'low';
+    if (confidence === 'normal' && (previousBest === null || value > previousBest)) previousBest = value;
     points.push({
       id: `history-${log.id}`,
       studentId: log.student_id,
