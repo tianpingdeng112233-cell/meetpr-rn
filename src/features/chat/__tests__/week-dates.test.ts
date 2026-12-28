@@ -282,6 +282,51 @@ test('143 equal forward shifts of the unfinished suffix use a compact receipt an
     '我调整了训练日期\nW2D1 周三 12/16 → 周一 12/28\n后面的训练一起顺延 12 天', expect.any(String));
 });
 
+test('143 failed retries return to the first page and selection of two merged changes', async () => {
+  const session = new WeekDateSession('student', client);
+  const origin = { monday: '2026-12-14', dayID: 'p1' };
+  const update = jest.mocked(plansRepository.updateTrainingDates).mockRejectedValue(new ApiError('network', 'offline'));
+  await session.change(block, forward, origin);
+  await session.change(session.preview(block)!, [{ ...forward[2], from_date: '2026-12-31', to_date: '2027-01-05' }],
+    { monday: '2026-12-28', dayID: 'p0' });
+  await session.flush();
+  expect(update).toHaveBeenCalledTimes(2);
+  expect(session.preview(block)).toBe(block);
+  expect(session.state.getState().rollback).toMatchObject({ planId: block.id, origin });
+});
+
+test('143 a failed cold submission ignores even a page stored by an older build', async () => {
+  await AsyncStorage.setItem('training.week-dates.v1.student', JSON.stringify([{
+    planId: block.id, coachId: 'coach', clientID: 'old', changes: forward, message: 'stored text',
+    origin: { monday: '2026-12-14', dayID: 'p1' },
+  }]));
+  const session = new WeekDateSession('student', client);
+  const update = jest.mocked(plansRepository.updateTrainingDates).mockRejectedValue(new ApiError('network', 'offline'));
+  await session.restore();
+  await session.flush();
+  expect(update).toHaveBeenCalledTimes(2);
+  expect(session.preview(block)).toBe(block);
+  expect(session.state.getState().rollback).toBeUndefined();
+});
+
+test('143 an earlier chat delivery cannot clear a newer failed move before the screen reads it', async () => {
+  const session = new WeekDateSession('student', client);
+  const origin = { monday: '2026-12-21', dayID: 'd2' };
+  let release!: () => void;
+  jest.mocked(chatRepository.open).mockReturnValueOnce(new Promise(resolve => {
+    release = () => resolve({ conversation: { id: 'chat', other_party: { display_name: 'Sam' } } as Conversation });
+  }));
+  await session.change(original, [move]);
+  await session.beforeLogout(); // Wait for the PUT only, leaving its message in flight.
+  jest.mocked(plansRepository.updateTrainingDates).mockRejectedValue(new ApiError('network', 'offline'));
+  await session.change(original, [{ ...move, from_date: move.to_date, to_date: '2026-12-30' }], origin);
+  await session.beforeLogout();
+  release();
+  await session.flush();
+  expect(session.state.getState().pending).toHaveLength(0);
+  expect(session.state.getState().rollback?.origin).toEqual(origin);
+});
+
 test('143 a one-day shift uses the singular in the English pill and message', async () => {
   setLocaleOverride('en');
   const session = new WeekDateSession('student', client);

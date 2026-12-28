@@ -18,9 +18,11 @@ import { t } from '@/i18n';
 
 const storage = isDemoMode() ? memoryStorage : AsyncStorage;
 
+export type WeekPosition = CalendarPage & { date?: string };
+
 type Adjustment = {
   planId: string;
-  origin?: CalendarPage;
+  origin?: WeekPosition;
   coachId: string | null;
   clientID: string;
   changes: WeekDateChange[];
@@ -35,9 +37,10 @@ type LegacyAdjustment = Omit<Adjustment, 'changes'> & {
 };
 
 function restoreAdjustment(item: LegacyAdjustment | Adjustment): Adjustment {
-  if (!('week' in item)) return item;
+  // Older builds also persisted the page, which belongs only to that visit.
+  if (!('week' in item)) return { ...item, origin: undefined };
   const { week, changes, ...rest } = item;
-  return { ...rest, changes: changes.map(change => ({ ...change, week })) };
+  return { ...rest, origin: undefined, changes: changes.map(change => ({ ...change, week })) };
 }
 
 function summary(plan: PlanDetail, changes: WeekDateChange[], merged: Map<string, WeekDateChange>) {
@@ -75,11 +78,13 @@ type OpenCalendar = {
   detail: PlanDetail;
   source: TrainingWeekCell;
   strip: ReturnType<typeof trainingWeekStrip>;
-  origin: CalendarPage;
+  origin: WeekPosition;
 };
 
+export type WeekDateRollback = { planId: string; clientID: string; origin: WeekPosition; conflict: boolean };
+
 export class WeekDateSession {
-  readonly state = createStore<{ pending: Adjustment[]; undoable?: Adjustment; receipt?: string; shiftRest: boolean; calendar?: OpenCalendar }>(
+  readonly state = createStore<{ pending: Adjustment[]; undoable?: Adjustment; rollback?: WeekDateRollback; receipt?: string; shiftRest: boolean; calendar?: OpenCalendar }>(
     () => ({ pending: [], shiftRest: false }));
   private timer?: ReturnType<typeof setTimeout>;
   private remaining = 0;
@@ -91,7 +96,8 @@ export class WeekDateSession {
     if (calendar || !this.active() || !strip.week || !strip.window || !source || source.status === 'done' ||
         pending.some(item => item !== undoable && !item.saved)) return false;
     this.hold(true);
-    const origin = { monday: strip.week.monday, dayID: strip.selectedDay?.id ?? null };
+    const selected = strip.cells.find(cell => cell.isSelected);
+    const origin = { monday: strip.week.monday, dayID: selected?.day.id ?? null, date: selected?.date };
     this.state.setState({ calendar: { detail, strip, source, origin } });
     return true;
   }
@@ -178,7 +184,7 @@ export class WeekDateSession {
   private persist() {
     if (!this.active()) return Promise.resolve();
     const { pending } = this.state.getState();
-    const json = JSON.stringify(pending);
+    const json = JSON.stringify(pending.map(item => ({ ...item, origin: undefined })));
     return storageQueue(storage, this.key).enqueue(async () => {
       // Retry inside the ordered write, so a delayed failure cannot undo a later confirmation.
       try { await storage.setItem(this.key, json); }
@@ -195,8 +201,8 @@ export class WeekDateSession {
     });
   }
 
-  private async remove(item: Adjustment) {
-    this.state.setState(state => ({ pending: state.pending.filter(entry => entry !== item) }));
+  private async remove(item: Adjustment, rollback?: WeekDateRollback) {
+    this.state.setState(state => ({ pending: state.pending.filter(entry => entry !== item), rollback: rollback ?? state.rollback }));
     await this.persist();
   }
 
@@ -215,7 +221,7 @@ export class WeekDateSession {
     }) }), plan);
   }
 
-  async change(plan: PlanDetail, changes: WeekDateChange[], origin?: CalendarPage) {
+  async change(plan: PlanDetail, changes: WeekDateChange[], origin?: WeekPosition) {
     if (!changes.length || !this.active()) return;
     const previous = this.state.getState().undoable;
     const samePlan = previous?.planId === plan.id;
@@ -230,7 +236,7 @@ export class WeekDateSession {
     if (!days.length) return this.undo();
     const item = { planId: plan.id, origin: base?.origin ?? origin, coachId: plan.coach_id, clientID: base?.clientID ?? createUUID(),
       changes: days, ...summary(plan, days, merged) };
-    this.state.setState(state => ({ pending: [...state.pending.filter(entry => entry !== base), item], undoable: item, receipt: undefined }));
+    this.state.setState(state => ({ pending: [...state.pending.filter(entry => entry !== base), item], undoable: item, receipt: undefined, rollback: undefined }));
     this.remaining = 5000;
     this.hold(false);
     await this.persist();
@@ -286,7 +292,8 @@ export class WeekDateSession {
     } catch (error) {
       if (!this.active()) return;
       const conflict = error instanceof ApiError && error.status === 409;
-      await this.remove(item);
+      const { planId, clientID, origin } = item;
+      await this.remove(item, origin && { planId, clientID, origin, conflict });
       if (conflict) void this.client.invalidateQueries({ queryKey });
       coachFeedback.toast(t(conflict ? 'weekDates.conflict' : 'weekDates.offline'), 'notice');
       return;
