@@ -125,6 +125,21 @@ test.each(['mode', 'account', 'completion'])('gallery save finishing after %s ch
   });
 });
 
+test('opening the rest notification keeps an unsaved recording on its preview', async () => {
+  await withRecording(async ({ store, tree, tap }) => {
+    const deleted = jest.mocked(deleteLocalVideo).mock.calls.length;
+    await act(async () => {
+      await store.openRest(store.snapshot().active!.id);
+      await store.settled();
+    });
+    expect(deleteLocalVideo).toHaveBeenCalledTimes(deleted);
+    jest.mocked(saveReplayVideo).mockResolvedValueOnce('content://media/external/video/media/43');
+    await tap('self.workout.saveVideo');
+    expect(tree.root.findAllByProps({ testID: 'self.workout.saveVideo' })).toHaveLength(0);
+    expect(store.snapshot().active!.exercises[0].sets[0].videoUri).toBe('content://media/external/video/media/43');
+  });
+});
+
 test('warm-up recording keeps only the last successful gallery URI on its own row', async () => {
   await withRecording(async ({ store, tap, record }) => {
     await tap('self.workout.retake');

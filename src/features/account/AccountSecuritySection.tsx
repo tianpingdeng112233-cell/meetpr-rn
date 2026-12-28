@@ -96,9 +96,11 @@ export function ExportDataSheet({ studentId, onClose }: { studentId: string; onC
     const prepareSelf = async () => {
       if (!self) return;
       await self.ready;
-      if (attempt && self.readFailed) await self.retryRead();
-      if (self.readFailed) throw Error('Incomplete self training data');
-      if (self.snapshot().available) await self.pull();
+      if (attempt) await self.retryRead();
+      if (self.unreadable) throw Error('Incomplete self training data');
+      // A damaged file was set aside at startup. Refill from the server, then export what exists.
+      const { available, damaged } = self.snapshot();
+      if (available || damaged) await self.pull();
     };
     void Promise.all([setsRepository.range(studentId, { from: '1970-01-01', to: '9999-12-31', scope: 'all' }), exercisesRepository.list(), prepareSelf()]).then(([{ logs }, { exercises }]) => {
       if (!active || useSessionStore.getState().user?.id !== studentId) return;

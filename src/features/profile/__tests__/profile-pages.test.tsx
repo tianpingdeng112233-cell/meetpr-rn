@@ -579,7 +579,7 @@ test('profile cannot replace an unfinished wizard grant until its withdrawal fla
   expect((await onboardingDraftStorage.read(studentId))?.injuryGrantCreated).toBe(false);
 });
 
-test.each(['unreadable', 'damaged', 'legacy'])('CSV export with %s self training data', async condition => {
+test.each(['unreadable', 'legacy'])('CSV export with %s self training data', async condition => {
   jest.spyOn(setsRepository, 'range').mockResolvedValue({ logs: [] });
   jest.spyOn(exercisesRepository, 'list').mockResolvedValue({ exercises: [] });
   const createFile = jest.spyOn(File.prototype, 'create');
@@ -590,7 +590,7 @@ test.each(['unreadable', 'damaged', 'legacy'])('CSV export with %s self training
     read: async () => {
       if (retry) return recovered;
       if (condition === 'unreadable') throw Error('read failed');
-      return { ...initial(), damaged: condition === 'damaged' };
+      return initial();
     },
     write: async () => {},
   }, undefined, recovered);
@@ -601,13 +601,34 @@ test.each(['unreadable', 'damaged', 'legacy'])('CSV export with %s self training
     if (condition !== 'legacy') {
       expect(createFile).not.toHaveBeenCalled();
       expect(texts()).toContain(t('student.exportDataSheet.copy001'));
-      if (condition === 'damaged') return;
       retry = true;
       await press(t('student.exportDataSheet.copy003'));
     }
     expect(createFile).toHaveBeenCalledTimes(1);
     expect(write).toHaveBeenCalledTimes(1);
     expect(String(write.mock.calls[0][0]).includes('\n')).toBe(condition === 'unreadable');
+  } finally {
+    store.stop();
+  }
+});
+
+test('CSV export after a damaged file waits for the server copy, then works', async () => {
+  jest.spyOn(setsRepository, 'range').mockResolvedValue({ logs: [] });
+  jest.spyOn(exercisesRepository, 'list').mockResolvedValue({ exercises: [] });
+  const createFile = jest.spyOn(File.prototype, 'create');
+  const store = new SelfStore(studentId, {
+    read: async () => ({ ...demoState('regular'), available: false, damaged: true }),
+    write: async () => {},
+  });
+  const pull = jest.spyOn(store, 'pull').mockRejectedValueOnce(Error('offline')).mockResolvedValue(undefined);
+  try {
+    await store.ready;
+    await mount(<SelfContext.Provider value={store}><AccountSecuritySection studentId={studentId} /></SelfContext.Provider>);
+    await press(t('student.accountSecuritySheets.copy002'));
+    expect(createFile).not.toHaveBeenCalled();
+    await press(t('student.exportDataSheet.copy003'));
+    expect(pull).toHaveBeenCalledTimes(2);
+    expect(createFile).toHaveBeenCalledTimes(1);
   } finally {
     store.stop();
   }

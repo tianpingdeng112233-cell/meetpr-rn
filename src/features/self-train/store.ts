@@ -124,7 +124,7 @@ export class SelfStore {
   private timer?: ReturnType<typeof setTimeout>;
   private expiry?: ReturnType<typeof setTimeout>;
   private stopped = false;
-  private unreadable = false;
+  private blocked = false;
   private backoff = 1000;
   private sending?: Promise<void>;
   private pulling?: Promise<void>;
@@ -147,7 +147,7 @@ export class SelfStore {
       s = await this.storage.read();
     } catch {
       // Never publish writes against a partial read, even on a subsequent retry.
-      this.unreadable = true;
+      this.blocked = true;
       this.state.setState({ ...initial(), ready: true }, true);
       if (!this.stopped && this.valid()) {
         Alert.alert(t('student.setSync.unreadable'), undefined, [
@@ -157,7 +157,7 @@ export class SelfStore {
       }
       return;
     }
-    this.unreadable = false;
+    this.blocked = false;
     if (s.damaged) Alert.alert(t('student.setSync.unreadable'));
     this.state.setState({ ...s, ready: true }, true);
     this.scheduleExpiry(this.snapshot());
@@ -165,6 +165,10 @@ export class SelfStore {
   }
   private alive() {
     return !this.stopped && !this.unreadable && this.valid();
+  }
+  /** The disk could not be read at all. A retry can still recover everything. */
+  get unreadable() {
+    return this.blocked;
   }
   get readFailed() {
     return this.unreadable || !!this.snapshot().damaged;
@@ -552,7 +556,17 @@ export class SelfStore {
         ? finish(before, Date.parse(current.finished_at)) : undefined;
       const recorded = result && 'workout' in result ? result.workout : before;
       const pos = locate(recorded, target);
-      if (!pos) return s;
+      if (!pos) {
+        // Completing drops unchecked rows from the record and keeps them in today's draft.
+        const draft = s.drafts[id];
+        const kept = draft && (sameEdit || !undo) && link({ ...before, exercises: draft.exercises }, target.key);
+        if (!kept || current === s.active) return s;
+        return {
+          ...s,
+          drafts: { ...s.drafts, [id]: { ...draft, exercises: kept.exercises } },
+          undo: sameEdit ? { ...undo, before: link(undo.before, target.key) ?? undo.before } : s.undo,
+        };
+      }
       const row = recorded.exercises[pos.i].sets[pos.j];
       const match = matchedSets(recorded, current).get(row);
       if (!match) return s;

@@ -89,6 +89,38 @@ test('late album link follows a completed set through undo and a cold read, neve
   }
 });
 
+test('late album link reaches an unchecked warm-up kept in the same-day draft, undo and a cold read', async () => {
+  const uri = 'content://media/external/video/media/124';
+  const now = Date.now();
+  const target = { workoutId: 'draft', exerciseId: 'squat', key: 1 };
+  let store = new SelfStore('late-draft', disk, api());
+  const videos = () => store.snapshot().active!.exercises[0].sets.map(row => row.videoUri);
+  try {
+    await store.ready;
+    await store.replace(start('draft', ['squat'], now, []));
+    await store.act({ type: 'set', i: 0, j: 0, values: { reps: 5 } });
+    await store.act({ type: 'addSet', i: 0 });
+    await store.act({ type: 'set', i: 0, j: 1, values: { is_warmup: true, reps: 5 } });
+    await store.act({ type: 'check', i: 0, j: 0, seconds: null }, now);
+    const source = store.snapshot().active!;
+    const result = await store.complete(now);
+    expect(store.snapshot().workouts.draft.exercises[0].sets).toHaveLength(1);
+    const revision = store.snapshot().workouts.draft.revision;
+    expect(await store.attachVideo(target, uri, source)).toBe(true);
+    expect(store.snapshot().workouts.draft.revision).toBe(revision);
+    expect(await result!.undo()).toBe(true);
+    expect(videos()).toEqual([undefined, uri]);
+    await store.complete(now);
+    store.stop();
+    store = new SelfStore('late-draft', disk, api());
+    await store.ready;
+    expect(await store.continue('draft', now + 1000)).toBe(true);
+    expect(videos()).toEqual([undefined, uri]);
+  } finally {
+    store.stop();
+  }
+});
+
 test('gallery links survive cold reads, active and finished 409, undo and continue without crossing the wire', async () => {
   const remote = api();
   const { id } = w;

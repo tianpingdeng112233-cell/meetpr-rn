@@ -57,6 +57,7 @@ type Props = {
   notify: (notice: Notice) => void;
   openPicker: OpenPicker;
   busy: (value: boolean) => void;
+  dismissSignal?: number;
 };
 function NumericField({
   field,
@@ -142,7 +143,7 @@ function Timer({ w }: { w: Workout }) {
     </Label>
   );
 }
-export function Training({ w, collapse, finished, notify, openPicker, busy }: Props) {
+export function Training({ w, collapse, finished, notify, openPicker, busy, dismissSignal = 0 }: Props) {
   const { store, state } = useSelf();
   const { catalog } = state;
   const c = useColors();
@@ -175,6 +176,13 @@ export function Training({ w, collapse, finished, notify, openPicker, busy }: Pr
     select(undefined);
     setInput(undefined);
   };
+  const [lastDismiss, setLastDismiss] = useState(dismissSignal);
+  if (lastDismiss !== dismissSignal) {
+    setLastDismiss(dismissSignal);
+    closePad();
+    setHistory(undefined);
+    ask(false);
+  }
   const pad = (target: ReturnType<typeof rowTarget>, field: Field) => {
     Keyboard.dismiss();
     expand(target.exerciseId);

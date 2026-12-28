@@ -204,7 +204,7 @@ test('P13 remount during a check unlocks the sheet and stale requests cannot res
   expect(del).not.toHaveBeenCalled();
 });
 
-test.each([true, false])('offline binding error offers cached self mode only when available=%s', async available => {
+test.each([[true, true], [true, false], [false, true]])('offline binding error offers self mode when available=%s and used=%s', async (available, used) => {
   useSessionStore.setState({
     user: { id: 'me', role: 'coached_student', phone: null, created_at: '' },
     bootstrapped: true, status: 'authenticated',
@@ -214,7 +214,8 @@ test.each([true, false])('offline binding error offers cached self mode only whe
   jest.spyOn(onboardingRepository, 'get').mockRejectedValue(offline);
   for (const method of ['mode', 'workouts', 'logs', 'catalog'] as const)
     jest.spyOn(selfApi, method).mockRejectedValue(offline);
-  let saved = { ...initial(), available };
+  const days = used ? [{ id: 'day', name: 'Squat', exercise_ids: ['squat'], position: 0 }] : [];
+  let saved = { ...initial(), available, days };
   store = new SelfStore('me', {
     read: async () => saved,
     write: async (_, next) => { saved = next; },
@@ -232,8 +233,8 @@ test.each([true, false])('offline binding error offers cached self mode only whe
     t('student.bindGateView.copy003'), t('student.bindGateView.copy006'),
   ]));
   const back = buttons.filter(b => b.props.label === t('self.mode.nameSelf'));
-  expect(back).toHaveLength(available ? 1 : 0);
-  if (available) {
+  expect(back).toHaveLength(available && used ? 1 : 0);
+  if (available && used) {
     await act(async () => { back[0].props.onPress(); await store.settled(); });
     expect(saved).toMatchObject({ mode: 'self', modePending: true });
   }

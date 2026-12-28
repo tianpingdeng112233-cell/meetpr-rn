@@ -51,7 +51,7 @@ export function SelfRoot({ focused = true }: { focused?: boolean }) {
       store.listenForRest(() => {
         if (!store.snapshot().active) return;
         pick(undefined);
-        // Reset nested workout screens, keeping the workout and the live timer in place.
+        // Close the covering panels only. An unsaved recording must stay on its preview.
         setRestOpen(n => n + 1);
         void resume();
       }),
@@ -154,7 +154,8 @@ export function SelfRoot({ focused = true }: { focused?: boolean }) {
     />
   ) : screen === 'workout' && w ? (
     <Training
-      key={w.id + ':' + restOpen}
+      key={w.id}
+      dismissSignal={restOpen}
       w={w}
       openPicker={openPicker}
       busy={setBusy}
