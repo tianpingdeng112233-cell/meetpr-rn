@@ -123,6 +123,8 @@ test('the video cap and neutral e1RM title are visible in statistics', async () 
   expect(texts()).toContain(t('student.calendar.videoLimit'));
 });
 
+// 原因未知：run 52296967636 上超过 5 秒一次，云端平时 232–554ms（run 52300747608 四份样本）。
+// 放宽只为不拦切包；15 秒再超时就按卡住排查。
 test('an imported day without a plan displays its original sets and supplies the first normal estimate', async () => {
   setLocaleOverride('zh');
   const fixture = importedBaselineFixture();
@@ -143,7 +145,7 @@ test('an imported day without a plan displays its original sets and supplies the
   await tap('calendar-stats');
   const first = Math.max(...points.filter(point => point.origin === 'imported').map(point => point.e1RMKg));
   expect(texts()).toContain(String(Math.round(first * 10) / 10));
-});
+}, 15000);
 
 test('calendar can display a full cycle without constructing legacy history weeks', async () => {
   const legacyWeeks = jest.spyOn(historyModel, 'buildHistoryWeeks');
