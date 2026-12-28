@@ -6,20 +6,20 @@ import { AppButton, font, radius, Screen, spacing, useColors } from '@/design';
 import { FeedbackPressable } from '@/design/FeedbackPressable';
 import { ProgressPageHeader } from '@/features/history/ProgressPageHeader';
 import { MyProfileGroupCard, PreferenceChip } from '@/features/profile/components';
-import { useFeedback } from '@/features/profile/useFeedback';
+import { useFeedback, type FeedbackTopic } from '@/features/profile/useFeedback';
 import { SettingsSectionTitle } from '@/features/settings/SettingsPage';
 import { t } from '@/i18n';
 import { useStudentFeedback } from '@/navigation/student-feedback';
 
-export function FeedbackForm({ onBack, initialMessage, catalog }: {
-  onBack: () => void; initialMessage?: string; catalog?: boolean;
+export function FeedbackForm({ onBack, initialMessage, topic }: {
+  onBack: () => void; initialMessage?: string; topic?: FeedbackTopic;
 }) {
   const colors = useColors();
   const feedback = useStudentFeedback();
   const form = useFeedback(() => {
     onBack();
     feedback.android(t('compliance.sent'), ToastAndroid.LONG);
-  }, initialMessage, catalog);
+  }, initialMessage, topic);
   const pickingRef = useRef(false);
   const [picking, setPicking] = useState(false);
   const remaining = 3 - form.screenshots.length;

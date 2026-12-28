@@ -41,6 +41,6 @@ export function AddExercises({ history, days, planned, added, onClose, onConfirm
         confirmLabel={n => t(n === 1 ? 'student.added.join.one' : 'student.added.join', [n])}
         emptyLabel={t('student.added.choose')} />
     </View>
-    {feedback !== undefined && <FeedbackForm initialMessage={feedback} onBack={() => setFeedback(undefined)} />}
+    {feedback !== undefined && <FeedbackForm topic="catalog" initialMessage={feedback} onBack={() => setFeedback(undefined)} />}
   </Modal>;
 }

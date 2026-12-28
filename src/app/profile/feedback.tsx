@@ -5,6 +5,6 @@ import { t } from '@/i18n';
 export default function FeedbackRoute() {
   const router = useRouter();
   const { missing, from } = useLocalSearchParams<{ missing?: string; from?: string }>();
-  const initialMessage = missing ? t('feedback.missing', [missing]) : from === 'picker' ? '' : undefined;
-  return <FeedbackForm catalog initialMessage={initialMessage} onBack={() => router.back()} />;
+  const topic = missing ? 'catalog' : from === 'picker' ? null : 'usage';
+  return <FeedbackForm topic={topic} initialMessage={missing && t('feedback.missing', [missing])} onBack={() => router.back()} />;
 }

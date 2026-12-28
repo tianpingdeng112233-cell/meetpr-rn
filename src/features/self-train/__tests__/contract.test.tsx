@@ -40,7 +40,7 @@ test('missing exercise opens catalog and submits Android multipart feedback', as
   const sent = jest.fn();
   let form!: ReturnType<typeof useFeedback>, tree!: ReactTestRenderer;
   function Probe() {
-    form = useFeedback(sent, t('feedback.missing', ['Test']), true);
+    form = useFeedback(sent, t('feedback.missing', ['Test']), 'catalog');
     return null;
   }
   const append = jest.spyOn(FormData.prototype, 'append');
@@ -70,13 +70,13 @@ test('missing exercise opens catalog and submits Android multipart feedback', as
 test('picker feedback without missing query waits for a category', async () => {
   let form!: ReturnType<typeof useFeedback>, tree!: ReactTestRenderer;
   function Probe() {
-    form = useFeedback(jest.fn(), '', true);
+    form = useFeedback(jest.fn(), '', null);
     return null;
   }
   await act(async () => {
     tree = create(<Probe />);
   });
-  expect(form.category).toBeUndefined();
+  expect(form.category).toBeNull();
   expect(form.message).toBe('');
   await act(async () => tree.unmount());
 });

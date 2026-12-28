@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { feedbackCategories, submitFeedback } from '@/api/domains/student-feedback';
 
-export function useFeedback(onSent: () => void, initialMessage?: string, catalog = false) {
-  const [category, setCategory] = useState<typeof feedbackCategories[number] | undefined>(
-    initialMessage === undefined ? 'usage' : catalog && initialMessage ? 'catalog' : undefined);
-  const [message, setMessage] = useState(initialMessage?.slice(0, 500) ?? '');
+export type FeedbackTopic = typeof feedbackCategories[number] | null;
+
+/** A null topic waits for the student to choose one. */
+export function useFeedback(onSent: () => void, initialMessage = '', topic: FeedbackTopic = 'usage') {
+  const [category, setCategory] = useState(topic);
+  const [message, setMessage] = useState(initialMessage.slice(0, 500));
   const [screenshots, setScreenshots] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);

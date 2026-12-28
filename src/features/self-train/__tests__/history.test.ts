@@ -223,6 +223,10 @@ test('a sumo pull is only a PR when it beats the deadlift record across stances'
   // "Finish all" ticks both at once, and a backfill lands every set at the end of its day.
   expect(both(205, 205)).toEqual([true, false]);
   expect(both(205, 210)).toEqual([true, true]);
+  // Backfilled sets share the end of their day, so the real tick decides, not the page.
+  const reversed = { ...w, workout_date: '2026-01-02',
+    exercises: [pull('con', 205, '2026-01-05T09:01:00Z'), pull('sumo', 205, '2026-01-05T09:00:00Z')] };
+  expect(reversed.exercises.map(move => brokenPR(move, [before], lifts, [], reversed))).toEqual([false, true]);
   const lowered = { id: 'low', lift: 'deadlift' as const, entry_date: '2026-01-02', weight_kg: 180, recorded_at: '2026-01-02T09:30:00Z' };
   expect(both(195, 190, '2026-01-02T10:00:00Z', [lowered])).toEqual([false, true]);
   expect(records([before], lifts, [], 'deadlift').current).toBe(200);

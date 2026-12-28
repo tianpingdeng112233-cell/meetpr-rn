@@ -6175,5 +6175,6 @@ test('141 missing exercise feedback prefills only the search text and keeps the 
   await act(async () => renderer.root.findByType(ExercisePicker).props.onFeedback('curl $&'));
   expect(renderer.root.findByProps({ accessibilityLabel: t('compliance.description') }).props.value).toBe(t('feedback.missing', ['curl $&']));
   expect(renderer.root.findAllByProps({ label: t('compliance.usage'), selected: true })).toHaveLength(0);
+  expect(renderer.root.findAllByProps({ label: t('self.feedback.catalog'), selected: true }).length).toBeGreaterThan(0);
   expect(renderer.root.findByType(ExercisePicker)).toBeDefined();
 });
