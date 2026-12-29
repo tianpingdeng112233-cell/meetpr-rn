@@ -1,5 +1,5 @@
 import { useEditorSpeed } from '../vbt/useEditorSpeed';
-import type { SpeedHandoff, SpeedSet } from '../vbt/storage';
+import type { Measurement, SpeedSet } from '../vbt/storage';
 import type { VideoBadgeInfo } from '@/features/video-player/types';
 import { TrimMetrics } from './telemetry';
 import { useRef, useState } from 'react';
@@ -20,11 +20,11 @@ import { isTrimSelectionValid } from './trim-selection';
 import { TrimTimeline } from './TrimTimeline';
 import { useTrimSource, warnTrimPreparation } from './useTrimSource';
 
-export function VideoTrimView({ speedSet, badge, uri, onOutcome, context, onConfirm, onProcessingError }: { speedSet?: SpeedSet; badge?: VideoBadgeInfo | null; context?:import('@/analytics/student-action').StudentContext; onConfirm?:()=>void; onProcessingError?:()=>void; uri: string; onOutcome: (outcome: TrimOutcome, speed?: SpeedHandoff) => void }) {
+export function VideoTrimView({ speedSet, badge, uri, onOutcome, context, onConfirm, onProcessingError }: { speedSet?: SpeedSet; badge?: VideoBadgeInfo | null; context?:import('@/analytics/student-action').StudentContext; onConfirm?:()=>void; onProcessingError?:()=>void; uri: string; onOutcome: (outcome: TrimOutcome, speed?: Measurement) => void }) {
   const colors = useColors();
   const { scheme } = useTheme();
   const [metrics] = useState(()=>new TrimMetrics('album',context));
-  const handoff = useRef<SpeedHandoff | undefined>(undefined);
+  const handoff = useRef<Measurement | undefined>(undefined);
   const { session, workingUri, thumbnails, status, playback } = useTrimSource(uri, (outcome,current)=>{
     if (outcome.type==='failed') { metrics.report('failed',current); onProcessingError?.(); }
     if (outcome.type==='cancelled') metrics.report('exit',current);
@@ -58,7 +58,7 @@ export function VideoTrimView({ speedSet, badge, uri, onOutcome, context, onConf
         if (!current.active) throw new Error('Trim cancelled');
         return trimAlbumVideo(workingUri, Math.round(selection.startSeconds * 1000), Math.round(selection.endSeconds * 1000));
       });
-      if (current.active) handoff.current = speed.handoff();
+      if (current.active) handoff.current = speed.measurement;
       current.saved(result);
     } catch (error) {
       if (!current.active) return;

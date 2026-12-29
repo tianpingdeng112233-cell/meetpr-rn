@@ -7,7 +7,8 @@ import { configureVideoUploadChannel } from './failure-notifier';
 import { setCameraTarget, SetVideoCamera, setVideoCameraState } from './SetVideoCamera';
 import { hasVideoDeliveryFailure } from './delivery-failures';
 import { useVideoDeliveryRetry } from './VideoDeliveryRecovery';
-import type { SpeedSet, SpeedHandoff } from '../vbt/storage';
+import { VBT_ENABLED } from '../constants';
+import type { SpeedSet, Measurement } from '../vbt/storage';
 import type { VideoBadgeInfo } from '@/features/video-player/types';
 import type { SetLogUpsertRequest } from '@/api/domains/sets';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
@@ -257,14 +258,14 @@ export function VideoAttachmentControls({
       setChoosing(false);
     }
   };
-  const attach = (video: SelectedVideo, photoSave?: Promise<boolean>, speed?: SpeedHandoff) => {
+  const attach = (video: SelectedVideo, photoSave?: Promise<boolean>, speed?: Measurement) => {
     onActivityChange?.(stableSetId, true);
     setActionErrorMessage(null);
     setIsPreparing(true);
     void offerUploadNotification(configureVideoUploadChannel).catch(() => {});
     const confirmed = delivery.current; delivery.current = null;
     const start = async () => videoUploadManager
-      .attach(identity, { ...video, ...(photoSave && { photoSave }), ...(speed && { speed }) }, () => {
+      .attach(identity, { ...video, ...(photoSave && { photoSave }), ...(speed && { measurement: speed }) }, () => {
         waitingForInput.current = !logCallbacks.current.inputReady;
         return logCallbacks.current.ensureSetLog();
       }, () => logCallbacks.current.inputReady ? logCallbacks.current.buildLogRequest() : undefined, confirmed);
@@ -301,7 +302,7 @@ export function VideoAttachmentControls({
   };
   const localUri = record.localUri ?? record.source?.uri ?? null;
   const playbackId = record.status === 'uploaded' ? record.attachmentId : null;
-  const playable = Boolean(localUri || playbackId || (speedSet && record.speedOriginal));
+  const playable = Boolean(localUri || playbackId);
   const failed = hasVideoDeliveryFailure(record);
   const preparing = isPreparing && empty;
   const percentage = Math.round(record.progress * 100);
@@ -327,14 +328,14 @@ export function VideoAttachmentControls({
         style={{ ...setCameraTarget, justifyContent: 'center', alignItems: 'center' }}>
         <SetVideoCamera compact state={cameraState} />
       </Pressable>}
-      {detailVisible && cameraState !== 'empty' && <TrainingReplay speed={speedSet && { target: speedSet, localVideoId: record.localVideoId, createdAt: record.createdAt }} state={cameraState} record={record} working={working}
+      {detailVisible && cameraState !== 'empty' && <TrainingReplay speed={VBT_ENABLED ? { studentId, stableSetId, localVideoId: record.localVideoId } : undefined} state={cameraState} record={record} working={working}
         localUri={localUri} attachmentId={playbackId} badge={badge} editable={writable}
         busy={selecting || Boolean(recovery)} onClose={closeReplay ?? (() => setLocalReplay(false))}
         onAction={(action, confirmed) => runReplayAction(replayKey, action, async () => {
           if (!canFinishSelection()) return;
           if (action === 'delete') return confirmed && remove(confirmed);
           if (action === 'replace') return choose('library');
-          return retry([{ stableSetId, badge: badge ?? undefined, measurable: Boolean(speedSet) }]);
+          return retry([{ stableSetId, badge: badge ?? undefined }]);
         })} />}
       {writable && recovery}
       {trim}
@@ -363,7 +364,7 @@ export function VideoAttachmentControls({
             <VideoAction icon="image" label={t('student.videoAttachmentV3Controls.copy002')} disabled={!editable || choosing || isPreparing} onPress={() => void choose('library')} />
           </> : <>
             {failed ? <VideoAction compact={compact} icon="refresh" label={t('student.videoAttachmentV3Controls.copy009')} disabled={!editable || choosing || isPreparing}
-              onPress={() => void retry([{ stableSetId, badge: badge ?? undefined, measurable: Boolean(speedSet) }])} /> : null}
+              onPress={() => void retry([{ stableSetId, badge: badge ?? undefined }])} /> : null}
             <VideoAction compact={compact && failed} icon="image"
               label={t('student.videoAttachmentV3Controls.copy004')} disabled={!editable || choosing || isPreparing} onPress={() => void choose('library')} />
             <VideoAction compact={compact && failed} icon="trash-can-outline" label={t('student.videoAttachmentV3Controls.copy005')} disabled={!editable || choosing || isPreparing} onPress={() => void remove()} />
@@ -372,7 +373,7 @@ export function VideoAttachmentControls({
       </View>;
   return (
     <View style={{ backgroundColor: colors.surfaceCard, borderRadius: radius.card, paddingHorizontal: spacing.point14, paddingVertical: spacing.point11, gap: spacing.space2 }}>
-      {playable ? <VideoPlayback localClip={speedSet && record.speedOriginal} allowGalleryExport key={record.createdAt} inline badge={badge} localUri={localUri} attachmentId={playbackId} onClose={() => undefined} /> : null}
+      {playable ? <VideoPlayback allowGalleryExport key={record.createdAt} inline badge={badge} localUri={localUri} attachmentId={playbackId} onClose={() => undefined} /> : null}
       {statusRow}
       {errorMessage ? <Text style={{ ...font.body(fontMetrics.size11, 'medium'), color: colors.danger }}>{errorMessage}</Text> : null}
       {recovery}

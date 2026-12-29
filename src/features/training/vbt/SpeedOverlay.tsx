@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Animated, StyleSheet, Text, View } from 'react-native';
 import Svg, { G, Path } from 'react-native-svg';
 import { font } from '@/design';
@@ -14,9 +14,10 @@ const gold = '#FFB800';
 type Frame = SpeedResult['frames'][number];
 type Rep = SpeedResult['reps'][number];
 
-function paths(points: Frame[], bottom: number, project: (p: Frame) => string) {
+function paths(points: Frame[], bottom: number, time: number, project: (p: Frame) => string) {
   let down = '', up = '', previous = '';
   for (const point of points) {
+    if (point.time > time) continue;
     if (!point.valid) { previous = ''; continue; }
     const xy = project(point);
     if (point.time <= bottom) down += (previous ? 'L' : 'M') + xy;
@@ -52,11 +53,13 @@ export function SpeedGraphics({ aspect, time, result, top, bottom }: {
   const w = Math.min(area.width, area.height * aspect);
   const h = w / aspect;
   // A finished trace stays for a second, even when the next rep starts sooner.
-  const traces = result.reps.filter(r => r.start <= time && time <= r.end + 1);
-  const during = (r: Rep) => result.frames.filter(p => p.time >= r.start && p.time <= Math.min(time, r.end));
-  const rep = traces.at(-1);
-  const points = rep ? during(rep) : [];
-  const point = points.at(-1);
+  const segments = useMemo(() => result.reps.map(rep => ({
+    rep, points: result.frames.filter(p => p.time >= rep.start && p.time <= rep.end),
+  })), [result.reps, result.frames]);
+  const traces = segments.filter(({ rep }) => rep.start <= time && time <= rep.end + 1);
+  const current = traces.at(-1);
+  const rep = current?.rep;
+  const point = current?.points.findLast(p => p.time <= time);
   const live = point?.valid && rep && time >= rep.bottom && time <= rep.top;
   const max = Math.max(.01, ...result.reps.map(r => r.meanSpeed));
   const compact = area.height - top - bottom < 300;
@@ -67,7 +70,7 @@ export function SpeedGraphics({ aspect, time, result, top, bottom }: {
     onLayout={e => setArea(e.nativeEvent.layout)}>
     {rep && w > 0 && <View style={{ width: w, height: h }}>
       <Svg width={w} height={h}>
-        {traces.map(r => <G key={r.start}>{paths(during(r), r.bottom, p => `${p.x * w} ${p.y * h}`)}</G>)}
+        {traces.map(({ rep: r, points }) => <G key={r.start}>{paths(points, r.bottom, time, p => `${p.x * w} ${p.y * h}`)}</G>)}
       </Svg>
       {live && <Text allowFontScaling={false} style={{ position: 'absolute', color: gold, ...font.mono(18, 'bold'),
         left: Math.max(0, Math.min(w - 104, point.x * w + 14)), top: point.y * h - 24,
@@ -82,7 +85,7 @@ export function SpeedGraphics({ aspect, time, result, top, bottom }: {
         </View>
         <Svg width={chartWidth - 20} height={44}>
           <Path d={`M0 42H${chartWidth - 20}`} stroke="#FFFFFF66" />
-          {rep && paths(points, rep.bottom, p => `${(p.time - rep.start) / (rep.end - rep.start) * (chartWidth - 20)} ${42 - Math.min(40, Math.abs(p.velocity) * 32)}`)}
+          {current && rep && paths(current.points, rep.bottom, time, p => `${(p.time - rep.start) / (rep.end - rep.start) * (chartWidth - 20)} ${42 - Math.min(40, Math.abs(p.velocity) * 32)}`)}
         </Svg>
       </View>
       <View style={styles.chart}>

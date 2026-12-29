@@ -9,7 +9,14 @@ import { sampleEngine } from '../sample-engine';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
-jest.mock('react-native-video', () => 'Video');
+const mockSeek = jest.fn<(seconds: number, tolerance: number) => void>();
+jest.mock('react-native-video', () => {
+  const React = jest.requireActual<typeof import('react')>('react');
+  return React.forwardRef(function MockVideo(_props, ref) {
+    React.useImperativeHandle(ref, () => ({ seek: mockSeek }));
+    return null;
+  });
+});
 
 test('waits for the original frame, then cancellation keeps the chosen diameter for the next analysis', async () => {
   let resume!: () => void;
@@ -26,26 +33,35 @@ test('waits for the original frame, then cancellation keeps the chosen diameter 
   });
   try {
     expect(button(t('vbt.measure')).props.disabled).toBe(true);
-    await act(async () => { tree.root.findByType(Video).props.onReadyForDisplay?.(); });
+    mockSeek.mockClear();
+    act(() => {
+      const player = tree.root.findByType(Video);
+      player.props.onLoad?.({ naturalSize: { width: 360, height: 640 } } as never);
+      player.props.onReadyForDisplay?.();
+    });
+    expect(mockSeek).toHaveBeenCalledWith(3, 0);
     expect(button(t('vbt.measure')).props.disabled).toBe(true);
     const video = () => tree.root.findByType(Video).props;
-    const seekDone = (seekTime: number) => act(() => video().onSeek?.({ seekTime, currentTime: seekTime }));
-    seekDone(3);
+    const seekDone = (index = -1) => {
+      const seekTime = Math.round(mockSeek.mock.calls.at(index)![0] * 1000) / 1000;
+      act(() => video().onSeek?.({ seekTime, currentTime: seekTime }));
+    };
+    seekDone();
     expect(button(t('vbt.measure')).props.disabled).toBe(false);
     const slider = () => tree.root.findByProps({ accessibilityRole: 'adjustable' });
     const advance = () => act(() => slider().props.onAccessibilityAction({ nativeEvent: { actionName: 'increment' } }));
     advance();
     act(() => slider().props.onAccessibilityAction({ nativeEvent: { actionName: 'decrement' } }));
     expect(button(t('vbt.measure')).props.disabled).toBe(true);
-    seekDone(3);
+    seekDone();
     expect(button(t('vbt.measure')).props.disabled).toBe(false);
     advance();
     advance();
-    seekDone(3.033);
+    seekDone(-2);
     expect(button(t('vbt.measure')).props.disabled).toBe(true);
     await press(t('vbt.measure'));
     expect(button(t('chat.cancel'))).toBeUndefined();
-    seekDone(3.067);
+    seekDone();
     expect(button(t('vbt.measure')).props.disabled).toBe(false);
     await press(t('vbt.custom'));
     await press(t('vbt.larger'));
@@ -90,28 +106,28 @@ test('repeated drags reach a plate far from the suggested circle', async () => {
   }
 });
 
-test('delivery during analysis sends the result to the current attachment', async () => {
-  let finish!: () => void;
-  const pending = new Promise<void>(resolve => { finish = resolve; });
-  const engine = sampleEngine('normal', () => pending);
-  const beforeDelivery = jest.fn();
-  const afterDelivery = jest.fn();
-  const screen = (measured: () => void) => <PlateSelector engine={engine}
-    clip={{ uri: 'file:///original', startSeconds: 2, endSeconds: 27 }}
-    target={{ studentId: 'one', stableSetId: 'two', exerciseId: 'three', lift: 'squat', ordinal: 1 }}
-    badge={{ reps: 3 }} dismiss={() => {}} measured={measured} />;
+test.each([2.01, 3, 4])('suggestion and scrubbing stay on a displayable frame before %s seconds', async endSeconds => {
   let tree!: ReactTestRenderer;
-  await act(async () => { tree = create(screen(beforeDelivery)); });
+  mockSeek.mockClear();
+  await act(async () => {
+    tree = create(<PlateSelector engine={sampleEngine()} clip={{ uri: 'file:///original', startSeconds: 2, endSeconds }}
+      target={{ studentId: 'one', stableSetId: 'two', exerciseId: 'three', lift: 'squat', ordinal: 1 }}
+      badge={{ reps: 3 }} dismiss={() => {}} measured={() => {}} />);
+  });
   try {
-    const video = tree.root.findByType(Video);
+    const player = tree.root.findByType(Video);
     act(() => {
-      video.props.onReadyForDisplay?.();
-      video.props.onSeek?.({ seekTime: 3, currentTime: 3 });
+      player.props.onLoad?.({ naturalSize: { width: 360, height: 640 } } as never);
+      player.props.onReadyForDisplay?.();
     });
-    act(() => tree.root.findAllByType(FeedbackPressable).find(n => n.props.accessibilityLabel === t('vbt.measure'))!.props.onPress());
-    act(() => tree.update(screen(afterDelivery)));
-    await act(async () => { finish(); });
-    expect(beforeDelivery).not.toHaveBeenCalled();
-    expect(afterDelivery).toHaveBeenCalledTimes(1);
-  } finally { await act(async () => tree.unmount()); }
+    expect(mockSeek.mock.calls[0][0]).toBeLessThan(endSeconds);
+    const slider = tree.root.findByProps({ accessibilityRole: 'adjustable' });
+    act(() => slider.props.onLayout({ nativeEvent: { layout: { width: 100 } } }));
+    act(() => slider.props.onResponderGrant({ nativeEvent: { locationX: 100 } }));
+    const seekTime = mockSeek.mock.calls.at(-1)![0];
+    expect(seekTime).toBeCloseTo(endSeconds === 2.01 ? 2 : endSeconds - 1 / 30, 5);
+    expect(slider.props.accessibilityValue.max).toBe(seekTime);
+    act(() => player.props.onSeek?.({ seekTime, currentTime: seekTime }));
+    expect(tree.root.findAllByType(FeedbackPressable).find(n => n.props.accessibilityLabel === t('vbt.measure'))!.props.disabled).toBe(false);
+  } finally { act(() => tree.unmount()); }
 });

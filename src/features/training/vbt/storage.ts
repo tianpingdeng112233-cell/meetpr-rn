@@ -1,6 +1,7 @@
 import { File, Paths } from 'expo-file-system';
+import { requireNativeModule } from 'expo-modules-core';
 import { z } from 'zod';
-import { circleSchema, resultSchema, type Clip } from './engine';
+import { circleSchema, resultSchema } from './engine';
 
 const measurementSchema = z.object({
   result: resultSchema, circle: circleSchema, diameterM: z.number().positive(),
@@ -14,8 +15,7 @@ const storedSchema = measurementSchema.extend({
 export type Measurement = z.infer<typeof measurementSchema>;
 export type SpeedTarget = Pick<z.infer<typeof storedSchema>, 'stableSetId' | 'studentId' | 'attachmentId' | 'localVideoId'>;
 export type SpeedSet = Omit<SpeedTarget, 'attachmentId' | 'localVideoId'> & Pick<Measurement, 'exerciseId' | 'ordinal' | 'lift'>;
-export type ReplaySpeed = { target: SpeedSet; localVideoId?: string; createdAt: number };
-export type SpeedHandoff = { original: Clip; measurement?: Measurement };
+export type ReplaySpeed = Omit<SpeedTarget, 'attachmentId'>;
 
 // One file per set, outside both the upload queue and its media sweep.
 // A pending measurement belongs to its set. Once delivered, also match the exact attachment.
@@ -32,11 +32,28 @@ export function onSpeedSaved(listener: (target: SpeedTarget) => void) {
   return () => { listeners.delete(listener); };
 }
 
+// Only work on the same recording slot shares a queue. Reads used for playback stay independent.
+const writes = new Map<string, Promise<void>>();
+function enqueue(target: SpeedTarget, work: (isLatest: () => boolean) => Promise<void> | void) {
+  const key = resultFile(target).uri;
+  const previous = writes.get(key) ?? Promise.resolve();
+  const isLatest = (): boolean => writes.get(key) === next;
+  const next: Promise<void> = previous.catch(() => {}).then(() => work(isLatest))
+    .finally(() => { if (isLatest()) writes.delete(key); });
+  writes.set(key, next);
+  return next;
+}
+
 export function saveSpeed(target: SpeedTarget, measurement: Measurement) {
+  return enqueue(target, () => writeSpeed(target, measurement));
+}
+
+async function writeSpeed(target: SpeedTarget, measurement: Measurement) {
   const record = storedSchema.parse({ ...measurement, ...target, version: 1 });
   const text = JSON.stringify(record);
-  resultFile(target, spare).write(text);
-  resultFile(target).write(text);
+  const video = requireNativeModule<{ writeSpeedResult(uri: string, text: string): Promise<void> }>('TrainingVideo');
+  await video.writeSpeedResult(resultFile(target, spare).uri, text);
+  await video.writeSpeedResult(resultFile(target).uri, text);
   listeners.forEach(listener => listener(target));
 }
 
@@ -66,20 +83,19 @@ export async function readSpeed(target: SpeedTarget) {
 
 export async function bindSpeedAttachment(target: SpeedTarget, attachmentId: string, signal?: AbortSignal, stillDelivered = () => true) {
   const canBind = () => !signal?.aborted && stillDelivered();
-  if (!canBind()) return;
-  // A replay can save a newer result for the very same video during the read.
-  let superseded = false;
-  const unsubscribe = onSpeedSaved(saved => {
-    if (saved.studentId === target.studentId && saved.stableSetId === target.stableSetId) superseded = true;
-  });
-  try {
+  return enqueue(target, async isLatest => {
+    if (!canBind()) return;
     const pending = await readSpeed(target);
-    if (pending && !pending.attachmentId && !superseded && canBind()) saveSpeed({ ...target, attachmentId }, pending);
-  } finally { unsubscribe(); }
+    // A replacement queued during the read wins even before its write starts.
+    if (pending && !pending.attachmentId && isLatest() && canBind())
+      await writeSpeed({ ...target, attachmentId }, pending);
+  });
 }
 
-/** Only an explicit replacement or removal retires a measurement, never the media sweep. */
+/** Only an explicit replacement retires a measurement, never the media sweep. */
 export function forgetSpeed(target: SpeedTarget) {
-  // The spare goes first, so an interrupted removal cannot bring it back.
-  for (const file of [resultFile(target, spare), resultFile(target)]) if (file.exists) file.delete();
+  return enqueue(target, () => {
+    // The spare goes first, so an interrupted removal cannot bring it back.
+    for (const file of [resultFile(target, spare), resultFile(target)]) if (file.exists) file.delete();
+  });
 }

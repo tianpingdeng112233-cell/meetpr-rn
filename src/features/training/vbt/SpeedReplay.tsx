@@ -20,7 +20,6 @@ import type { Measurement } from './storage';
 
 type Props = {
   /** Null when the video cannot be fetched. The stored result stays reachable. */
-  clip?: import('./engine').Clip;
   uri: string | null; badge: VideoBadgeInfo; measurement: Measurement; onClose: () => void;
   editor?: boolean; readOnly?: boolean; suspended?: boolean; videoId?: string; refreshURL: () => Promise<string>;
   onReview?: () => void; onReviewShown?: () => void;
@@ -30,7 +29,7 @@ export function SpeedReplay(props: Props) {
   return <BadgeCaptureHost handoffOnDismiss><Player {...props} /></BadgeCaptureHost>;
 }
 
-function Player({ clip, uri, badge, measurement, onClose, editor, readOnly, suspended, videoId, refreshURL, onReview, onReviewShown }: Props) {
+function Player({ uri, badge, measurement, onClose, editor, readOnly, suspended, videoId, refreshURL, onReview, onReviewShown }: Props) {
   const [details, setDetails] = useState(false);
   const [failed, setFailed] = useState(!uri);
   const [source, setSource] = useState(uri ?? '');
@@ -38,7 +37,7 @@ function Player({ clip, uri, badge, measurement, onClose, editor, readOnly, susp
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { decoder, dispatch, track, loaded, state, aspect, togglePlayback } = useSetPlayback({
-    source, clip: editor ? measurement : source === clip?.uri ? clip : undefined, precise: true, expanded: true, autoPlay: true, trackStyle: 'replay',
+    source, clip: editor ? measurement : undefined, precise: true, expanded: true, autoPlay: true, trackStyle: 'replay',
     suspended: suspended || details, failed, attempt, onError: () => setFailed(true),
   });
   const retry = async () => {
@@ -51,7 +50,7 @@ function Player({ clip, uri, badge, measurement, onClose, editor, readOnly, susp
   const save = source && <SaveClip editor={editor} uri={source} badge={badge}
     videoId={videoId} refreshURL={refreshURL} pause={() => dispatch({ type: 'pause' })}
     clip={editor ? { uri: source, startSeconds: measurement.startSeconds, endSeconds: measurement.endSeconds }
-      : clip} />;
+      : undefined} />;
   const needsRpe = badge.rpe == null;
   const ended = state.duration > 0 && state.position >= state.duration;
   const reduced = useReducedMotion();
@@ -111,7 +110,7 @@ function Player({ clip, uri, badge, measurement, onClose, editor, readOnly, susp
 
 // Card A exports just the selected range with the existing, unextended badge.
 function SaveClip({ uri, videoId, refreshURL, badge, clip, editor, pause }:
-  Pick<Props, 'badge' | 'clip' | 'editor' | 'videoId' | 'refreshURL'> & { uri: string; pause: () => void }) {
+  Pick<Props, 'badge' | 'editor' | 'videoId' | 'refreshURL'> & { clip?: import('./engine').Clip; uri: string; pause: () => void }) {
   const capture = useBadgeCapture();
   const saving = useRef(false);
   const [status, setStatus] = useState<'idle' | 'busy' | 'saved'>('idle');
@@ -122,8 +121,8 @@ function SaveClip({ uri, videoId, refreshURL, badge, clip, editor, pause }:
     pause();
     const info = { ...badge, reps: null };
     try {
-      if (clip?.uri === uri) await saveSelectedVideo(clip, info, capture);
-      else await saveReplayVideo(uri, info, capture, galleryPermission, refreshURL, videoId, clip);
+      if (clip) await saveSelectedVideo(clip, info, capture);
+      else await saveReplayVideo(uri, info, capture, galleryPermission, refreshURL, videoId);
       setStatus('saved');
     } catch (error) {
       if (!(error instanceof GallerySaveCancelled)) coachFeedback.android(t(error instanceof Error && error.message === 'Photos permission denied'

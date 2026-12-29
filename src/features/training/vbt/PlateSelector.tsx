@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
 import Video, { type VideoRef } from 'react-native-video';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -11,6 +11,10 @@ import { analyse, type AnalysisState, type Clip, type PlateCircle, type SpeedEng
 import type { Measurement, SpeedSet } from './storage';
 
 const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
+
+// The selection end is exclusive. Use the same step as keyboard frame changes.
+const frameStep = 1 / 30;
+const lastFrame = (start: number, end: number) => Math.max(start, end - frameStep);
 
 export function PlateSelector({ engine, clip, target, badge, dismiss, measured }: {
   engine: SpeedEngine; clip: Clip; target: SpeedSet; badge: VideoBadgeInfo;
@@ -27,9 +31,6 @@ export function PlateSelector({ engine, clip, target, badge, dismiss, measured }
   // Android reports seek positions in milliseconds. A previous seek may finish during a drag.
   const frameReady = ready && !!circle && Math.abs(displayedTime - circle.time) < .001;
   const [failed, setFailed] = useState(false);
-  // Upload delivery can change the attachment while analysis is in flight.
-  const onMeasured = useRef(measured);
-  useLayoutEffect(() => { onMeasured.current = measured; }, [measured]);
   const task = useRef<AbortController | null>(null);
   const running = state.page === 'analysing';
   const { uri, startSeconds, endSeconds } = clip;
@@ -37,7 +38,7 @@ export function PlateSelector({ engine, clip, target, badge, dismiss, measured }
     let live = true;
     void engine.suggest(uri).then(suggestion => {
       if (!live) return;
-      const initial = { ...suggestion, time: clamp(suggestion.time, startSeconds, endSeconds) };
+      const initial = { ...suggestion, time: clamp(suggestion.time, startSeconds, lastFrame(startSeconds, endSeconds)) };
       setSeed(initial);
       setCircle(initial);
     }).catch(() => { if (live) setFailed(true); });
@@ -59,7 +60,7 @@ export function PlateSelector({ engine, clip, target, badge, dismiss, measured }
     void analyse(engine, { ...clip, circle, diameterM, expectedReps: badge.reps ?? null, lift: target.lift },
       controller.signal, next => {
         if (next.page !== 'replay') return setState(next);
-        onMeasured.current({ result: next.result, circle, diameterM, startSeconds, endSeconds, measuredAt: Date.now(),
+        measured({ result: next.result, circle, diameterM, startSeconds, endSeconds, measuredAt: Date.now(),
           exerciseId: target.exerciseId, lift: target.lift, ordinal: target.ordinal,
           weightKg: badge.weightKg ?? null, reps: next.result.reps.length });
       });
@@ -149,10 +150,11 @@ function Frame({ clip, seed, circle, update, running, ready, onSeeking, onSeek, 
   };
   const shift = (value: Animated.Value, size: number) =>
     Animated.multiply(zoom, Animated.multiply(Animated.subtract(.5, value), size * scale));
-  const duration = clip.endSeconds - clip.startSeconds;
+  const last = lastFrame(clip.startSeconds, clip.endSeconds);
+  const duration = last - clip.startSeconds;
   const seek = (position: number) => {
     if (!ready || running) return;
-    const time = clamp(position, clip.startSeconds, clip.endSeconds);
+    const time = clamp(position, clip.startSeconds, last);
     if (Math.round(time * 1000) === Math.round(circle.time * 1000)) return;
     onSeeking();
     player.current?.seek(time, 0);
@@ -187,13 +189,13 @@ function Frame({ clip, seed, circle, update, running, ready, onSeeking, onSeek, 
       </Animated.View>
     </View>
     <View accessible accessibilityRole="adjustable" accessibilityLabel={t('training.previewProgress')}
-      accessibilityValue={{ min: clip.startSeconds, max: clip.endSeconds, now: circle.time }}
+      accessibilityValue={{ min: clip.startSeconds, max: last, now: circle.time }}
       accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-      onAccessibilityAction={e => seek(circle.time + (e.nativeEvent.actionName === 'increment' ? 1 : -1) / 30)}
+      onAccessibilityAction={e => seek(circle.time + (e.nativeEvent.actionName === 'increment' ? 1 : -1) * frameStep)}
       onLayout={e => setTrack(e.nativeEvent.layout.width)} onStartShouldSetResponder={() => !running}
       onResponderGrant={scrub} onResponderMove={scrub} style={{ height: 48, justifyContent: 'center', marginHorizontal: 26 }}>
       <View pointerEvents="none" style={{ height: 4, borderRadius: 2, backgroundColor: '#FFFFFF55' }}>
-        <View style={{ width: `${100 * (circle.time - clip.startSeconds) / duration}%`, height: 4, backgroundColor: '#FFB800' }}>
+        <View style={{ width: `${duration ? 100 * (circle.time - clip.startSeconds) / duration : 0}%`, height: 4, backgroundColor: '#FFB800' }}>
           <View style={{ position: 'absolute', top: -8, right: -10, width: 20, height: 20, borderRadius: 10, backgroundColor: 'white' }} />
         </View>
       </View>

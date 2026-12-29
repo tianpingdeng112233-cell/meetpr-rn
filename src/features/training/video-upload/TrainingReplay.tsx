@@ -61,7 +61,7 @@ export function TrainingReplay({ speed, state, record, editable, busy, badge, lo
     <ColorSchemeProvider scheme="dark">
       <StatusBar style="light" />
       <View style={{ flex: 1, backgroundColor: 'black' }}>
-        <ReplayVideo localClip={speed && record.speedOriginal} speed={speed} key={record.createdAt} localUri={localUri} attachmentId={attachmentId} badge={badge}
+        <ReplayVideo speed={speed} key={record.createdAt} localUri={localUri} attachmentId={attachmentId} badge={badge}
           onClose={onClose} suspended={suspended} />
         <View testID="replay-bar" style={{ backgroundColor: replayColors.panel, borderTopColor: '#FFFFFF14', borderTopWidth: StyleSheet.hairlineWidth,
           paddingLeft: 18 + insets.left, paddingRight: 8 + insets.right, paddingTop: 12, paddingBottom: 16 + insets.bottom,
@@ -118,8 +118,8 @@ export function TrainingReplay({ speed, state, record, editable, busy, badge, lo
 }
 
 // Keep the original readable until the decoder closes, even when upload retires it.
-function ReplayVideo({ localUri, suspended, ...props }: { localClip?: VideoUploadRecord['speedOriginal'] } & Pick<Props, 'speed' | 'localUri' | 'attachmentId' | 'badge' | 'onClose'> & TrainingReplayControl) {
-  const original = useRef(localUri ?? props.localClip?.uri);
+function ReplayVideo({ localUri, suspended, ...props }: Pick<Props, 'speed' | 'localUri' | 'attachmentId' | 'badge' | 'onClose'> & TrainingReplayControl) {
+  const original = useRef(localUri);
   useLayoutEffect(() => original.current ? holdLocalVideo(original.current) : undefined, []);
   return <VideoPlayback {...props} localUri={localUri} allowGalleryExport trainingReplay={{ suspended }} />;
 }

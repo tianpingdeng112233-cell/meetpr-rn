@@ -961,7 +961,7 @@ export function TodayWorkoutView() {
   useVideoUploadStore(store => store.attachmentEditRevision);
   const completionVideos = selectedDayID ? dayVideos(selectedDayID, videoContext).map(row => {
     const draft = liveDrafts.find(draft => draft.stableSetId === row.stableSetId || draft.sourceLog?.id === row.upload.setLogId);
-    return { ...row, measurable: Boolean(draft && speedSetFor(draft)), badge: draft ? { exerciseName: exerciseTitle(resolveExerciseMetadata(draft.exercise.exercise_id)),
+    return { ...row, badge: draft ? { exerciseName: exerciseTitle(resolveExerciseMetadata(draft.exercise.exercise_id)),
       setOrdinal: draft.setIndex + 1, weightKg: Number(draft.weightText) || null, reps: Number(draft.repsText) || null, rpe: Number(draft.rpeText) || null } : undefined };
   }) : [];
   const waitingForNetwork = Boolean(selectedDayID && completionGate.awaitingNetwork(selectedDayID));

@@ -1,4 +1,6 @@
 import { VBT_ENABLED } from '../constants';
+import { attachMeasurement, deliverMeasurement } from '../vbt/upload';
+import type { Measurement } from '../vbt/storage';
 import { privacySignal } from '@/api/privacy-requests';
 import { beginDelivery, deliveryEvent } from './telemetry';
 import { studentScope, type StudentContext } from '@/analytics/student-action';
@@ -14,10 +16,7 @@ import { t } from '@/i18n';
 import { hasVideoDeliveryFailure } from './delivery-failures';
 import { SerialTaskQueue } from '../serial-task-queue';
 import { type SetLogUpsertRequest } from '@/api/domains/sets';
-import { deliveredOriginal, originalCopyInProgress, pendingReceipt, recoverOriginals, retainOriginal, retireTranscodedSource, sweepOriginals } from './speed-originals';
-import { bindSpeedAttachment, forgetSpeed, type SpeedHandoff } from '../vbt/storage';
-import { coachFeedback } from '@/navigation/student-feedback';
-import { AppState, ToastAndroid } from 'react-native';
+import { AppState } from 'react-native';
 import { listenForNetwork } from '@/api/network';
 import { AnalyticsEvent, track } from '@/analytics';
 import { ApiError } from '@/api/client';
@@ -32,7 +31,7 @@ import {
   cancelVideoCompression,
   deleteLocalVideo,
   prepareTrainingVideo, prepareLowVideo, FrameRateUnavailable,
-  retainVideoSource, holdLocalVideo,
+  retainVideoSource,
   localVideoSize,
   cleanOrphanVideos,
   VideoNativeError,
@@ -45,7 +44,7 @@ import {
 import {
   RestartPreparedUpload, sessionCannotComplete, partInvalidatesSession, hasAllVideoParts, runPreparedVideoUpload,
 } from './upload-runner';
-import { updateUploadMaintenance, useVideoUploadStore, flushVideoUploads, originalsLoaded, preserveVideoAttachment } from './store';
+import { updateUploadMaintenance, useVideoUploadStore, flushVideoUploads, preserveVideoAttachment } from './store';
 import {
   UploadRetryScheduler,
   type UploadFailure,
@@ -133,8 +132,6 @@ function resume(id: UploadIdentity, networkRestored = false): void {
   if (
     !record ||
     ['none', 'uploaded', 'failed'].includes(record.status) ||
-    // attach starts this upload itself once its own snapshot is durable.
-    (VBT_ENABLED && record.status === 'pending' && record.pendingOriginal && attachments.has(key)) ||
     id.studentId !== activeStudent ||
     jobs.has(key)
   )
@@ -399,10 +396,7 @@ async function run(
       uploadPreparationFinished(sourceUri);
       record = dispatch(id, { type: 'prepared', ...prepared });
       await flushVideoUploads();
-      if (sourceUri !== prepared.localUri) {
-        if (VBT_ENABLED && record.localVideoId) retireTranscodedSource(keyFor(id), sourceUri);
-        else deleteLocalVideo(sourceUri);
-      }
+      if (sourceUri !== prepared.localUri) deleteLocalVideo(sourceUri);
     }
     check();
     const attachmentId = await transfer(id, setLogId, signal);
@@ -411,34 +405,18 @@ async function run(
     const localFileUsable = hasUsableLocalVideo(record) || canRegenerateLow(record);
     const original = record.source?.uri;
     aliasRecordingSource(record.localUri!, attachmentId);
-    if (VBT_ENABLED && record.localVideoId) pendingReceipt(record.localVideoId);
     dispatch(id, { type: 'succeeded', attachmentId });
-    if (!localFileUsable) dispatch(id, { type: 'localCleared', keepOriginal: VBT_ENABLED });
+    if (!localFileUsable) dispatch(id, { type: 'localCleared' });
     notify(id.studentId);
-    try { await flushVideoUploads(); }
-    catch (error) {
-      // Delivery is final. Keep files referenced by the last durable snapshot.
-      if (VBT_ENABLED && record.localVideoId) return;
-      throw error;
-    }
+    await flushVideoUploads();
     if (!localFileUsable) deleteLocalVideo(record.localUri);
     if (original && original !== record.localUri) deleteLocalVideo(original);
     void track(AnalyticsEvent.MediaUpload, {
       stage: 'succeeded',
       context: 'set_log',
     });
-    // Only a durable delivery can bind a result. Never wait for it in the upload job.
-    if (VBT_ENABLED && record.localVideoId) {
-      const { localVideoId } = record;
-      deliveredOriginal(localVideoId);
-      const stillDelivered = () => {
-        const current = recordFor(id);
-        return current?.status === 'uploaded' &&
-          current.localVideoId === localVideoId && current.attachmentId === attachmentId;
-      };
-      void bindSpeedAttachment({ ...id, localVideoId }, attachmentId, signal, stillDelivered)
-        .catch(() => coachFeedback.android(t('vbt.localError'), ToastAndroid.LONG));
-    }
+    if (VBT_ENABLED && record.localVideoId)
+      deliverMeasurement({ ...id, localVideoId: record.localVideoId }, attachmentId, signal, () => recordFor(id));
   } catch (error) {
     if (!job.networkChanged && (signal.aborted || error instanceof UploadCancelledError)) return;
     const record = recordFor(id);
@@ -496,7 +474,6 @@ async function execute(
     await job.done;
   } finally {
     if (jobs.get(key) === job) jobs.delete(key);
-    if (VBT_ENABLED && (recordFor(id)?.status !== 'uploaded' || !recordFor(id)?.localVideoId)) sweepOriginals();
     if (!job.controller.signal.aborted || job.networkChanged) resume(id, job.networkChanged);
   }
 }
@@ -531,9 +508,6 @@ async function removeRecord(id: UploadIdentity, confirmed?: VideoUploadRecord): 
   if (current && !sameVideo(record, current)) return;
   pendingPhotoSaves.delete(keyFor(id));
   dispatch(id, { type: 'remove' });
-  if (VBT_ENABLED && record.localVideoId) {
-    try { forgetSpeed(id); } catch { /* A removed attachment no longer matches a new recording. */ }
-  }
   notify(id.studentId);
   ensureCallbacks.delete(keyFor(id));
   await flushVideoUploads();
@@ -541,24 +515,16 @@ async function removeRecord(id: UploadIdentity, confirmed?: VideoUploadRecord): 
 }
 async function sweep(): Promise<void> {
   const entries = Object.entries(useVideoUploadStore.getState().records);
-  // Only the formal files can put pressure on the ordinary video cache.
-  function uploadUris(row: VideoUploadRecord) {
-    if (!VBT_ENABLED) return removedVideoUris(row);
-    const uris = removedVideoUris({ localUri: row.localUri, source: row.source, lowFile: row.lowFile });
-    if (!row.localVideoId || row.status !== 'uploaded') return uris;
-    // A direct upload may still name the same file as its retained original.
-    // Until the independent index arrives, this ownership is unknown.
-    if (!originalsLoaded()) return [];
-    return uris.filter(uri => uri !== row.speedOriginal?.uri && uri !== row.pendingOriginal?.uri);
-  }
-  const files = entries.map(([key, record]) => {
-    const sizeBytes = uploadUris(record).reduce((sum, uri) => sum + localVideoSize(uri), 0);
-    return {
-      key, sizeBytes, createdAt: record.createdAt,
-      uploaded: record.status === 'uploaded',
-      prepared: record.prepared && (!VBT_ENABLED || !record.localVideoId || sizeBytes > 0),
-    };
-  });
+  const files = entries.map(([key, record]) => ({
+    key,
+    createdAt: record.createdAt,
+    sizeBytes: removedVideoUris(record).reduce(
+      (sum, uri) => sum + localVideoSize(uri),
+      0,
+    ),
+    uploaded: record.status === 'uploaded',
+    prepared: record.prepared,
+  }));
   for (const key of localRetentionRemovals(files, Date.now())) {
     const separator = key.indexOf(':');
     const id = {
@@ -568,8 +534,8 @@ async function sweep(): Promise<void> {
     const record = recordFor(id);
     // Delivered files need no cancellation. Do not yield between eligibility and deletion.
     if (!record || record.status !== 'uploaded') continue;
-    uploadUris(record).forEach(deleteLocalVideo);
-    dispatch(id, { type: 'localCleared', keepOriginal: VBT_ENABLED });
+    removedVideoUris(record).forEach(deleteLocalVideo);
+    dispatch(id, { type: 'localCleared' });
   }
   await flushVideoUploads();
 }
@@ -593,7 +559,7 @@ export const videoUploadManager = {
     if (!record || record.status === 'none' || record.status === 'uploaded') return false;
     return requiresNewVideoFile(record);
   },
-  async replaceMissing(id: UploadIdentity, source: SelectedVideo & { speed?: SpeedHandoff }, ensure?: EnsureSetLog): Promise<void> {
+  async replaceMissing(id: UploadIdentity, source: SelectedVideo, ensure?: EnsureSetLog): Promise<void> {
     const record = recordFor(id);
     if (!record || !videoUploadManager.needsReselection(id)) return;
     const setLogId = record.setLogId;
@@ -614,14 +580,13 @@ export const videoUploadManager = {
   },
   attach(
     id: UploadIdentity,
-    selection: SelectedVideo & { photoSave?: Promise<boolean>; speed?: SpeedHandoff },
+    selection: SelectedVideo & { photoSave?: Promise<boolean>; measurement?: Measurement },
     ensure: EnsureSetLog,
     buildLogRequest?: () => SetLogUpsertRequest | undefined,
     confirmed?: ReturnType<typeof beginDelivery> | null,
   ): Promise<void> {
     const key = keyFor(id);
-    const { photoSave, speed: handoff, ...source } = selection;
-    const speed = VBT_ENABLED ? handoff : undefined;
+    const { photoSave, measurement, ...source } = selection;
     const pending = attachments.get(key);
     if (pending?.sourceUri === source.uri) return pending.done;
     const target = buildLogRequest?.();
@@ -637,8 +602,6 @@ export const videoUploadManager = {
     const selectedAt = uploadNow();
     const finishPreparation = beginUploadPreparation(source.uri);
     const releasePicker = holdPickerVideo(source.uri);
-    const separate = !!speed && speed.original.uri !== source.uri;
-    let releaseOriginal = separate ? holdLocalVideo(speed.original.uri) : undefined;
     const done = (async () => {
       const retainedUri = await mutate(id, async () => {
         await useVideoUploadStore.getState().hydrate();
@@ -652,12 +615,9 @@ export const videoUploadManager = {
         const startLow = selectUploadTier({ newVideo: true, now: selectedAt,
           lastWeakAt: useVideoUploadStore.getState().lastWeakAt[id.studentId],
           sentBytes: 0, elapsedMs: 0, remainingBytes: 0 }) === 'low';
-        // The unique retained filename survives preparation and retries, even
-        // if the process dies before the previous measurement is retired.
-        const localVideoId = speed ? retained.uri.split('/').pop() : undefined;
-        // The first durable snapshot must identify the original even before its copy starts.
-        const pendingOriginal = speed && (separate ? speed.original : { ...speed.original, uri: retained.uri, retained: true });
-        dispatch(id, { type: 'attach', delivery, source: retained, localVideoId, pendingOriginal, logRequest, startLow,
+        // Preparation can change the URI. Keep only the unique filename for a measured selection.
+        const localVideoId = VBT_ENABLED && measurement ? retained.uri.split('/').pop() : undefined;
+        dispatch(id, { type: 'attach', delivery, source: retained, logRequest, startLow, ...(localVideoId && { localVideoId }),
           previousAttachmentId: previous?.session ? null : previous?.attachmentId });
         pendingPhotoSaves.delete(key);
         if (photoSave) {
@@ -671,10 +631,8 @@ export const videoUploadManager = {
         ensureCallbacks.set(keyFor(id), ensure);
         await flushVideoUploads();
         if (previous) removedVideoUris(previous).filter(uri => uri !== retained.uri).forEach(deleteLocalVideo);
-        if (pendingOriginal && localVideoId) {
-          retainOriginal({ ...id, localVideoId }, pendingOriginal, retained.uri, speed?.measurement, releaseOriginal);
-          releaseOriginal = undefined;
-        }
+        if (VBT_ENABLED && (measurement || previous))
+          attachMeasurement({ ...id, localVideoId }, measurement, () => recordFor(id));
         return retained.uri;
       });
       void track(AnalyticsEvent.MediaUpload, {
@@ -691,7 +649,6 @@ export const videoUploadManager = {
       if (recordFor(id)?.delivery?.id !== delivery?.id) deliveryEvent({delivery,setLogId:null,attachmentId:null},'failed');
       throw error;
     }).finally(() => {
-      releaseOriginal?.();
       releasePicker(false);
       finishPreparation();
       if (attachments.get(key)?.done === done) attachments.delete(key);
@@ -764,20 +721,14 @@ export const videoUploadManager = {
     void (async () => {
       await useVideoUploadStore.getState().hydrate();
       if (disposed || activeSession !== session) return;
-      // A missing original index is not evidence that its files are orphans.
-      const cleanOrphans = () => {
-        if (disposed || activeSession !== session || jobs.size || attachments.size ||
-            (VBT_ENABLED && originalCopyInProgress())) return;
+      // Retain can be copying a file before its record is published.
+      if (jobs.size === 0 && attachments.size === 0) {
         cleanInterruptedParts();
-        const rows = Object.values(useVideoUploadStore.getState().records);
-        cleanOrphanVideos([
-          ...useVideoUploadStore.getState().protectedUris,
-          ...rows.flatMap(row => VBT_ENABLED && row.pendingOriginal ? [row.pendingOriginal.uri] : []),
-          ...rows.flatMap(removedVideoUris),
-        ]);
-      };
-      if (VBT_ENABLED) recoverOriginals(studentId, cleanOrphans);
-      else cleanOrphans();
+        cleanOrphanVideos(
+          [...useVideoUploadStore.getState().protectedUris,
+            ...Object.values(useVideoUploadStore.getState().records).flatMap(removedVideoUris)],
+        );
+      }
       await sweep();
       const hasFailures = Object.entries(useVideoUploadStore.getState().records).some(([key, r]) =>
         key.startsWith(studentId + ':') && r.status === 'failed');

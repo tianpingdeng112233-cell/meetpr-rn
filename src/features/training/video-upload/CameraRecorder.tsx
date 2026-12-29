@@ -19,7 +19,7 @@ import { AppButton, IconButton, font, radius, spacing, useColors } from '@/desig
 import { BrandSwitch } from '@/design/BrandSwitch';
 import { useTheme } from '@/design/theme';
 import { useEditorSpeed } from '../vbt/useEditorSpeed';
-import type { SpeedSet, SpeedHandoff } from '../vbt/storage';
+import type { SpeedSet, Measurement } from '../vbt/storage';
 import { TrimPlayButton, TrimSurface } from './TrimPlayButton';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { t } from '@/i18n';
@@ -44,7 +44,7 @@ type CameraRecorderProps = {
   getBadge?: () => VideoBadgeInfo | null | undefined;
   onLibrary?: () => void;
   onClose: (albumLinked?: boolean) => void;
-  onUse?: (uri: string, photoSave: Promise<boolean>, speed?: SpeedHandoff) => void;
+  onUse?: (uri: string, photoSave: Promise<boolean>, speed?: Measurement) => void;
   onSavedToAlbum?: (videoUri: string) => Promise<boolean>;
   maxDurationSeconds?: number;
 };
@@ -323,7 +323,7 @@ export function CameraRecorder({
       }
     }
     const output = result?.uri ?? review;
-    const handoff = speed.handoff();
+    const handoff = speed.measurement;
     const photoPermission = saveToPhotos ? requestPhotos() : undefined;
     const photoSave = photoPermission
       ? saveRecordingVideo(output, badgeAtUse, capture, photoPermission, result?.durationMs ?? (selection.sourceDurationSeconds || elapsed) * 1000).then(() => {

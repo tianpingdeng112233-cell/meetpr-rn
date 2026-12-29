@@ -960,25 +960,31 @@ async function measureAlbum() {
     await press(t('vbt.start'));
     await press(t('vbt.ok'));
     const frame = renderer.root.findAllByType(Video).at(-1)!;
+    mockSeek.mockClear();
     act(() => {
+      frame.props.onLoad?.({ naturalSize: { width: 720, height: 1280 } } as never);
       frame.props.onReadyForDisplay?.();
-      frame.props.onSeek?.({ seekTime: 3, currentTime: 3 });
     });
+    expect(mockSeek).toHaveBeenCalledTimes(1);
+    const seekTime = mockSeek.mock.calls[0][0] as number;
+    expect(seekTime).toBeCloseTo(3, 5);
+    act(() => frame.props.onSeek?.({ seekTime, currentTime: seekTime }));
     await press(t('vbt.measure'));
+    expect(engine.mock.calls[0][0]).toMatchObject({ uri, circle: { time: seekTime }, startSeconds: 0, endSeconds: 8 });
     return uri;
   } finally { engine.mockRestore(); }
 }
 
-test('145 album measurement returns to the editor and hands the result and original range to upload', async () => {
-  const uri = await measureAlbum();
+test('145 album measurement returns to the editor and hands only the result to upload', async () => {
+  await measureAlbum();
   await press(t('vbt.done'));
   expect(renderer.root.findAllByProps({ accessibilityLabel: t('vbt.results') }).length).toBeGreaterThan(0);
   expect(videoUploadManager.attach).not.toHaveBeenCalled();
   await press(t('student.videoTrimView.copy003'));
-  expect(jest.mocked(videoUploadManager.attach).mock.calls[0][1]).toMatchObject({
-    uri: 'file:///cache/export.mp4',
-    speed: { original: { uri, startSeconds: 0, endSeconds: 8 }, measurement: { lift: 'squat', reps: 3, weightKg: 80 } },
-  });
+  const selection = jest.mocked(videoUploadManager.attach).mock.calls[0][1];
+  expect(selection.uri).toBe('file:///cache/export.mp4');
+  expect(selection.measurement).toMatchObject({ startSeconds: 0, endSeconds: 8, lift: 'squat', reps: 3, weightKg: 80 });
+  expect(selection.measurement).not.toHaveProperty('uri');
 });
 
 test('145 uploading while the album save trim is pending survives native per-URI exclusion', async () => {
@@ -995,12 +1001,13 @@ test('145 uploading while the album save trim is pending survives native per-URI
   });
   await press(t('vbt.save'));
   expect(galleryUri).toBeDefined();
+  expect(galleryUri).not.toBe(original);
   try {
     await press(t('vbt.done'));
     await press(t('student.videoTrimView.copy003'));
     expect(videoUploadManager.attach).toHaveBeenCalledTimes(1);
     expect(jest.mocked(videoUploadManager.attach).mock.calls[0][1]).toMatchObject({
-      uri: 'file:///cache/upload.mp4', speed: { original: { uri: original } },
+      uri: 'file:///cache/upload.mp4', measurement: { lift: 'squat' },
     });
     expect(mockDeleted).not.toContain(galleryUri);
   } finally { await act(async () => { failExport(); }); }

@@ -16,10 +16,10 @@ import type { Measurement, SpeedSet } from './storage';
 
 type Props = {
   target: SpeedSet; badge: VideoBadgeInfo; clip: Clip; pause: () => void;
-  measurement?: Measurement; onMeasured: (value: Measurement) => void; disabled?: boolean; uploaded?: boolean;
+  measurement?: Measurement; onMeasured: (value: Measurement) => void; disabled?: boolean;
 };
 
-export function SpeedAction({ target, badge, clip, pause, measurement, onMeasured, disabled, uploaded }: Props) {
+export function SpeedAction({ target, badge, clip, pause, measurement, onMeasured, disabled }: Props) {
   const [page, show] = useState<'guide' | 'circle' | 'replay' | null>(null);
   const key = 'training.vbt.skipGuide.v1.' + target.studentId;
   const dismiss = () => show(null);
@@ -44,7 +44,7 @@ export function SpeedAction({ target, badge, clip, pause, measurement, onMeasure
           {page === 'circle' && <PlateSelector engine={speedEngine} target={target} clip={clip} badge={badge}
             dismiss={dismiss} measured={data => {
               onMeasured(data);
-              show(uploaded ? null : 'replay');
+              show('replay');
             }} />}
           {page === 'replay' && measurement && <SpeedReplay editor uri={clip.uri} badge={badge} measurement={measurement}
             refreshURL={async () => clip.uri} onClose={dismiss} />}

@@ -389,7 +389,7 @@ export function AllDayBody({ speedSetFor, warmupEntry, titleRef, keepNoteOpen, s
                   </>}
                   {warmup ? <View style={{ width: spacing.point56 }} /> : writable ? <VideoAttachmentControls speedSet={speedSetFor?.(display)} onReplay={onReplay ? () => onReplay(display) : undefined} context={rowContext(display)} onActivityChange={onVideoActivity} compact studentId={studentId} stableSetId={row.stableSetId} editable
                     badge={badge}
-                    buildLogRequest={() => allDayLogRequest(display)} ensureSetLog={() => ensureSetLog(display)} /> : <CompletedSetVideo cachedVideoId={row.sourceLog?.ready_video_id} speedSet={speedSetFor?.(display)} compact setLogId={row.sourceLog?.id ?? null} stableSetId={row.stableSetId}
+                    buildLogRequest={() => allDayLogRequest(display)} ensureSetLog={() => ensureSetLog(display)} /> : <CompletedSetVideo cachedVideoId={row.sourceLog?.ready_video_id} compact setLogId={row.sourceLog?.id ?? null} stableSetId={row.stableSetId}
                     badge={badge} />}
                   </View>
                   {extendedHint && !active && display.dropHint ? <Text style={{ marginLeft: spacing.xxl, paddingRight: 8, paddingBottom: 6, ...font.body(10), color: colors.goldText }}>{display.dropHint}</Text> : null}

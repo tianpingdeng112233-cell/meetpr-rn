@@ -25,15 +25,13 @@ const mockCapture = jest.fn(async (_tag: number) => mockBitmap);
 const mockBurn = jest.fn(async () => ({ uri: 'file:///cache/badged.mp4' }));
 const mockPermission = jest.fn(async () => ({ granted: true, canAskAgain: false }));
 const mockSave = jest.fn(async (_uri: string): Promise<{ id?: string; uri?: string } | undefined> => undefined);
-const mockDownload = jest.fn<(...args: unknown[]) => Promise<void>>();
+const mockDownload = jest.fn();
 jest.mock('expo-media-library', () => ({ getPermissionsAsync: () => mockPermission(), Asset: { create: (uri: string) => mockSave(uri) } }));
 jest.mock('expo-file-system', () => ({
   Paths: { cache: { uri: 'file:///cache' }, document: { uri: 'file:///documents' } },
   File: class {
     uri: string; constructor(path: string | { uri: string }, name?: string) { this.uri = typeof path === 'string' ? path : path.uri + '/' + name; }
     exists = true;
-    size = 300000;
-    async copy() {}
     delete() {}
     static downloadFileAsync(...args: unknown[]) { return mockDownload(...args); }
   },
@@ -54,7 +52,7 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
-async function openAttachmentAndExport(cleaned: boolean | 'delivered' = false) {
+async function openAttachmentAndExport(cleaned = false) {
   jest.useFakeTimers();
   jest.spyOn(jest.requireMock<typeof import('expo-modules-core')>('expo-modules-core'), 'requireNativeModule')
     .mockReturnValue({ hasCamera: async () => true, trimInfo: mockInfo, captureBadge: mockCapture, burnBadge: mockBurn });
@@ -73,21 +71,13 @@ async function openAttachmentAndExport(cleaned: boolean | 'delivered' = false) {
   await act(async () => { tree = create(<SafeAreaInsetsContext.Provider value={{ top: 24, bottom: 24, left: 0, right: 0 }}>
     <BadgeCaptureHost><VideoAttachmentControls compact editable stableSetId="set" studentId="student"
       ensureSetLog={async () => 'log'} buildLogRequest={() => { throw new Error('unexpected log write'); }}
-      speedSet={cleaned === 'delivered' ? { studentId: 'student', stableSetId: 'set', exerciseId: 'squat', lift: 'squat', ordinal: 1 } : undefined}
       badge={currentSet} /></BadgeCaptureHost>
   </SafeAreaInsetsContext.Provider>); });
   const press = (label: string) => act(async () => {
     tree.root.findAllByType(FeedbackPressable).find(node => node.props.accessibilityLabel === label)!.props.onPress();
   });
   await press(t('student.videoAttachmentV3Controls.copy006'));
-  if (cleaned === 'delivered') {
-    await act(async () => {
-      const store = useVideoUploadStore.getState();
-      store.dispatch('student', 'set', { type: 'speedOriginal', clip: { uri: 'file:///uncut.mp4', startSeconds: 1, endSeconds: 4 } });
-      store.dispatch('student', 'set', { type: 'succeeded', attachmentId: 'attachment' });
-      store.dispatch('student', 'set', { type: 'localCleared', keepOriginal: true });
-    });
-  } else if (cleaned) {
+  if (cleaned) {
     jest.spyOn(uploadsRepository, 'url').mockResolvedValue({ url: 'https://example.test/renewed', expires_in: 900 });
     await act(async () => { useVideoUploadStore.getState().dispatch('student', 'set', { type: 'localCleared' }); });
   }
@@ -133,14 +123,6 @@ test.each(['PERMISSION', 'INSPECT', 'BACKGROUND', 'CAPTURE'] as const)('a replay
   expect(toast).toHaveBeenCalledWith(t(stage === 'PERMISSION' ? 'chat.videoExport.photoPermissionDenied' : 'chat.videoExport.failed'), RN.ToastAndroid.LONG);
 });
 
-test('delivery never switches an open trimmed replay export to the uncut original', async () => {
-  await openAttachmentAndExport('delivered');
-  expect(mockInfo).toHaveBeenCalledWith(source);
-  expect(mockInfo).not.toHaveBeenCalledWith('file:///uncut.mp4');
-  const card = tree.root.findByType(RN.Modal).findAllByType(VideoBadgeCard).find(node => node.props.form === 'export')!;
-  await act(async () => card.parent!.props.onLayout());
-});
-
 test('after cleanup an accepted save downloads the current attachment without switching the player', async () => {
   const { toast } = await openAttachmentAndExport(true);
   expect(uploadsRepository.url).toHaveBeenCalledWith('attachment');
@@ -170,18 +152,6 @@ test.each(['back before capture', 'close during capture'] as const)('%s keeps th
   expect(toast.mock.calls.map(call => call[0])).toEqual([t('chat.videoExport.saved')]);
   expect(mockBurn).toHaveBeenCalledTimes(1);
   expect(mockSave.mock.calls).toEqual([['file:///cache/badged.mp4']]);
-});
-
-test('145 export trims a recovered original when the remote download fails', async () => {
-  const trim = jest.fn(async () => ({ uri: 'file:///cache/selection.mp4' }));
-  jest.spyOn(jest.requireMock<typeof import('expo-modules-core')>('expo-modules-core'), 'requireNativeModule')
-    .mockReturnValue({ trim, trimInfo: mockInfo, burnBadge: mockBurn });
-  mockDownload.mockRejectedValueOnce(new Error('url expired'));
-  await saveReplayVideo('https://example.test/expired', currentSet, async () => mockBitmap, async () => true,
-    async () => source, 'attachment', { uri: source, startSeconds: 2, endSeconds: 6 });
-  expect(trim).toHaveBeenCalledWith(expect.any(String), 2000, 6000);
-  expect(mockInfo).toHaveBeenCalledWith('file:///cache/selection.mp4');
-  expect(mockInfo).not.toHaveBeenCalledWith(source);
 });
 
 test.each(['china', 'global-id', 'global-uri'] as const)('badge export returns the published %s video address', async track => {

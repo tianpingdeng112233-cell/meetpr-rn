@@ -9,7 +9,7 @@ import type { VideoBadgeInfo } from '@/features/video-player/types';
 import { VideoNativeError } from './native-error';
 import { useVideoUploadStore } from './store';
 
-export type RetryVideo = { stableSetId: string; badge?: VideoBadgeInfo; measurable?: boolean };
+export type RetryVideo = { stableSetId: string; badge?: VideoBadgeInfo };
 
 /** Shared by editable sets and read-only history; identity stays with the failed set. */
 export function useVideoDeliveryRetry(studentId: string, callbacks?: {
@@ -64,10 +64,7 @@ export function useVideoDeliveryRetry(studentId: string, callbacks?: {
             const selection = await pickTrainingVideo();
             if (!selection) return;
             if (callbacks?.canReplace && !callbacks.canReplace()) { selection.release(); return; }
-            const { video } = selection;
-            // Zero end: the manager reads the duration from the retained file.
-            const speed = selected.measurable ? { original: { uri: video.uri, startSeconds: 0, endSeconds: 0 } } : undefined;
-            const replacement = videoUploadManager.replaceMissing({ studentId, stableSetId: selected.stableSetId }, speed ? { ...video, speed } : video, callbacks?.ensureSetLog);
+            const replacement = videoUploadManager.replaceMissing({ studentId, stableSetId: selected.stableSetId }, selection.video, callbacks?.ensureSetLog);
             selection.release(false); // attach takes ownership before its first await
             await replacement;
             setMissing(current => current.slice(1));

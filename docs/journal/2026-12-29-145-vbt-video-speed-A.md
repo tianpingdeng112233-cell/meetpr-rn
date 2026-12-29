@@ -284,3 +284,81 @@ David 指示跳过行为 2 及全部热身组验收，保留上轮 409 记录，
 - **Spec**　独立初审也指出索引挂起、拒读后误删孤儿、跨日普通清扫和读中删组。新增 `cold start with a %s original read` 两例，挂起时新件可送达，拒读时不按空索引清孤儿。第一轮复审确认其余修正，指出共用 URI 同一窗口，第二轮定向复审通过。两条 nit 均落实，[已完成组空列表](../../src/features/training/__tests__/all-day-completed-video.test.tsx) 在开关两态预存 deleted 附件的结果，均无摄像机、不请求 URL。
 - **本地验证**　`EXPO_PUBLIC_VBT=0`，开态用例显式开启或传入测速目标。Jest 均用 `--runInBand --silent --no-watchman`。VBT、训练视频、播放器、同步队列与运行时、已完成组、历史日历、聊天、反馈角标、自己练相机、繁体目录 **52 套 791 项通过**。全天一览按 `warm-up|warmup|warm up|145|112 removable|135 on an old day|136 replay` 另 **1 套 29 项通过**，360 项未选。合计 **53 套 820 项通过**，不重复累计单跑。含 manager-attach 的 41 项 145 回归。新增测试用受控 Promise、文件大小、时钟与读写故障推进，无固定睡眠。类型检查 `tsc --noEmit`、本轮 14 个 TS/TSX 文件 ESLint `--max-warnings 0` 均通过。
 - **边界**　关态沿用 HEAD 上传、清扫和同步路径，保留编辑页无底部播放键和自己组回放无倍速两处例外。结论来自代码对照和既有关态回归。原片复制或索引持久化尚未完成时退出，若系统已回收源文件，可能没有当天入口。持续拒读索引时跳过原片回收，待后续启动恢复。容量按留存文件计算，传输中的临时副本可短时增加占用。文件、网络和原生操作用替身。磁盘检查均高于 3 GiB，未跑全量、未编包、未动 adb 或模拟器、未提交、推送或 stash。
+
+## 2026-12-29 第十一轮 · Android 卡 A1，测速只在上传前
+
+在 `feat/145-vbt-a` 的 `714f469a` 工作区续改，基线为父提交 `eddfb177`。本节取代前十轮关于当日补测、测速原片和清扫的结论。依据 [新版 SPEC 行为 18、19、22、28 和验收清单](file:///Users/david/Projects/apps/MeetPR-wt-145-spec/specs/145-vbt-video-speed/SPEC.md) 与 [CARD-A](file:///Users/david/Projects/apps/MeetPR-wt-145-spec/specs/145-vbt-video-speed/CARD-A.md)。本轮只做正式组，开关仍默认关闭。未恢复热身组拍摄，未做卡 B 的详情内容和带数据成片。
+
+### 删除和保留
+
+- 删除 `video-upload/speed-originals.ts`、独立索引、原片及选区登记、复制和重试、时长补读、重启恢复、送达后腾退正式件、测速专用回执重试、500 MiB 排序和延迟孤儿清扫。移除相应故障替身与开态测试。[review4](file:///Users/david/Projects/scratch/2026-12-29-vbt/codex-reports/android-card-a1-review4.log) 的五项阻塞分别依赖延迟清扫、额外占盘、两种原片清理顺序或送达后补测，相关分支均已删除。没有为未发布的旧开态包增加清理或迁移。
+- `local-retention.ts`、`native.ts`、`VideoDeliveryRecovery.tsx`、共享的 `GalleryExportButton.tsx` 均与基线逐字相同。manager 的 start、sweep、重试、删片、转码件清理和送达回执顺序，store 的写入队列，model 的 localCleared 均已恢复。Git 无法写共享 worktree 索引锁，提权请求未获批准，改用 git show 读取基线回填工作区，未暂存。
+- 删除回放的测速按钮、按日期判资格、上传后保存新测量、历史原片选区和切源重裁。编辑会话独自持有片源，上传只携带匹配该 URI 和选区的测量数值。相册导出在编辑时用独立临时输入，完成或失败后释放，上传后用现成回放源直接存。两处都沿用 A1 的现有角标版。
+- [vbt/upload.ts](../../src/features/training/vbt/upload.ts) 将保存和关联排到独立任务。上传源首次落盘后按账号、稳定组 ID、正式副本唯一文件名保存。送达状态派发、回执落盘和原有收尾完成后才发起附件关联，不等待结果读写。读取前后复核当前视频与附件，迟到写入不能覆盖新测量。换成未测视频时清旧结果。测速写入失败提示本机保存失败，正式上传仍按原时序完成。进程在独立任务完成前退出可能丢测速数据。
+- 圈的时间和选区使用原片秒数，分析输出的每次和逐帧时间以选区开头为零。编辑回放给解码器传 cropStart、cropEnd，送达后只传现成 URI，按播放秒数画轨迹、进度和速度。当天优先现有本机文件，正常清扫后用服务端附件。结果不进视频清扫。
+
+### vbt/ 之外相对 eddfb177 的全部差异
+
+含上一轮已提交的差异，共 32 个文件。关态保留第七轮的两项界面例外。下表中的新增测速读写、入口和旧附件核验仅在开态使用。
+
+| 仓根相对路径 | 保留差异与理由 |
+| --- | --- |
+| `PARITY.md` | 更新上传前限定、回放、清理和待验边界。 |
+| `docs/journal/2026-12-29-145-vbt-video-speed-A.md` | 保留历轮记录，在本节列明最新决定和验证。 |
+| `src/features/chat/__tests__/student-conversation-screen.test.tsx` | 保留聊天和教练反馈均可从 1× 切到 1.5× 的回归，等待界面就绪。 |
+| `src/features/training/AllDayBody.tsx` | 向可编辑正式组传测速目标，已完成组传日志里的候选附件号。自加热身行仍为空位。 |
+| `src/features/training/TodayWorkoutView.tsx` | 根据动作库、器械和当天顺位构建测速目标，传至编辑和更换。开态刷新键附带日志附件号以便恢复旧回放。 |
+| `src/features/training/__tests__/all-day-completed-video.test.tsx` | 检验四个入口的本机及远端回放、相对时间、慢读、当天未测、替换冲突、已删除和列表外附件，保留关态对照。 |
+| `src/features/training/__tests__/all-day-view.test.tsx` | 关态继续按组索引排角标，热身同步后仍刷新被异机删除的正式视频。 |
+| `src/features/training/constants.ts` | 明确只有 EXPO_PUBLIC_VBT=1 开启。 |
+| `src/features/training/set-sync/__tests__/queue.test.ts` | 关态旧空重量热身草稿在 ready 和 sendNow 均不额外写盘。 |
+| `src/features/training/video-upload/CameraRecorder.tsx` | 跟训拍后编辑点画面播放，分析读取相机片源，确认时只交接可选结果。自己练沿用原控件。 |
+| `src/features/training/video-upload/CompletedVideoReplay.tsx` | 已完成组和历史两入口传稳定组及匹配的视频身份。列表满时核验旧测速附件。历史日志与缓存冲突且列表不能证实缓存时不套用旧片。 |
+| `src/features/training/video-upload/SetVideoPlayer.tsx` | 去除学员组视频倍速菜单及触摸状态，保留原内嵌高度、关闭和相册导出。 |
+| `src/features/training/video-upload/TrainingReplay.tsx` | 将视频身份传给回放，移除底栏关闭倍速菜单的事件。送达、更换、删除沿用原底栏。 |
+| `src/features/training/video-upload/TrimPlayButton.tsx` | 跟训编辑提供整幅点击面与暂停时的中央播放键。 |
+| `src/features/training/video-upload/VideoAttachmentControls.tsx` | 为相机和相册编辑传目标，上传时传可选结果，点摄像机传当前视频身份。 |
+| `src/features/training/video-upload/VideoPlayback.tsx` | 按账号、组和视频读本机结果并监听同组保存，读完再选择普通或带数据播放器。沿用原取源和重试。 |
+| `src/features/training/video-upload/VideoTrimView.tsx` | 相册编辑点画面播放，以会话片源分析，只在剪辑成功后交接该选区结果。 |
+| `src/features/training/video-upload/__tests__/attachment-trim.test.tsx` | 保留关态孤儿清扫，验证相册分析、完成及上传、导出并发时使用不同工作文件。 |
+| `src/features/training/video-upload/__tests__/camera-review.test.tsx` | 暂停后检查中央播放键，拍摄测试从提示及圈片走到分析、选区回放、完成、交接与释放。 |
+| `src/features/training/video-upload/__tests__/manager-attach.test.ts` | 保留关态退出账号与清扫拒写。覆盖一份正式件、测速写失败、关联阻塞和取消、切网、换片、转码重启续传与次日清扫。 |
+| `src/features/training/video-upload/__tests__/replay-gallery.test.tsx` | 移除普通回放相册测试对已删除倍速键的要求。 |
+| `src/features/training/video-upload/__tests__/set-playback.test.ts` | 删除失效的倍速动作断言，保留进度和暂停状态。 |
+| `src/features/training/video-upload/__tests__/set-video-player.test.tsx` | 对照去倍速后的按钮、关闭和展开回放，保留播放器连续性检查。 |
+| `src/features/training/video-upload/gallery-save.ts` | 仅增加编辑回放用的独立临时拷贝、裁剪、调用现有相册导出与释放。普通导出和上传后导出不按原片选区重裁。 |
+| `src/features/training/video-upload/manager.ts` | 仅引入开关和结果接口，从选择中取出 measurement。已测时取正式件唯一文件名作为 localVideoId，首份快照落稳后调度保存或换片作废，成功收尾后调度关联。无新增 await。 |
+| `src/features/training/video-upload/model.ts` | 仅给记录、attach 事件及其 reducer 增加可选 localVideoId，防止转码改名、换片或重启错绑，无值不写字段。 |
+| `src/features/training/video-upload/set-playback.ts` | 移除学员组回放的倍速列表、状态和动作。 |
+| `src/features/training/video-upload/store.ts` | 开态解析可选 localVideoId 供续传。刷新参数与回放期间暂存的请求保留 readyVideoId，列表满 100 且缺组时只恢复经 URL 核验的已测附件。关态用原 schema，不查测速文件或额外 URL。 |
+| `src/features/training/video-upload/useSetPlayback.tsx` | 去掉倍速参数。仅编辑测速回放使用选区，带数据回放取画幅和 33 ms 进度回调。 |
+| `src/features/video-player/VideoBadgeCard.tsx` | 提供可选的角标内容渲染，测速复用原底卡和字标，普通角标保持原布局。 |
+| `src/i18n/catalog/RnExtras.json` | 增加测速中英文，去掉已废弃的训练回放倍速键。 |
+| `src/i18n/generated/zh-Hant.json` | 对应的繁体目录。 |
+
+### 第十一轮验证
+
+- 先红后绿。历史列表和详情原先均无 Details，现与可编辑、已完成训练页共同验证本机及远端视频。原片 2–6 秒的选区在回放 0.99 秒未显示第一次，1 秒时显示。假引擎分别分析 0–4 秒、12–16 秒，逐帧与每次结果完全一致。相册交接原先仍含原片，改后只交剪辑和测量。模拟保存或关联拒写时 ensure 与 complete 各一次，挂起关联读取时 attach 先返回。转码测试重启后重试，次日启动清掉 200000 字节的正式件，仍按附件取到测量。
+- **Standards** 独立初审指出慢读时先挂普通播放器和无关组写入触发重读。挂起文件读取先复现普通播放器提前挂载，现保留关闭、暂不播放或导出，通知按账号和组过滤。定向复审通过。
+- **Spec** 独立初审指出历史日志已换片而视频列表不可用时可能回放旧附件。已复现并按附件处理，另验列表确认本机片及关态仍走原路径。定向复审通过。
+- 本地 EXPO_PUBLIC_VBT=0，开态用例单独开启或传测速目标。Jest 均用 `--runInBand --silent --no-watchman`。VBT、训练视频、播放器、队列与运行时、已完成组、日历、聊天、反馈角标、自己练相机、繁体目录 **56 套 777 项通过**。全天一览按 `warm-up|warmup|warm up|145|112 removable|135 on an old day|136 replay` 另 **1 套 29 项通过**，360 项未选。最终合计 **57 套 806 项通过**，不累计重复运行。含第七轮关态回归。`tsc --noEmit` 和相对基线 50 个 TS/TSX 文件的 ESLint（含新文件，零警告）通过。
+- 文件、相册、视频解码和网络使用替身。未跑全量、未动 adb 或模拟器、未编包、未提交、未推送、未 stash。未验证设备播放同步、真实联网和系统相册，无设备截图。磁盘检查均高于 2 GiB。
+
+## 2026-12-29 第十二轮 · Android 卡 A1，保存、离线换片与附件核验
+
+在 `714f469a` 加第十一轮未提交工作区续改。按 [review5 结尾](file:///Users/david/Projects/scratch/2026-12-29-vbt/codex-reports/android-card-a1-review5.log)、[SPEC 行为 8、18、19](file:///Users/david/Projects/apps/MeetPR-wt-145-spec/specs/145-vbt-video-speed/SPEC.md) 和 [CARD-A](file:///Users/david/Projects/apps/MeetPR-wt-145-spec/specs/145-vbt-video-speed/CARD-A.md) 定向返修。仅正式组、上传前测速。未加回测速原片、上传后测速或热身拍摄。
+
+### 先红后绿
+
+1. **保存与上传**　[manager-attach](../../src/features/training/video-upload/__tests__/manager-attach.test.ts) 拒绝同步写并挂起首笔异步写，原实现异步调用为 0。第一次改用 Expo legacy 异步写后，复核发现它和 `readTracks`、上传启动共用 Expo 的单线程模块队列。用 RN 的 immediateShim 重现微任务顺序，模拟队列占用时拒绝读轨，`initiate` 为 0。改由 [TrainingVideoModule.kt](../../modules/training-video/android/src/main/java/com/meetpr/video/TrainingVideoModule.kt) 的 `writeSpeedResult` 用 `Coroutine` 和 `Dispatchers.IO` 校验路径并写入，只允许应用文档目录下的 `vbt-*.json`。现保存先挂起，ensure、initiate 各一次，正式件已送达，另一组可独立保存，放行后原组按附件读到结果。
+   [storage.ts](../../src/features/training/vbt/storage.ts) 按账号和组对应的文件串行保存、关联、作废，先写备用再写主文件。读取不排队，关联读前后复核取消、当前视频及附件，读期间有更新排队就跳过旧关联。[upload.ts](../../src/features/training/vbt/upload.ts) 接住异步失败。旧结果测试补等延后任务，迟到写入测试放行后等待替换保存。
+2. **离线历史**　[列表和详情](../../src/features/training/__tests__/all-day-completed-video.test.tsx) 模拟本机换片并送达、重启、断网、历史日志仍指向已删附件，原先两处均请求 deleted。[store.ts](../../src/features/training/video-upload/store.ts) 开态在原上传记录保留本组换掉的附件号，随原快照存取，支持连续换片。[CompletedVideoReplay](../../src/features/training/video-upload/CompletedVideoReplay.tsx) 只在送达后认定这些编号已过期。两处现均直接播放本机新片、显示详情、无 URL 请求。异机换片、列表证实本机片和关态对照均通过。
+3. **满 100 条**　同一套测试挂起列表外已测组 A 的 URL 核验，原先列表内 B 为 undefined。现先发布并排队持久化列表结果，再分别核验缺失组。每个结果返回后复查请求、回放和编辑状态，从最新记录合并。A 未返回时 B 已送达且已落盘，进入选片再取消仍已送达。A 正常返回可恢复，期间曾选片取消或有更新刷新时旧核验不能覆盖。
+4. **圈片与轨迹**　相机 1–3 秒选区原先定位到 3 秒，滑条最右端同样能到结束点。[PlateSelector](../../src/features/training/vbt/PlateSelector.tsx) 建议帧、拖动、无障碍换帧统一按原有 1/30 秒步长留最后一帧，不足一步取起点。圈片、相机、相册三处测试均触发 onLoad，捕获播放器收到的 seek 再回传。[SpeedOverlay](../../src/features/training/vbt/SpeedOverlay.tsx) 按测量结果缓存每次的轨迹，画面与速度图共用。代理数组记录一次进度更新中对远处帧的读取从 2 次降到 0，实时速度仍为 0.52。
+
+### 双轴复核和验证
+
+- **Standards**　独立初审指出原测试可能等上传结束才开始保存、替换保存未显式等待。补调用顺序断言后先红，改用 RN 调度并等待替换写入，定向复审通过。
+- **Spec**　独立初审指出 Expo legacy 的原生队列仍会阻塞上传。注入故障复现后改用独立 I/O 协程，定向复审通过。关态沿用基线，保留第十一轮所列两处界面例外。`native.ts`、`local-retention.ts` 与 `eddfb177` 逐字相同。未配置 Matt tracker，按本地 review-loop 双轴复核。
+- 本地 `EXPO_PUBLIC_VBT=0`，开态用例显式开启或传测速目标。Jest 均用 `--runInBand --silent --no-watchman`，VBT、训练视频、已完成组、历史 calendar-screen、calendar-owner、student-added-history 共 **38 套 591 项通过**。全天一览另选 `145 VBT off|136 replay|112 removable|135 on an old day` **6 项通过**，383 项未选。共 **39 套 597 项通过**。全项目 `tsc --noEmit`、本轮 14 个 TS/TSX 文件 ESLint 零警告、`git diff --check eddfb177` 通过。磁盘检查均高于 2 GiB。
+- 文件、网络、播放器和原生桥用替身。未跑全量、未编译 Kotlin、未编包、未动 adb 或模拟器，实际设备帧定位与磁盘并发待上机。进程在保存或关联完成前退出仍可能丢测量。未暂存、提交、推送或 stash。第十一轮新增的 `src/features/training/vbt/upload.ts` 仍未跟踪，已纳入测试、lint 和只读审查，主持方提交时须一起纳入。

@@ -21,7 +21,7 @@ export type TrainingReplayControl = { suspended: boolean };
 const inlineMinHeight = spacing.minimumHitTarget * 4 + spacing.sm;
 
 /** The host keeps the native surface mounted across inline/full-screen layout changes. */
-export function SetVideoPlayer({ clip, measure, uri, videoId, refreshURL, badge, allowGalleryExport = false, readOnly = false, trainingReplay, onClose, onReviewShown, onReview }: { clip?: import('../vbt/engine').Clip; measure?: (pause: () => void) => ReactNode; uri: string; videoId?: string; refreshURL: () => Promise<string>; badge?: VideoBadgeInfo | null; allowGalleryExport?: boolean; readOnly?: boolean; trainingReplay?: TrainingReplayControl; onClose?: () => void; onReviewShown?: () => void; onReview?: () => void }) {
+export function SetVideoPlayer({ uri, videoId, refreshURL, badge, allowGalleryExport = false, readOnly = false, trainingReplay, onClose, onReviewShown, onReview }: { uri: string; videoId?: string; refreshURL: () => Promise<string>; badge?: VideoBadgeInfo | null; allowGalleryExport?: boolean; readOnly?: boolean; trainingReplay?: TrainingReplayControl; onClose?: () => void; onReviewShown?: () => void; onReview?: () => void }) {
   const availableHost = useSetVideoPlayerHost();
   const replay = Boolean(trainingReplay);
   const host = readOnly || replay ? null : availableHost;
@@ -37,7 +37,7 @@ export function SetVideoPlayer({ clip, measure, uri, videoId, refreshURL, badge,
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const { state, dispatch, loaded, setLoaded, decoder, track, togglePlayback } = useSetPlayback({
-    source, clip: source === clip?.uri ? clip : undefined, attempt, failed, expanded: readOnly || replay, autoPlay: readOnly,
+    source, attempt, failed, expanded: readOnly || replay, autoPlay: readOnly,
     suspended: trainingReplay?.suspended, trackStyle: replay ? 'replay' : 'inline',
     onLoadStart: () => setFailed(false),
     onError: () => { if (!renewed.current) { renewed.current = true; void retry(); } else setFailed(true); },
@@ -106,12 +106,12 @@ export function SetVideoPlayer({ clip, measure, uri, videoId, refreshURL, badge,
     </View> : null}
     {state.expanded ? <>
       {replay && <ReplayHeader onClose={onClose}>
-        {allowGalleryExport && badge && <GalleryExportButton clip={clip} replay uri={source} videoId={videoId} badge={badge} refreshURL={refreshURL} />}
+        {allowGalleryExport && badge && <GalleryExportButton replay uri={source} videoId={videoId} badge={badge} refreshURL={refreshURL} />}
       </ReplayHeader>}
       {readOnly ? <>
         <View style={{ paddingTop: insets.top + spacing.sm, paddingHorizontal: spacing.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
           <PlayerIconButton name="close" label={t('chat.closePlayback')} onPress={() => onClose?.()} />
-          {allowGalleryExport && badge ? <GalleryExportButton clip={clip} uri={source} videoId={videoId} badge={badge} refreshURL={refreshURL} /> : null}
+          {allowGalleryExport && badge ? <GalleryExportButton uri={source} videoId={videoId} badge={badge} refreshURL={refreshURL} /> : null}
           {onReview ? <Pressable accessibilityRole="button" accessibilityLabel={t('training.coachReviewed')} onPress={onReview} onLayout={onReviewShown}
             style={{ minHeight: spacing.minimumHitTarget, justifyContent: 'center' }}>
             <View style={{ height: 30, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.videoReviewedFill, borderWidth: 1, borderColor: colors.videoReviewedBorder, flexDirection: 'row', alignItems: 'center', gap: spacing.xs }}>
@@ -122,7 +122,7 @@ export function SetVideoPlayer({ clip, measure, uri, videoId, refreshURL, badge,
         </View>
       </> : null}
       {!readOnly && !replay && allowGalleryExport && badge ? <View style={{ position: 'absolute', top: insets.top, right: spacing.sm, zIndex: 1 }}>
-        <GalleryExportButton clip={clip} uri={source} videoId={videoId} badge={badge} refreshURL={refreshURL} />
+        <GalleryExportButton uri={source} videoId={videoId} badge={badge} refreshURL={refreshURL} />
       </View> : null}
       <View pointerEvents={replay ? 'none' : 'auto'} style={{ flex: 1 }} />
     </> : null}
@@ -135,9 +135,6 @@ export function SetVideoPlayer({ clip, measure, uri, videoId, refreshURL, badge,
       </Pressable>}
     </View> : null}
     {state.expanded && badge && presentBadge(badge, 'playback') ? <SetPlaybackBadge replay={replay} key={replay ? 'training' : videoId ?? uri} info={badge} controlsHeight={controlsHeight} /> : null}
-    {measure && loaded && !failed && <View style={{ position: 'absolute', bottom: controlsHeight + 14, right: 12, maxWidth: '48%' }}>
-      {measure(() => dispatch({ type: 'pause' }))}
-    </View>}
     </BadgeCaptureHost>
   </View>;
   useLayoutEffect(() => {

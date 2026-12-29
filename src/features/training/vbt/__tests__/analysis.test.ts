@@ -37,3 +37,14 @@ test('failure leaves the selection available to retry', async () => {
   await analyse(sampleEngine('failure', async () => {}), input, new AbortController().signal, state => states.push(state));
   expect(states.at(-1)).toEqual({ page: 'circle', failed: true });
 });
+
+test('analysis timestamps are relative to the selected clip, independent of its offset', async () => {
+  const engine = sampleEngine('normal', async () => {});
+  const run = (startSeconds: number) => engine.analyse({ ...input, startSeconds, endSeconds: startSeconds + 4,
+    circle: { ...input.circle, time: startSeconds + 1 } }, new AbortController().signal, () => {});
+  const shifted = await run(12);
+  expect(shifted).toEqual(await run(0));
+  expect(shifted.reps[0].start).toBeGreaterThanOrEqual(0);
+  expect(shifted.reps.at(-1)!.end).toBeLessThanOrEqual(4);
+  expect(shifted.frames.every(point => point.time >= 0 && point.time <= 4)).toBe(true);
+});
