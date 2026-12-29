@@ -18,7 +18,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppButton, IconButton, font, radius, spacing, useColors } from '@/design';
 import { BrandSwitch } from '@/design/BrandSwitch';
 import { useTheme } from '@/design/theme';
-import { TrimPlayButton } from './TrimPlayButton';
+import { useEditorSpeed } from '../vbt/useEditorSpeed';
+import type { SpeedSet, SpeedHandoff } from '../vbt/storage';
+import { TrimPlayButton, TrimSurface } from './TrimPlayButton';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { t } from '@/i18n';
 import { deleteLocalVideo, localVideoSize } from './native';
@@ -34,6 +36,7 @@ const clockText = (seconds: number) =>
     .toString()
     .padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`;
 type CameraRecorderProps = {
+  speedSet?: SpeedSet;
   context?: StudentContext;
   onConfirm?:()=>void;
   onProcessingError?:()=>void;
@@ -41,13 +44,13 @@ type CameraRecorderProps = {
   getBadge?: () => VideoBadgeInfo | null | undefined;
   onLibrary?: () => void;
   onClose: (albumLinked?: boolean) => void;
-  onUse?: (uri: string, photoSave: Promise<boolean>) => void;
+  onUse?: (uri: string, photoSave: Promise<boolean>, speed?: SpeedHandoff) => void;
   onSavedToAlbum?: (videoUri: string) => Promise<boolean>;
   maxDurationSeconds?: number;
 };
 
 export function CameraRecorder({
-  badge, getBadge, onLibrary, context, onConfirm, onProcessingError,
+  speedSet, badge, getBadge, onLibrary, context, onConfirm, onProcessingError,
   onClose,
   onUse, onSavedToAlbum,
   maxDurationSeconds = VIDEO_MAX_DURATION_SECONDS,
@@ -118,6 +121,7 @@ export function CameraRecorder({
   }, [keepAwakeId, keepAwake]);
   const { session, workingUri, thumbnails, status, playback } = useTrimSource(onSavedToAlbum ? null : review, (outcome,current) => { if (outcome.type === 'failed') trimMetrics.report('failed', current); }, 'review');
   const { player, selection, ready: trimReady, playing, setPlaying, move, toggle, onLoad, onSeek, onProgress, onEnd } = playback;
+  const speed = useEditorSpeed(speedSet, previewBadge, review, selection, () => setPlaying(false), using || !trimReady);
   const generation = useRef(0);
   const ownedUri = useRef<string | null>(null);
   const startedAt = useRef(0);
@@ -319,6 +323,7 @@ export function CameraRecorder({
       }
     }
     const output = result?.uri ?? review;
+    const handoff = speed.handoff();
     const photoPermission = saveToPhotos ? requestPhotos() : undefined;
     const photoSave = photoPermission
       ? saveRecordingVideo(output, badgeAtUse, capture, photoPermission, result?.durationMs ?? (selection.sourceDurationSeconds || elapsed) * 1000).then(() => {
@@ -337,7 +342,8 @@ export function CameraRecorder({
       current?.dispose();
     }
     ownedUri.current = null;
-    onUse(output, photoSave);
+    if (handoff) onUse(output, photoSave, handoff);
+    else onUse(output, photoSave);
   };
   const close = () => {
     if (usingRef.current) return;
@@ -458,8 +464,10 @@ export function CameraRecorder({
           </View> : null}
           {!review ? toolbar : null}
           {!review && permission !== 'granted' && onLibrary ? <Pressable accessibilityRole="button" accessibilityLabel={t('student.videoAttachmentV3Controls.copy002')} onPress={onLibrary} style={{ position: 'absolute', left: 20, bottom: 40, zIndex: 2, padding: 12 }}><MaterialCommunityIcons name="image-outline" size={26} color={colors.inkOnCTAFill} /><Text style={{ color: colors.inkOnCTAFill }}>{t('student.videoAttachmentV3Controls.copy002')}</Text></Pressable> : null}
+          {review && !onSavedToAlbum && <TrimSurface playing={playing} disabled={using} onPress={() => { if (!usingRef.current) toggle(); }} />}
           {review ? <View pointerEvents="box-none" style={{ position: 'absolute', bottom: spacing.base, left: spacing.base, right: spacing.base, alignItems: 'center', gap: spacing.space2 }}>
-            <TrimPlayButton playing={playing} disabled={using} onPress={() => { if (!usingRef.current) toggle(); }} />
+            {onSavedToAlbum && <TrimPlayButton playing={playing} disabled={using} onPress={() => { if (!usingRef.current) toggle(); }} />}
+            {speed.action && <View style={{ alignSelf: 'flex-end', maxWidth: '54%' }}>{speed.action}</View>}
             {!onSavedToAlbum && trimHintVisible && !hintClosed && !dragging && status === 'ready' ? <View style={{ alignSelf: 'stretch', borderRadius: radius.sm, backgroundColor: colors.surfaceRaised, padding: spacing.space2 }}>
               <IconButton accessibilityLabel={t('student.cameraRecorderView.copy005')} onPress={() => setHintClosed(true)}
                 style={{ position: 'absolute', top: 0, right: 0, backgroundColor: 'transparent', zIndex: 1 }}

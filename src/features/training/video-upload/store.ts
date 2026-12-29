@@ -1,3 +1,5 @@
+import { measuredAttachment, videoListLimit } from '../vbt/measured-attachment';
+import { VBT_ENABLED } from '../constants';
 import { deliveryEvent } from './telemetry';
 import { SetLogUpsertRequestSchema, type SetLogUpsertRequest } from '@/api/domains/sets';
 import { videosRepository, type StudentVideo } from '@/api/domains/videos';
@@ -81,6 +83,16 @@ const VideoUploadRecordSchema = z.object({
   errorMessage: z.string().nullable(),
 });
 
+const originalSchema = z.object({ uri: z.string(), startSeconds: z.number(), endSeconds: z.number() }).optional().catch(undefined);
+const pendingSchema = z.object({
+  uri: z.string(), startSeconds: z.number(), endSeconds: z.number(), retained: z.boolean().optional(),
+}).optional().catch(undefined);
+const SpeedUploadRecordSchema = VideoUploadRecordSchema.extend({
+  localVideoId: z.string().optional().catch(undefined),
+  pendingOriginal: pendingSchema,
+  speedOriginal: originalSchema,
+});
+
 const StoredUploadsSchema = z.object({
   version: z.union([z.literal(1), z.literal(2)]),
   abandoned: z.record(z.string(), z.object({studentId: z.string(), stableSetId: z.string(), createdAt: z.number(), uploadId: z.string().optional(), remove: z.boolean().optional(), reportedCodes: z.array(z.string())})).default({}),
@@ -140,16 +152,64 @@ export function videoUploadsForCompletion(): Readonly<Record<string, VideoUpload
   return records;
 }
 
-function schedulePersist(records: Record<string, VideoUploadRecord>): void {
+// The upload queue only owns the recording identity. A blocked original write
+// (including a cleanup retry) must never be part of flushVideoUploads().
+const ORIGINALS_KEY = 'training.videoOriginals.v1';
+let originalWrites = Promise.resolve();
+let originalLoad = Promise.resolve(true);
+export const originalsReady = () => originalLoad;
+let restored = true;
+export const originalsLoaded = () => restored;
+
+export async function persistOriginals() {
+  if (!await originalLoad) throw new Error('Originals not loaded');
+  const records = Object.fromEntries(Object.entries(useVideoUploadStore.getState().records)
+    .filter(([, row]) => row.localVideoId)
+    .map(([key, { localVideoId, pendingOriginal, speedOriginal, localUri, status }]) => [key, {
+      localVideoId, pendingOriginal, speedOriginal,
+      originalCleared: !pendingOriginal && !speedOriginal,
+      retired: status === 'uploaded' && !localUri,
+    }]));
+  const write = () => AsyncStorage.setItem(ORIGINALS_KEY, JSON.stringify({ records }));
+  originalWrites = originalWrites.catch(() => undefined).then(write).catch(write);
+  return originalWrites;
+}
+
+async function restoreOriginals(previous: UploadRecords) {
+  const read = () => AsyncStorage.getItem(ORIGINALS_KEY);
+  const raw = await read().catch(read);
+  if (!raw) return true;
+  const saved = JSON.parse(raw).records;
+  const records = { ...useVideoUploadStore.getState().records };
+  for (const [key, row] of Object.entries(records)) {
+    const entry = saved?.[key];
+    if (!row.localVideoId || entry?.localVideoId !== row.localVideoId ||
+        previous[key]?.localVideoId !== row.localVideoId) continue;
+    records[key] = {
+      ...row,
+      pendingOriginal: pendingSchema.parse(entry.pendingOriginal),
+      speedOriginal: originalSchema.parse(entry.speedOriginal),
+      ...(entry.retired === true && row.status === 'uploaded' && { localUri: null, lowFile: undefined }),
+    };
+  }
+  useVideoUploadStore.setState({ records });
+  return true;
+}
+
+function schedulePersist(records: UploadRecords, receipt = false): void {
   const { abandoned, lastWeakAt, protectedUris } = useVideoUploadStore.getState();
   const snapshot = { version: 2, records, abandoned, lastWeakAt, protectedUris };
   if (__DEV__ && legacyFixture) {
     snapshot.version = 1;
     snapshot.records = legacyFixture(records);
   }
-  persistChain = persistChain
-    .catch(() => undefined)
-    .then(() => AsyncStorage.setItem(VIDEO_UPLOAD_STORAGE_KEY, JSON.stringify(snapshot)));
+  if (VBT_ENABLED) {
+    snapshot.records = Object.fromEntries(Object.entries(snapshot.records).map(([key, row]) =>
+      [key, row.localVideoId ? { ...row, pendingOriginal: undefined, speedOriginal: undefined } : row]));
+  }
+  const write = () => AsyncStorage.setItem(VIDEO_UPLOAD_STORAGE_KEY, JSON.stringify(snapshot));
+  persistChain = persistChain.catch(() => undefined).then(write);
+  if (receipt) persistChain = persistChain.catch(write);
   void persistChain.catch(() => undefined);
 }
 
@@ -190,7 +250,7 @@ export const useVideoUploadStore = create<VideoUploadStore>((set, get) => ({
     const protectedUris = new Set(parsed?.protectedUris);
     let skipped = false;
     for (const [key, rawRecord] of Object.entries(parsed?.records ?? {})) {
-      const record = VideoUploadRecordSchema.safeParse(rawRecord);
+      const record = (VBT_ENABLED ? SpeedUploadRecordSchema : VideoUploadRecordSchema).safeParse(rawRecord);
       if (record.success) records[key] = record.data;
       else {
         skipped = true;
@@ -220,6 +280,11 @@ export const useVideoUploadStore = create<VideoUploadStore>((set, get) => ({
         }
       }
     }
+    if (VBT_ENABLED && Object.values(records).some(row => row.localVideoId)) {
+      // Hydration of the upload queue never joins optional media I/O.
+      restored = false;
+      originalLoad = restoreOriginals(records).then(() => { restored = true; return true; }, () => false);
+    }
     set({ hydrated: true, protectedUris: [...protectedUris], records: { ...records, ...get().records },
       abandoned: parsed?.abandoned ?? {}, lastWeakAt: parsed?.lastWeakAt ?? {} });
     if (skipped || parsed?.version === 1) schedulePersist(get().records);
@@ -247,7 +312,8 @@ export const useVideoUploadStore = create<VideoUploadStore>((set, get) => ({
       } };
     }
     set({ records, abandoned });
-    schedulePersist(records);
+    if (!VBT_ENABLED || event.type !== 'speedOriginal')
+      schedulePersist(records, VBT_ENABLED && !!next.localVideoId && event.type === 'succeeded');
     return next;
   },
 }));
@@ -264,7 +330,7 @@ export async function hydrateVideoUploads(): Promise<void> {
   await useVideoUploadStore.getState().hydrate();
 }
 
-export type VideoAttachmentSet = { stableSetId: string; setLogId: string };
+export type VideoAttachmentSet = { stableSetId: string; setLogId: string; readyVideoId?: string | null };
 
 /** One student-wide fetch; only the selected day's existing logs are reconciled. */
 export async function hydrateRemoteVideoAttachments(
@@ -285,13 +351,22 @@ export async function hydrateRemoteVideoAttachments(
       group.push(video);
       bySetLog.set(video.set_log_id, group);
     }
+    const measured = new Map<string, string>();
+    if (VBT_ENABLED && videos.length >= videoListLimit) {
+      await Promise.all(sets.map(async ({ stableSetId, setLogId, readyVideoId }) => {
+        if (bySetLog.has(setLogId)) return;
+        const id = await measuredAttachment(studentId, stableSetId, readyVideoId);
+        if (id) measured.set(stableSetId, id);
+      }));
+    }
     const records = { ...useVideoUploadStore.getState().records };
-    for (const { stableSetId, setLogId } of sets) {
+    for (const set of sets) {
+      const { stableSetId, setLogId } = set;
       const key = uploadKey(studentId, stableSetId);
       // Local mutations and newer refreshes win over an in-flight response.
       if (remoteRequests.get(key) !== request) continue;
       if (replaying.has(key)) {
-        replaying.set(key, { stableSetId, setLogId });
+        replaying.set(key, set);
         continue;
       }
       if (attachmentEdits.has(key)) continue;
@@ -301,20 +376,22 @@ export async function hydrateRemoteVideoAttachments(
         if (
           current.status === 'uploaded' &&
           current.setLogId === setLogId &&
+          current.attachmentId !== measured.get(stableSetId) &&
           !remote.some((video) => video.id === current.attachmentId)
         ) delete records[key];
         continue;
       }
       const video = remote[0];
-      if (!video) continue;
+      const attachmentId = video?.id ?? measured.get(stableSetId);
+      if (!attachmentId) continue;
       records[key] = {
         ...EMPTY_VIDEO_UPLOAD,
         status: 'uploaded',
         progress: 1,
-        attachmentId: video.id,
+        attachmentId,
         setLogId,
-        sizeBytes: video.size_bytes,
-        createdAt: Date.parse(video.created_at),
+        sizeBytes: video?.size_bytes ?? null,
+        createdAt: video ? Date.parse(video.created_at) : 0,
       };
     }
     useVideoUploadStore.setState({ records });
@@ -343,6 +420,9 @@ export async function persistLegacyFixture(overlay: (records: UploadRecords) => 
 }
 
 export function resetVideoUploadStoreForTests(): void {
+  originalWrites = Promise.resolve();
+  originalLoad = Promise.resolve(true);
+  restored = true;
   legacyFixture = undefined;
   persistChain = Promise.resolve();
   remoteRequests.clear();

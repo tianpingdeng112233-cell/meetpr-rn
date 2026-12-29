@@ -147,7 +147,8 @@ export function allDayVideoBadge(row: WorkoutSetDraft, exerciseName: string) {
   };
 }
 
-export function AllDayBody({ warmupEntry, titleRef, keepNoteOpen, swipeOffer, onVideoActivity, onReplay, sheet, editable, completed, hasOpenSets, canEditRow = () => editable, studentId, title, exerciseName, allowsRIR, onSave, onResult, onToggle, onExpand, onNote, noteEntry, measureNoteEntries, onAddWarmup, onAddSet, onRemoveSet, onAddExercise, onRemoveExercise, ensureSetLog, editor, onEffortChoice, unit = 'kg' }: {
+export function AllDayBody({ speedSetFor, warmupEntry, titleRef, keepNoteOpen, swipeOffer, onVideoActivity, onReplay, sheet, editable, completed, hasOpenSets, canEditRow = () => editable, studentId, title, exerciseName, allowsRIR, onSave, onResult, onToggle, onExpand, onNote, noteEntry, measureNoteEntries, onAddWarmup, onAddSet, onRemoveSet, onAddExercise, onRemoveExercise, ensureSetLog, editor, onEffortChoice, unit = 'kg' }: {
+  speedSetFor?: (row: WorkoutSetDraft) => import('./vbt/storage').SpeedSet | undefined;
   warmupEntry?: ReactNode;
   titleRef?: (id: string, view: View | null) => void;
   keepNoteOpen?: string;
@@ -386,9 +387,9 @@ export function AllDayBody({ warmupEntry, titleRef, keepNoteOpen, swipeOffer, on
                       {percentage}
                     </Pressable>
                   </>}
-                  {warmup ? <View style={{ width: spacing.point56 }} /> : writable ? <VideoAttachmentControls onReplay={onReplay ? () => onReplay(display) : undefined} context={rowContext(display)} onActivityChange={onVideoActivity} compact studentId={studentId} stableSetId={row.stableSetId} editable
+                  {warmup ? <View style={{ width: spacing.point56 }} /> : writable ? <VideoAttachmentControls speedSet={speedSetFor?.(display)} onReplay={onReplay ? () => onReplay(display) : undefined} context={rowContext(display)} onActivityChange={onVideoActivity} compact studentId={studentId} stableSetId={row.stableSetId} editable
                     badge={badge}
-                    buildLogRequest={() => allDayLogRequest(display)} ensureSetLog={() => ensureSetLog(display)} /> : <CompletedSetVideo compact setLogId={row.sourceLog?.id ?? null} stableSetId={row.stableSetId}
+                    buildLogRequest={() => allDayLogRequest(display)} ensureSetLog={() => ensureSetLog(display)} /> : <CompletedSetVideo cachedVideoId={row.sourceLog?.ready_video_id} speedSet={speedSetFor?.(display)} compact setLogId={row.sourceLog?.id ?? null} stableSetId={row.stableSetId}
                     badge={badge} />}
                   </View>
                   {extendedHint && !active && display.dropHint ? <Text style={{ marginLeft: spacing.xxl, paddingRight: 8, paddingBottom: 6, ...font.body(10), color: colors.goldText }}>{display.dropHint}</Text> : null}

@@ -1,4 +1,5 @@
 import { privacySignal } from '@/api/privacy-requests';
+import type { Clip } from '../vbt/engine';
 import { showPermissionNotice } from '@/features/permissions/notice-store';
 import { permissionDecision } from '@/features/permissions/permission-decision';
 import { File, Paths } from 'expo-file-system';
@@ -11,7 +12,7 @@ import type { VideoBadgeInfo } from '@/features/video-player/types';
 import { videoBadgeLayout } from '@/features/video-player/video-badge-layout';
 import type { CaptureVideoBadge } from '@/features/video-player/BadgeCaptureHost';
 import { deleteLocalVideo, holdLocalVideo } from './native';
-import { trainingVideoTrim } from './trim-native';
+import { copyTrimSource, trainingVideoTrim, trimVideo } from './trim-native';
 import { reportVideoProcessingFailure } from './diagnostics';
 import { pendingRecordingSave, pendingUploadPreparation, startRecordingSave, videoTranscodes } from './recording-gallery';
 
@@ -168,11 +169,40 @@ export function saveRecordingVideo(uri: string, badge: VideoBadgeInfo | null | u
   }).finally(release);
 }
 
+// A retained original may extend outside the selected range. Never export those frames.
+async function trimSelection({ uri, startSeconds, endSeconds }: Clip, permission: () => Promise<boolean>) {
+  const release = holdLocalVideo(uri);
+  let input: string;
+  try {
+    if (!(await permission())) throw new Error('Photos permission denied');
+    // Android keys active trims by input URI. Upload must still be able to
+    // trim the editor's source while this optional export is in progress.
+    input = await copyTrimSource(uri);
+  } finally { release(); }
+  let output: string | undefined;
+  try {
+    const clip = await videoTranscodes.runUserTask(() => trimVideo(input, Math.round(startSeconds * 1000), Math.round(endSeconds * 1000)));
+    output = clip.uri;
+    return output;
+  } finally {
+    if (input !== output) deleteLocalVideo(input);
+  }
+}
+
+export async function saveSelectedVideo(clip: Clip, badge: VideoBadgeInfo, capture: CaptureVideoBadge) {
+  const output = await trimSelection(clip, galleryPermission);
+  try {
+    await saveReplayVideo(output, badge, capture, async () => true);
+  } finally {
+    if (output !== clip.uri) deleteLocalVideo(output);
+  }
+}
+
 const replays = new Map<string, Promise<string | undefined>>();
 
 /** Only identical visible badge fields can share an existing Photos publication. */
 export function saveReplayVideo(uri: string, badge: VideoBadgeInfo, capture: CaptureVideoBadge,
-  permission: () => Promise<boolean>, refreshURL?: () => Promise<string>, videoId = uri) {
+  permission: () => Promise<boolean>, refreshURL?: () => Promise<string>, videoId = uri, localClip?: Clip) {
   const presentation = JSON.stringify(presentBadge(badge, 'export'));
   const key = JSON.stringify([videoId, presentation]);
   const existing = replays.get(key);
@@ -190,7 +220,7 @@ export function saveReplayVideo(uri: string, badge: VideoBadgeInfo, capture: Cap
         return;
       }
     }
-    return exportReplay(uri, badge, capture, permission, refreshURL, next => { stage = next; }, consent);
+    return exportReplay(uri, badge, capture, permission, refreshURL, next => { stage = next; }, consent, localClip);
   })().catch(error => {
     console.warn('[video.replay_save]', stage);
     throw error;
@@ -200,8 +230,9 @@ export function saveReplayVideo(uri: string, badge: VideoBadgeInfo, capture: Cap
 }
 
 async function exportReplay(uri: string, badge: VideoBadgeInfo, capture: CaptureVideoBadge,
-  permission: () => Promise<boolean>, refreshURL: (() => Promise<string>) | undefined, setStage: SetReplayStage, consent?: AbortSignal) {
+  permission: () => Promise<boolean>, refreshURL: (() => Promise<string>) | undefined, setStage: SetReplayStage, consent?: AbortSignal, localClip?: Clip) {
   let download: File | undefined;
+  let selection: string | undefined;
   let releaseRenewedSource: (() => void) | undefined;
   let exported: string | null = null;
   let watch: ReturnType<typeof watchExport> | undefined;
@@ -227,6 +258,9 @@ async function exportReplay(uri: string, badge: VideoBadgeInfo, capture: Capture
           setStage('DOWNLOAD');
           await File.downloadFileAsync(renewed, download, { signal: watch.signal });
           source = download.uri;
+        } else if (renewed === localClip?.uri) {
+          selection = await trimSelection(localClip, async () => true);
+          source = selection;
         } else {
           source = renewed;
           releaseRenewedSource = holdLocalVideo(renewed);
@@ -251,6 +285,7 @@ async function exportReplay(uri: string, badge: VideoBadgeInfo, capture: Capture
     watch?.close();
     if (exported) deleteLocalVideo(exported);
     if (download) deleteLocalVideo(download.uri);
+    if (selection && selection !== localClip?.uri) deleteLocalVideo(selection);
     releaseRenewedSource?.();
   }
 }

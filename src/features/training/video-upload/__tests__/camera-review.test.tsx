@@ -716,6 +716,7 @@ test.each(['light', 'dark'] as const)('trim presentation uses %s theme tokens an
   await mountCamera(scheme);
   await completeRecording();
   await loadReview();
+  await press(t('student.videoTrimView.copy004'));
   const colors = resolveColors(scheme);
   const node = (id: string) => renderer.root.findAll(n => n.props.testID === id)[0];
   const style = (id: string) => StyleSheet.flatten(node(id).props.style);

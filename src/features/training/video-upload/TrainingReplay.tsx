@@ -25,6 +25,7 @@ const actionLabels = {
 } as const;
 
 type Props = {
+  speed?: import('../vbt/storage').ReplaySpeed;
   state: Parameters<typeof replayBar>[0];
   record: VideoUploadRecord;
   editable: boolean;
@@ -37,11 +38,10 @@ type Props = {
   onAction: (action: ReplayAction, confirmed?: VideoUploadRecord) => Promise<void>;
 };
 
-export function TrainingReplay({ state, record, editable, busy, badge, localUri, attachmentId, working, onClose, onAction }: Props) {
+export function TrainingReplay({ speed, state, record, editable, busy, badge, localUri, attachmentId, working, onClose, onAction }: Props) {
   const reduced = useReducedMotion();
   const insets = useSafeAreaInsets();
   const { width, fontScale } = useWindowDimensions();
-  const [barTouches, setBarTouches] = useState(0);
   const [confirm, setConfirm] = useState<VideoUploadRecord | null>(null);
   if (confirm && (!editable || !sameVideo(confirm, record))) setConfirm(null);
   const disabled = busy || !!working;
@@ -61,9 +61,9 @@ export function TrainingReplay({ state, record, editable, busy, badge, localUri,
     <ColorSchemeProvider scheme="dark">
       <StatusBar style="light" />
       <View style={{ flex: 1, backgroundColor: 'black' }}>
-        <ReplayVideo key={record.createdAt} localUri={localUri} attachmentId={attachmentId} badge={badge}
-          onClose={onClose} suspended={suspended} barTouches={barTouches} />
-        <View testID="replay-bar" onTouchStart={() => setBarTouches(count => count + 1)} style={{ backgroundColor: replayColors.panel, borderTopColor: '#FFFFFF14', borderTopWidth: StyleSheet.hairlineWidth,
+        <ReplayVideo localClip={speed && record.speedOriginal} speed={speed} key={record.createdAt} localUri={localUri} attachmentId={attachmentId} badge={badge}
+          onClose={onClose} suspended={suspended} />
+        <View testID="replay-bar" style={{ backgroundColor: replayColors.panel, borderTopColor: '#FFFFFF14', borderTopWidth: StyleSheet.hairlineWidth,
           paddingLeft: 18 + insets.left, paddingRight: 8 + insets.right, paddingTop: 12, paddingBottom: 16 + insets.bottom,
           minHeight: 92 + insets.bottom, flexDirection: stacked ? 'column' : 'row', alignItems: stacked ? 'stretch' : 'center', gap: 6 }}>
           <View accessible accessibilityLiveRegion="polite" accessibilityLabel={[bar.label, hint].filter(Boolean).join('. ')}
@@ -118,10 +118,10 @@ export function TrainingReplay({ state, record, editable, busy, badge, localUri,
 }
 
 // Keep the original readable until the decoder closes, even when upload retires it.
-function ReplayVideo({ localUri, suspended, barTouches, ...props }: Pick<Props, 'localUri' | 'attachmentId' | 'badge' | 'onClose'> & TrainingReplayControl) {
-  const original = useRef(localUri);
+function ReplayVideo({ localUri, suspended, ...props }: { localClip?: VideoUploadRecord['speedOriginal'] } & Pick<Props, 'speed' | 'localUri' | 'attachmentId' | 'badge' | 'onClose'> & TrainingReplayControl) {
+  const original = useRef(localUri ?? props.localClip?.uri);
   useLayoutEffect(() => original.current ? holdLocalVideo(original.current) : undefined, []);
-  return <VideoPlayback {...props} localUri={localUri} allowGalleryExport trainingReplay={{ suspended, barTouches }} />;
+  return <VideoPlayback {...props} localUri={localUri} allowGalleryExport trainingReplay={{ suspended }} />;
 }
 
 const styles = StyleSheet.create({

@@ -80,12 +80,13 @@ function expectFeedbackBodyIsStatic(text: string) {
     node = node.parent!;
   }
 }
-async function renderScreen(scheme: Scheme = 'light') {
+async function renderScreen(scheme: Scheme = 'light', ready?: () => boolean) {
   await act(async () => {
     renderer = create(<ColorSchemeProvider scheme={scheme}><QueryClientProvider client={client}>
       <StudentConversationScreen coachId={coachId} conversationId={conversationId} coachName="Alex" />
     </QueryClientProvider></ColorSchemeProvider>);
   });
+  if (ready) return waitForScreen(ready);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
 }
 const initialAppState = AppState.currentState;
@@ -421,14 +422,25 @@ test('returning to foreground drains all incremental pages and reads their lates
   expect(copy()).toEqual(expect.arrayContaining(['First', 'Second', 'Third']));
 });
 
+test('student can change the playback speed of a standalone chat video', async () => {
+  const share = { ...message('standalone', 9, coachId, '[视频]'), video_id: studentId, video_url: 'https://example.com/chat.mp4' };
+  jest.mocked(chatRepository.messages).mockResolvedValue({ messages: [share], meta: { has_more: false } });
+  await renderScreen('light', () => renderer.root.findAllByProps({ accessibilityLabel: t('chat.playVideo') }).length > 0);
+  await act(async () => { await renderer.root.findAllByProps({ accessibilityLabel: t('chat.playVideo') })[0].props.onPress(); });
+  act(() => renderer.root.findByProps({ testID: 'feedback.video.speed.1x' }).props.onPress());
+  expect(renderer.root.findByProps({ testID: 'feedback.video.speed.1.5x' })).toBeDefined();
+});
+
 test('one cover tap opens the player with coach markers while the feedback body stays static', async () => {
   feedbackItems = [{ id: coachId, student_id: studentId, coach_id: coachId, video_id: studentId, text: 'Watch your brace', posted_at: '2026-09-05T09:04:00Z', read_at: null }];
-  await renderScreen();
+  await renderScreen('light', () => renderer.root.findAllByProps({ accessibilityLabel: t('chat.playVideo') }).length > 0);
   expectFeedbackBodyIsStatic('Watch your brace');
   expect(copy()).not.toContain('—:—');
   expect(renderer.root.findAllByProps({ testID: 'chat.videoDuration' })).toHaveLength(0);
   await act(async () => { await renderer.root.findAllByProps({ accessibilityLabel: t('chat.playVideo') })[0].props.onPress(); });
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  await waitForScreen(() => renderer.root.findAllByType(FeedbackVideoPlayer).length > 0);
+  act(() => renderer.root.findByProps({ testID: 'feedback.video.speed.1x' }).props.onPress());
+  expect(renderer.root.findByProps({ testID: 'feedback.video.speed.1.5x' })).toBeDefined();
   const player = renderer.root.findByType(FeedbackVideoPlayer);
   expect(player.props.url).toBe('https://video.example/play.mp4');
   expect(player.props.markers).toEqual([{ id: 'marker', timeMs: 1200, note: 'Brace', annotationURL: null }]);

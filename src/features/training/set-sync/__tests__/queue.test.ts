@@ -532,3 +532,17 @@ test.each([false, true])('fix1 batch completion waits for durable video receipt,
   expect(attempts).toBe(fails ? 2 : 1);
   s.stop();
 });
+
+test('145 VBT off: an empty legacy warm-up draft needs no write on ready or sendNow', async () => {
+  const s = setup();
+  const draft = { stableSetId: 'warm', kind: 'warmup', weightText: '', exercise: { plan_day_id: 'day' } };
+  await s.storage.setItem('training.set-sync.v1.alice', JSON.stringify({ pending: [], confirmed: {}, drafts: { warm: draft } }));
+  const write = jest.spyOn(s.storage, 'setItem').mockRejectedValueOnce(new Error('disk full'));
+  const queue = s.create();
+  try {
+    await queue.ready;
+    await queue.sendNow();
+    expect(queue.snapshot().drafts?.warm).toEqual(draft);
+    expect(write).not.toHaveBeenCalled();
+  } finally { s.stop(); }
+});

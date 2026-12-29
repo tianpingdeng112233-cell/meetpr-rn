@@ -6290,3 +6290,68 @@ test('141 missing exercise feedback prefills only the search text and keeps the 
   expect(renderer.root.findAllByProps({ label: t('self.feedback.catalog'), selected: true }).length).toBeGreaterThan(0);
   expect(renderer.root.findByType(ExercisePicker)).toBeDefined();
 });
+
+function formalVideoFixture() {
+  const exercise = plan.days[0].exercises[0];
+  servedPlan = { ...plan, trainee_id: studentId };
+  const log = { id: '90000000-0000-4000-8000-000000000000', student_id: studentId, plan_exercise_id: exercise.id,
+    exercise_id: exercise.exercise_id, set_index: 0, weight_kg: '80', reps: 5, rpe: '8', completed: true,
+    failed: false, assumed: false, adhoc: false, logged_date: '2026-09-01', logged_at: '2026-09-01T12:00:00Z' };
+  return { exercise, log };
+}
+
+test('145 VBT off: formal badges keep set indexes after deleting the middle extra set', async () => {
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  const { log } = formalVideoFixture();
+  const logs = [log, { ...log, id: 'extra', set_index: 2 }];
+  let refreshed = false;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) =>
+    path.includes('/sets?') ? { logs: refreshed ? logs : [log] } as never : original(path, options));
+  await act(async () => {
+    renderer = create(<SafeAreaInsetsContext.Provider value={{ top: 22, bottom: 24, left: 0, right: 0 }}>
+      <QueryClientProvider client={client}><TodayWorkoutView /></QueryClientProvider>
+    </SafeAreaInsetsContext.Provider>);
+  });
+  await waitForWorkout(() => renderer.root.findAllByType(AllDayBody).length > 0 && sheetRows()[0]?.sourceLog?.id === log.id);
+  refreshed = true;
+  await act(async () => { await client.invalidateQueries({ queryKey: ['set-logs'] }); });
+  await waitForWorkout(() => logs.every((item, index) => sheetRows()[index]?.sourceLog?.id === item.id));
+  await expandFirst();
+  await waitForWorkout(() => renderer.root.findAllByType(VideoAttachmentControls).length === 2);
+  const working = renderer.root.findAllByType(VideoAttachmentControls);
+  expect(working.map(item => item.props.badge.setOrdinal)).toEqual([1, 3]);
+  await act(async () => useVideoUploadStore.setState({ records: {
+    [studentId + ':' + working[1].props.stableSetId]: { ...EMPTY_VIDEO_UPLOAD, status: 'failed', setLogId: 'extra' },
+  } }));
+  await act(async () => working[1].props.onReplay());
+  const replay = renderer.root.findAllByType(VideoAttachmentControls).find(node => node.props.canWriteReplay)!;
+  expect(replay.props.badge.setOrdinal).toBe(3);
+});
+
+test('145 VBT off: syncing a warm-up refreshes a remotely deleted formal video', async () => {
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  const { exercise, log } = formalVideoFixture();
+  let deleted = false;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path.includes('/sets?')) return { logs: [log] } as never;
+    if (path.endsWith('/videos')) return { videos: deleted ? [] : [
+      { id: 'remote', set_log_id: log.id, size_bytes: 100, created_at: log.logged_at },
+    ] } as never;
+    if (path === '/sets/log') return { id: '90000000-0000-4000-8000-000000000001', logged_at: log.logged_at } as never;
+    return original(path, options);
+  });
+  await renderWorkout();
+  const key = studentId + ':' + exercise.sets[0].id;
+  const video = () => useVideoUploadStore.getState().records[key];
+  await waitForWorkout(() => video()?.status === 'uploaded');
+  expect(video().attachmentId).toBe('remote');
+  deleted = true;
+  const queue = accountSetSync(studentId).queue;
+  await act(async () => {
+    await queue.enqueue({ stableSetId: 'warm', dayId: exercise.plan_day_id, exerciseId: exercise.exercise_id,
+      loggedDate: log.logged_date, request: { plan_exercise_id: exercise.id, set_index: 1,
+        weight_kg: '20', reps: 5, is_warmup: true, completed: true, logged_date: log.logged_date } });
+  });
+  await waitForWorkout(() => sheetRows().some(row => row.sourceLog?.id === '90000000-0000-4000-8000-000000000001'));
+  expect(video()?.status ?? 'none').toBe('none');
+});

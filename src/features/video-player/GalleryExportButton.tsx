@@ -9,9 +9,9 @@ import { useBadgeCapture } from './BadgeCaptureHost';
 import { presentBadge } from './badge-presentation';
 import type { VideoBadgeInfo } from './types';
 
-type ExportButtonProps = { replay?: boolean; uri: string; videoId?: string; badge: VideoBadgeInfo; getBadge?: () => Promise<VideoBadgeInfo>; refreshURL: () => Promise<string> };
+type ExportButtonProps = { clip?: import('@/features/training/vbt/engine').Clip; replay?: boolean; uri: string; videoId?: string; badge: VideoBadgeInfo; getBadge?: () => Promise<VideoBadgeInfo>; refreshURL: () => Promise<string> };
 
-export function GalleryExportButton({ uri, videoId, badge, getBadge, refreshURL, replay }: ExportButtonProps) {
+export function GalleryExportButton({ clip, uri, videoId, badge, getBadge, refreshURL, replay }: ExportButtonProps) {
   const capture = useBadgeCapture();
   const busy = useRef(false);
   const [saving, setSaving] = useState(false);
@@ -24,14 +24,15 @@ export function GalleryExportButton({ uri, videoId, badge, getBadge, refreshURL,
     try {
       // The shared coach/chat player can mount without initializing Android gallery services.
       // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { galleryPermission, saveReplayVideo, GallerySaveCancelled } = require('@/features/training/video-upload/gallery-save') as typeof import('@/features/training/video-upload/gallery-save');
+      const { galleryPermission, saveReplayVideo, saveSelectedVideo, GallerySaveCancelled } = require('@/features/training/video-upload/gallery-save') as typeof import('@/features/training/video-upload/gallery-save');
       setupStage = 'BADGE_DATA';
       const current = getBadge ? await getBadge() : badge;
       if (!presentBadge(current, 'export')) throw new Error('Badge unavailable');
       setupStage = null;
       try {
-        const source = replay && uri.startsWith('file:') ? await refreshURL() : uri;
-        await saveReplayVideo(source, current, capture, galleryPermission, refreshURL, videoId);
+        const source = replay && uri.startsWith('file:') && uri !== clip?.uri ? await refreshURL() : uri;
+        if (source === clip?.uri) await saveSelectedVideo(clip, current, capture);
+        else await saveReplayVideo(source, current, capture, galleryPermission, refreshURL, videoId, clip);
       } catch (error) {
         if (error instanceof GallerySaveCancelled) return;
         throw error;

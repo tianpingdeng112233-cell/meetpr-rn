@@ -14,14 +14,14 @@ import { playbackCueLayout, videoBadgeLayout } from '@/features/video-player/vid
 import { GalleryExportButton } from '@/features/video-player/GalleryExportButton';
 import { timeText } from '@/features/video-player/time';
 import { useSetVideoPlayerHost } from './SetVideoPlayerHost';
-import { setPlaybackRates } from './set-playback';
 import { useSetPlayback } from './useSetPlayback';
 
-/** barTouches counts touches on the bar outside the player, which close the speed menu. */
-export type TrainingReplayControl = { suspended: boolean; barTouches?: number };
+export type TrainingReplayControl = { suspended: boolean };
+
+const inlineMinHeight = spacing.minimumHitTarget * 4 + spacing.sm;
 
 /** The host keeps the native surface mounted across inline/full-screen layout changes. */
-export function SetVideoPlayer({ uri, videoId, refreshURL, badge, allowGalleryExport = false, readOnly = false, trainingReplay, onClose, onReviewShown, onReview }: { uri: string; videoId?: string; refreshURL: () => Promise<string>; badge?: VideoBadgeInfo | null; allowGalleryExport?: boolean; readOnly?: boolean; trainingReplay?: TrainingReplayControl; onClose?: () => void; onReviewShown?: () => void; onReview?: () => void }) {
+export function SetVideoPlayer({ clip, measure, uri, videoId, refreshURL, badge, allowGalleryExport = false, readOnly = false, trainingReplay, onClose, onReviewShown, onReview }: { clip?: import('../vbt/engine').Clip; measure?: (pause: () => void) => ReactNode; uri: string; videoId?: string; refreshURL: () => Promise<string>; badge?: VideoBadgeInfo | null; allowGalleryExport?: boolean; readOnly?: boolean; trainingReplay?: TrainingReplayControl; onClose?: () => void; onReviewShown?: () => void; onReview?: () => void }) {
   const availableHost = useSetVideoPlayerHost();
   const replay = Boolean(trainingReplay);
   const host = readOnly || replay ? null : availableHost;
@@ -31,24 +31,17 @@ export function SetVideoPlayer({ uri, videoId, refreshURL, badge, allowGalleryEx
   const insets = useSafeAreaInsets();
   const [controlsHeight, setControlsHeight] = useState(spacing.minimumHitTarget as number);
   const [inlineControlsHeight, setInlineControlsHeight] = useState(spacing.minimumHitTarget as number);
-  const [ratesVisible, setRatesVisible] = useState(false);
-  const [barTouches, setBarTouches] = useState(trainingReplay?.barTouches);
-  if (barTouches !== trainingReplay?.barTouches) {
-    setBarTouches(trainingReplay?.barTouches);
-    setRatesVisible(false);
-  }
   const [renewedSource, setRenewedSource] = useState<{ forURI: string; url: string } | null>(null);
   const source = renewedSource?.forURI === uri ? renewedSource.url : uri;
   const renewed = useRef(false);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const { state, dispatch, loaded, setLoaded, decoder, track, togglePlayback } = useSetPlayback({
-    source, attempt, failed, expanded: readOnly || replay, autoPlay: readOnly,
+    source, clip: source === clip?.uri ? clip : undefined, attempt, failed, expanded: readOnly || replay, autoPlay: readOnly,
     suspended: trainingReplay?.suspended, trackStyle: replay ? 'replay' : 'inline',
     onLoadStart: () => setFailed(false),
     onError: () => { if (!renewed.current) { renewed.current = true; void retry(); } else setFailed(true); },
   });
-  if (trainingReplay?.suspended && ratesVisible) setRatesVisible(false);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -60,15 +53,8 @@ export function SetVideoPlayer({ uri, videoId, refreshURL, badge, allowGalleryEx
     catch { if (alive.current) setFailed(true); }
   }
   function resize() {
-    setRatesVisible(false);
     dispatch({ type: state.expanded ? 'back' : 'expand' });
   }
-  const speed = <View>
-      <Pressable accessibilityRole="button" accessibilityLabel={t('training.previewSpeed')} accessibilityState={{ expanded: ratesVisible }} onPress={() => setRatesVisible(value => !value)}
-        style={replay ? replayCircle : { minWidth: spacing.minimumHitTarget, minHeight: spacing.minimumHitTarget, justifyContent: 'center', alignItems: 'center' }}>
-        <Text style={{ ...font.body(replay ? 15 : fontMetrics.size13, 'semibold'), color: colors.inkOnCTAFill }}>{state.rate}{replay ? 'x' : '×'}</Text>
-      </Pressable>
-    </View>;
   const clockStyle = { ...font.mono(13, 'semibold'), color: 'white' };
   const controls = replay ? <View onLayout={event => setControlsHeight(event.nativeEvent.layout.height)}
     style={{ flexDirection: 'row', gap: 12, alignItems: 'center', paddingHorizontal: 16, paddingBottom: 8 }}>
@@ -87,7 +73,6 @@ export function SetVideoPlayer({ uri, videoId, refreshURL, badge, allowGalleryEx
         <Text style={{ ...font.mono(fontMetrics.size11), color: colors.inkOnCTAFill }}>{timeText(state.duration)}</Text>
       </View>
     </View>
-    {speed}
     {!readOnly ? <PlayerIconButton name={state.expanded ? 'fullscreen-exit' : 'fullscreen'} label={t(state.expanded ? 'training.previewCollapse' : 'training.previewExpand')} onPress={resize} /> : null}
   </View>;
   const inlineOverlay = Boolean(host) && !state.expanded;
@@ -96,7 +81,7 @@ export function SetVideoPlayer({ uri, videoId, refreshURL, badge, allowGalleryEx
   const surface = <View pointerEvents={inlineOverlay ? 'box-none' : 'auto'} style={state.expanded ? { flex: 1, backgroundColor: colors.chatImageBackground } : { backgroundColor: colors.videoWorkbenchFill, borderRadius: radius.card, overflow: 'hidden' }}>
     {/* RN Modal is a separate window. Its capture host survives inline/full-screen changes. */}
     <BadgeCaptureHost handoffOnDismiss>
-    <View pointerEvents={inlineOverlay ? 'none' : 'auto'} style={state.expanded ? StyleSheet.absoluteFill : { width: '100%', aspectRatio: 16 / 9, minHeight: spacing.minimumHitTarget * setPlaybackRates.length + spacing.sm }}>
+    <View pointerEvents={inlineOverlay ? 'none' : 'auto'} style={state.expanded ? StyleSheet.absoluteFill : { width: '100%', aspectRatio: 16 / 9, minHeight: inlineMinHeight }}>
       {/* Keep the Android texture in the same view while its bounds/scroll transform change. */}
       {decoder}
       {!loaded && !failed ? <ActivityIndicator style={StyleSheet.absoluteFill} color={colors.inkOnCTAFill} /> : null}
@@ -120,18 +105,13 @@ export function SetVideoPlayer({ uri, videoId, refreshURL, badge, allowGalleryEx
       <PlayerIconButton name="refresh" label={t('student.videoAttachmentSection.copy002')} onPress={() => void retry()} />
     </View> : null}
     {state.expanded ? <>
-      {ratesVisible && replay && <Pressable feedback="none" accessible={false} onPress={() => setRatesVisible(false)}
-        style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top + 58 }} />}
       {replay && <ReplayHeader onClose={onClose}>
-        {allowGalleryExport && badge && <View onTouchStart={() => setRatesVisible(false)}>
-          <GalleryExportButton replay uri={source} videoId={videoId} badge={badge} refreshURL={refreshURL} />
-        </View>}
-        {speed}
+        {allowGalleryExport && badge && <GalleryExportButton clip={clip} replay uri={source} videoId={videoId} badge={badge} refreshURL={refreshURL} />}
       </ReplayHeader>}
       {readOnly ? <>
         <View style={{ paddingTop: insets.top + spacing.sm, paddingHorizontal: spacing.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
           <PlayerIconButton name="close" label={t('chat.closePlayback')} onPress={() => onClose?.()} />
-          {allowGalleryExport && badge ? <GalleryExportButton uri={source} videoId={videoId} badge={badge} refreshURL={refreshURL} /> : null}
+          {allowGalleryExport && badge ? <GalleryExportButton clip={clip} uri={source} videoId={videoId} badge={badge} refreshURL={refreshURL} /> : null}
           {onReview ? <Pressable accessibilityRole="button" accessibilityLabel={t('training.coachReviewed')} onPress={onReview} onLayout={onReviewShown}
             style={{ minHeight: spacing.minimumHitTarget, justifyContent: 'center' }}>
             <View style={{ height: 30, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.videoReviewedFill, borderWidth: 1, borderColor: colors.videoReviewedBorder, flexDirection: 'row', alignItems: 'center', gap: spacing.xs }}>
@@ -142,7 +122,7 @@ export function SetVideoPlayer({ uri, videoId, refreshURL, badge, allowGalleryEx
         </View>
       </> : null}
       {!readOnly && !replay && allowGalleryExport && badge ? <View style={{ position: 'absolute', top: insets.top, right: spacing.sm, zIndex: 1 }}>
-        <GalleryExportButton uri={source} videoId={videoId} badge={badge} refreshURL={refreshURL} />
+        <GalleryExportButton clip={clip} uri={source} videoId={videoId} badge={badge} refreshURL={refreshURL} />
       </View> : null}
       <View pointerEvents={replay ? 'none' : 'auto'} style={{ flex: 1 }} />
     </> : null}
@@ -155,19 +135,13 @@ export function SetVideoPlayer({ uri, videoId, refreshURL, badge, allowGalleryEx
       </Pressable>}
     </View> : null}
     {state.expanded && badge && presentBadge(badge, 'playback') ? <SetPlaybackBadge replay={replay} key={replay ? 'training' : videoId ?? uri} info={badge} controlsHeight={controlsHeight} /> : null}
-    {ratesVisible && replay && <Pressable feedback="none" accessible={false} onPress={() => setRatesVisible(false)} style={[StyleSheet.absoluteFill, { top: insets.top + 58 }]} />}
-    {ratesVisible ? <View style={replay ? { position: 'absolute', right: 14, top: insets.top + 66, borderRadius: 14, padding: 6, backgroundColor: '#12151CF0' } : { position: 'absolute', bottom: controlsHeight, right: spacing.minimumHitTarget + spacing.xs, padding: spacing.xs, borderRadius: radius.control, backgroundColor: colors.videoWorkbenchFill }}>
-        {setPlaybackRates.map(rate => <Pressable key={rate} accessibilityRole="button" accessibilityState={{ selected: state.rate === rate }} accessibilityLabel={`${rate}×`}
-          onPress={() => { dispatch({ type: 'rate', rate }); setRatesVisible(false); }}
-          style={{ minHeight: spacing.minimumHitTarget, minWidth: replay ? 72 : spacing.point56, paddingHorizontal: spacing.sm, justifyContent: 'center', alignItems: 'center', borderRadius: radius.micro, backgroundColor: replay ? (state.rate === rate ? '#FFFFFF14' : 'transparent') : state.rate === rate ? colors.videoStageBorder : colors.videoWorkbenchFill }}>
-          <Text style={{ ...font.body(fontMetrics.size14, 'semibold'), color: state.rate === rate ? colors.gold500 : colors.inkOnCTAFill }}>{rate}×</Text>
-        </Pressable>)}
-      </View> : null}
+    {measure && loaded && !failed && <View style={{ position: 'absolute', bottom: controlsHeight + 14, right: 12, maxWidth: '48%' }}>
+      {measure(() => dispatch({ type: 'pause' }))}
+    </View>}
     </BadgeCaptureHost>
   </View>;
   useLayoutEffect(() => {
     host?.update({ node: surface, anchor, expanded: state.expanded, togglePlayback, collapse: () => {
-      setRatesVisible(false);
       dispatch({ type: 'back' });
     } });
   });
@@ -176,7 +150,7 @@ export function SetVideoPlayer({ uri, videoId, refreshURL, badge, allowGalleryEx
   return <View ref={anchor} collapsable={false} onLayout={event => {
     setInlineWidth(event.nativeEvent.layout.width);
     host.measure();
-  }} style={{ height: Math.max(inlineWidth * 9 / 16, spacing.minimumHitTarget * setPlaybackRates.length + spacing.sm) + inlineControlsHeight }}>
+  }} style={{ height: Math.max(inlineWidth * 9 / 16, inlineMinHeight) + inlineControlsHeight }}>
     <Pressable testID="set-video-inline-picture" feedback="none" accessibilityRole="button" accessibilityLabel={t(state.paused ? 'chat.playVideo' : 'training.previewPause')}
       disabled={state.expanded || !loaded || failed} onPress={host.togglePlayback}
       style={[StyleSheet.absoluteFill, { bottom: inlineControlsHeight }]} />
@@ -191,7 +165,6 @@ export function ReplayHeader({ onClose, children }: { onClose?: () => void; chil
     <Pressable accessibilityRole="button" accessibilityLabel={t('chat.closePlayback')} onPress={onClose} style={replayCircle}>
       <MaterialCommunityIcons name="close" size={22} color="white" />
     </Pressable>
-    {/* Android Text ignores pointerEvents, so its parent lets touches through to the menu backdrop. */}
     <View pointerEvents="none" style={{ flex: 1 }}>
       <Text style={{ ...font.body(16, 'semibold'), color: 'white' }}>{t('training.replay.title')}</Text>
     </View>

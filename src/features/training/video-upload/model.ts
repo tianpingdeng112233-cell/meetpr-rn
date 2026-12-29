@@ -45,6 +45,9 @@ export type VideoUploadStatus =
   | 'waiting';
 
 export type VideoUploadRecord = {
+  localVideoId?: string;
+  pendingOriginal?: import('../vbt/engine').Clip & { retained?: boolean };
+  speedOriginal?: import('../vbt/engine').Clip;
   delivery?: import('./telemetry').Delivery;
   lowFile?: { uri: string; sizeBytes: number };
   tierDecision?: 'requested' | 'low' | 'fallback';
@@ -82,11 +85,14 @@ export type VideoUploadEvent =
   | { type: 'lowFileMissing' }
   | { type: 'waiting'; retry: RetryState }
   | { type: 'savedToPhotos' }
-  | { type: 'localCleared' }
+  | { type: 'localCleared'; keepOriginal?: boolean }
+  | { type: 'speedOriginal'; clip: NonNullable<VideoUploadRecord['speedOriginal']> }
   | {
       type: 'attach';
       delivery?: import('./telemetry').Delivery;
       source: SelectedVideo;
+      localVideoId?: string;
+      pendingOriginal?: VideoUploadRecord['pendingOriginal'];
       logRequest?: SetLogUpsertRequest;
       startLow?: boolean;
       previousAttachmentId?: string | null;
@@ -173,10 +179,14 @@ export function videoUploadReducer(
       return { ...state, status: 'waiting', retry: event.retry, hadNetworkFailure: state.hadNetworkFailure || event.retry.failure === 'network' };
     case 'savedToPhotos':
       return { ...state, savedToPhotos: true };
+    case 'speedOriginal':
+      return { ...state, pendingOriginal: undefined, speedOriginal: event.clip };
     case 'localCleared':
       return {
         ...state,
         lowFile: undefined,
+        ...(!event.keepOriginal && state.speedOriginal && { speedOriginal: undefined }),
+        ...(!event.keepOriginal && state.pendingOriginal && { pendingOriginal: undefined }),
         localUri: null,
         source: null,
         sizeBytes: null,
@@ -191,6 +201,8 @@ export function videoUploadReducer(
         tierDecision: event.startLow ? 'requested' : undefined,
         createdAt: now === state.createdAt ? now + 1 : now,
         source: event.source,
+        ...(event.localVideoId && { localVideoId: event.localVideoId }),
+        ...(event.pendingOriginal && { pendingOriginal: event.pendingOriginal }),
         savedToPhotos: event.source.savedToPhotos ?? false,
         logRequest: event.logRequest ?? null,
         attachmentId: event.previousAttachmentId ?? null,

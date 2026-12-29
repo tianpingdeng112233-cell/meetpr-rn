@@ -130,7 +130,12 @@ export async function retainVideoSource(source: SelectedVideo, copied?: () => vo
   }
 }
 
-async function copyVideoSource(source: SelectedVideo, copied?: () => void): Promise<SelectedVideo> {
+// Speed recovery may run after the upload has already discarded its metadata.
+export function copyOriginalVideo(uri: string) {
+  return copyVideoSource({ uri });
+}
+
+async function copyVideoSource<T extends { uri: string }>(source: T, copied?: () => void): Promise<T> {
   let file: File | undefined;
   try {
     file = new File(directory(), `${uuid.v4()}.mp4`);

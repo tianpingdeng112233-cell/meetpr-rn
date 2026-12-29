@@ -14,6 +14,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ExpoModules from 'expo-modules-core';
 import * as ImagePicker from 'expo-image-picker';
 import { setLocaleOverride, t } from '@/i18n';
+import { sampleEngine } from '../../vbt/sample-engine';
+import { speedEngine } from '../../vbt/speed-engine';
 import { CameraRecorder } from '../CameraRecorder';
 import { VideoAttachmentControls } from '../VideoAttachmentControls';
 import { videoUploadManager } from '../manager';
@@ -29,7 +31,7 @@ jest.mock('expo-camera', () => ({ Camera: {
   getCameraPermissionsAsync: async () => ({ granted: true, status: 'granted' }),
   getMicrophonePermissionsAsync: async () => ({ granted: true, status: 'granted' }),
 }, CameraView: 'CameraView' }));
-jest.mock('expo-media-library', () => ({}));
+jest.mock('expo-media-library', () => ({ getPermissionsAsync: async () => ({ granted: true }) }));
 jest.mock('react-native-compressor', () => ({ getVideoMetaData: jest.fn(async () => ({ duration: 8 })), Video: { compress: jest.fn(), cancelCompression: jest.fn() } }));
 const mockSeek = jest.fn();
 jest.mock('react-native-video', () => {
@@ -935,4 +937,73 @@ test('136R2 replacement copying locks actions even after closing and reopening',
     expect(remove().props.disabled).toBe(false);
   } finally { await act(async () => { finish(); }); }
   expect(remove().props.disabled).toBe(false);
+});
+
+test('145 VBT off: a cold start removes the abandoned formal-set MP4 working copy', () => {
+  const uri = 'file:///cache/training-trim-127c85af-7aa4-4f2b-8ec8-d22c8447eb81.mp4';
+  new File(uri);
+  cleanOrphanVideos([]);
+  expect(mockDeleted).toContain(uri);
+});
+
+async function measureAlbum() {
+  const engine = jest.spyOn(speedEngine, 'analyse').mockImplementation(sampleEngine('normal', async () => {}).analyse);
+  const target = { studentId: 'trim-student', stableSetId: 'trim-set', lift: 'squat' as const, exerciseId: 'squat', ordinal: 1 };
+  try {
+    await act(async () => { renderer = create(<VideoAttachmentControls studentId={target.studentId} stableSetId={target.stableSetId}
+      speedSet={target} badge={{ exerciseName: 'Squat', weightKg: 80, reps: 3 }} editable
+      ensureSetLog={async () => 'log'} buildLogRequest={() => ({
+        plan_exercise_id: 'exercise', set_index: 0, weight_kg: '80', reps: 3, completed: true,
+      })} />); });
+    await press(t('student.videoAttachmentV3Controls.copy002'));
+    const uri = renderer.root.findByType(Video).props.source.uri;
+    await press(t('vbt.start'));
+    await press(t('vbt.ok'));
+    const frame = renderer.root.findAllByType(Video).at(-1)!;
+    act(() => {
+      frame.props.onReadyForDisplay?.();
+      frame.props.onSeek?.({ seekTime: 3, currentTime: 3 });
+    });
+    await press(t('vbt.measure'));
+    return uri;
+  } finally { engine.mockRestore(); }
+}
+
+test('145 album measurement returns to the editor and hands the result and original range to upload', async () => {
+  const uri = await measureAlbum();
+  await press(t('vbt.done'));
+  expect(renderer.root.findAllByProps({ accessibilityLabel: t('vbt.results') }).length).toBeGreaterThan(0);
+  expect(videoUploadManager.attach).not.toHaveBeenCalled();
+  await press(t('student.videoTrimView.copy003'));
+  expect(jest.mocked(videoUploadManager.attach).mock.calls[0][1]).toMatchObject({
+    uri: 'file:///cache/export.mp4',
+    speed: { original: { uri, startSeconds: 0, endSeconds: 8 }, measurement: { lift: 'squat', reps: 3, weightKg: 80 } },
+  });
+});
+
+test('145 uploading while the album save trim is pending survives native per-URI exclusion', async () => {
+  const original = await measureAlbum();
+  jest.spyOn(ExpoModules.uuid, 'v4').mockReturnValueOnce('22222222-2222-4222-8222-222222222222');
+  let galleryUri: string | undefined;
+  let failExport!: () => void;
+  mockMedia.trim.mockImplementationOnce((...args: unknown[]) => {
+    galleryUri = String(args[0]);
+    return new Promise((_, reject) => { failExport = () => reject(new Error('gallery encoder failed')); });
+  }).mockImplementationOnce(async (...args: unknown[]) => {
+    if (args[0] === galleryUri) throw new Error('trim already in progress');
+    return { uri: 'file:///cache/upload.mp4', durationMs: 8000 };
+  });
+  await press(t('vbt.save'));
+  expect(galleryUri).toBeDefined();
+  try {
+    await press(t('vbt.done'));
+    await press(t('student.videoTrimView.copy003'));
+    expect(videoUploadManager.attach).toHaveBeenCalledTimes(1);
+    expect(jest.mocked(videoUploadManager.attach).mock.calls[0][1]).toMatchObject({
+      uri: 'file:///cache/upload.mp4', speed: { original: { uri: original } },
+    });
+    expect(mockDeleted).not.toContain(galleryUri);
+  } finally { await act(async () => { failExport(); }); }
+  expect(mockDeleted).toContain(galleryUri);
+  expect(mockDeleted).not.toContain('file:///cache/upload.mp4');
 });

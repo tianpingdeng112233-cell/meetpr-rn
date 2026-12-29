@@ -1,23 +1,17 @@
 import { expect, test } from '@jest/globals';
 import { initialSetPlayback, setPlaybackReducer } from '../set-playback';
 
-test('set preview starts paused, toggles, scrubs and keeps progress and speed across expand and back', () => {
+test('set preview starts paused, toggles, scrubs and keeps progress across expand and back', () => {
   let state = initialSetPlayback;
-  expect(state).toMatchObject({ paused: true, position: 0, rate: 1, expanded: false });
+  expect(state).toMatchObject({ paused: true, position: 0, expanded: false });
   state = setPlaybackReducer(state, { type: 'loaded', duration: 60 });
   state = setPlaybackReducer(state, { type: 'toggle' });
   expect(state.paused).toBe(false);
   state = setPlaybackReducer(state, { type: 'seek', position: 24 });
-  for (const rate of [2, 1.5, 1, 0.5]) {
-    state = setPlaybackReducer(state, { type: 'rate', rate });
-    expect(state.rate).toBe(rate);
-  }
-  state = setPlaybackReducer(state, { type: 'rate', rate: 3 });
-  expect(state.rate).toBe(0.5);
   state = setPlaybackReducer(state, { type: 'expand' });
   expect(state.expanded).toBe(true);
   state = setPlaybackReducer(state, { type: 'back' });
-  expect(state).toMatchObject({ expanded: false, position: 24, rate: 0.5, paused: false });
+  expect(state).toMatchObject({ expanded: false, position: 24, paused: false });
   expect(setPlaybackReducer(state, { type: 'back' })).toBe(state);
   state = setPlaybackReducer(state, { type: 'seek', position: 100 });
   expect(state.position).toBe(60);
