@@ -980,7 +980,7 @@ test('145 album measurement returns to the editor and hands only the result to u
   await press(t('vbt.done'));
   expect(renderer.root.findAllByProps({ accessibilityLabel: t('vbt.results') }).length).toBeGreaterThan(0);
   expect(videoUploadManager.attach).not.toHaveBeenCalled();
-  await press(t('student.videoTrimView.copy003'));
+  await press(t('student.allDay.upload'));
   const selection = jest.mocked(videoUploadManager.attach).mock.calls[0][1];
   expect(selection.uri).toBe('file:///cache/export.mp4');
   expect(selection.measurement).toMatchObject({ startSeconds: 0, endSeconds: 8, lift: 'squat', reps: 3, weightKg: 80 });
@@ -1004,7 +1004,7 @@ test('145 uploading while the album save trim is pending survives native per-URI
   expect(galleryUri).not.toBe(original);
   try {
     await press(t('vbt.done'));
-    await press(t('student.videoTrimView.copy003'));
+    await press(t('student.allDay.upload'));
     expect(videoUploadManager.attach).toHaveBeenCalledTimes(1);
     expect(jest.mocked(videoUploadManager.attach).mock.calls[0][1]).toMatchObject({
       uri: 'file:///cache/upload.mp4', measurement: { lift: 'squat' },

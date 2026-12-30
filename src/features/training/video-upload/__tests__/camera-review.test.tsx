@@ -916,7 +916,7 @@ test('145 camera measures the original selection, then Use hands off only its tr
   await press(t('vbt.done'));
   expect(onUse).not.toHaveBeenCalled();
   expect(renderer.root.findAllByProps({ accessibilityLabel: t('vbt.results') }).length).toBeGreaterThan(0);
-  await press(t('student.cameraRecorderComponents.copy010'));
+  await press(t('student.allDay.upload'));
   expect(onUse).toHaveBeenCalledWith('file:///cache/trimmed.mp4', expect.any(Promise),
     expect.objectContaining({ lift: 'squat', reps: 5, startSeconds: 1, endSeconds: 3 }));
   expect(onUse.mock.calls[0][2]).not.toHaveProperty('uri');
