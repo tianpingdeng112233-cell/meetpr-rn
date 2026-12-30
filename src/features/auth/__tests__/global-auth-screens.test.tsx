@@ -228,6 +228,8 @@ test('a privacy link failure replaces the prior password-reset success notice in
 function china() {
   jest.isolateModules(() => {
     jest.doMock('@/config/build-track', () => ({ BUILD_TRACK: 'china' }));
+    // Exercise the fallback mode and the original email paths here.
+    jest.doMock('../PhoneConfig', () => ({ usePhoneConfig: () => ({ enabled: false, settled: true }) }));
     jest.doMock('react', () => React);
     jest.doMock('react-native', () => ReactNative);
     jest.doMock('@/design', () => design);
@@ -250,16 +252,16 @@ function fillSignup() {
   });
 }
 
-test('CN login route uses email validation and Chinese privacy URL without Google', async () => {
+test('CN password login accepts legacy phones and Chinese privacy URL without Google', async () => {
   china();
   act(() => { renderer = create(<LoginRoute />); });
   expect(copy()).not.toContain('Meet Your PR Here.');
-  expect(input('ACCOUNT').props.placeholder).toBe('Email');
+  expect(input('ACCOUNT').props.placeholder).toBe('Phone number / Email');
   act(() => input('PASSWORD').props.onChangeText('password8'));
   act(() => input('ACCOUNT').props.onChangeText('13800000000'));
   act(() => input('ACCOUNT').props.onBlur({}));
-  expect(copy()).toContain(t('auth.invalidEmail'));
-  expect(button('Sign in').props.disabled).toBe(true);
+  expect(copy()).not.toContain(t('auth.invalidEmail'));
+  expect(button('Sign in').props.disabled).toBe(false);
   expect(button('Continue with Google')).toBeUndefined();
   expect(renderer.root.findAllByType(Text).some(node => node.props.children === 'or')).toBe(false);
   await act(async () => renderer.root.findAllByType(Text).find(node => node.props.children === 'Privacy Policy')!.props.onPress());
@@ -407,7 +409,7 @@ test.each(['zh', 'zh-Hant'] as const)('CN %s screens use localized copy and ligh
   china(); setLocaleOverride(locale);
   act(() => { renderer = create(<GlobalLoginScreen />); });
   expect(copy()).not.toContain('Meet Your PR Here.');
-  expect(input(t('auth.account')).props.placeholder).toBe(locale === 'zh' ? '邮箱' : '電子郵件');
+  expect(input(t('auth.account')).props.placeholder).toBe(t('auth.accountPlaceholder'));
   expect(button(t('auth.signIn'))).toBeDefined();
   act(() => renderer.update(<GlobalRegisterScreen />));
   const heading = renderer.root.findAllByType(Text).find(node => node.props.children === t('auth.registerTitle'))!;

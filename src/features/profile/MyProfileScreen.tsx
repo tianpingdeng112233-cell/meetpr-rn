@@ -1,3 +1,4 @@
+import { BUILD_TRACK } from '@/config/build-track';
 import { ModeRow } from '@/features/self-train/views/Mode';
 import { useUnboundShell, shellCoachName } from '@/navigation/unbound-shell';
 import { RefreshControl, ScrollView, View } from 'react-native';
@@ -18,7 +19,7 @@ import { ProfileEditor } from './ProfileEditor';
 
 export function MyProfileScreen({ editSection, onEditClose }: { editSection?: 'basics' | 'weight' | 'note'; onEditClose?: () => void } = {}) {
   const shell = useUnboundShell();
-  const user = useSessionStore(state => state.user);
+  const user = useSessionStore(state => state.account ?? state.user);
   const studentId = user?.id ?? '';
   const profile = useOnboardingProfile(studentId);
   const binding = useMineBindRequest();
@@ -30,7 +31,7 @@ export function MyProfileScreen({ editSection, onEditClose }: { editSection?: 'b
     : binding.isPending || binding.isError ? '' : profileCoachName(binding.data?.bind_request);
   return <Screen edges={['top']}><ScrollView contentContainerStyle={{ padding: spacing.pageHorizontal, gap: spacing.base, paddingBottom: spacing.xl }} refreshControl={<RefreshControl tintColor={colors.gold500} refreshing={profile.isRefetching} onRefresh={() => void profile.refetch()} />}>
     <MyProfileHeader />
-    <ProfileIdentityCard identity={profileIdentity(user)} coach={coachLabel} onCoachPress={shell?.openDetails} hideLifts={Boolean(shell && !profile.data)} profile={profile.data ?? null} blank={blank} />
+    <ProfileIdentityCard identity={profileIdentity(user, BUILD_TRACK === 'china' ? user?.name : undefined)} coach={coachLabel} onCoachPress={shell?.openDetails} hideLifts={Boolean(shell && !profile.data)} profile={profile.data ?? null} blank={blank} />
     <View style={{ gap: spacing.point10 }}>
       {shell && !profile.data ? null : !blank && !profile.data ? <Card><ProfileText>{t('student.myProfileView.copy001')}</ProfileText></Card> :
         <ProgressMenuRow icon="account-outline" title={t('student.rn.profile.about')} value={values.about} onPress={() => router.push('/profile/about')} />}

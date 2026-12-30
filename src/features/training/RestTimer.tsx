@@ -27,6 +27,7 @@ import AsyncStorage from "@/demo/storage";
 import { font, useColors } from "@/design";
 import { t } from "@/i18n";
 import { RestTimerSettingsScreen } from "@/features/settings/RestTimerSettingsScreen";
+import { updateLaunch } from "@/features/update-notes/use-update-notes";
 import {
   readRestPreference,
   writeRestPreference,
@@ -668,6 +669,8 @@ export function RestTimer({
           onShow={() => {
             if (settingsVisible) measureRing();
             if (settingsVisible && introduction?.snapshot().settings) {
+              // The automatic disk defers phone binding only, not plans or release notes.
+              updateLaunch.restIntroShown = true;
               studentAction("timer", { ...context, stage: "guide" });
               void introduction.markSettingsShown().catch(() => {});
             }

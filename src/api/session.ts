@@ -1,3 +1,5 @@
+import { studentAction } from '@/analytics/student-action';
+import { resetLaunchForLogin } from '@/features/update-notes/launch';
 import { create } from 'zustand';
 import { isDemoMode } from '@/demo/mode';
 
@@ -13,11 +15,12 @@ import {
   type EmailRegistration,
   type GoogleSignIn,
   loginRequest,
+  smsLogin,
+  phoneRegister,
+  type PhoneCode,
   refreshRequest,
-  registerRequest,
   type AuthResponse,
   type LoginRequest,
-  type RegisterRequest,
   type User,
 } from './auth';
 import {
@@ -35,14 +38,18 @@ export type SessionStatus = 'anonymous' | 'authenticating' | 'authenticated';
 
 type SessionStore = {
   status: SessionStatus;
+  // user is also the stable login identity for the training outboxes.
   user: User | null;
+  account?: User;
+  justRegistered?: boolean;
   authenticationError: unknown | null;
   /** False until the cold-start bootstrap has settled — routing must show the
    * loading screen (not the login screen) before then. */
   bootstrapped: boolean;
   bootstrap: () => Promise<void>;
+  registerWithPhone: (input: PhoneCode) => Promise<User>;
+  loginWithCode: (input: PhoneCode) => Promise<User>;
   login: (input: LoginRequest) => Promise<User>;
-  register: (input: RegisterRequest) => Promise<User>;
   loginWithEmail: (input: EmailCredentials) => Promise<User>;
   registerWithEmail: (input: Omit<EmailRegistration, 'timezone'>) => Promise<User>;
   loginWithGoogle: (input: Omit<GoogleSignIn, 'timezone'>) => Promise<User>;
@@ -236,7 +243,7 @@ async function discardBlockedSession(capturedGeneration: number) {
   cancelRefresh();
   await queueCredentialMutation(tokenStore.clearSession).catch(() => undefined);
   if (blockedGeneration === generation) {
-    useSessionStore.setState({ status: 'anonymous', user: null, authenticationError: error });
+    useSessionStore.setState({ status: 'anonymous', user: null, account: undefined, justRegistered: false, authenticationError: error });
   }
   return error;
 }
@@ -264,11 +271,14 @@ async function persistAuthenticatedResponse(
 async function authenticate(
   operation: () => Promise<AuthResponse>,
   consent: 'explicit' | 'none' = 'none',
+  justRegistered = false,
+  method?: 'phone' | 'email',
 ): Promise<User> {
   cancelRefresh();
   const capturedGeneration = ++generation;
   useSessionStore.setState({
     status: 'authenticating',
+    account: undefined, justRegistered: false,
     user: null,
     authenticationError: null,
   });
@@ -295,11 +305,14 @@ async function authenticate(
       await confirmPrivacyNotice().catch(() => undefined);
     }
     if (capturedGeneration === generation) {
+      // Reset before any screen observes this login. Restoring tokens skips this path.
+      if (BUILD_TRACK === 'china' && method) resetLaunchForLogin();
       useSessionStore.setState({
         status: 'authenticated',
-        user,
+        user, justRegistered,
         authenticationError: null,
       });
+      if (BUILD_TRACK === 'china' && method) studentAction(justRegistered ? 'register' : 'login', { method });
     }
     return user;
   } catch (error) {
@@ -332,15 +345,16 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     }
   },
 
-  login: (input) => authenticate(() => loginRequest(input)),
-  register: (input) => authenticate(() => registerRequest(input)),
+  registerWithPhone: (input) => authenticateWithTimezone(timezone => phoneRegister(input, timezone), true, 'phone'),
+  loginWithCode: (input) => authenticate(() => smsLogin(input), 'explicit', false, 'phone'),
+  login: (input) => authenticate(() => loginRequest(input), BUILD_TRACK === 'china' ? 'explicit' : 'none', false, 'phone'),
 
   loginWithEmail: async (input) => {
-    const user = await authenticate(() => emailLogin(input), 'explicit');
+    const user = await authenticate(() => emailLogin(input), 'explicit', false, 'email');
     await get().reportTimezone();
     return user;
   },
-  registerWithEmail: (input) => authenticateWithTimezone((timezone) => emailRegister({ ...input, timezone })),
+  registerWithEmail: (input) => authenticateWithTimezone((timezone) => emailRegister({ ...input, timezone }), true, 'email'),
   loginWithGoogle: (input) => authenticateWithTimezone((timezone) => googleSignIn({ ...input, timezone })),
   reportTimezone: () => reportSessionTimezone(),
 
@@ -350,7 +364,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
 async function endSession(authenticationError: unknown) {
   ++generation;
   cancelRefresh();
-  useSessionStore.setState({ status: 'anonymous', user: null, authenticationError });
+  useSessionStore.setState({ status: 'anonymous', user: null, account: undefined, justRegistered: false, authenticationError });
   await Promise.all([
     queueCredentialMutation(tokenStore.clearSession),
     clearTrainingReminders().catch(() => undefined),
@@ -519,11 +533,11 @@ export function resetSessionForTests(): void {
     status: 'anonymous',
     user: null,
     authenticationError: null,
-    bootstrapped: false,
+    bootstrapped: false, account: undefined, justRegistered: false,
   });
 }
 
-async function authenticateWithTimezone(operation: (timezone: string) => Promise<AuthResponse>): Promise<User> {
+async function authenticateWithTimezone(operation: (timezone: string) => Promise<AuthResponse>, registered = false, method?: 'phone' | 'email'): Promise<User> {
   const timezone = deviceTimezone();
   return authenticate(async () => {
     const response = await operation(timezone);
@@ -533,7 +547,7 @@ async function authenticateWithTimezone(operation: (timezone: string) => Promise
       await timezoneStore.setLastReported(response.user.id, timezone).catch(() => undefined);
     }
     return response;
-  }, 'explicit');
+  }, 'explicit', registered, method);
 }
 
 export async function patchTimezone(timezone: string): Promise<void> {
@@ -562,4 +576,16 @@ function reportSessionTimezone(): Promise<void> {
   timezoneFlight = flight;
   void promise.finally(() => { if (timezoneFlight === flight) timezoneFlight = null; });
   return promise;
+}
+
+// Serialize with credential replacement, without rotating the login generation.
+export function saveAccount(login: User, patch: Partial<Pick<User, 'phone' | 'hasPassword'>>, read?: { account?: User }) {
+  return queueCredentialMutation(async () => {
+    const current = useSessionStore.getState();
+    // A fresh /me may replace cached data, but never a write completed while reading.
+    if (current.user !== login || (read && current.account !== read.account)) return;
+    const account = { ...(current.account ?? login), ...patch };
+    useSessionStore.setState({ account });
+    await tokenStore.setCachedUser(account);
+  });
 }

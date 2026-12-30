@@ -15,3 +15,7 @@ export function selfDemo() {
   const value = process.env.EXPO_PUBLIC_DEMO_SELF_TRAIN;
   return value === 'new' || value === 'regular' || value === 'coached' ? value : null;
 }
+
+export function isPhoneBindDemo(): boolean {
+  return process.env.EXPO_PUBLIC_DEMO_MODE === '1' && process.env.EXPO_PUBLIC_DEMO_PHONE_BIND === '1';
+}

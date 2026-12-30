@@ -6,6 +6,7 @@ import { t } from '@/i18n';
 
 export const UnboundShellContext = createContext<{
   pending: BindRequest | null;
+  detailsOpen?: boolean;
   openDetails: () => void;
 } | null>(null);
 

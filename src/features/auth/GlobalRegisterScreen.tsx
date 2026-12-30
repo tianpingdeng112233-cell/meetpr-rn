@@ -1,8 +1,8 @@
 import { router } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
-import { AppState, Text } from 'react-native';
+import { useRef, useState } from 'react';
+import { Text } from 'react-native';
 
-import { requestSignupCode } from '@/api/auth';
+import { requestStudentSms, requestSignupCode } from '@/api/auth';
 import { ApiError } from '@/api/client';
 import { useSessionStore } from '@/api/session';
 import { BUILD_TRACK } from '@/config/build-track';
@@ -16,7 +16,9 @@ import { GlobalAuthButton } from './GlobalAuthButton';
 import { GlobalAuthField } from './GlobalAuthField';
 import { authTypography } from './auth-typography';
 import { globalAuthErrorMessage } from './error-copy';
-import { isValidEmail, isValidPassword, isValidResetCode } from './validation';
+import { usePhoneConfig } from './PhoneConfig';
+import { AuthModes, CodeField, PhoneField, PhoneNotice, useAuthFailure, useCode, carryPhone, useDraftPhoneMode, usePhoneDraft } from './PhoneFields';
+import { isPhone, isValidEmail, isValidPassword, isValidResetCode } from './validation';
 
 export default function GlobalRegisterScreen() {
   const consent = useAuthConsent();
@@ -24,115 +26,96 @@ export default function GlobalRegisterScreen() {
   const colors = useColors();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [code, setCode] = useState('');
   const [confirmation, setConfirmation] = useState('');
+  const [mail, setMail] = useState(false);
+  const [phone, setPhone] = usePhoneDraft('register');
+  const emailCode = useCode();
+  const phoneCode = useCode();
+  const enabled = useDraftPhoneMode(usePhoneConfig().enabled, !!(phone || phoneCode.code || email || emailCode.code || password || confirmation));
+  const sms = enabled && !mail;
+  const otp = sms ? phoneCode : emailCode;
+  const { code } = otp;
   const [confirmationBlurred, setConfirmationBlurred] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const { fail, message, clearFailure, taken, invalidCode } = useAuthFailure();
   const [codeError, setCodeError] = useState<string>();
   const [emailTaken, setEmailTaken] = useState(false);
-  const [sending, setSending] = useState(false);
-  const [sentEmail, setSentEmail] = useState<string>();
-  const [requested, setRequested] = useState(false);
-  const [deadline, setDeadline] = useState(0);
-  const [remaining, setRemaining] = useState(0);
   const submitting = useRef(false);
-  const sendingRef = useRef(false);
-  const requestGeneration = useRef(0);
-  const deadlineRef = useRef(0);
-  const mismatch = confirmation !== password && (confirmationBlurred || (confirmation.length > 0 && password.length > 0));
-  const valid = isValidEmail(email) && isValidPassword(password) && (!china || (isValidResetCode(code) && confirmation === password));
-
-  useEffect(() => () => { requestGeneration.current += 1; }, []);
-  useEffect(() => {
-    if (!china || !deadline) return;
-    const update = () => {
-      const seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
-      setRemaining(seconds);
-      if (!seconds) setDeadline(0);
-    };
-    const timer = setInterval(update, 1000);
-    const subscription = AppState.addEventListener('change', state => { if (state === 'active') update(); });
-    return () => { clearInterval(timer); subscription.remove(); };
-  }, [china, deadline]);
-
+  const sentEmail = !sms && otp.sent ? email.trim() : '';
+  const clear = () => {
+    clearFailure();
+    setCodeError(undefined);
+    setEmailTaken(false);
+  };
+  const reset = () => {
+    clear();
+    otp.reset();
+  };
+  const send = () => {
+    clear();
+    if (sms && !consent.validate()) return;
+    void otp.send(() => sms ? requestStudentSms(phone, 'register') : requestSignupCode({ email }),
+      error => fail(error, sms ? 'register' : 'email'));
+  };
   const changeEmail = (value: string) => {
     if (value === email) return;
     setEmail(value);
-    if (!china) return;
-    requestGeneration.current += 1;
-    sendingRef.current = false; setSending(false);
-    deadlineRef.current = 0; setDeadline(0); setRemaining(0);
-    setCode(''); setCodeError(undefined); setSentEmail(undefined); setRequested(false);
-    setMessage(null); setEmailTaken(false);
+    if (china) reset();
   };
-  const sendCode = async () => {
-    if (submitting.current || sendingRef.current || Date.now() < deadlineRef.current || !isValidEmail(email)) return;
-    const generation = ++requestGeneration.current;
-    sendingRef.current = true; setSending(true); setMessage(null);
-    try {
-      await requestSignupCode({ email });
-      if (generation !== requestGeneration.current) return;
-      setSentEmail(email.trim()); setRequested(true); setCodeError(undefined);
-      deadlineRef.current = Date.now() + 60000;
-      setDeadline(deadlineRef.current); setRemaining(60);
-    } catch (error) {
-      if (generation === requestGeneration.current) setMessage(globalAuthErrorMessage(error));
-    } finally {
-      if (generation === requestGeneration.current) { sendingRef.current = false; setSending(false); }
-    }
-  };
+  const mismatch = confirmation !== password && (confirmationBlurred || (confirmation.length > 0 && password.length > 0));
+  const valid = sms ? isPhone(phone) && isValidResetCode(code) && !taken : isValidEmail(email) && isValidPassword(password) && (!china || (isValidResetCode(code) && confirmation === password));
+
   const submit = async () => {
     if (submitting.current || !valid) return;
-    setMessage(null);
+    clearFailure();
     setEmailTaken(false);
     if (!consent.validate()) return;
-    const generation = requestGeneration.current;
     submitting.current = true; setBusy(true);
-    try { await useSessionStore.getState().registerWithEmail({ email, password, ...(china ? { code } : {}) }); }
+    try {
+      if (sms) await useSessionStore.getState().registerWithPhone({ phone, code });
+      else await useSessionStore.getState().registerWithEmail({ email, password, ...(china ? { code } : {}) }); }
     catch (error) {
-      if (china && generation !== requestGeneration.current) return;
+      if (sms) { fail(error, 'register'); return; }
       if (china && error instanceof ApiError && error.code === 'AUTH_INVALID_SIGNUP_CODE') {
-        setCodeError(globalAuthErrorMessage(error) ?? undefined); setRequested(true);
-        deadlineRef.current = 0; setDeadline(0); setRemaining(0);
+        setCodeError(globalAuthErrorMessage(error) ?? undefined);
+        otp.allowResend();
       } else {
-        setMessage(globalAuthErrorMessage(error));
+        fail(error, 'email');
         setEmailTaken(china && error instanceof ApiError && error.code === 'AUTH_EMAIL_TAKEN');
       }
     }
     finally { submitting.current = false; setBusy(false); }
   };
-  const codeButton = remaining > 0 ? t('auth.resendCountdown', [remaining]) : t(requested ? 'auth.resend' : 'auth.getCode');
-  const codeDisabled = busy || sending || remaining > 0 || !isValidEmail(email);
-  return <AuthForm title={t('auth.registerTitle')} subtitle={t('auth.registerSubtitle')} footer={china && sentEmail ? <Pressable accessibilityRole="link" accessibilityLabel={t('auth.signupHelp')} onPress={() => router.replace('/login')}
+  return <AuthForm title={t('auth.registerTitle')} subtitle={china ? undefined : t('auth.registerSubtitle')} footer={china && sentEmail ? <Pressable accessibilityRole="link" accessibilityLabel={t('auth.signupHelp')} onPress={() => router.replace('/login')}
       style={{ minHeight: 44, justifyContent: 'center' }}>
       <Text style={{ ...font.body(12), ...authTypography(), color: colors.textMuted, textAlign: 'center' }}>
         {t('auth.signupHelpPrefix')}<Text style={{ color: colors.goldText, textDecorationLine: 'underline' }}>{t('auth.signupHelpAction')}</Text>{t('auth.signupHelpSuffix')}
       </Text>
     </Pressable> : null}>
+    {enabled && <AuthModes labels={[t('phone.phoneSignup'), t('phone.emailSignup')]} second={mail}
+      select={second => { if (second !== mail) { setMail(second); reset(); } }} busy={busy || otp.sending} />}
+    {sms ? <>
+      <PhoneField value={phone} change={value => { if (phone !== value) { reset(); setPhone(value); } }}
+        busy={busy} invalid={!!message && !invalidCode} />
+      <PhoneNotice message={message} action={taken ? 'auth.goSignIn' : undefined}
+        onPress={() => { carryPhone('login', phone); router.replace('/login'); }} />
+      <CodeField state={otp} valid={isPhone(phone)} busy={busy} send={send} clear={clear} invalid={invalidCode} />
+    </> : <>
     <EmailField value={email} onChangeText={changeEmail} editable={!busy} />
-    {china ? <GlobalAuthField label={t('auth.signupCode')} placeholder={t('auth.codePlaceholder')} mono
-      keyboardType="number-pad" maxLength={6} autoComplete="one-time-code" value={code} editable={!busy}
-      onChangeText={value => { setCode(value.replace(/[^0-9]/g, '').slice(0, 6)); setCodeError(undefined); }}
-      error={codeError} helper={sentEmail ? t('auth.signupSent', [sentEmail]) : undefined}
-      trailing={<Pressable accessibilityRole="button" accessibilityLabel={codeButton}
-        accessibilityState={{ disabled: codeDisabled, busy: sending }} disabled={codeDisabled} onPress={() => void sendCode()}
-        // Disabled controls fade to 35%; the pending and countdown labels must stay readable.
-        feedback={remaining > 0 || sending ? 'none' : 'standard'}
-        style={{ minHeight: 44, minWidth: 44, borderRadius: 10, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: codeDisabled ? colors.surfaceRaised : colors.goldSoft }}>
-        <Text style={{ ...font.body(13), ...authTypography(), color: remaining > 0 || sending ? colors.textTertiary : codeDisabled ? colors.textDisabled : colors.goldText }}>{codeButton}</Text>
-      </Pressable>} /> : null}
+    {china && <CodeField state={otp} valid={isValidEmail(email)} busy={busy} send={send}
+      clear={() => setCodeError(undefined)} error={codeError} helper={sentEmail ? t('auth.signupSent', [sentEmail]) : undefined} />}
     <GlobalAuthField label={t('auth.password')} placeholder={t('auth.passwordPlaceholder')} helper={t('auth.passwordHelper')} error={password.length > 0 && !isValidPassword(password) ? t('auth.invalidPassword') : undefined}
       value={password} onChangeText={setPassword} secureTextEntry autoComplete="new-password" autoCapitalize="none" autoCorrect={false} editable={!busy} />
     {china ? <GlobalAuthField label={t('auth.confirmPassword')} placeholder={t('auth.confirmPlaceholder')}
       value={confirmation} onChangeText={setConfirmation} onBlur={() => setConfirmationBlurred(true)}
       error={mismatch ? t('auth.passwordMismatch') : undefined} secureTextEntry autoComplete="new-password" autoCapitalize="none" autoCorrect={false} editable={!busy} /> : null}
-    <AuthNotice message={message ?? consent.hint} />
+    </>}
+    <AuthNotice message={sms ? consent.hint : message ?? consent.hint} />
     {emailTaken ? <Pressable accessibilityRole="link" accessibilityLabel={t('auth.goSignIn')} onPress={() => router.replace('/login')}
       style={{ minHeight: 44, justifyContent: 'center' }}>
       <Text style={{ ...font.body(13), ...authTypography(), color: colors.goldText }}>{t('auth.goSignIn')}</Text>
     </Pressable> : null}
-    <GlobalAuthButton label={t('auth.registerButton')} loading={busy} disabled={!valid} onPress={() => void submit()} />
-    <AuthConsent checked={consent.checked} toggle={consent.toggle} disabled={busy} onError={error => setMessage(globalAuthErrorMessage(error))} />
+    <GlobalAuthButton label={t('auth.registerButton')} loading={busy} login={china} disabled={!valid || otp.sending} onPress={() => void submit()} />
+    <AuthConsent required={china && !!consent.hint} checked={consent.checked} toggle={consent.toggle} disabled={busy} onError={error => fail(error, 'email')} />
   </AuthForm>;
 }
