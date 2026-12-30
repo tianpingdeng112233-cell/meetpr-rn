@@ -68,8 +68,8 @@ export function VideoTrimView({ uri, onOutcome, context, onConfirm, onProcessing
             <MaterialCommunityIcons name="close" size={22} color={colors.textPrimary} />
           </Pressable>
           <Text numberOfLines={1} adjustsFontSizeToFit style={{ flex: 1, textAlign: 'center', color: colors.textPrimary, ...font.body(17, 'semibold') }}>{t('student.videoTrimView.copy002')}</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel={t('student.videoTrimView.copy003')} disabled={!ready || exporting} onPress={() => void save()} style={styles.toolbarButton}>
-            {exporting ? <ActivityIndicator color={colors.gold500} /> : <Text style={{ color: colors.gold500, opacity: ready ? 1 : 0.4, ...font.body(16, 'semibold') }}>{t('student.videoTrimView.copy003')}</Text>}
+          <Pressable accessibilityRole="button" accessibilityLabel={t('student.allDay.upload')} disabled={!ready || exporting} onPress={() => void save()} style={styles.toolbarButton}>
+            {exporting ? <ActivityIndicator color={colors.gold500} /> : <Text style={{ color: colors.gold500, opacity: ready ? 1 : 0.4, ...font.body(16, 'semibold') }}>{t('student.allDay.upload')}</Text>}
           </Pressable>
         </View>
         <View testID="trim-video" style={{ flex: 1, minHeight: 180, marginHorizontal: spacing.base, backgroundColor: colors.chatImageBackground }}>

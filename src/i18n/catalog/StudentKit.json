@@ -3539,6 +3539,10 @@
 "en": "Save",
 "zh": "保存"
 },
+"student.allDay.upload": {
+"en": "Upload",
+"zh": "上传"
+},
 "student.videoTrimView.copy004": {
 "en": "Pause",
 "zh": "暂停"
