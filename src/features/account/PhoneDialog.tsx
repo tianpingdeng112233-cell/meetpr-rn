@@ -43,7 +43,7 @@ export function useSecuritySubmission(close: () => void) {
       if (!await refreshAccount(login)) throw error;
     }, () => {
       close();
-      feedback.toast(t('phone.accountUpdated'));
+      feedback.toast(t('phone.accountUpdated'), 'receipt');
     }, () => failure(error));
   }
   return { busy, run, recover };
@@ -99,7 +99,7 @@ export function PhoneDialog({ current, hasPassword = true, close }: {
     const proof = !current ? undefined : hasPassword ? { password } : { currentCode: old.code };
     return run(() => linkPhone(phone, otp.code, proof), () => {
       close();
-      feedback.toast(t(current ? 'phone.changed' : 'phone.bound'));
+      feedback.toast(t(current ? 'phone.changed' : 'phone.bound'), 'receipt');
     }, onFailure);
   }
   return <SecurityDialog title={t(current ? 'phone.changeTitle' : 'phone.addTitle')}

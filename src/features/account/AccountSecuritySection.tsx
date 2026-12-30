@@ -66,7 +66,7 @@ function ChangePasswordSheet({ onClose, first }: { onClose: () => void; first: b
     return run(
       () => first ? setFirstPassword(newPassword) : accountRepository.changePassword({ old_password: oldPassword, new_password: newPassword }),
       () => {
-        if (first) feedback.toast(t('phone.saved'));
+        if (first) feedback.toast(t('phone.saved'), 'receipt');
         else feedback.android(t('student.accountSecuritySheets.copy004'), ToastAndroid.LONG);
         onClose();
       },

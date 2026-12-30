@@ -97,9 +97,10 @@ export default function GlobalRegisterScreen() {
     {sms ? <>
       <PhoneField value={phone} change={value => { if (phone !== value) { reset(); setPhone(value); } }}
         busy={busy} invalid={!!message && !invalidCode} />
-      <PhoneNotice message={message} action={taken ? 'auth.goSignIn' : undefined}
+      <PhoneNotice message={invalidCode ? null : message} action={taken ? 'auth.goSignIn' : undefined}
         onPress={() => { carryPhone('login', phone); router.replace('/login'); }} />
-      <CodeField state={otp} valid={isPhone(phone)} busy={busy} send={send} clear={clear} invalid={invalidCode} />
+      <CodeField state={otp} valid={isPhone(phone)} busy={busy} send={send} clear={clear}
+        error={invalidCode ? message ?? undefined : undefined} />
     </> : <>
     <EmailField value={email} onChangeText={changeEmail} editable={!busy} />
     {china && <CodeField state={otp} valid={isValidEmail(email)} busy={busy} send={send}

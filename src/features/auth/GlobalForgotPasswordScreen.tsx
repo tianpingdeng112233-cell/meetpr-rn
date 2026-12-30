@@ -87,10 +87,10 @@ function PhoneOrEmailReset() {
   return <AuthForm title={t('auth.resetTitle')}>
     <PhoneField account busy={busy} value={account} invalid={missing}
       change={value => { if (account !== value) { setAccount(value); clearFailure(); otp.reset(); } }} />
-    <PhoneNotice message={message} action={missing ? 'phone.signup' : undefined}
+    <PhoneNotice message={invalidCode ? null : message} action={missing ? 'phone.signup' : undefined}
       onPress={() => { carryPhone('register', account.trim()); router.push('/register'); }} />
     <CodeField state={otp} valid={valid} busy={busy} send={send} clear={clearFailure}
-      invalid={invalidCode} helper={!phone && otp.sent ? t('auth.resetSent') : undefined} />
+      error={invalidCode ? message ?? undefined : undefined} helper={!phone && otp.sent ? t('auth.resetSent') : undefined} />
     <GlobalAuthField label={t('auth.newPassword')} placeholder={t('phone.minimum')}
       error={password && !isValidPassword(password) ? t('auth.invalidPassword') : undefined}
       value={password} onChangeText={setPassword} secureTextEntry autoComplete="new-password" autoCapitalize="none" autoCorrect={false} editable={!busy} />
