@@ -40,7 +40,8 @@
 4. 请求 60 帧之后相机打不开（`onMountError`）或开录失败时，本次自动以现状参数重开；学员看不到提示。给仅开发包可用的故障注入入口来验这一条，做法参照 `debug.ts` 里的 `debugTierFault`。
 5. 前后镜头分别判定，切换镜头后重新判定。现有的切换镜头埋点与失败处理不变。
 6. 分辨率（`videoQuality="720p"`）、码率（`videoBitrate={2_750_000}`）、时长上限不动。
-7. 埋点：只有国内版（`BUILD_TRACK === 'china'`）的 `confirm` 带 `source` 和 `fps`；Global 版发出的属性与改动前逐字段相同。`fps` 量的是交给上传流水线的那个本机文件，分档按 SPEC R3.2，读不到记 `unknown`。
+7. 埋点：只有国内版（`BUILD_TRACK === 'china'`）的 `confirm` 带 `source` 和 `fps`；Global 版发出的属性与改动前逐字段相同。`fps` 量的是学员确认上传的那条片子的本机源文件，进入剪辑或回看页时预先读好；`confirm` 在点击时立即发出，不延后、不补发，没读到就记 `unknown`（SPEC R3.2）。
+7a. 相机 60 帧只在国内版启用（SPEC R1.9）：Global 版不探测、不重挂，`shouldUsePublication.groovy` 保持原来「只有 CN 从源码编」的写法。
 8. 读帧率和发埋点不得让上传失败、卡住或迟迟不开始；任何一步出错都吞掉并记 `unknown`。
 9. 不改上传记录的持久化结构。如果必须改，停下来在 JOURNAL 写明并回报。
 10. 只有 `stage=confirm` 带这两个字段。自动重试仍然不产生新的 `confirm`。没同意统计的账号不发（沿用 `studentScope()`）。
