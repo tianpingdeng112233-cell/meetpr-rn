@@ -1,3 +1,5 @@
+import { measuredAttachment, videoListLimit } from '../vbt/measured-attachment';
+import { VBT_ENABLED } from '../constants';
 import { deliveryEvent } from './telemetry';
 import { SetLogUpsertRequestSchema, type SetLogUpsertRequest } from '@/api/domains/sets';
 import { videosRepository, type StudentVideo } from '@/api/domains/videos';
@@ -79,6 +81,11 @@ const VideoUploadRecordSchema = z.object({
   prepared: z.boolean(),
   attachmentId: z.string().nullable(),
   errorMessage: z.string().nullable(),
+});
+
+const SpeedUploadRecordSchema = VideoUploadRecordSchema.extend({
+  replacedAttachmentIds: z.array(z.string()).optional().catch(undefined),
+  localVideoId: z.string().optional().catch(undefined),
 });
 
 const StoredUploadsSchema = z.object({
@@ -190,7 +197,7 @@ export const useVideoUploadStore = create<VideoUploadStore>((set, get) => ({
     const protectedUris = new Set(parsed?.protectedUris);
     let skipped = false;
     for (const [key, rawRecord] of Object.entries(parsed?.records ?? {})) {
-      const record = VideoUploadRecordSchema.safeParse(rawRecord);
+      const record = (VBT_ENABLED ? SpeedUploadRecordSchema : VideoUploadRecordSchema).safeParse(rawRecord);
       if (record.success) records[key] = record.data;
       else {
         skipped = true;
@@ -230,6 +237,13 @@ export const useVideoUploadStore = create<VideoUploadStore>((set, get) => ({
     if (replaying.has(key) && (event.type === 'remove' || event.type === 'attach')) replaying.set(key, null);
     const current = get().records[key] ?? EMPTY_VIDEO_UPLOAD;
     const next = videoUploadReducer(current, event);
+    // A history snapshot can predate several local replacements. Keep their IDs
+    // with the new upload across retries and restarts, even after the old URL is gone.
+    if (VBT_ENABLED && event.type === 'attach') {
+      const replaced = new Set(current.replacedAttachmentIds);
+      if (event.previousAttachmentId) replaced.add(event.previousAttachmentId);
+      if (replaced.size) next.replacedAttachmentIds = [...replaced];
+    }
     if (event.type === 'remove') deliveryEvent(current,'removed');
     else if (event.type === 'attach') deliveryEvent(current,'replaced');
     else if (next.status === 'failed' && current.status !== 'failed') deliveryEvent(next,'failed');
@@ -264,7 +278,28 @@ export async function hydrateVideoUploads(): Promise<void> {
   await useVideoUploadStore.getState().hydrate();
 }
 
-export type VideoAttachmentSet = { stableSetId: string; setLogId: string };
+export type VideoAttachmentSet = { stableSetId: string; setLogId: string; readyVideoId?: string | null };
+
+function reconcileAttachment(records: UploadRecords, key: string, setLogId: string, remote: StudentVideo[], verifiedId?: string) {
+  const current = records[key];
+  if (current) {
+    if (current.status === 'uploaded' && current.setLogId === setLogId &&
+        !(verifiedId && current.attachmentId === verifiedId) &&
+        !remote.some(video => video.id === current.attachmentId)) delete records[key];
+    return;
+  }
+  const video = remote[0];
+  if (!video && !verifiedId) return;
+  records[key] = {
+    ...EMPTY_VIDEO_UPLOAD,
+    status: 'uploaded',
+    progress: 1,
+    attachmentId: video ? video.id : verifiedId!,
+    setLogId,
+    sizeBytes: video ? video.size_bytes : null,
+    createdAt: video ? Date.parse(video.created_at) : 0,
+  };
+}
 
 /** One student-wide fetch; only the selected day's existing logs are reconciled. */
 export async function hydrateRemoteVideoAttachments(
@@ -285,40 +320,40 @@ export async function hydrateRemoteVideoAttachments(
       group.push(video);
       bySetLog.set(video.set_log_id, group);
     }
-    const records = { ...useVideoUploadStore.getState().records };
-    for (const { stableSetId, setLogId } of sets) {
-      const key = uploadKey(studentId, stableSetId);
-      // Local mutations and newer refreshes win over an in-flight response.
-      if (remoteRequests.get(key) !== request) continue;
+    const canApply = (key: string, set: VideoAttachmentSet) => {
+      // Recheck after every network response, including a late measurement lookup.
+      if (remoteRequests.get(key) !== request) return false;
       if (replaying.has(key)) {
-        replaying.set(key, { stableSetId, setLogId });
+        replaying.set(key, set);
+        return false;
+      }
+      return !attachmentEdits.has(key);
+    };
+    const records = { ...useVideoUploadStore.getState().records };
+    const missing: VideoAttachmentSet[] = [];
+    for (const set of sets) {
+      const key = uploadKey(studentId, set.stableSetId);
+      if (!canApply(key, set)) continue;
+      const remote = bySetLog.get(set.setLogId) ?? [];
+      if (VBT_ENABLED && videos.length >= videoListLimit && !remote.length && set.readyVideoId !== null) {
+        missing.push(set);
         continue;
       }
-      if (attachmentEdits.has(key)) continue;
-      const remote = bySetLog.get(setLogId) ?? [];
-      const current = records[key];
-      if (current) {
-        if (
-          current.status === 'uploaded' &&
-          current.setLogId === setLogId &&
-          !remote.some((video) => video.id === current.attachmentId)
-        ) delete records[key];
-        continue;
-      }
-      const video = remote[0];
-      if (!video) continue;
-      records[key] = {
-        ...EMPTY_VIDEO_UPLOAD,
-        status: 'uploaded',
-        progress: 1,
-        attachmentId: video.id,
-        setLogId,
-        sizeBytes: video.size_bytes,
-        createdAt: Date.parse(video.created_at),
-      };
+      reconcileAttachment(records, key, set.setLogId, remote);
     }
     useVideoUploadStore.setState({ records });
     schedulePersist(records);
+    // Commit the list first. Each out-of-page result merges into the latest snapshot.
+    if (missing.length) await Promise.all(missing.map(async set => {
+      const key = uploadKey(studentId, set.stableSetId);
+      const id = await measuredAttachment(studentId, set.stableSetId, set.readyVideoId);
+      if (!canApply(key, set)) return;
+      const latest = { ...useVideoUploadStore.getState().records };
+      reconcileAttachment(latest, key, set.setLogId, [], id);
+      if (latest[key] === useVideoUploadStore.getState().records[key]) return;
+      useVideoUploadStore.setState({ records: latest });
+      schedulePersist(latest);
+    }));
     await flushVideoUploads();
   } catch {
     // Attachment refresh must never block recording; the next refresh retries.

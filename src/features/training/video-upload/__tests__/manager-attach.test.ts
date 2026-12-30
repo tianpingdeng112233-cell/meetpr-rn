@@ -1,5 +1,7 @@
 import { ApiError } from '@/api/client';
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
+import { coachFeedback } from '@/navigation/student-feedback';
+import { bindSpeedAttachment, readSpeed, saveSpeed } from '../../vbt/storage';
 import { startRecordingSave, videoTranscodes } from '../recording-gallery';
 import { configure, flushNow, resetAnalyticsForTests } from '@/analytics/client';
 import { LEGAL_ACCEPTED_VERSION_KEY } from '@/analytics/storage';
@@ -17,6 +19,7 @@ import type { TrackMetadata } from '../passthrough';
 import { VideoNativeError, prepareLowVideo } from '../native';
 import { EMPTY_VIDEO_UPLOAD, type SelectedVideo } from '../model';
 
+const mockTexts = new Map<string, string>();
 const mockFiles = new Map<string, number>();
 const mockOperations: string[] = [];
 const mockCopyErrors: unknown[] = [];
@@ -26,6 +29,8 @@ let mockCopyFailure: Error | null = null;
 let mockDeleteFailure: string | null = null;
 let mockOnCopied: (() => void) | undefined;
 let mockNeedsTranscode = false;
+let mockResultFailures = 0;
+let mockOnResultRead: (() => Promise<void>) | undefined;
 const mockStripLocation = jest.fn(async (_uri: string, _inspectOnly: boolean) => false);
 const mockReadTracks = jest.fn(async (): Promise<TrackMetadata> => ({ codec: mockNeedsTranscode ? 'hevc' : 'h264', width: 1280, height: 720, bitrate: 700000, audio: null }));
 const mockSampleRate = jest.fn<(uri: string) => Promise<number>>();
@@ -40,7 +45,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
   jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'),
 );
 jest.mock('@/analytics', () => ({ AnalyticsEvent: { MediaUpload: 'media_upload' }, track: jest.fn(async () => {}) }));
-jest.mock('@react-native-community/netinfo', () => ({ addEventListener: () => () => {} }));
+jest.mock('@react-native-community/netinfo', () => ({ addEventListener: jest.fn(() => () => {}) }));
 jest.mock('expo-notifications', () => ({ setNotificationHandler: jest.fn() }));
 jest.mock('expo-localization', () => ({ getLocales: () => [{ languageTag: 'en-US' }] }));
 jest.mock('expo-image-picker', () => ({}));
@@ -48,7 +53,7 @@ jest.mock('expo-modules-core', () => ({
   ...jest.requireActual<typeof import('expo-modules-core')>('expo-modules-core'),
   uuid: { v4: () => `retained-${++mockSequence}` },
   requireNativeModule: (name: string) => name === 'TrainingVideo'
-    ? { stripVideoLocation: mockStripLocation, readTracks: mockReadTracks, sampleFrameRate:mockSampleRate, exportLowVideo:mockLowExport, cancelLowVideo:async()=>{},
+    ? { writeSpeedResult: mockWriteResult, stripVideoLocation: mockStripLocation, readTracks: mockReadTracks, sampleFrameRate:mockSampleRate, exportLowVideo:mockLowExport, cancelLowVideo:async()=>{},
       trimInfo:async()=>({displayWidth:720,displayHeight:1280,durationMs:4000}) }
     : jest.requireActual<typeof import('expo-modules-core')>('expo-modules-core').requireNativeModule(name),
 }));
@@ -64,7 +69,21 @@ jest.mock('react-native-compressor', () => ({
   },
 }));
 const mockUploadAsync = jest.fn(async () => ({ status: 200, headers: { ETag: 'etag' }, body: '' }));
+let mockExpoQueueBusy = false;
+const mockWriteResult = jest.fn(async (uri: string, text: string) => {
+  if (uri.endsWith('.new.json') && mockResultFailures > 0) {
+    mockResultFailures--;
+    throw new Error('result write failed');
+  }
+  mockTexts.set(uri, text);
+  mockFiles.set(uri, text.length);
+});
 jest.mock('expo-file-system/legacy', () => ({
+  // Expo legacy writes occupy the same Android module queue as readTracks.
+  async writeAsStringAsync(uri: string, text: string) {
+    mockExpoQueueBusy = true;
+    try { await mockWriteResult(uri, text); } finally { mockExpoQueueBusy = false; }
+  },
   FileSystemUploadType: { BINARY_CONTENT: 0 },
   createUploadTask: () => ({
     uploadAsync: () => mockUploadAsync(),
@@ -102,7 +121,17 @@ jest.mock('expo-file-system', () => {
       mockOperations.push(`delete:${this.uri}`); mockFiles.delete(this.uri);
     }
     open() { return { offset: 0, readBytes: (size: number) => new Uint8Array(size), close: () => {} }; }
-    write(bytes: Uint8Array) { mockFiles.set(this.uri, bytes.length); }
+    write(bytes: Uint8Array | string) {
+      if (typeof bytes === 'string') throw new Error('synchronous measurement write');
+      mockFiles.set(this.uri, bytes.length);
+    }
+    async text() {
+      const value = mockTexts.get(this.uri);
+      const read = mockOnResultRead;
+      mockOnResultRead = undefined;
+      if (read) await read();
+      return value;
+    }
   }
   class Directory {
     uri: string;
@@ -139,6 +168,7 @@ afterEach(() => {
 beforeEach(async () => {
   await AsyncStorage.clear();
   resetVideoUploadStoreForTests();
+  mockTexts.clear();
   mockFiles.clear();
   mockOperations.length = 0;
   mockCopyErrors.length = 0;
@@ -147,6 +177,8 @@ beforeEach(async () => {
   mockDeleteFailure = null;
   mockOnCopied = undefined;
   mockNeedsTranscode = false;
+  mockResultFailures = 0;
+  mockOnResultRead = undefined;
   mockStripLocation.mockClear();
   mockReadMetadata.mockClear();
   mockReadTracks.mockClear();
@@ -956,4 +988,252 @@ test('136R3 retiring the local copy during a confirmed delete does not bring the
   });
   await videoUploadManager.remove(id, delivered);
   expect(useVideoUploadStore.getState().records['student:set']).toBeUndefined();
+});
+
+jest.mock('../../constants', () => ({ ...jest.requireActual<object>('../../constants'), VBT_ENABLED: false }));
+const flags = jest.requireMock<{ VBT_ENABLED: boolean }>('../../constants');
+afterEach(() => { flags.VBT_ENABLED = false; });
+const settled = () => new Promise<void>(resolve => setImmediate(resolve));
+
+test('145 an old speed result survives when its replacement cannot be persisted', async () => {
+  flags.VBT_ENABLED = true;
+  const previous = { ...id, attachmentId: 'old' };
+  await saveSpeed(previous, measurement);
+  mockUploadAsync.mockClear();
+  const storage = jest.mocked(AsyncStorage.setItem);
+  const write = storage.getMockImplementation()!;
+  storage.mockRejectedValue(new Error('disk full'));
+  try {
+    await expect(videoUploadManager.attach(id, { ...source, measurement: { ...measurement, measuredAt: 2 } },
+      async () => 'set-log')).rejects.toThrow('disk full');
+  } finally { storage.mockImplementation(write); }
+  await settled();
+  expect(await readSpeed(previous)).toMatchObject(measurement);
+  expect(mockUploadAsync).not.toHaveBeenCalled();
+});
+
+test('145 VBT off: signing out during a formal copy still calls ensure once', async () => {
+  const stop = videoUploadManager.start('student');
+  await settled();
+  const ensure = jest.fn(async () => 'set-log');
+  let release!: () => void;
+  mockCopyWait = new Promise(resolve => { release = resolve; });
+  const attaching = videoUploadManager.attach(id, source, ensure);
+  await settled();
+  const copying = mockOperations.includes('copy:' + source.uri);
+  stop();
+  release();
+  await attaching;
+  expect(copying).toBe(true);
+  expect(ensure).toHaveBeenCalledTimes(1);
+});
+
+test('145 VBT off: a failed cross-day sweep rejects attach and leaves the new video pending', async () => {
+  const uri = 'file:///documents/training-videos/old.mp4';
+  mockFiles.set(uri, 350000);
+  useVideoUploadStore.setState({ hydrated: true, records: { 'student:old': { ...EMPTY_VIDEO_UPLOAD,
+    status: 'uploaded', prepared: true, createdAt: Date.now() - 86400000, localUri: uri, sizeBytes: 350000,
+    attachmentId: 'old-video', setLogId: 'old-log' } } });
+  const write = jest.mocked(AsyncStorage.setItem).getMockImplementation()!;
+  jest.mocked(AsyncStorage.setItem).mockImplementation(async (key, value) => {
+    if (key === 'training.videoUploads.v1' && JSON.parse(value).records['student:old']?.localUri === null) {
+      jest.mocked(AsyncStorage.setItem).mockImplementation(write);
+      throw new Error('sweep failed');
+    }
+    return write(key, value);
+  });
+  try {
+    await expect(videoUploadManager.attach(id, source, async () => 'set-log')).rejects.toThrow('sweep failed');
+    expect(useVideoUploadStore.getState().records['student:set'].status).toBe('pending');
+  } finally { jest.mocked(AsyncStorage.setItem).mockImplementation(write); }
+});
+
+const measurement = { result: { engineVersion: '1', metricVersion: '1', frames: [], reps: [], reason: null },
+    circle: { time: 1, x: .2, y: .5, radius: .1 }, startSeconds: 1, endSeconds: 3, diameterM: .45,
+    lift: 'squat' as const, exerciseId: 'squat', ordinal: 1, weightKg: 100, reps: 5, measuredAt: 1 };
+
+async function onlineManager() {
+  const net = jest.requireMock<typeof import('@react-native-community/netinfo')>('@react-native-community/netinfo');
+  let stop!: () => void;
+  await new Promise<void>(ready => { stop = videoUploadManager.start('student', ready); });
+  const change = jest.mocked(net.addEventListener).mock.calls.at(-1)![0];
+  change({ type: 'wifi', isConnected: true, isInternetReachable: true } as never);
+  return { stop, switchNetwork: () => change({ type: 'cellular', isConnected: true, isInternetReachable: true } as never) };
+}
+
+test('145 a suspended measurement save lets upload start and finish before attachment binding', async () => {
+  flags.VBT_ENABLED = true;
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  const immediate = jest.requireActual<{ setImmediate: typeof setImmediate }>('react-native/Libraries/Core/Timers/immediateShim');
+  const scheduler = jest.spyOn(global, 'setImmediate').mockImplementation(immediate.setImmediate);
+  const readTracks = mockReadTracks.getMockImplementation()!;
+  mockReadTracks.mockImplementationOnce(async () => {
+    if (mockExpoQueueBusy) throw new Error('readTracks blocked behind a measurement write');
+    return readTracks();
+  });
+  const write = mockWriteResult.getMockImplementation()!;
+  mockWriteResult.mockClear().mockImplementationOnce(async (uri, text) => {
+    await blocked;
+    await write(uri, text);
+  });
+  const ensure = jest.fn(async () => 'set-log');
+  jest.mocked(uploadsRepository.initiate).mockClear();
+  try {
+    await videoUploadManager.attach(id, { ...source, measurement }, ensure);
+    scheduler.mockRestore();
+    await settled();
+    expect(mockWriteResult).toHaveBeenCalledTimes(1);
+    expect(ensure).toHaveBeenCalledTimes(1);
+    expect(uploadsRepository.initiate).toHaveBeenCalledTimes(1);
+    expect(mockWriteResult.mock.invocationCallOrder[0]).toBeLessThan(jest.mocked(uploadsRepository.initiate).mock.invocationCallOrder[0]);
+    expect(useVideoUploadStore.getState().records['student:set'].status).toBe('uploaded');
+    expect(await readSpeed(id)).toBeNull();
+    const other = { ...id, stableSetId: 'other' };
+    await saveSpeed(other, measurement);
+    expect(await readSpeed(other)).toMatchObject(measurement);
+  } finally { scheduler.mockRestore(); release(); await settled(); }
+  expect(await readSpeed({ ...id, attachmentId: 'attachment' })).toMatchObject(measurement);
+});
+
+test('145 switching networks while reading the result never reopens a completed delivery', async () => {
+  flags.VBT_ENABLED = true;
+  jest.mocked(uploadsRepository.complete).mockClear();
+  const { stop, switchNetwork } = await onlineManager();
+  let receipt: string | undefined;
+  const reading = new Promise<void>(resolve => {
+    mockOnResultRead = async () => {
+      receipt = JSON.parse((await AsyncStorage.getItem('training.videoUploads.v1'))!).records['student:set'].status;
+      switchNetwork();
+      resolve();
+    };
+  });
+  const states: string[] = [];
+  let unsubscribe!: () => void;
+  const delivered = new Promise<void>(resolve => {
+    unsubscribe = useVideoUploadStore.subscribe(state => {
+      const status = state.records['student:set']?.status;
+      if (status) states.push(status);
+      if (status === 'uploaded') resolve();
+    });
+  });
+  try {
+    await videoUploadManager.attach(id, { ...source, measurement }, async () => 'set-log');
+    await Promise.all([reading, delivered]);
+    await flushVideoUploads();
+    expect({ receipt, waiting: states.includes('waiting'), completes: jest.mocked(uploadsRepository.complete).mock.calls.length })
+      .toEqual({ receipt: 'uploaded', waiting: false, completes: 1 });
+    expect(useVideoUploadStore.getState().records['student:set'].status).toBe('uploaded');
+  } finally { unsubscribe(); stop(); }
+});
+
+test('145 cancellation during the result read leaves a pending measurement unbound', async () => {
+  const target = { ...id, localVideoId: 'original.mp4' };
+  await saveSpeed(target, measurement);
+  const controller = new AbortController();
+  mockOnResultRead = async () => { controller.abort(); };
+  await bindSpeedAttachment(target, 'attachment', controller.signal);
+  expect(controller.signal.aborted).toBe(true);
+  expect(await readSpeed({ ...id, attachmentId: 'attachment' })).toBeNull();
+  expect(await readSpeed(target)).toMatchObject(measurement);
+});
+
+test.each(['attachmentId', 'localVideoId', 'measurement'])('145 delayed binding stops when %s changes during the read', async field => {
+  flags.VBT_ENABLED = true;
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const reading = new Promise<void>(resolve => {
+    mockOnResultRead = () => { resolve(); return pending; };
+  });
+  const upload = videoUploadManager.attach(id, { ...source, measurement }, async () => 'set-log');
+  await reading;
+  await upload;
+  const previous = useVideoUploadStore.getState().records['student:set'];
+  const target = { ...id, attachmentId: 'attachment' };
+  let replacement: Promise<void> | undefined;
+  if (field === 'measurement') {
+    replacement = saveSpeed({ ...target, localVideoId: previous.localVideoId }, { ...measurement, measuredAt: 2 });
+  } else {
+    useVideoUploadStore.setState({ records: { 'student:set': { ...previous, [field]: 'replacement' } } });
+  }
+  release();
+  await replacement;
+  await settled();
+  if (field === 'measurement') expect(await readSpeed(target)).toMatchObject({ measuredAt: 2 });
+  else {
+    expect(await readSpeed(target)).toBeNull();
+    expect(await readSpeed({ ...id, localVideoId: previous.localVideoId })).toMatchObject(measurement);
+  }
+});
+
+
+test.each(['success', 'save failure', 'bind failure'])('145 measured upload keeps just the existing replay file (%s)', async outcome => {
+  flags.VBT_ENABLED = true;
+  const feedback = jest.spyOn(coachFeedback, 'android').mockImplementation(() => {});
+  if (outcome === 'save failure') mockResultFailures = 1;
+  if (outcome === 'bind failure') mockOnResultRead = async () => { mockResultFailures = 1; };
+  const ensure = jest.fn(async () => 'set-log');
+  jest.mocked(uploadsRepository.complete).mockClear();
+  await videoUploadManager.attach(id, { ...source, measurement }, ensure);
+  await settled();
+  expect(ensure).toHaveBeenCalledTimes(1);
+  expect(uploadsRepository.complete).toHaveBeenCalledTimes(1);
+  resetVideoUploadStoreForTests();
+  await useVideoUploadStore.getState().hydrate();
+  const record = useVideoUploadStore.getState().records['student:set'];
+  expect(record).toMatchObject({ status: 'uploaded', attachmentId: 'attachment', localUri: expect.any(String) });
+  expect([...mockFiles.keys()].filter(uri => uri.endsWith('.mp4'))).toEqual([record.localUri]);
+  expect(mockOperations.filter(op => op.startsWith('copy:'))).toEqual(['copy:' + source.uri]);
+  const result = await readSpeed({ ...id, attachmentId: 'attachment' });
+  if (outcome === 'success') expect(result).toMatchObject(measurement);
+  else {
+    expect(result).toBeNull();
+    expect(feedback).toHaveBeenCalled();
+  }
+});
+
+test('145 an unmeasured replacement retires the old result and uses a new attachment', async () => {
+  flags.VBT_ENABLED = true;
+  await videoUploadManager.attach(id, { ...source, measurement }, async () => 'set-log');
+  await settled();
+  expect(await readSpeed({ ...id, attachmentId: 'attachment' })).toMatchObject(measurement);
+  const replacement = { ...source, uri: 'file:///cache/ImagePicker/replacement.mp4' };
+  mockFiles.set(replacement.uri, 350000);
+  jest.mocked(uploadsRepository.initiate).mockResolvedValueOnce({
+    attachment_id: 'replacement', upload_id: 'new', part_urls: [{ part_number: 1, url: 'https://upload.test/2' }],
+  } as never);
+  jest.mocked(uploadsRepository.complete).mockResolvedValueOnce({ id: 'replacement' } as never);
+  await videoUploadManager.attach(id, replacement, async () => 'set-log');
+  await settled();
+  expect(useVideoUploadStore.getState().records['student:set']).toMatchObject({ status: 'uploaded', attachmentId: 'replacement' });
+  expect(await readSpeed(id)).toBeNull();
+});
+
+test('145 a measured transcode survives retry and the next day’s ordinary cleanup', async () => {
+  flags.VBT_ENABLED = true;
+  mockNeedsTranscode = true;
+  const now = Date.now();
+  mockUploadAsync.mockRejectedValueOnce(new TypeError('offline'));
+  await videoUploadManager.attach(id, { ...source, measurement }, async () => 'set-log');
+  await settled();
+  resetVideoUploadStoreForTests();
+  await useVideoUploadStore.getState().hydrate();
+  const pending = useVideoUploadStore.getState().records['student:set'];
+  expect(pending).toMatchObject({ status: 'waiting', localVideoId: expect.any(String), sizeBytes: 200000 });
+  expect(await readSpeed({ ...id, localVideoId: pending.localVideoId })).toMatchObject(measurement);
+  expect(await readSpeed({ ...id, attachmentId: 'attachment' })).toBeNull();
+  await videoUploadManager.retry(id);
+  await settled();
+  expect(await readSpeed({ ...id, attachmentId: 'attachment' })).toMatchObject(measurement);
+  expect([...mockFiles.keys()].filter(uri => uri.endsWith('.mp4'))).toEqual([pending.localUri]);
+  resetVideoUploadStoreForTests();
+  jest.spyOn(Date, 'now').mockReturnValue(now + 86400000);
+  const { stop } = await onlineManager();
+  try {
+    expect(useVideoUploadStore.getState().records['student:set']).toMatchObject({
+      status: 'uploaded', attachmentId: 'attachment', localUri: null,
+    });
+    expect(mockFiles.has(pending.localUri!)).toBe(false);
+    expect(await readSpeed({ ...id, attachmentId: 'attachment' })).toMatchObject(measurement);
+  } finally { stop(); }
 });

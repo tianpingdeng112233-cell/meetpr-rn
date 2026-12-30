@@ -11,6 +11,8 @@ import { useEffortChoices, historicalEffortChoices } from './effort-preferences'
 import { decodePrescription } from '@/domain/plan/prescription';
 import { cycleDropResult, pendingEditWeight, usesLiveWeight, weightSuggestionOutcome } from './suggestion-gating';
 import { useMineBindRequest } from '@/api/domains/bind';
+import { speedLift } from './vbt/entry';
+import type { SpeedSet } from './vbt/storage';
 import { useExerciseCatalog } from '@/api/domains/exercises';
 import { useOnboardingProfile } from '@/api/domains/onboarding';
 import type { SetLog, SetLogUpsertRequest } from '@/api/domains/sets';
@@ -86,7 +88,7 @@ import { localNoon } from './quick-log';
 
 import { workoutCompletionPresentation, type CompletionReference } from './completion-presentation';
 import { DayCompletionBanner, FinishConfirmation, WorkoutCompletionFlowView, type WorkoutCompletionFlowPhase } from './CompletionControls';
-import { HISTORY_WEIGHT_PREFILL_ENABLED, TRAINING_LIMITS } from './constants';
+import { HISTORY_WEIGHT_PREFILL_ENABLED, TRAINING_LIMITS, VBT_ENABLED } from './constants';
 import { addExtraDraft, addWarmupDraft, addStudentExercises, addStudentSet, studentAddedDrafts, synthesizeDrafts } from './drafts';
 import { recordTrainingSetE1RM } from './e1rm-live';
 import { createExerciseMetadataResolver, exerciseTitle } from './exercise-metadata';
@@ -628,6 +630,14 @@ export function TodayWorkoutView() {
       isAccessory: id => resolveExerciseMetadata(id)?.exerciseType === 'accessory' } : undefined,
     ranges, pendingRanges, waitingForRanges, drafts: visibleDrafts, exerciseChecks: checkedExercises[reviewKey], expandedExerciseId: expansion.key === reviewKey ? expansion.id : undefined,
   }) : { exercises: [] };
+  const speedSetFor = (row: WorkoutSetDraft): SpeedSet | undefined => {
+    if (!VBT_ENABLED || row.kind === 'warmup') return;
+    const exerciseId = row.exercise.exercise_id;
+    const catalog = catalogQuery.data?.exercises ?? savedWorkout.snapshot?.exercises;
+    const lift = speedLift(catalog?.find(item => item.id === exerciseId));
+    const ordinal = sheet.exercises.findIndex(block => block.exercise.id === row.exercise.id) + 1;
+    if (lift && ordinal) return { studentId, stableSetId: row.stableSetId, exerciseId, ordinal, lift };
+  };
   const liveDrafts = sheet.exercises.flatMap(block => block.rows);
   const progress = setProgress(liveDrafts);
   // The week strip shares the sheet's server + outbox snapshot, even for a different day.
@@ -680,7 +690,8 @@ export function TodayWorkoutView() {
   const videoSetKey = JSON.stringify(
     liveDrafts.flatMap((draft) =>
       draft.sourceLog?.id && !isLocalSetId(draft.sourceLog.id)
-        ? [{ stableSetId: draft.stableSetId, setLogId: draft.sourceLog.id }]
+        ? [{ stableSetId: draft.stableSetId, setLogId: draft.sourceLog.id,
+            ...(VBT_ENABLED && { readyVideoId: draft.sourceLog.ready_video_id }) }]
         : [],
     ),
   );
@@ -1714,7 +1725,7 @@ export function TodayWorkoutView() {
         {showEmpty && emptyState ? <StudentEmptyState state={emptyState} coachName={coachName} hasCoach={binding.data?.bind_request?.status === 'accepted'} /> : null}
         {state.kind === 'loaded' && !showEmpty ? (
           <>
-            <AllDayBody warmupEntry={warmup && <WarmupEntry key={warmupKey} {...warmup}
+            <AllDayBody speedSetFor={speedSetFor} warmupEntry={warmup && <WarmupEntry key={warmupKey} {...warmup}
               open={openWarmup === warmupKey} onClose={() => setOpenWarmup(undefined)}
               onOpen={() => { editor.close(); setOpenWarmup(warmupKey); }} />}
             onReplay={row => {
@@ -1864,7 +1875,7 @@ export function TodayWorkoutView() {
         }} /> : null}
       {editor.panel}
       {replay && replayRow && <VideoAttachmentControls compact studentId={studentId} stableSetId={replayRow.stableSetId}
-        context={rowContext(replayRow)}
+        speedSet={speedSetFor(replayRow)} context={rowContext(replayRow)}
         badge={allDayVideoBadge(replayRow, exerciseTitle(resolveExerciseMetadata(replayRow.exercise.exercise_id)))}
         canWriteReplay={canWriteReplay}
         ensureSetLog={async () => {

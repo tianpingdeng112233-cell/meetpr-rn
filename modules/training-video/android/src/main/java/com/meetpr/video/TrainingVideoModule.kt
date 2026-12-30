@@ -45,6 +45,17 @@ class TrainingVideoModule : Module() {
         }
       }
     }
+    // Keep disk writes off both JS and Expo's serial queue used by readTracks and uploads.
+    AsyncFunction("writeSpeedResult") Coroutine { uri: String, text: String ->
+      withContext(Dispatchers.IO) {
+        val target = Uri.parse(uri)
+        require(target.scheme == "file" && target.authority.isNullOrEmpty())
+        val file = File(requireNotNull(target.path)).canonicalFile
+        require(file.parentFile == appContext.persistentFilesDirectory.canonicalFile &&
+          file.name.startsWith("vbt-") && file.name.endsWith(".json"))
+        file.writeText(text)
+      }
+    }
     AsyncFunction("cleanGalleryOrphans") Coroutine { ->
       val context = requireNotNull(appContext.reactContext).applicationContext
       withContext(Dispatchers.IO) { GalleryOrphans.clean(context) }

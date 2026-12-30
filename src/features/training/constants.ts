@@ -1,6 +1,9 @@
 // Spec 107 round 4: keep history suggestions available for a later opt-in.
 export const HISTORY_WEIGHT_PREFILL_ENABLED: boolean = false;
 
+// Spec 145 stays opt-in until device measurements have been verified.
+export const VBT_ENABLED = process.env.EXPO_PUBLIC_VBT === '1';
+
 export const TRAINING_LIMITS = Object.freeze({
   gymDayCutoffHour: 4,
   historyWindowDays: 84,

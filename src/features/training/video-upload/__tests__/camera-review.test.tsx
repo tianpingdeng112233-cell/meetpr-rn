@@ -11,6 +11,8 @@ import { Camera, CameraView } from 'expo-camera';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import Video from 'react-native-video';
 import { setLocaleOverride, t } from '@/i18n';
+import { sampleEngine } from '../../vbt/sample-engine';
+import { speedEngine } from '../../vbt/speed-engine';
 import { CameraRecorder } from '../CameraRecorder';
 import type { VideoBadgeInfo } from '@/features/video-player/types';
 import { VideoBadgeCard } from '@/features/video-player/VideoBadgeCard';
@@ -21,6 +23,8 @@ import { deleteLocalVideo } from '../native';
 jest.mock('@react-native-async-storage/async-storage', () =>
   jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 jest.mock('react-native-compressor', () => ({}));
+jest.mock('react-native-safe-area-context', () =>
+  jest.requireActual<{ default: unknown }>('react-native-safe-area-context/jest/mock').default);
 jest.mock('../native', () => {
   const native = jest.requireActual<typeof import('../native')>('../native');
   return { ...native, deleteLocalVideo: jest.fn(native.deleteLocalVideo) };
@@ -67,7 +71,7 @@ jest.mock('expo-camera', () => {
 
 const mockBitmap = { release: jest.fn() };
 const mockCapture = jest.fn(async () => mockBitmap);
-jest.mock('@/features/video-player/BadgeCaptureHost', () => ({ useBadgeCapture: () => mockCapture }));
+jest.mock('@/features/video-player/BadgeCaptureHost', () => ({ useBadgeCapture: () => mockCapture, BadgeCaptureHost: 'BadgeCaptureHost' }));
 const burnt = 'file:///cache/badged.mp4';
 const mockCommit = jest.fn(async (replacement: string | null) => replacement !== null);
 const mockMedia = {
@@ -716,6 +720,7 @@ test.each(['light', 'dark'] as const)('trim presentation uses %s theme tokens an
   await mountCamera(scheme);
   await completeRecording();
   await loadReview();
+  await press(t('student.videoTrimView.copy004'));
   const colors = resolveColors(scheme);
   const node = (id: string) => renderer.root.findAll(n => n.props.testID === id)[0];
   const style = (id: string) => StyleSheet.flatten(node(id).props.style);
@@ -880,4 +885,40 @@ test('a rejected native recording never counts as a start and a usable clip keep
     await completeRecording();
     expect(events.filter(e=>e.stage==='start')).toEqual([{stage:'start',at:start}]);
   } finally { registerStudentTelemetry({scope:()=>undefined,emit:()=>{}}); }
+});
+
+test('145 camera measures the original selection, then Use hands off only its trim and result', async () => {
+  const engine = jest.spyOn(speedEngine, 'analyse').mockImplementation(sampleEngine('normal', async () => {}).analyse);
+  const onUse = jest.fn();
+  const target = { studentId: 'student', stableSetId: 'set', lift: 'squat' as const, exerciseId: 'squat', ordinal: 1 };
+  await act(async () => {
+    renderer = create(<ColorSchemeProvider scheme="light"><CameraRecorder badge={squat} speedSet={target}
+      onClose={() => {}} onUse={onUse} /></ColorSchemeProvider>);
+  });
+  await completeRecording();
+  await loadReview();
+  await adjust('start');
+  await press(t('vbt.start'));
+  await press(t('vbt.ok'));
+  const frame = renderer.root.findAllByType(Video).at(-1)!;
+  mockSeek.mockClear();
+  act(() => {
+    frame.props.onLoad?.({ naturalSize: { width: 720, height: 1280 } } as never);
+    frame.props.onReadyForDisplay?.();
+  });
+  expect(mockSeek).toHaveBeenCalledTimes(1);
+  const seekTime = mockSeek.mock.calls[0][0] as number;
+  expect(seekTime).toBeCloseTo(3 - 1 / 30, 5);
+  act(() => frame.props.onSeek?.({ seekTime, currentTime: seekTime }));
+  await press(t('vbt.measure'));
+  expect(engine.mock.calls[0][0]).toMatchObject({ uri, circle: { time: seekTime }, startSeconds: 1, endSeconds: 3 });
+  expect(renderer.root.findAllByType(Video).at(-1)!.props.source).toEqual({ uri, cropStart: 1000, cropEnd: 3000 });
+  await press(t('vbt.done'));
+  expect(onUse).not.toHaveBeenCalled();
+  expect(renderer.root.findAllByProps({ accessibilityLabel: t('vbt.results') }).length).toBeGreaterThan(0);
+  await press(t('student.allDay.upload'));
+  expect(onUse).toHaveBeenCalledWith('file:///cache/trimmed.mp4', expect.any(Promise),
+    expect.objectContaining({ lift: 'squat', reps: 5, startSeconds: 1, endSeconds: 3 }));
+  expect(onUse.mock.calls[0][2]).not.toHaveProperty('uri');
+  expect(deleteLocalVideo).toHaveBeenCalledWith(uri);
 });

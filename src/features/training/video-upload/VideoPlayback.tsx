@@ -9,8 +9,10 @@ import { FeedbackVideoPlayer } from '@/features/video-player/FeedbackVideoPlayer
 import type { VideoBadgeInfo } from '@/features/video-player/types';
 import { ReplayHeader, SetVideoPlayer, type TrainingReplayControl } from './SetVideoPlayer';
 import { selectPlaybackSource } from './local-retention';
+import { onSpeedSaved, readSpeed, type Measurement, type ReplaySpeed } from '../vbt/storage';
 
 type PlaybackProps = {
+  speed?: ReplaySpeed;
   allowGalleryExport?: boolean;
   inline?: boolean;
   readOnly?: boolean;
@@ -31,9 +33,33 @@ export function localVideoExists(uri: string) {
   try { return new File(uri).exists; } catch { return false; }
 }
 
-function ResolvedVideoPlayback({ localUri, attachmentId, onClose, badge, allowGalleryExport = false, inline, readOnly, trainingReplay, onReviewShown, onReview }: PlaybackProps) {
+function ResolvedVideoPlayback({ speed, localUri, attachmentId, onClose, badge, allowGalleryExport = false, inline, readOnly, trainingReplay, onReviewShown, onReview }: PlaybackProps) {
   const colors = useColors();
-  const [uri, setUri] = useState<string | null>(null);
+  const [savedMeasurement, setMeasurement] = useState<Measurement | null | undefined>(undefined);
+  const localVideoId = speed?.localVideoId;
+  const measurement = speed && (localVideoId || attachmentId) ? savedMeasurement : null;
+  const studentId = speed?.studentId;
+  const stableSetId = speed?.stableSetId;
+
+  useEffect(() => {
+    if (!studentId || !stableSetId || (!localVideoId && !attachmentId)) return;
+    let live = true;
+    let revision = 0;
+    const load = () => {
+      const request = ++revision;
+      void readSpeed({ studentId, stableSetId, localVideoId, attachmentId: attachmentId ?? undefined }).then(value => {
+        if (live && request === revision) setMeasurement(value);
+      });
+    };
+    load();
+    const unsubscribe = onSpeedSaved(saved => {
+      if (saved.studentId === studentId && saved.stableSetId === stableSetId) load();
+    });
+    return () => { live = false; unsubscribe(); };
+  }, [studentId, stableSetId, localVideoId, attachmentId]);
+  const [resolvedUri, setUri] = useState<string | null>(null);
+  // Resolve the player before auto-play or gallery export becomes available.
+  const uri = measurement === undefined ? null : resolvedUri;
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const refreshURL = useCallback(() => selectPlaybackSource(
@@ -45,7 +71,7 @@ function ResolvedVideoPlayback({ localUri, attachmentId, onClose, badge, allowGa
     },
   ), [localUri, attachmentId]);
   // Delivery changes the source for future requests, never the running decoder.
-  const pinned = Boolean(trainingReplay && uri);
+  const pinned = Boolean(trainingReplay && resolvedUri);
   useEffect(() => {
     if (pinned) return;
     let live = true;
@@ -53,6 +79,14 @@ function ResolvedVideoPlayback({ localUri, attachmentId, onClose, badge, allowGa
       .catch(() => { if (live) setFailed(true); });
     return () => { live = false; };
   }, [refreshURL, attempt, pinned]);
+  if ((uri || failed) && measurement && badge) {
+    // History also mounts this player without native recording or compression services.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { SpeedReplay } = require('../vbt/SpeedReplay') as typeof import('../vbt/SpeedReplay');
+    return <SpeedReplay uri={uri} measurement={measurement} badge={badge}
+      readOnly={readOnly} videoId={attachmentId ?? localUri ?? uri ?? undefined} refreshURL={refreshURL} onClose={onClose} suspended={trainingReplay?.suspended}
+      onReviewShown={onReviewShown} onReview={onReview} />;
+  }
   if (uri && (inline || readOnly || trainingReplay)) return <SetVideoPlayer trainingReplay={trainingReplay} videoId={attachmentId ?? localUri ?? uri} allowGalleryExport={allowGalleryExport} uri={uri} refreshURL={refreshURL} badge={badge} readOnly={readOnly} onClose={onClose} onReviewShown={onReviewShown} onReview={onReview} />;
   if (uri) return <FeedbackVideoPlayer allowGalleryExport={allowGalleryExport} videoId={attachmentId ?? localUri ?? ''} url={uri} markers={null} badge={badge} refreshURL={refreshURL} onClose={onClose} />;
   const Container = inline || trainingReplay ? View : SafeAreaView;

@@ -2,16 +2,17 @@ import { StyleSheet, Text, View } from 'react-native';
 import { SvgXml } from 'react-native-svg';
 import { font } from '@/design';
 import { t } from '@/i18n';
-import { presentBadge, type VideoBadgeForm } from './badge-presentation';
+import { presentBadge, type VideoBadgeForm, type VideoBadgePresentation } from './badge-presentation';
 import { VideoBadgePalette as palette } from './badge-palette';
 import { badgeWordmark } from './badge-wordmark';
 import { VideoBadgeLogoMark } from './VideoBadgeLogoMark';
 import type { VideoBadgeInfo } from './types';
 
-export function VideoBadgeCard({ info, form, scale: s }: {
+export function VideoBadgeCard({ info, form, renderDetails, scale: s }: {
   info: VideoBadgeInfo;
   form: VideoBadgeForm;
   scale: number;
+  renderDetails?: (badge: VideoBadgePresentation) => React.ReactNode;
 }) {
   const badge = presentBadge(info, form);
   if (!badge || !(s > 0)) return null;
@@ -33,21 +34,23 @@ export function VideoBadgeCard({ info, form, scale: s }: {
         {[t('chat.videoBadge.setPrefix'), setOrdinal, t('chat.videoBadge.setSuffix')].filter(value => value !== '').join(' ')}
       </Text> : null}
     </View>
-    {exerciseName !== null ? <Text allowFontScaling={false} numberOfLines={1} ellipsizeMode="tail"
-      style={{ ...font.body(19 * s, 'medium'), includeFontPadding: false, marginTop: 12 * s, color: palette.label }}>{exerciseName}</Text> : null}
-    {hasLoad || rpeText !== null ? <View style={[styles.row, { marginTop: (exerciseName ? 5 : 12) * s, columnGap: 30 * s }]}>
-      {hasLoad ? <View style={[styles.row, { columnGap: 7 * s }]}>
-        {weightText !== null ? <>
-          <Text allowFontScaling={false} style={number(38)}>{weightText}</Text>
-          <Text allowFontScaling={false} style={[styles.unit, font.body(20 * s, 'medium')]}>kg</Text>
-        </> : null}
-        {reps !== null ? <Text allowFontScaling={false} style={number(weightText === null ? 38 : 29)}>{`× ${reps}`}</Text> : null}
+    {renderDetails ? renderDetails(badge) : <>
+      {exerciseName !== null ? <Text allowFontScaling={false} numberOfLines={1} ellipsizeMode="tail"
+        style={{ ...font.body(19 * s, 'medium'), includeFontPadding: false, marginTop: 12 * s, color: palette.label }}>{exerciseName}</Text> : null}
+      {hasLoad || rpeText !== null ? <View style={[styles.row, { marginTop: (exerciseName ? 5 : 12) * s, columnGap: 30 * s }]}>
+        {hasLoad ? <View style={[styles.row, { columnGap: 7 * s }]}>
+          {weightText !== null ? <>
+            <Text allowFontScaling={false} style={number(38)}>{weightText}</Text>
+            <Text allowFontScaling={false} style={[styles.unit, font.body(20 * s, 'medium')]}>kg</Text>
+          </> : null}
+          {reps !== null ? <Text allowFontScaling={false} style={number(weightText === null ? 38 : 29)}>{`× ${reps}`}</Text> : null}
+        </View> : null}
+        {rpeText !== null ? <View style={[styles.row, { columnGap: 6 * s }]}>
+          <Text allowFontScaling={false} style={[styles.unit, font.body(17 * s, 'medium')]}>RPE</Text>
+          <Text allowFontScaling={false} style={number(24)}>{rpeText}</Text>
+        </View> : null}
       </View> : null}
-      {rpeText !== null ? <View style={[styles.row, { columnGap: 6 * s }]}>
-        <Text allowFontScaling={false} style={[styles.unit, font.body(17 * s, 'medium')]}>RPE</Text>
-        <Text allowFontScaling={false} style={number(24)}>{rpeText}</Text>
-      </View> : null}
-    </View> : null}
+    </>}
   </View>;
 }
 

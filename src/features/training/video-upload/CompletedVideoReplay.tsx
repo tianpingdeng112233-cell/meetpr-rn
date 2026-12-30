@@ -6,6 +6,8 @@ import { Modal } from '@/navigation/student-visibility';
 import { Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { feedbackRepository, type FeedbackItem } from '@/api/domains/feedback';
+import { measuredAttachment, videoListLimit } from '../vbt/measured-attachment';
+import { VBT_ENABLED } from '../constants';
 import { VideoPlayback } from './VideoPlayback';
 import { File } from 'expo-file-system';
 import { videosRepository, type StudentVideo } from '@/api/domains/videos';
@@ -20,7 +22,7 @@ import { setCameraTarget, SetVideoCamera, setVideoCameraState } from './SetVideo
 import { hasVideoDeliveryFailure } from './delivery-failures';
 import { useVideoDeliveryRetry } from './VideoDeliveryRecovery';
 
-type ReplaySelection = ReplayVideo & { badge: VideoBadgeInfo };
+type ReplaySelection = ReplayVideo & { badge: VideoBadgeInfo; speed?: import('../vbt/storage').ReplaySpeed };
 const ReplayContext = createContext<{ studentId: string; videos: readonly StudentVideo[]; play: (selection: ReplaySelection) => void }>({ studentId: '', videos: [], play: () => {} });
 
 /** One list request for all rows, kept separate from editable attachment hydration. */
@@ -97,7 +99,9 @@ export function CompletedVideoGroup({ sets, children, compact = false }: { sets:
   return <VideoColumnContext.Provider value={width}>{children(hasVideo)}</VideoColumnContext.Provider>;
 }
 
-export function CompletedSetVideo({ setLogId, stableSetId, readyVideoId, badge, compact = false, historyChip = false }: ReplaySet & { badge: VideoBadgeInfo; compact?: boolean; historyChip?: boolean }) {
+export function CompletedSetVideo({ setLogId, stableSetId, readyVideoId, cachedVideoId, badge, compact = false, historyChip = false }: ReplaySet & {
+  /** From a log that may predate a deletion. Used only when the video list cannot rule it out. */
+  cachedVideoId?: string | null; badge: VideoBadgeInfo; compact?: boolean; historyChip?: boolean }) {
   const { studentId, videos, play } = useContext(ReplayContext);
   const reserveColumn = useContext(VideoColumnContext);
   const shell = useUnboundShell();
@@ -108,8 +112,29 @@ export function CompletedSetVideo({ setLogId, stableSetId, readyVideoId, badge, 
   const { entry, indicatorSetId } = resolved;
   // After unbinding, a local failed retry must neither expose a write control nor hide a prior delivered clip.
   // A set can outlive the 100 most recent clips returned by the video wall.
-  const ready = readyVideoId && (shell || entry.status === 'none') ? { attachmentId: readyVideoId, localUri: null } : null;
-  const video = resolved.video ?? (shell ? playableSetVideo(setLogId, videos, EMPTY_VIDEO_UPLOAD, false) : null) ?? ready;
+  // Only recover a measured attachment, and only if the server still serves it.
+  const missingSet = VBT_ENABLED && !resolved.video && entry.status === 'none' && videos.length >= videoListLimit &&
+    readyVideoId === undefined && cachedVideoId !== null ? stableSetId : undefined;
+  const [verified, setVerified] = useState<{ studentId: string; set: string; id: string; videos: readonly StudentVideo[] }>();
+  useEffect(() => {
+    if (!missingSet) return;
+    let live = true;
+    void measuredAttachment(studentId, missingSet, cachedVideoId).then(id => {
+      if (live && id) setVerified({ studentId, set: missingSet, id, videos });
+    });
+    return () => { live = false; };
+  }, [studentId, missingSet, cachedVideoId, videos]);
+  const linked = readyVideoId ?? (verified?.videos === videos && verified.studentId === studentId &&
+    verified.set === missingSet && (!cachedVideoId || cachedVideoId === verified.id) ? verified.id : null);
+  // Prefer a different history ID unless we replaced it ourselves or the list confirms this upload.
+  const replaced = VBT_ENABLED && readyVideoId && entry.status === 'uploaded' && readyVideoId !== entry.attachmentId &&
+    !entry.replacedAttachmentIds?.includes(readyVideoId) && !videos.some(video => video.set_log_id === setLogId && video.id === entry.attachmentId);
+  const ready = linked && (shell || entry.status === 'none' || replaced) ? { attachmentId: linked, localUri: null } : null;
+  const video = (replaced ? null : resolved.video) ??
+    (shell || replaced ? playableSetVideo(setLogId, videos, EMPTY_VIDEO_UPLOAD, false) : null) ?? ready;
+  const sameAttachment = entry.status === 'uploaded' && entry.attachmentId === video?.attachmentId;
+  const setId = (sameAttachment && indicatorSetId) || stableSetId;
+  const speed = VBT_ENABLED && setId ? { studentId, stableSetId: setId, localVideoId: sameAttachment ? entry.localVideoId : undefined } : undefined;
   if (compact) {
     // Upload completion alone is not delivery: the selected clip must belong to this set.
     const delivered = video && (video === ready || videos.some(remote => remote.id === video.attachmentId && setLogId && remote.set_log_id === setLogId)
@@ -121,7 +146,7 @@ export function CompletedSetVideo({ setLogId, stableSetId, readyVideoId, badge, 
       return <>
         <Pressable accessibilityRole="button" hitSlop={3} style={{ width: 38, height: 44, marginVertical: -6, marginRight: -10, alignItems: 'center', justifyContent: 'center' }}
           accessibilityLabel={failed ? t('student.videoDelivery.notUploaded') + ' · ' + t('student.videoAttachmentV3Controls.copy009') : t('chat.playVideo')}
-          onPress={() => failed ? void retry([{ stableSetId: failed, badge }]) : video && play({ ...video, badge })}>
+          onPress={() => failed ? void retry([{ stableSetId: failed, badge }]) : video && play({ ...video, badge, speed })}>
           <MaterialCommunityIcons name={failed ? 'alert' : 'video'} color={failed ? colors.videoFailure : colors.success} size={17} />
         </Pressable>
         {recovery}
@@ -134,7 +159,7 @@ export function CompletedSetVideo({ setLogId, stableSetId, readyVideoId, badge, 
     const transferring = entry.status === 'uploading';
     const state = setVideoCameraState(entry, Boolean(delivered));
     return <Pressable accessibilityRole="button" accessibilityValue={transferring ? { min: 0, max: 100, now: Math.round(entry.progress * 100) } : undefined} accessibilityLabel={t(delivered ? 'chat.playVideo' : state === 'failed' ? 'student.videoDelivery.notUploaded' : 'student.videoUpload.sending')}
-      feedback={delivered ? 'standard' : 'none'} disabled={!delivered} onPress={() => { if (delivered && video) play({ ...video, badge }); }}
+      feedback={delivered ? 'standard' : 'none'} disabled={!delivered} onPress={() => { if (delivered && video) play({ ...video, badge, speed }); }}
       style={{ ...target, alignItems: 'center', justifyContent: 'center' }}>
       <SetVideoCamera compact={large} state={state} />
     </Pressable>;
@@ -154,7 +179,7 @@ export function CompletedSetVideo({ setLogId, stableSetId, readyVideoId, badge, 
   if (!video) return reserveColumn ? <CompletedVideoSlot /> : null;
   return <CompletedVideoSlot>
     <Pressable accessibilityRole="button" accessibilityLabel={t('chat.playVideo')} hitSlop={(spacing.minimumHitTarget - 22) / 2}
-      onPress={() => play({ ...video, badge })}
+      onPress={() => play({ ...video, badge, speed })}
       style={{ width: 22, height: 22, alignItems: 'center', justifyContent: 'center' }}>
       <MaterialCommunityIcons name="play-circle-outline" size={22} color={colors.completedVideoIcon} />
     </Pressable>

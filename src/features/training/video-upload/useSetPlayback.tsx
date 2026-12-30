@@ -7,6 +7,8 @@ import { initialSetPlayback, setPlaybackReducer } from './set-playback';
 
 type PlaybackOptions = {
   source: string;
+  clip?: { startSeconds: number; endSeconds: number };
+  precise?: boolean;
   attempt?: number;
   expanded: boolean;
   autoPlay: boolean;
@@ -19,7 +21,7 @@ type PlaybackOptions = {
 
 // The caller owns source resolution, retry policy and the surrounding controls.
 export function useSetPlayback({
-  source,
+  source, clip, precise,
   attempt = 0,
   expanded,
   autoPlay,
@@ -31,7 +33,11 @@ export function useSetPlayback({
 }: PlaybackOptions) {
   const colors = useColors();
   const replay = trackStyle === 'replay';
-  const videoSource = useMemo(() => ({ uri: source }), [source]);
+  const [aspect, setAspect] = useState(9 / 16);
+  const start = clip?.startSeconds, end = clip?.endSeconds;
+  const videoSource = useMemo(() => start != null && end != null
+    ? { uri: source, cropStart: Math.round(start * 1000), cropEnd: Math.round(end * 1000) }
+    : { uri: source }, [source, start, end]);
   const [state, dispatch] = useReducer(setPlaybackReducer, { ...initialSetPlayback, expanded, paused: !autoPlay });
   const player = useRef<VideoRef>(null);
   const [loaded, setLoaded] = useState(false);
@@ -137,7 +143,6 @@ export function useSetPlayback({
       resizeMode="contain"
       controls={false}
       paused={suspended || state.paused || !loaded || state.restoring || scrubbing || failed}
-      rate={state.rate}
       playInBackground={false}
       playWhenInactive={false}
       style={StyleSheet.absoluteFill}
@@ -146,7 +151,9 @@ export function useSetPlayback({
         setLoaded(false);
         onLoadStart?.();
       }}
-      onLoad={({ duration }) => {
+      progressUpdateInterval={precise ? 33 : undefined}
+      onLoad={({ duration, naturalSize }) => {
+        if (precise && naturalSize?.width && naturalSize.height) setAspect(naturalSize.width / naturalSize.height);
         dispatch({ type: 'loaded', duration });
         if (state.position > 0) player.current?.seek(Math.min(state.position, duration));
         setLoaded(true);
@@ -159,5 +166,5 @@ export function useSetPlayback({
       onError={onError}
     />
   );
-  return { state, dispatch, loaded, setLoaded, decoder, track, togglePlayback };
+  return { aspect, state, dispatch, loaded, setLoaded, decoder, track, togglePlayback };
 }

@@ -45,6 +45,8 @@ export type VideoUploadStatus =
   | 'waiting';
 
 export type VideoUploadRecord = {
+  replacedAttachmentIds?: string[];
+  localVideoId?: string;
   delivery?: import('./telemetry').Delivery;
   lowFile?: { uri: string; sizeBytes: number };
   tierDecision?: 'requested' | 'low' | 'fallback';
@@ -87,6 +89,7 @@ export type VideoUploadEvent =
       type: 'attach';
       delivery?: import('./telemetry').Delivery;
       source: SelectedVideo;
+      localVideoId?: string;
       logRequest?: SetLogUpsertRequest;
       startLow?: boolean;
       previousAttachmentId?: string | null;
@@ -191,6 +194,7 @@ export function videoUploadReducer(
         tierDecision: event.startLow ? 'requested' : undefined,
         createdAt: now === state.createdAt ? now + 1 : now,
         source: event.source,
+        ...(event.localVideoId && { localVideoId: event.localVideoId }),
         savedToPhotos: event.source.savedToPhotos ?? false,
         logRequest: event.logRequest ?? null,
         attachmentId: event.previousAttachmentId ?? null,

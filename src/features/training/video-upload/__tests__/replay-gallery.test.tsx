@@ -82,7 +82,7 @@ async function openAttachmentAndExport(cleaned = false) {
     await act(async () => { useVideoUploadStore.getState().dispatch('student', 'set', { type: 'localCleared' }); });
   }
   const controls = tree.root.findByType(RN.Modal).findAllByType(FeedbackPressable).map(node => node.props.accessibilityLabel);
-  expect(controls).toEqual(expect.arrayContaining([t('chat.closePlayback'), t('training.previewSpeed'),
+  expect(controls).toEqual(expect.arrayContaining([t('chat.closePlayback'),
     t('student.videoAttachmentV3Controls.copy004'), t('student.videoAttachmentV3Controls.copy005')]));
   expect(controls).not.toContain(t('student.videoAttachmentV3Controls.copy001'));
   expect(controls).not.toContain(t('training.previewExpand'));

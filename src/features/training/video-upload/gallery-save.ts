@@ -1,4 +1,5 @@
 import { privacySignal } from '@/api/privacy-requests';
+import type { Clip } from '../vbt/engine';
 import { showPermissionNotice } from '@/features/permissions/notice-store';
 import { permissionDecision } from '@/features/permissions/permission-decision';
 import { File, Paths } from 'expo-file-system';
@@ -11,7 +12,7 @@ import type { VideoBadgeInfo } from '@/features/video-player/types';
 import { videoBadgeLayout } from '@/features/video-player/video-badge-layout';
 import type { CaptureVideoBadge } from '@/features/video-player/BadgeCaptureHost';
 import { deleteLocalVideo, holdLocalVideo } from './native';
-import { trainingVideoTrim } from './trim-native';
+import { copyTrimSource, trainingVideoTrim, trimVideo } from './trim-native';
 import { reportVideoProcessingFailure } from './diagnostics';
 import { pendingRecordingSave, pendingUploadPreparation, startRecordingSave, videoTranscodes } from './recording-gallery';
 
@@ -166,6 +167,35 @@ export function saveRecordingVideo(uri: string, badge: VideoBadgeInfo | null | u
     await publishVideo(uri);
     return false;
   }).finally(release);
+}
+
+// Export the editor selection on a temporary input independent of the upload trim.
+async function trimSelection({ uri, startSeconds, endSeconds }: Clip) {
+  const release = holdLocalVideo(uri);
+  let input: string;
+  try {
+    if (!(await galleryPermission())) throw new Error('Photos permission denied');
+    // Android keys active trims by input URI. Upload must still be able to
+    // trim the editor's source while this optional export is in progress.
+    input = await copyTrimSource(uri);
+  } finally { release(); }
+  let output: string | undefined;
+  try {
+    const clip = await videoTranscodes.runUserTask(() => trimVideo(input, Math.round(startSeconds * 1000), Math.round(endSeconds * 1000)));
+    output = clip.uri;
+    return output;
+  } finally {
+    if (input !== output) deleteLocalVideo(input);
+  }
+}
+
+export async function saveSelectedVideo(clip: Clip, badge: VideoBadgeInfo, capture: CaptureVideoBadge) {
+  const output = await trimSelection(clip);
+  try {
+    await saveReplayVideo(output, badge, capture, async () => true);
+  } finally {
+    if (output !== clip.uri) deleteLocalVideo(output);
+  }
 }
 
 const replays = new Map<string, Promise<string | undefined>>();

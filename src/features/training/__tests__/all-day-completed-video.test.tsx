@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { Path } from 'react-native-svg';
+import { saveSpeed } from '../vbt/storage';
 import { SetVideoCamera } from '../video-upload/SetVideoCamera';
+import { CompletedSetVideo, CompletedVideoReplayProvider } from '../video-upload/CompletedVideoReplay';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Video from 'react-native-video';
 import { Alert, Dimensions, Modal, StyleSheet, Text, View } from 'react-native';
@@ -19,8 +21,9 @@ import { buildAllDaySheet } from '../all-day-sheet';
 import { VideoAttachmentControls } from '../video-upload/VideoAttachmentControls';
 import { videoUploadManager } from '../video-upload/manager';
 import { EMPTY_VIDEO_UPLOAD } from '../video-upload/model';
-import { hydrateRemoteVideoAttachments, flushVideoUploads, resetVideoUploadStoreForTests, useVideoUploadStore } from '../video-upload/store';
+import { hydrateRemoteVideoAttachments, preserveVideoAttachment, flushVideoUploads, resetVideoUploadStoreForTests, useVideoUploadStore } from '../video-upload/store';
 
+jest.mock('../constants', () => ({ ...jest.requireActual<object>('../constants'), VBT_ENABLED: false }));
 jest.mock('@react-native-async-storage/async-storage', () =>
   jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 jest.mock('@react-native-community/netinfo', () =>
@@ -29,7 +32,15 @@ jest.mock('expo-media-library', () => ({}));
 jest.mock('react-native-compressor', () => ({}));
 jest.mock('react-native-video', () => 'Video');
 let mockFileSize = 12;
-jest.mock('expo-file-system', () => ({ File: class { exists = true; size = mockFileSize; } }));
+let mockRead: Promise<void> | undefined;
+const mockResults = new Map<string, string>();
+jest.mock('expo-file-system', () => ({ Paths: { document: { uri: 'file:///documents/' }, cache: { uri: 'file:///cache/' } }, File: class {
+  uri: string; name?: string;
+  constructor(path: string, name?: string) { this.name = name; this.uri = name ? 'file:///documents/' + name : path; }
+  get exists() { return this.name ? mockResults.has(this.name) : true; }
+  size = mockFileSize;
+  async text() { await mockRead; return mockResults.get(this.name!); }
+} }));
 jest.mock('react-native-safe-area-context', () =>
   jest.requireActual<{ default: unknown }>('react-native-safe-area-context/jest/mock').default);
 const mockPush = jest.fn();
@@ -43,9 +54,10 @@ const log: SetLog = { id: 'log', student_id: 'student', plan_exercise_id: 'exerc
 const sheet = buildAllDaySheet(day('day', { exercises: [exercise], completed_at: log.logged_at }), [log], [], { expandedExerciseId: exercise.id });
 const colors = resolveColors('light');
 const noop = () => {};
-function Screen({ editable = false, trainingSheet = sheet }: { editable?: boolean; trainingSheet?: typeof sheet }) {
+function Screen({ editable = false, trainingSheet = sheet, speed = false }: { speed?: boolean; editable?: boolean; trainingSheet?: typeof sheet }) {
   const editor = useAllDayEditor(noop, () => 'Squat', noop, 'day');
-  return <ColorSchemeProvider scheme="light"><AllDayBody sheet={trainingSheet} editable={editable} studentId="student" title="Today"
+  return <ColorSchemeProvider scheme="light"><AllDayBody speedSetFor={speed && flags.VBT_ENABLED ? row => ({ studentId: 'student', stableSetId: row.stableSetId,
+      exerciseId: 'squat', lift: 'squat', ordinal: 1 }) : undefined} sheet={trainingSheet} editable={editable} studentId="student" title="Today"
     exerciseName={() => 'Squat'} allowsRIR={() => false} editor={editor} onSave={noop} onResult={noop} onToggle={noop} onExpand={noop}
     onAddSet={noop} onRemoveSet={noop} onAddExercise={noop} onRemoveExercise={noop} ensureSetLog={async () => 'log'} /></ColorSchemeProvider>;
 }
@@ -62,7 +74,15 @@ const press = async (label: string) => {
   await act(async () => { button!.props.onPress(); });
 };
 const mount = async (editable = false) => { await act(async () => { renderer = create(<Screen editable={editable} />); }); };
+const flags = jest.requireMock<{ VBT_ENABLED: boolean }>('../constants');
 beforeEach(() => {
+  flags.VBT_ENABLED = false;
+  mockResults.clear();
+  const modules = jest.requireMock<typeof import('expo-modules-core')>('expo-modules-core');
+  const native = modules.requireNativeModule;
+  jest.spyOn(modules, 'requireNativeModule').mockImplementation(name => name === 'TrainingVideo' ? {
+    async writeSpeedResult(uri: string, value: string) { mockResults.set(uri.split('/').pop()!, value); },
+  } : native(name));
   mockFileSize = 12;
   setLocaleOverride('en');
   jest.spyOn(videosRepository, 'list').mockResolvedValue({ videos: [remote()] });
@@ -336,7 +356,7 @@ test('cached uploaded record survives restart for completed playback and the inl
   expect(useVideoUploadStore.getState().records['student:one']).toMatchObject({ status: 'uploaded', attachmentId: 'delivered' });
 });
 
-test('the athlete can play and change speed while a manual retry is sending', async () => {
+test('the athlete can play while a manual retry is sending', async () => {
   useVideoUploadStore.setState({ records: { 'student:one': { ...EMPTY_VIDEO_UPLOAD, status: 'failed', localUri: 'file:///local.mp4', prepared: true, sizeBytes: 12 } } });
   jest.spyOn(videoUploadManager, 'needsReselection').mockReturnValue(false);
   let finish!: () => void;
@@ -354,10 +374,6 @@ test('the athlete can play and change speed while a manual retry is sending', as
     expect(retry).toHaveBeenCalledTimes(1);
     await press(t('chat.playVideo'));
     expect(player.props.paused).toBe(false);
-    await press(t('training.previewSpeed'));
-    for (const rate of [2, 1.5, 1, 0.5]) expect(buttons().some(node => node.props.accessibilityLabel === rate + '×')).toBe(true);
-    await press('1.5×');
-    expect(player.props.rate).toBe(1.5);
   } finally { await act(async () => finish()); }
 });
 
@@ -386,7 +402,7 @@ test('136 at 360dp and 1.3x English the status has its own row and all actions r
   expect(StyleSheet.flatten(status.parent!.props.style).flexDirection).toBe('column');
   const labels = modal.findAllByType(FeedbackPressable).map(button => button.props.accessibilityLabel);
   expect(labels).toEqual(expect.arrayContaining(['Retry', 'Replace', 'Delete', t('chat.closePlayback'),
-    t('student.cameraRecorderComponents.copy006'), t('training.previewSpeed')]));
+    t('student.cameraRecorderComponents.copy006')]));
 });
 
 test('136 a pre-upgrade uploaded record keeps its write controls', async () => {
@@ -461,4 +477,231 @@ test('136R2 retry stays locked on reopen and a rejected request alerts the curre
   expect(retry).toHaveBeenCalledTimes(1);
   expect(alert).toHaveBeenCalledWith('', t('student.videoAttachmentViewModel.copy001'), expect.anything());
   expect(renderer.root.findByProps({ testID: 'replay-retry' }).props.disabled).toBe(false);
+});
+
+const newerVideos = () => Array.from({ length: 100 }, (_, i) => ({ ...remote(), id: `newer-${i}`, set_log_id: `newer-${i}` }));
+test.each([false, true])('145 an empty list cannot revive a deleted measured video with VBT %s', async enabled => {
+  flags.VBT_ENABLED = enabled;
+  await saveOlderResult('deleted');
+  jest.mocked(videosRepository.list).mockResolvedValue({ videos: [] });
+  const cached = buildAllDaySheet(day('day', { exercises: [exercise], completed_at: log.logged_at }),
+    [{ ...log, ready_video_id: 'deleted' }], [], { expandedExerciseId: exercise.id });
+  await act(async () => { renderer = create(<Screen trainingSheet={cached} speed />); });
+  expect(renderer.root.findAllByType(SetVideoCamera)).toHaveLength(0);
+  expect(uploadsRepository.url).not.toHaveBeenCalled();
+});
+
+test.each(['older', undefined])('completed set reopens measured video outside the latest 100 without upload state (log link %s)', async ready_video_id => {
+  flags.VBT_ENABLED = true;
+  jest.mocked(videosRepository.list).mockResolvedValue({ videos: newerVideos() });
+  await saveOlderResult();
+  const old = buildAllDaySheet(day('day', { exercises: [exercise], completed_at: log.logged_at }),
+    [{ ...log, ready_video_id }], [], { expandedExerciseId: exercise.id });
+  await act(async () => { renderer = create(<Screen trainingSheet={old} speed />); });
+  await press(t('chat.playVideo'));
+  expect(uploadsRepository.url).toHaveBeenCalledWith('older');
+  act(() => renderer.root.findByType(Video).props.onLoad?.({ duration: 5 } as never));
+  const labels = renderer.root.findByType(Modal).findAllByType(Text).map(node => node.props.children);
+  expect(labels).not.toContain('× 5');
+  expect(labels).toContain('100 kg · RPE 8');
+  await press(t('vbt.detail'));
+  expect(JSON.stringify(renderer.toJSON())).toContain(t('vbt.title'));
+});
+
+test.each([false, true])('145 stale log at the wall limit cannot play a deleted clip with VBT %s', async enabled => {
+  flags.VBT_ENABLED = enabled;
+  await saveOlderResult();
+  jest.mocked(videosRepository.list).mockResolvedValue({ videos: newerVideos() });
+  jest.mocked(uploadsRepository.url).mockRejectedValue(new Error('deleted'));
+  const cached = buildAllDaySheet(day('day', { exercises: [exercise], completed_at: log.logged_at }),
+    [{ ...log, ready_video_id: 'older' }], [], { expandedExerciseId: exercise.id });
+  await act(async () => { renderer = create(<Screen trainingSheet={cached} speed />); });
+  expect(cameras()).toHaveLength(0);
+  if (enabled) expect(uploadsRepository.url).toHaveBeenCalledWith('older');
+  else expect(uploadsRepository.url).not.toHaveBeenCalled();
+});
+
+test.each([false, true])('145 an unmeasured upload is plain replay even on the same day (VBT %s)', async enabled => {
+  flags.VBT_ENABLED = enabled;
+  const uri = 'file:///documents/prepared.mp4';
+  useVideoUploadStore.setState({ records: { 'student:one': { ...EMPTY_VIDEO_UPLOAD, status: 'uploaded', setLogId: 'log',
+    attachmentId: 'delivered', createdAt: Date.now(), localUri: uri } } });
+  await act(async () => { renderer = create(<Screen speed />); });
+  await press(t('chat.playVideo'));
+  const player = renderer.root.findByType(Video);
+  act(() => player.props.onLoad?.({ duration: 4 } as never));
+  expect(player.props.source).toEqual({ uri });
+  expect(buttons().map(node => node.props.accessibilityLabel)).not.toContain(t('vbt.start'));
+  expect(buttons().map(node => node.props.accessibilityLabel)).not.toContain(t('vbt.detail'));
+});
+
+test.each(['editable', 'completed', 'history list', 'history detail'])('145 %s replays a measured selection on the existing clip clock', async page => {
+  flags.VBT_ENABLED = true;
+  await saveOlderResult('delivered');
+  const localUri = 'file:///documents/prepared.mp4';
+  const open = async (local: boolean) => {
+    useVideoUploadStore.setState({ hydrated: true, records: local ? { 'student:one': { ...EMPTY_VIDEO_UPLOAD, status: 'uploaded',
+      setLogId: 'log', attachmentId: 'delivered', localUri, createdAt: Date.now() } } : {} });
+    if (!local) await hydrateRemoteVideoAttachments('student', [{ stableSetId: 'one', setLogId: 'log' }]);
+    await act(async () => {
+      renderer = create(page.startsWith('history') ? <CompletedVideoReplayProvider studentId="student">
+        <CompletedSetVideo compact historyChip={page === 'history list'} setLogId="log" stableSetId="one" readyVideoId="delivered"
+          badge={{ exerciseName: 'Squat', weightKg: 100, reps: 5, rpe: 8 }} />
+      </CompletedVideoReplayProvider> : <Screen editable={page === 'editable'} speed />);
+    });
+    await press(t(page === 'editable' ? 'student.videoAttachmentV3Controls.copy006' : 'chat.playVideo'));
+    const player = renderer.root.findByType(Video);
+    expect(player.props.source).toEqual({ uri: local ? localUri : 'https://video.test/delivered.mp4' });
+    act(() => player.props.onLoad?.({ duration: 4 } as never));
+    expect(buttons().map(node => node.props.accessibilityLabel)).toContain(t('vbt.detail'));
+    expect(buttons().map(node => node.props.accessibilityLabel)).not.toContain(t('vbt.start'));
+    const texts = () => renderer.root.findAllByType(Text).map(node => node.props.children);
+    act(() => player.props.onProgress?.({ currentTime: .99 } as never));
+    expect(texts()).not.toContain(t('vbt.rep', [1]));
+    act(() => player.props.onProgress?.({ currentTime: 1 } as never));
+    expect(texts()).toContain(t('vbt.rep', [1]));
+    if (page === 'editable') for (const action of ['replace', 'delete']) {
+      expect(renderer.root.findByProps({ testID: 'replay-' + action })).toBeDefined();
+    }
+  };
+  await open(true);
+  expect(uploadsRepository.url).not.toHaveBeenCalled();
+  await act(async () => renderer.unmount());
+  await open(false);
+  expect(uploadsRepository.url).toHaveBeenCalledWith('delivered');
+});
+
+function saveOlderResult(attachmentId = 'older') {
+  return saveSpeed({ studentId: 'student', stableSetId: 'one', attachmentId }, {
+    result: { engineVersion: '1', metricVersion: '1', frames: [], reason: null,
+      reps: [{ start: 0, bottom: .4, top: 1, end: 1.2, meanSpeed: .57, travelCm: 43, reason: null }] },
+    circle: { time: 3, x: .2, y: .5, radius: .1 }, startSeconds: 2, endSeconds: 6, diameterM: .45,
+    lift: 'squat', exerciseId: 'squat', ordinal: 1, weightKg: 100, reps: 5, measuredAt: 1,
+  });
+}
+
+test.each([false, true])('145 editable set outside the latest 100 only recovers its measured attachment with VBT %s', async enabled => {
+  flags.VBT_ENABLED = enabled;
+  jest.mocked(videosRepository.list).mockResolvedValue({ videos: newerVideos() });
+  await saveOlderResult();
+  const sets = [{ stableSetId: 'one', setLogId: 'log', readyVideoId: 'older' }];
+  await hydrateRemoteVideoAttachments('student', sets);
+  await hydrateRemoteVideoAttachments('student', sets);
+  expect(useVideoUploadStore.getState().records['student:one']?.attachmentId).toBe(enabled ? 'older' : undefined);
+  if (!enabled) expect(uploadsRepository.url).not.toHaveBeenCalled();
+});
+
+test('145 a slow result read does not start the ordinary player or offer its gallery export', async () => {
+  flags.VBT_ENABLED = true;
+  await saveOlderResult('delivered');
+  let release!: () => void;
+  mockRead = new Promise(resolve => { release = resolve; });
+  try {
+    await mount();
+    await press(t('chat.playVideo'));
+    expect(renderer.root.findAllByType(Video)).toHaveLength(0);
+    expect(buttons().map(node => node.props.accessibilityLabel)).not.toContain(t('student.cameraRecorderComponents.copy006'));
+    expect(renderer.root.findAllByProps({ accessibilityLabel: t('chat.closePlayback') }).length).toBeGreaterThan(0);
+  } finally {
+    mockRead = undefined;
+    await act(async () => { release(); });
+  }
+  expect(renderer.root.findByType(Video).props.source.uri).toBe('https://video.test/delivered.mp4');
+  expect(buttons().map(node => node.props.accessibilityLabel)).toContain(t('vbt.save'));
+});
+
+test.each(['list unavailable', 'list confirms local', 'VBT off'])('145 history never applies a replaced attachment’s result to another clip (%s)', async scenario => {
+  flags.VBT_ENABLED = scenario !== 'VBT off';
+  if (scenario !== 'list confirms local') jest.mocked(videosRepository.list).mockRejectedValue(new Error('unavailable'));
+  await saveOlderResult('delivered');
+  const localUri = 'file:///documents/prepared.mp4';
+  useVideoUploadStore.setState({ hydrated: true, records: { 'student:one': { ...EMPTY_VIDEO_UPLOAD,
+    status: 'uploaded', setLogId: 'log', attachmentId: 'delivered', localUri, createdAt: Date.now() } } });
+  await act(async () => {
+    renderer = create(<CompletedVideoReplayProvider studentId="student">
+      <CompletedSetVideo compact historyChip setLogId="log" stableSetId="one" readyVideoId="other"
+        badge={{ exerciseName: 'Squat', weightKg: 100, reps: 5, rpe: 8 }} />
+    </CompletedVideoReplayProvider>);
+  });
+  await press(t('chat.playVideo'));
+  const player = renderer.root.findByType(Video);
+  act(() => player.props.onLoad?.({ duration: 4 } as never));
+  if (scenario === 'list unavailable') expect(uploadsRepository.url).toHaveBeenCalledWith('other');
+  else {
+    expect(uploadsRepository.url).not.toHaveBeenCalled();
+    expect(player.props.source.uri).toBe(localUri);
+  }
+  expect(buttons().some(node => node.props.accessibilityLabel === t('vbt.detail'))).toBe(scenario === 'list confirms local');
+});
+
+test.each([true, false])('145 offline history uses the delivered local replacement after restart (list=%s)', async historyChip => {
+  flags.VBT_ENABLED = true;
+  jest.mocked(videosRepository.list).mockRejectedValue(new Error('offline'));
+  jest.mocked(uploadsRepository.url).mockRejectedValue(new Error('offline'));
+  await saveOlderResult('delivered');
+  const localUri = 'file:///documents/prepared.mp4';
+  useVideoUploadStore.setState({ hydrated: true, records: { 'student:one': { ...EMPTY_VIDEO_UPLOAD,
+    status: 'uploaded', setLogId: 'log', attachmentId: 'deleted', createdAt: 1 } } });
+  const { dispatch } = useVideoUploadStore.getState();
+  dispatch('student', 'one', { type: 'attach', previousAttachmentId: 'deleted', localVideoId: 'new.mp4',
+    source: { uri: 'file:///documents/new.mp4', width: 720, height: 1280, durationMs: 4000,
+      mimeType: 'video/mp4', fileName: 'new.mp4', codec: null, rotationDegrees: 0 } });
+  dispatch('student', 'one', { type: 'setLogReady', setLogId: 'log' });
+  dispatch('student', 'one', { type: 'sessionExpired' });
+  dispatch('student', 'one', { type: 'prepared', localUri, sizeBytes: 12 });
+  dispatch('student', 'one', { type: 'succeeded', attachmentId: 'delivered' });
+  await flushVideoUploads();
+  resetVideoUploadStoreForTests();
+  await act(async () => {
+    renderer = create(<CompletedVideoReplayProvider studentId="student">
+      <CompletedSetVideo compact historyChip={historyChip} setLogId="log" stableSetId="one" readyVideoId="deleted"
+        badge={{ exerciseName: 'Squat', weightKg: 100, reps: 5, rpe: 8 }} />
+    </CompletedVideoReplayProvider>);
+  });
+  await press(t('chat.playVideo'));
+  expect(uploadsRepository.url).not.toHaveBeenCalled();
+  const player = renderer.root.findByType(Video);
+  expect(player.props.source.uri).toBe(localUri);
+  act(() => player.props.onLoad?.({ duration: 4 } as never));
+  expect(buttons().map(node => node.props.accessibilityLabel)).toContain(t('vbt.detail'));
+});
+
+test.each(['unchanged', 'picker', 'refreshed'])('145 stalled verification leaves listed B delivered through picker cancellation (A %s)', async scenario => {
+  flags.VBT_ENABLED = true;
+  await saveOlderResult();
+  const a = { stableSetId: 'one', setLogId: 'log', readyVideoId: 'older' };
+  const b = { stableSetId: 'two', setLogId: 'newer-1' };
+  jest.mocked(videosRepository.list).mockResolvedValue({ videos: newerVideos() });
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  const checking = new Promise<void>(started => {
+    jest.mocked(uploadsRepository.url).mockImplementationOnce(async () => {
+      started();
+      await blocked;
+      return { url: 'https://video.test/older.mp4', expires_in: 900 };
+    });
+  });
+  const refresh = hydrateRemoteVideoAttachments('student', [a, b]);
+  await checking;
+  const listed = () => useVideoUploadStore.getState().records['student:two'];
+  const before = listed();
+  const cancel = preserveVideoAttachment('student', 'two');
+  cancel();
+  const after = listed();
+  await flushVideoUploads();
+  const persisted = await AsyncStorage.getItem('training.videoUploads.v1');
+  if (scenario === 'picker') preserveVideoAttachment('student', 'one')();
+  if (scenario === 'refreshed') {
+    jest.mocked(videosRepository.list).mockResolvedValue({ videos: [remote('replacement')] });
+    await hydrateRemoteVideoAttachments('student', [a]);
+  }
+  release();
+  await refresh;
+  const delivered = { status: 'uploaded', attachmentId: 'newer-1' };
+  expect(before).toMatchObject(delivered);
+  expect(after).toMatchObject(delivered);
+  expect(persisted && JSON.parse(persisted).records['student:two']).toMatchObject(delivered);
+  expect(listed()).toMatchObject(delivered);
+  expect(useVideoUploadStore.getState().records['student:one']?.attachmentId)
+    .toBe(scenario === 'picker' ? undefined : scenario === 'refreshed' ? 'replacement' : 'older');
 });

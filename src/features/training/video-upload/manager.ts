@@ -1,3 +1,6 @@
+import { VBT_ENABLED } from '../constants';
+import { attachMeasurement, deliverMeasurement } from '../vbt/upload';
+import type { Measurement } from '../vbt/storage';
 import { privacySignal } from '@/api/privacy-requests';
 import { beginDelivery, deliveryEvent } from './telemetry';
 import { studentScope, type StudentContext } from '@/analytics/student-action';
@@ -412,6 +415,8 @@ async function run(
       stage: 'succeeded',
       context: 'set_log',
     });
+    if (VBT_ENABLED && record.localVideoId)
+      deliverMeasurement({ ...id, localVideoId: record.localVideoId }, attachmentId, signal, () => recordFor(id));
   } catch (error) {
     if (!job.networkChanged && (signal.aborted || error instanceof UploadCancelledError)) return;
     const record = recordFor(id);
@@ -575,13 +580,13 @@ export const videoUploadManager = {
   },
   attach(
     id: UploadIdentity,
-    selection: SelectedVideo & { photoSave?: Promise<boolean> },
+    selection: SelectedVideo & { photoSave?: Promise<boolean>; measurement?: Measurement },
     ensure: EnsureSetLog,
     buildLogRequest?: () => SetLogUpsertRequest | undefined,
     confirmed?: ReturnType<typeof beginDelivery> | null,
   ): Promise<void> {
     const key = keyFor(id);
-    const { photoSave, ...source } = selection;
+    const { photoSave, measurement, ...source } = selection;
     const pending = attachments.get(key);
     if (pending?.sourceUri === source.uri) return pending.done;
     const target = buildLogRequest?.();
@@ -610,7 +615,10 @@ export const videoUploadManager = {
         const startLow = selectUploadTier({ newVideo: true, now: selectedAt,
           lastWeakAt: useVideoUploadStore.getState().lastWeakAt[id.studentId],
           sentBytes: 0, elapsedMs: 0, remainingBytes: 0 }) === 'low';
-        dispatch(id, { type: 'attach', delivery, source: retained, logRequest, startLow, previousAttachmentId: previous?.session ? null : previous?.attachmentId });
+        // Preparation can change the URI. Keep only the unique filename for a measured selection.
+        const localVideoId = VBT_ENABLED && measurement ? retained.uri.split('/').pop() : undefined;
+        dispatch(id, { type: 'attach', delivery, source: retained, logRequest, startLow, ...(localVideoId && { localVideoId }),
+          previousAttachmentId: previous?.session ? null : previous?.attachmentId });
         pendingPhotoSaves.delete(key);
         if (photoSave) {
           pendingPhotoSaves.set(key, photoSave);
@@ -623,6 +631,8 @@ export const videoUploadManager = {
         ensureCallbacks.set(keyFor(id), ensure);
         await flushVideoUploads();
         if (previous) removedVideoUris(previous).filter(uri => uri !== retained.uri).forEach(deleteLocalVideo);
+        if (VBT_ENABLED && (measurement || previous))
+          attachMeasurement({ ...id, localVideoId }, measurement, () => recordFor(id));
         return retained.uri;
       });
       void track(AnalyticsEvent.MediaUpload, {
