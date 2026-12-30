@@ -185,3 +185,33 @@ test('intro receipt is read across devices and acknowledged with an empty PUT', 
   expect(init?.method).toBe('PUT');
   expect(init?.body).toBeUndefined();
 });
+
+test('147 request sends only the trimmed reason and client_id; 201, 200, 204 and error envelopes', async () => {
+  const skip = { id: BATCH_ID, status: 'pending', reason: 'Away', requested_at: NOW, decided_at: null };
+  jest
+    .mocked(fetch)
+    .mockResolvedValueOnce(mockResponse(201, { skip }))
+    .mockResolvedValueOnce(mockResponse(200, { skip }))
+    .mockResolvedValueOnce(mockResponse(204));
+  for (let i = 0; i < 2; i++) {
+    await expect(plansRepository.requestDaySkip(SET_ID, BATCH_ID, ' Away ')).resolves.toEqual({ skip });
+    const [url, init] = jest.mocked(fetch).mock.calls[i];
+    expect(String(url)).toContain('/plans/days/' + SET_ID + '/skip-request');
+    expect(init?.method).toBe('POST');
+    expect(requestBody(init)).toEqual({ client_id: BATCH_ID, reason: 'Away' });
+  }
+  await plansRepository.removeDaySkip(SET_ID);
+  const [url, init] = jest.mocked(fetch).mock.calls[2];
+  expect(String(url)).toContain('/plans/days/' + SET_ID + '/skip-request');
+  expect(init?.method).toBe('DELETE');
+  expect(init?.body).toBeUndefined();
+  for (const [status, code] of [
+    [403, 'CHAT_BIND_REQUIRED'],
+    [403, 'NOT_PLAN_STUDENT'],
+    [409, 'DAY_ALREADY_SKIPPED'],
+    [422, 'CONTENT_BLOCKED'],
+  ]) {
+    jest.mocked(fetch).mockResolvedValueOnce(mockResponse(Number(status), { error: code }));
+    await expect(plansRepository.requestDaySkip(SET_ID, BATCH_ID, 'Away')).rejects.toMatchObject({ status, code });
+  }
+});

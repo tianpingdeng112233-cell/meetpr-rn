@@ -1,3 +1,4 @@
+import { latestUpdate } from '@/features/update-notes/catalog';
 import { Stack } from 'expo-router';
 import { plansRepository } from '@/api/domains/plans';
 import { selfApi } from '@/api/domains/self-train';
@@ -200,6 +201,6 @@ test.each(['new', 'regular'] as const)('144 unbound %s account checks history be
   await render('coached_student', false, persona);
   expect(tree.toJSON()).not.toContain('(student)');
   expect(seen).toHaveBeenCalledTimes(1);
-  if (persona === 'new') expect(put).toHaveBeenCalledWith(1);
+  if (persona === 'new') expect(put).toHaveBeenCalledWith(latestUpdate);
   else expect(put).not.toHaveBeenCalled();
 });

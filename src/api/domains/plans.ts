@@ -113,7 +113,16 @@ const dayWarmup = z.object({
   keys: z.array(z.string()), done_at: TimestampSchema.nullable().catch(null),
 });
 
+const SkipSchema = z.object({
+  id: UuidSchema,
+  status: z.enum(['pending', 'approved', 'declined']),
+  reason: z.string(),
+  requested_at: TimestampSchema,
+  decided_at: TimestampSchema.nullable(),
+});
+
 export const PlanDaySchema = z.object({
+  skip: SkipSchema.nullish().catch(null),
   warmup: dayWarmup.nullish().catch(null),
   id: UuidSchema,
   plan_id: UuidSchema,
@@ -135,6 +144,7 @@ export const PlanDaySchema = z.object({
 const DateWindowSchema = z.object({ from: DateTextSchema, to: DateTextSchema.nullable() });
 
 export const PlanDetailSchema = PlanSummarySchema.extend({
+  day_skip_enabled: z.boolean().optional(),
   warmup_contents: warmupContents.nullish().catch(null),
   date_window: DateWindowSchema.optional(),
   actual_completion_date_enabled: z.boolean().optional(),
@@ -287,7 +297,21 @@ async function updateTrainingDates(planId: string, changes: WeekDateChange[]) {
   } finally { clearTimeout(timeout); }
 }
 
+async function requestDaySkip(dayId: string, clientId: string, reason: string, signal?: AbortSignal) {
+  return authenticatedRequest(`/plans/days/${UuidSchema.parse(dayId)}/skip-request`, {
+    method: 'POST',
+    body: { client_id: UuidSchema.parse(clientId), reason: reason.trim() },
+    schema: z.object({ skip: SkipSchema.nullable().catch(null) }),
+    signal,
+  });
+}
+
+async function removeDaySkip(dayId: string, signal?: AbortSignal) {
+  await authenticatedRequest(`/plans/days/${UuidSchema.parse(dayId)}/skip-request`, { method: 'DELETE', signal });
+}
+
 export const plansRepository = {
+  requestDaySkip, removeDaySkip,
   updateTrainingDates, detail, list, handoff, completeDay, completeWarmup, undoDayCompletion,
   seenIntros: () => authenticatedRequest('/me/intros', { schema: z.object({ seen: z.array(z.string()) }) }),
   acknowledgeUpdate: (version: number) => authenticatedRequest(`/me/intros/student_update_${version}`, { method: 'PUT' }),

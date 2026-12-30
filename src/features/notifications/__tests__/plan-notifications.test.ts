@@ -33,8 +33,9 @@ test('logout and disposal cannot route delayed responses into a different sessio
 test('chat notification opens coach only on tap, including cold start, and is account scoped', async () => {
   const s = setup();
   const message = { kind: 'chat_message', student_id: student, conversation_id: plan };
-  s.received(message); expect(s.openCoach).not.toHaveBeenCalled();
+  s.received(message); expect(s.refresh).toHaveBeenCalledTimes(1); expect(s.openCoach).not.toHaveBeenCalled();
   s.resolveLast({ id: 'chat', data: message }); await Promise.resolve();
+  expect(s.refresh).toHaveBeenCalledTimes(2);
   expect(s.openCoach).toHaveBeenCalledTimes(1); expect(s.openTraining).not.toHaveBeenCalled();
   s.tapped('chat', message); expect(s.openCoach).toHaveBeenCalledTimes(1);
   s.changeAccount(); s.tapped('another', message); expect(s.openCoach).toHaveBeenCalledTimes(1); s.stop();

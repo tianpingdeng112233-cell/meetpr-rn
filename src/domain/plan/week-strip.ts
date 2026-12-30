@@ -75,7 +75,7 @@ export function trainingWeekStrip(
     const start = offsetDate(monday, direction * 7);
     if (start < first || start > last) return null;
     const available = onPage(start);
-    const target = available.find(cell => cell.isCurrent) ?? available.find(cell => cell.status !== 'done') ?? available[0];
+    const target = available.find(cell => cell.isCurrent) ?? available.find(cell => cell.status !== 'done' && cell.day.skip?.status !== 'approved') ?? available[0];
     return { monday: start, dayID: target?.day.id ?? null };
   }
   return {
