@@ -200,7 +200,7 @@ test('Use hands off the original while burn-in is pending and saves only the fin
   act(() => renderer.root.findByProps({ testID: 'trim-video' }).props.onLayout({ nativeEvent: { layout: { width: 360, height: 640 } } }));
   await act(async () => renderer.root.findByType(Video).props.onLoad({ duration: 3, naturalSize: { width: 720, height: 1280 } }));
   expect(renderer.root.findByType(VideoBadgeCard).props).toMatchObject({ form: 'export', info: squat });
-  await press(t('student.cameraRecorderComponents.copy010'));
+  await press(t('student.allDay.upload'));
   expect(onUse.mock.calls[0][0]).toBe(uri);
   expect(mockMedia.reserveGalleryOriginal).toHaveBeenCalledWith(uri, 660000, expect.any(String));
   expect(mockMedia.burnBadge).toHaveBeenCalledWith(uri, mockBitmap, 88, 428, 1, expect.any(String));
@@ -218,7 +218,7 @@ test.each(['failed', 'background'])('a %s burn leaves an original in Photos afte
   mockMedia.burnBadge.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
   const { onUse } = await mountCamera('light', true, squat);
   await completeRecording();
-  await press(t('student.cameraRecorderComponents.copy010'));
+  await press(t('student.allDay.upload'));
   expect(mockMedia.burnBadge).toHaveBeenCalled();
   if (mode === 'background') await changeAppState('background');
   else await act(async () => fail(new Error('encoder')));
@@ -233,7 +233,7 @@ test('a disabled Photos switch skips capture, burn and gallery writes', async ()
   await AsyncStorage.setItem('training.video.saveToPhotos.v1', 'false');
   const { onUse } = await mountCamera('light', true, squat);
   await completeRecording();
-  await press(t('student.cameraRecorderComponents.copy010'));
+  await press(t('student.allDay.upload'));
   expect(onUse.mock.calls[0][0]).toBe(uri);
   expect(await onUse.mock.calls[0][1]).toBe(false);
   expect(mockCapture).not.toHaveBeenCalled();
@@ -381,7 +381,7 @@ test.each<[string, AppStateStatus[]]>([
   expect(renderer.root.findAll(node => node.props.label === t('student.cameraRecorderView.copy009')).length).toBeGreaterThan(0);
   expect(renderer.root.findAllByType(Text).some(node => node.props.children === '00:00')).toBe(false);
   expect(deleteLocalVideo).not.toHaveBeenCalledWith(uri);
-  await press(t('student.cameraRecorderComponents.copy010'));
+  await press(t('student.allDay.upload'));
   expect(onUse).toHaveBeenCalledTimes(1);
   expect(onUse.mock.calls[0][0]).toBe(uri);
   expect(await onUse.mock.calls[0][1]).toBe(true);
@@ -401,7 +401,7 @@ test.each([false, true])('background stops recording and returns the retained cl
   expect(deleteLocalVideo).not.toHaveBeenCalledWith(uri);
   expect(renderer.root.findByType(Video).props.source.uri).toBe(uri);
   expect(onUse).not.toHaveBeenCalled();
-  await press(t('student.cameraRecorderComponents.copy010'));
+  await press(t('student.allDay.upload'));
   expect(onUse.mock.calls[0][0]).toBe(uri);
 });
 
@@ -418,7 +418,7 @@ test('Retry after returning from background deletes the old file and allows a ne
   mockStopRecording.mockImplementationOnce(() => mockFinishRecording?.({ uri: nextUri }));
   await press(t('student.cameraRecorderComponents.copy003'));
   expect(renderer.root.findByType(Video).props.source.uri).toBe(nextUri);
-  await press(t('student.cameraRecorderComponents.copy010'));
+  await press(t('student.allDay.upload'));
   expect(onUse.mock.calls[0][0]).toBe(nextUri);
   expect(await onUse.mock.calls[0][1]).toBe(true);
   act(() => renderer.unmount());
@@ -482,7 +482,7 @@ test('moving handles then Use exports the selected range, saves that file to Pho
   await loadReview();
   await adjust('start');
   await adjust('end', 'decrement');
-  await press(t('student.cameraRecorderComponents.copy010'));
+  await press(t('student.allDay.upload'));
   expect(mockMedia.trim).toHaveBeenCalledWith(expect.any(String), 1000, 2000);
   expect(MediaLibrary.Asset.create).toHaveBeenCalledWith('file:///cache/trimmed.mp4');
   expect(onUse.mock.calls[0][0]).toBe('file:///cache/trimmed.mp4');
@@ -502,7 +502,7 @@ test('upload cleanup of a trimmed handoff waits until gallery publication has fi
   await completeRecording();
   await loadReview();
   await adjust('start');
-  await press(t('student.cameraRecorderComponents.copy010'));
+  await press(t('student.allDay.upload'));
   expect(onUse.mock.calls[0][0]).toBe(trimmed);
   expect(mockCommit).toHaveBeenCalledWith(burnt);
   act(() => renderer.unmount());
@@ -563,7 +563,7 @@ test('export locks Retry, Close, back, handles, Play and Photos until completion
   await completeRecording();
   await loadReview();
   await adjust('start');
-  await press(t('student.cameraRecorderComponents.copy010'));
+  await press(t('student.allDay.upload'));
   for (const label of [t('student.cameraRecorderView.copy009'), t('student.cameraRecorderComponents.copy011'), t('student.videoTrimView.copy005')]) {
     const button = renderer.root.findAll(n => (n.props.label === label || n.props.accessibilityLabel === label) && n.props.onPress)[0];
     expect(button.props.disabled).toBe(true);
@@ -589,7 +589,7 @@ test.each(['metadata', 'thumbnails'])('%s preparation failure hides trim tools a
   await completeRecording();
   expect(renderer.root.findAllByType(View).filter(n => n.props.accessibilityLabel === t('student.videoTrimTimeline.copy002'))).toHaveLength(0);
   expect(renderer.root.findAllByType(Text).map(n => n.props.children)).not.toContain(t('student.cameraRecorderComponents.copy007'));
-  await press(t('student.cameraRecorderComponents.copy010'));
+  await press(t('student.allDay.upload'));
   expect(mockMedia.trim).not.toHaveBeenCalled();
   expect(onUse.mock.calls[0][0]).toBe(uri);
   expect(await onUse.mock.calls[0][1]).toBe(true);
@@ -621,7 +621,7 @@ test('Use during thumbnail preparation delivers the original and cleans late thu
   await loadReview();
   const handle = renderer.root.findAllByType(View).find(n => n.props.accessibilityLabel === t('student.videoTrimTimeline.copy003'))!;
   expect(handle.props.accessibilityState.disabled).toBe(true);
-  await press(t('student.cameraRecorderComponents.copy010'));
+  await press(t('student.allDay.upload'));
   expect(mockMedia.trim).not.toHaveBeenCalled();
   expect(onUse.mock.calls[0][0]).toBe(uri);
   expect(await onUse.mock.calls[0][1]).toBe(true);
@@ -637,14 +637,14 @@ test('export failure keeps the source and range, reports the existing error and 
   await completeRecording();
   await loadReview();
   await adjust('start');
-  await press(t('student.cameraRecorderComponents.copy010'));
+  await press(t('student.allDay.upload'));
   expect(toast).toHaveBeenCalledWith(t('student.cameraRecorderView.copy011'), ToastAndroid.LONG);
   expect(onUse).not.toHaveBeenCalled();
   expect(renderer.root.findByType(Video).props.source.uri).toBe(uri);
   expect(renderer.root.findAllByType(Text).map(n => n.props.children)).toContain('Selected 0:02');
   expect(deleteLocalVideo).not.toHaveBeenCalledWith(uri);
   expect(await AsyncStorage.getItem('training.video.trimHintDismissed.v1')).toBeNull();
-  await press(t('student.cameraRecorderComponents.copy010'));
+  await press(t('student.allDay.upload'));
   expect(mockMedia.trim).toHaveBeenCalledTimes(2);
   expect(mockMedia.trim).toHaveBeenLastCalledWith(expect.any(String), 1000, 3000);
   expect(onUse).toHaveBeenCalledTimes(1);
@@ -674,7 +674,7 @@ test('unmount during trim cancels work, reclaims the output and never delivers i
   await completeRecording();
   await loadReview();
   await adjust('start');
-  await press(t('student.cameraRecorderComponents.copy010'));
+  await press(t('student.allDay.upload'));
   act(() => renderer.unmount());
   await act(async () => {
     finishExport({ uri: 'file:///cache/trimmed.mp4', durationMs: 2000 });
@@ -691,7 +691,7 @@ test('untouched Use does not export or suppress the hint and hands off only the 
   const { onUse } = await mountCamera();
   await completeRecording();
   await loadReview();
-  await press(t('student.cameraRecorderComponents.copy010'));
+  await press(t('student.allDay.upload'));
   expect(mockMedia.trim).not.toHaveBeenCalled();
   expect(MediaLibrary.Asset.create).toHaveBeenCalledWith(uri);
   expect(onUse.mock.calls[0][0]).toBe(uri);
@@ -750,7 +750,7 @@ test('a failed Photos save never claims the camera video has an album backup', a
   jest.mocked(MediaLibrary.Asset.create).mockRejectedValueOnce(new Error('Photos write failed'));
   const { onUse } = await mountCamera();
   await completeRecording();
-  await press(t('student.cameraRecorderComponents.copy010'));
+  await press(t('student.allDay.upload'));
   expect(onUse.mock.calls[0][0]).toBe(uri);
   expect(await onUse.mock.calls[0][1]).toBe(false);
 });
@@ -760,7 +760,7 @@ test('empty badge hands off during a slow gallery write and reports the actual o
   jest.mocked(MediaLibrary.Asset.create).mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({} as never); }));
   const { onUse } = await mountCamera('light', true, { setOrdinal: 2 });
   await completeRecording();
-  await press(t('student.cameraRecorderComponents.copy010'));
+  await press(t('student.allDay.upload'));
   expect(onUse.mock.calls[0][0]).toBe(uri);
   expect(mockMedia.burnBadge).not.toHaveBeenCalled();
   expect(MediaLibrary.Asset.create).toHaveBeenCalledWith(uri);
@@ -772,7 +772,7 @@ test('empty badge hands off during a slow gallery write and reports the actual o
 test('recording waits for upload preparation and replay joins the same gallery publication', async () => {
   const { onUse } = await mountCamera('light', true, squat, false);
   await completeRecording();
-  await press(t('student.cameraRecorderComponents.copy010'));
+  await press(t('student.allDay.upload'));
   expect(onUse).toHaveBeenCalled();
   expect(mockMedia.reserveGalleryOriginal).toHaveBeenCalled();
   expect(mockMedia.burnBadge).not.toHaveBeenCalled();
@@ -788,7 +788,7 @@ test('recording waits for upload preparation and replay joins the same gallery p
 test('the wait cap publishes the staged original during upload preparation and skips a late burn', async () => {
   const { onUse } = await mountCamera('light', true, squat, false);
   await completeRecording();
-  await press(t('student.cameraRecorderComponents.copy010'));
+  await press(t('student.allDay.upload'));
   // Waiting for upload preparation does not spend the 60 s burn budget.
   await act(async () => jest.advanceTimersByTime(60_001));
   expect(mockCommit).not.toHaveBeenCalled();
@@ -803,7 +803,7 @@ test('a burn that starts after a long upload wait still gets its full budget and
   mockMedia.burnBadge.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
   const { onUse } = await mountCamera('light', true, squat, false);
   await completeRecording();
-  await press(t('student.cameraRecorderComponents.copy010'));
+  await press(t('student.allDay.upload'));
   await act(async () => jest.advanceTimersByTime(90_000));
   expect(mockMedia.burnBadge).not.toHaveBeenCalled();
   await act(async () => uploadPreparationFinished(uri));
@@ -820,7 +820,7 @@ test('a stalled foreground burn is cancelled by its watchdog and a late output i
   mockMedia.burnBadge.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
   const { onUse } = await mountCamera('light', true, squat);
   await completeRecording();
-  await press(t('student.cameraRecorderComponents.copy010'));
+  await press(t('student.allDay.upload'));
   await act(async () => jest.advanceTimersByTime(60_001));
   expect(mockMedia.cancelBadge).toHaveBeenCalledTimes(1);
   expect(mockCommit.mock.calls).toEqual([[null]]);
@@ -833,7 +833,7 @@ test('a stalled foreground burn is cancelled by its watchdog and a late output i
 test('replay waits for the recording then exports the revised RPE exactly once', async () => {
   await mountCamera('light', true, squat, false);
   await completeRecording();
-  await press(t('student.cameraRecorderComponents.copy010'));
+  await press(t('student.allDay.upload'));
   const updated = { ...squat, rpe: 9 };
   const first = saveReplayVideo(uri, updated, mockCapture, async () => true);
   const second = saveReplayVideo(uri, updated, mockCapture, async () => true);

@@ -194,7 +194,7 @@ test.each(['copyTrimSource', 'trimInfo', 'thumbnails', 'player.onError'])('prepa
         expect(play.props.disabled).toBe(true);
       }
       await act(async () => { renderer.root.findAll(n => n.props.accessibilityLabel === t('student.videoTrimTimeline.copy003') && n.props.onAccessibilityAction)[0].props.onAccessibilityAction({ nativeEvent: { actionName: 'increment' } }); });
-      await press(t('student.videoTrimView.copy003'));
+      await press(t('student.allDay.upload'));
       expect(videoUploadManager.attach).toHaveBeenCalledTimes(1);
     } else {
       expect(renderer.root.findAllByType(Text).map(n => n.props.children)).toContain(t('student.videoAttachmentViewModel.copy001'));
@@ -211,7 +211,7 @@ test('Photos presents trim first and only Save attaches the exported file', asyn
   expect(renderer.root.findAllByType(Text).map(n => n.props.children)).toContain(t('student.videoTrimView.copy002'));
   expect(videoUploadManager.attach).not.toHaveBeenCalled();
   await act(async () => { renderer.root.findByType(Video).props.onLoad({ duration: 8 }); });
-  await press(t('student.videoTrimView.copy003'));
+  await press(t('student.allDay.upload'));
   expect(videoUploadManager.attach).toHaveBeenCalledTimes(1);
   expect(videoUploadManager.attach).toHaveBeenCalledWith(
     { studentId: 'trim-student', stableSetId: 'trim-set' },
@@ -229,7 +229,7 @@ test.each(['close', 'back', 'read failure', 'export failure'])('%s never attache
   if (action === 'export failure') {
     mockMedia.trim.mockRejectedValueOnce(new Error('encoder failed'));
     await act(async () => { renderer.root.findAllByType(Video).find(n => n.props.source.uri !== 'file:///documents/existing.mp4')!.props.onLoad({ duration: 8 }); });
-    await press(t('student.videoTrimView.copy003'));
+    await press(t('student.allDay.upload'));
   }
   expect(videoUploadManager.attach).not.toHaveBeenCalled();
   expect(videoUploadManager.remove).not.toHaveBeenCalled();
@@ -253,7 +253,7 @@ test('export blocks close and back; parent unmount cancels it and discards a lat
   mockMedia.trim.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
   await mount();
   await act(async () => { renderer.root.findByType(Video).props.onLoad({ duration: 8 }); });
-  await press(t('student.videoTrimView.copy003'));
+  await press(t('student.allDay.upload'));
   await act(async () => { renderer.root.findByType(Modal).props.onRequestClose(); });
   expect(renderer.root.findAllByType(Text).map(n => n.props.children)).toContain(t('student.videoTrimView.copy002'));
   const close = renderer.root.findAll(n => n.props.accessibilityLabel === t('student.cameraRecorderView.copy005') && n.props.onPress)[0];
@@ -287,7 +287,7 @@ test('handles seek to their edge and Play stays within the selected 2–6 second
   await act(async () => { renderer.root.findByType(Video).props.onProgress({ currentTime: 6 }); });
   expect(renderer.root.findByType(Video).props.paused).toBe(true);
   expect(mockSeek).toHaveBeenLastCalledWith(2, 0);
-  await press(t('student.videoTrimView.copy003'));
+  await press(t('student.allDay.upload'));
   expect(mockMedia.trim).toHaveBeenCalledWith(expect.any(String), 2000, 6000);
 });
 
@@ -312,7 +312,7 @@ test('a concurrent upload compression failure cannot delete the open trim sessio
   await act(async () => { rejectCompression(new Error('another set compression failed')); await preparing; });
   expect(mockDeleted).not.toContain(workingUri);
   await act(async () => { renderer.root.findByType(Video).props.onLoad({ duration: 8 }); });
-  await press(t('student.videoTrimView.copy003'));
+  await press(t('student.allDay.upload'));
   expect(videoUploadManager.attach).toHaveBeenCalledTimes(1);
 });
 
@@ -333,7 +333,7 @@ test('a player failure during Save leaves export active and attaches its output'
   mockMedia.trim.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
   await mount();
   await act(async () => { renderer.root.findByType(Video).props.onLoad({ duration: 8 }); });
-  await press(t('student.videoTrimView.copy003'));
+  await press(t('student.allDay.upload'));
   await act(async () => { renderer.root.findByType(Video).props.onError(new Error('decoder failed')); });
   expect(mockMedia.cancelTrim).not.toHaveBeenCalled();
   await act(async () => { finish({ uri: 'file:///cache/late.mp4', durationMs: 4000 }); });
@@ -366,7 +366,7 @@ test.each(['close', 'back', 'read failure', 'export failure'])('Replace %s keeps
   if (action === 'export failure') {
     mockMedia.trim.mockRejectedValueOnce(new Error('encoder failed'));
     await act(async () => { renderer.root.findAllByType(Video).find(n => n.props.source.uri !== original.localUri)!.props.onLoad({ duration: 8 }); });
-    await press(t('student.videoTrimView.copy003'));
+    await press(t('student.allDay.upload'));
   }
   expect(renderer.root.findAllByType(Text).map(n => n.props.children)).toContain('Delivered to coach');
   expect(renderer.root.findByType(Video)).toBe(originalPlayer);
@@ -387,7 +387,7 @@ test('a full-limit trim of a 130 second source prepares its actual exported dura
   mockMedia.readTracks.mockResolvedValueOnce({ codec: 'h264', width: 1280, height: 720, bitrate: 2000000, audio: null, frameRate: 30 });
   await mount();
   await act(async () => { renderer.root.findByType(Video).props.onLoad({ duration: 130 }); });
-  await press(t('student.videoTrimView.copy003'));
+  await press(t('student.allDay.upload'));
   expect(mockMedia.trim).toHaveBeenCalledWith(expect.any(String), 0, 120000);
   const exported = jest.mocked(videoUploadManager.attach).mock.calls[0][1];
   expect(exported.durationMs).toBe(120021);
@@ -519,7 +519,7 @@ test('a silent album export is accepted while fallback diagnostics contain only 
   });
   await mount();
   await act(async () => renderer.root.findByType(Video).props.onLoad({ duration: 8 }));
-  await press(t('student.videoTrimView.copy003'));
+  await press(t('student.allDay.upload'));
   expect(await diagnostics()).toEqual(codes.map(code => expect.objectContaining({ props: {
     domain: 'decode', code: `video.trim_export.${code}`, screen: 'today_workout',
   } })));
@@ -547,7 +547,7 @@ test.each([true, false])('audio retry diagnostics are scoped and cleaned up afte
   });
   await mount();
   await act(async () => renderer.root.findByType(Video).props.onLoad({ duration: 8 }));
-  await press(t('student.videoTrimView.copy003'));
+  await press(t('student.allDay.upload'));
   expect(await diagnostics()).toEqual(consent ? [
     expect.objectContaining({ props: { domain: 'decode', code: 'video.trim_export.AUDIO_DROPPED_PROCESSING', screen: 'today_workout' } }),
     expect.objectContaining({ props: { domain: 'decode', code: 'video.trim_export.ERR_VIDEO_TRIM_MEDIA3_5001', screen: 'today_workout' } }),
@@ -596,7 +596,7 @@ test.each([
   if (stage === 'export') {
     mockMedia.trim.mockRejectedValueOnce({ code: code.split('.').at(-1), message: 'file:///private.mp4?token=secret', stack: 'private stack' });
     await act(async () => renderer.root.findByType(Video).props.onLoad({ duration: 8 }));
-    await press(t('student.videoTrimView.copy003'));
+    await press(t('student.allDay.upload'));
   }
   expect(await diagnostics()).toEqual([expect.objectContaining({ props: {
     domain: stage === 'copy' ? 'persistence' : 'decode', code, screen: 'today_workout',
@@ -740,7 +740,7 @@ test.each(['picker', 'export'])('compact %s failure uses an Alert without adding
     await act(async () => { renderer.root.findByType(CameraRecorder).props.onLibrary!(); });
     if (failure === 'export') {
       mockMedia.trim.mockRejectedValueOnce(new Error('encoder failed'));
-      await press(t('student.videoTrimView.copy003'));
+      await press(t('student.allDay.upload'));
     }
     expect(alert).toHaveBeenCalledWith('', t('student.videoAttachmentViewModel.copy001'), [
       { text: t('student.cameraRecorderView.copy005') },
@@ -803,7 +803,7 @@ test('a stalled trim is cancelled at its deadline and a late export is discarded
     let finish!: (video: { uri: string; durationMs: number }) => void;
     mockMedia.trim.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     await mount();
-    await press(t('student.videoTrimView.copy003'));
+    await press(t('student.allDay.upload'));
     await act(async () => { await jest.advanceTimersByTimeAsync(120_000); });
     expect(mockMedia.cancelTrim).toHaveBeenCalled();
     expect(renderer.root.findAllByType(Modal).filter(n => n.props.visible)).toHaveLength(0);
@@ -883,7 +883,7 @@ test('136 replay stays below trim, restores the original on Back and replaces on
     await new Promise<void>(resolve => { publish = resolve; });
     useVideoUploadStore.getState().dispatch(id.studentId, id.stableSetId, { type: 'attach', source: video });
   });
-  await press(t('student.videoTrimView.copy003'));
+  await press(t('student.allDay.upload'));
   expect(videoUploadManager.attach).toHaveBeenCalledTimes(1);
   // A delete from an earlier replay may finish while the new copy is being retained.
   await act(async () => { useVideoUploadStore.getState().dispatch('trim-student', 'trim-set', { type: 'remove' }); });
@@ -923,7 +923,7 @@ test('136R2 replacement copying locks actions even after closing and reopening',
   await press('Replace');
   const trim = renderer.root.findAllByType(Video).find(n => n.props.source.uri !== original.localUri)!;
   await act(async () => trim.props.onLoad?.({ duration: 8 } as never));
-  await press(t('student.videoTrimView.copy003'));
+  await press(t('student.allDay.upload'));
   await act(async () => renderer.update(screen(2)));
   const remove = () => renderer.root.findByProps({ testID: 'replay-delete' });
   try {

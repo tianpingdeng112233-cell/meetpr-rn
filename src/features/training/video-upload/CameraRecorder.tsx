@@ -548,7 +548,7 @@ export function CameraRecorder({
                 style={{ flex: 1 }}
                 loading={using}
                 disabled={using || !preferenceLoaded || error}
-                label={t('student.cameraRecorderComponents.copy010')}
+                label={t('student.allDay.upload')}
                 onPress={() => void use()}
               />
             </View>
