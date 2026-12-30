@@ -27,7 +27,11 @@ const shapes = {
     edge:z.enum(['none','start','end','both']).optional(), count:count.optional(), is_reverted:z.boolean().optional(),
     removed:z.enum(['none','lt5','5_15','15_30','gte30']).optional()}),
   album: z.object({stage:z.enum(['saved','denied','failed'])}),
-  delivery: common.extend({stage:z.enum(['confirm','linked','retry','removed','replaced','failed']), send_id:z.uuid(), attachment_id:id}),
+  delivery: z.discriminatedUnion('stage', [
+    common.extend({stage:z.literal('confirm'), send_id:z.uuid(), attachment_id:id,
+      source:z.enum(['camera','album']).optional(), fps:z.enum(['30','60','other','unknown']).optional()}),
+    common.extend({stage:z.enum(['linked','retry','removed','replaced','failed']), send_id:z.uuid(), attachment_id:id}),
+  ]),
   feedback: common.extend({stage:z.enum(['shown','click','opened','failed','visible_2s','marker','displayed','display_failed','dwell']),
     kind:z.enum(['text','video','marker','annotation']),entry:z.enum(['coach','replay']),feedback_id:id,marker_id:id,attachment_id:id,
     open_id:z.uuid(), duration_ms:count.optional()}),

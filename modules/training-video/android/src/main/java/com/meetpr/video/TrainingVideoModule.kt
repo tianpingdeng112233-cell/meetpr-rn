@@ -7,9 +7,11 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.util.Log
+import android.util.Size
 import android.view.View
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -135,6 +137,19 @@ class TrainingVideoModule : Module() {
       trimExporter.close()
       lowExporter.close()
     }
+    AsyncFunction("cameraFrameRate") Coroutine { cameraId: String ->
+      val context = requireNotNull(appContext.reactContext)
+      withContext(Dispatchers.IO) {
+        val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        val lens = manager.getCameraCharacteristics(cameraId)
+        val streams = lens[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP] ?: return@withContext null
+        val hd = Size(1280, 720)
+        val recorder = MediaRecorder::class.java
+        if (streams.getOutputSizes(recorder)?.contains(hd) != true) return@withContext null
+        val ranges = lens[CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES].orEmpty()
+        cameraFrameRate(ranges.map { it.lower..it.upper }, streams.getOutputMinFrameDuration(recorder, hd))
+      }
+    }
     AsyncFunction("hasCamera") {
       val context = requireNotNull(appContext.reactContext)
       val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
@@ -159,23 +174,28 @@ class TrainingVideoModule : Module() {
         stripVideoLocation(file, inspectOnly)?.isNotEmpty()
       }
     }
-    AsyncFunction("sampleFrameRate") { uri: String ->
-      val extractor = MediaExtractor()
-      try {
-        extractor.setDataSource(requireNotNull(appContext.reactContext), Uri.parse(uri), null)
-        val index = (0 until extractor.trackCount).first { extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
-        extractor.selectTrack(index)
-        var first = Long.MAX_VALUE
-        var last = Long.MIN_VALUE
-        var count = 0L
-        while (extractor.sampleTime >= 0) {
-          first = minOf(first, extractor.sampleTime)
-          last = maxOf(last, extractor.sampleTime)
-          count++
-          if (!extractor.advance()) break
-        }
-        if (count > 1 && last > first) (count - 1) * 1_000_000.0 / (last - first) else null
-      } finally { extractor.release() }
+    // Telemetry samples timestamps independently of Expo's serial upload/metadata queue.
+    AsyncFunction("sampleFrameRate") Coroutine { uri: String ->
+      withContext(Dispatchers.IO) {
+        val extractor = MediaExtractor()
+        try {
+          extractor.setDataSource(requireNotNull(appContext.reactContext), Uri.parse(uri), null)
+          val index = (0 until extractor.trackCount).first { extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
+          extractor.selectTrack(index)
+          var first = Long.MAX_VALUE
+          var last = Long.MIN_VALUE
+          var count = 0L
+          while (true) {
+            val sampleTime = extractor.sampleTime
+            if (sampleTime < 0) break
+            first = minOf(first, sampleTime)
+            last = maxOf(last, sampleTime)
+            count++
+            if (!extractor.advance()) break
+          }
+          if (count > 1 && last > first) (count - 1) * 1_000_000.0 / (last - first) else null
+        } finally { extractor.release() }
+      }
     }
     AsyncFunction("readTracks") { uri: String ->
       val context = requireNotNull(appContext.reactContext)

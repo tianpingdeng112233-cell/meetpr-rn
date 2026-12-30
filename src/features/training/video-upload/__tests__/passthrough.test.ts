@@ -45,3 +45,7 @@ test('low export caps fps and bitrate without raising a lower source bitrate', (
   ).toMatchObject({ passthrough: true, frameRate: 24 });
   expect(lowVideoConfig({ ...meta, frameRate: 60 })).toMatchObject({ videoBitrate: 1200000 });
 });
+
+test('a 60 fps 720p H.264 recording passes through at the normal bitrate', () => {
+  expect(passthroughEligibility({ ...meta, frameRate: 60, bitrate: 2_750_000 })).toBe('passthrough');
+});

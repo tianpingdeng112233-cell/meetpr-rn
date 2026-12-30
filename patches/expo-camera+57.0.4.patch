@@ -1,3 +1,150 @@
+diff --git a/node_modules/expo-camera/android/shouldUsePublication.groovy b/node_modules/expo-camera/android/shouldUsePublication.groovy
+new file mode 100644
+index 0000000..1f37027
+--- /dev/null
++++ b/node_modules/expo-camera/android/shouldUsePublication.groovy
+@@ -0,0 +1,2 @@
++// Only CN needs the patched CameraUtils. Global keeps Expo's prebuilt artifact.
++return providers.gradleProperty("meetpr.cameraFromSource").getOrElse("false") != "true"
+diff --git a/node_modules/expo-camera/android/src/main/java/expo/modules/camera/CameraViewModule.kt b/node_modules/expo-camera/android/src/main/java/expo/modules/camera/CameraViewModule.kt
+index 21382f8..3d18268 100644
+--- a/node_modules/expo-camera/android/src/main/java/expo/modules/camera/CameraViewModule.kt
++++ b/node_modules/expo-camera/android/src/main/java/expo/modules/camera/CameraViewModule.kt
+@@ -6,6 +6,10 @@ import android.net.Uri
+ import android.os.Bundle
+ import android.util.Base64
+ import android.util.Log
++import androidx.camera.camera2.interop.Camera2CameraInfo
++import androidx.camera.camera2.interop.ExperimentalCamera2Interop
++import androidx.camera.lifecycle.ProcessCameraProvider
++import androidx.camera.lifecycle.awaitInstance
+ import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+ import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+ import expo.modules.camera.analyzers.BarCodeScannerResultSerializer
+@@ -31,6 +35,7 @@ import expo.modules.interfaces.permissions.Permissions
+ import expo.modules.kotlin.Promise
+ import expo.modules.kotlin.exception.CodedException
+ import expo.modules.kotlin.exception.Exceptions
++import expo.modules.kotlin.functions.Coroutine
+ import expo.modules.kotlin.functions.Queues
+ import expo.modules.kotlin.modules.Module
+ import expo.modules.kotlin.modules.ModuleDefinition
+@@ -63,15 +68,22 @@ val cameraPermissions = if (VRUtilities.isQuest()) {
+ class CameraViewModule : Module() {
+   private val moduleScope = CoroutineScope(Dispatchers.Main)
+ 
++  @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+   override fun definition() = ModuleDefinition {
+     Name("ExpoCamera")
+ 
+     Events("onModernBarcodeScanned")
+ 
++    AsyncFunction("getCameraIdAsync") Coroutine { facing: CameraType ->
++      val provider = ProcessCameraProvider.awaitInstance(requireNotNull(appContext.reactContext))
++      Camera2CameraInfo.from(provider.getCameraInfo(facing.selector())).cameraId
++    }
++
+     // Aligned with iOS which has the same property. True when ML Kit is available.
+     // False on Horizon OS (Quest devices) and devices without Google Play Services.
+     Property("isModernBarcodeScannerAvailable") {
+-      !VRUtilities.isQuest() && CameraUtils.isMLKitAvailable(appContext.reactContext)
++      if (CameraUtils.isMeetPrChina(appContext.reactContext)) false
++      else !VRUtilities.isQuest() && CameraUtils.isMLKitAvailable(appContext.reactContext)
+     }
+ 
+     // Again, aligned with iOS.
+@@ -414,6 +426,10 @@ class CameraViewModule : Module() {
+         }
+       }
+ 
++      Prop("videoFrameRate") { view, fps: Int? ->
++        if (view.videoFrameRate != fps) view.videoFrameRate = fps
++      }
++
+       Prop("videoBitrate") { view, bitrate: Int? ->
+         bitrate?.let {
+           if (view.videoEncodingBitrate != it) {
+diff --git a/node_modules/expo-camera/android/src/main/java/expo/modules/camera/ExpoCameraView.kt b/node_modules/expo-camera/android/src/main/java/expo/modules/camera/ExpoCameraView.kt
+index 999a22c..6e61bf0 100644
+--- a/node_modules/expo-camera/android/src/main/java/expo/modules/camera/ExpoCameraView.kt
++++ b/node_modules/expo-camera/android/src/main/java/expo/modules/camera/ExpoCameraView.kt
+@@ -12,6 +12,7 @@ import android.media.AudioManager
+ import android.media.MediaActionSound
+ import android.os.Bundle
+ import android.util.Log
++import android.util.Range
+ import android.util.Size
+ import android.view.OrientationEventListener
+ import android.view.Surface
+@@ -93,6 +94,9 @@ import kotlin.properties.Delegates
+ const val ANIMATION_FAST_MILLIS = 50L
+ const val ANIMATION_SLOW_MILLIS = 100L
+ 
++internal fun CameraType.selector() =
++  CameraSelector.Builder().requireLensFacing(mapToCharacteristic()).build()
++
+ @SuppressLint("ViewConstructor")
+ class ExpoCameraView(
+   context: Context,
+@@ -186,6 +190,13 @@ class ExpoCameraView(
+       shouldCreateCamera = true
+     }
+ 
++  // 升级 expo-camera 时要重新核对
++  var videoFrameRate: Int? = null
++    set(value) {
++      field = value
++      shouldCreateCamera = true
++    }
++
+   var videoEncodingBitrate: Int? = null
+     set(value) {
+       field = value
+@@ -386,6 +397,13 @@ class ExpoCameraView(
+               isRecording = true
+             }
+             is VideoRecordEvent.Finalize -> {
++              // A single encoded frame can have nonzero bytes but zero duration.
++              if (videoFrameRate != null && event.recordingStats.numBytesRecorded == 0L &&
++                event.recordingStats.recordedDurationNanos == 0L
++              ) {
++                promise.reject("E_RECORDING_NO_DATA", "Recording failed before writing data", event.cause)
++                return@start
++              }
+               when (event.error) {
+                 VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED,
+                 VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED,
+@@ -484,9 +502,7 @@ class ExpoCameraView(
+       }
+     }
+ 
+-    val cameraSelector = CameraSelector.Builder()
+-      .requireLensFacing(lensFacing.mapToCharacteristic())
+-      .build()
++    val cameraSelector = lensFacing.selector()
+ 
+     // Screen flash only works with front camera - fall back to ON for back camera
+     val currentFlashMode = if (flashMode == FlashMode.SCREEN && lensFacing != CameraType.FRONT) {
+@@ -621,6 +637,7 @@ class ExpoCameraView(
+       }
+ 
+     return VideoCapture.Builder(recorder).apply {
++      videoFrameRate?.let { setTargetFrameRate(Range(it, it)) }
+       if (mirror) {
+         setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY)
+       }
+@@ -653,6 +670,11 @@ class ExpoCameraView(
+ 
+   private fun observeCameraState(cameraInfo: CameraInfo) {
+     cameraInfo.cameraState.observe(currentActivity) {
++      // A stream configuration failure can arrive after bindToLifecycle returns.
++      if (videoFrameRate != null && it.error != null && activeRecording == null) {
++        onMountError(CameraMountErrorEvent("Camera stream unavailable"))
++        return@observe
++      }
+       when (it.type) {
+         CameraState.Type.OPEN -> {
+           onCameraReady(Unit)
 diff --git a/node_modules/expo-camera/android/src/main/java/expo/modules/camera/utils/CameraUtils.kt b/node_modules/expo-camera/android/src/main/java/expo/modules/camera/utils/CameraUtils.kt
 index 613c7ff..28ffc50 100644
 --- a/node_modules/expo-camera/android/src/main/java/expo/modules/camera/utils/CameraUtils.kt
@@ -5,7 +152,7 @@ index 613c7ff..28ffc50 100644
 @@ -6,10 +6,17 @@ import android.content.pm.PackageManager
  object CameraUtils {
    private const val GOOGLE_PLAY_STORE_PACKAGE = "com.android.vending"
-
+ 
 +  internal fun isMeetPrChina(context: Context?): Boolean {
 +    val name = context?.packageName ?: return false
 +    return name == "com.meetpr.app" || name.startsWith("com.meetpr.app.")
@@ -20,20 +167,19 @@ index 613c7ff..28ffc50 100644
      return try {
        context.packageManager
          .getPackageInfo(GOOGLE_PLAY_STORE_PACKAGE, 0)
-diff --git a/node_modules/expo-camera/android/src/main/java/expo/modules/camera/CameraViewModule.kt b/node_modules/expo-camera/android/src/main/java/expo/modules/camera/CameraViewModule.kt
-index 21382f8..9e5bd3c 100644
---- a/node_modules/expo-camera/android/src/main/java/expo/modules/camera/CameraViewModule.kt
-+++ b/node_modules/expo-camera/android/src/main/java/expo/modules/camera/CameraViewModule.kt
-@@ -71,7 +71,8 @@ class CameraViewModule : Module() {
-     // Aligned with iOS which has the same property. True when ML Kit is available.
-     // False on Horizon OS (Quest devices) and devices without Google Play Services.
-     Property("isModernBarcodeScannerAvailable") {
--      !VRUtilities.isQuest() && CameraUtils.isMLKitAvailable(appContext.reactContext)
-+      if (CameraUtils.isMeetPrChina(appContext.reactContext)) false
-+      else !VRUtilities.isQuest() && CameraUtils.isMLKitAvailable(appContext.reactContext)
-     }
-
-     // Again, aligned with iOS.
+diff --git a/node_modules/expo-camera/build/Camera.types.d.ts b/node_modules/expo-camera/build/Camera.types.d.ts
+index 0ee50ec..546b187 100644
+--- a/node_modules/expo-camera/build/Camera.types.d.ts
++++ b/node_modules/expo-camera/build/Camera.types.d.ts
+@@ -367,6 +367,8 @@ export type CameraViewProps = ViewProps & {
+      * @example 10_000_000
+      */
+     videoBitrate?: number;
++    /** Fixed target frame rate on Android. Omit for the CameraX default. */
++    videoFrameRate?: number;
+     /**
+      * A boolean that determines whether the camera shutter animation should be enabled.
+      * @default true
 diff --git a/node_modules/expo-camera/expo-module.config.json b/node_modules/expo-camera/expo-module.config.json
 index e688a99..f7da2f0 100644
 --- a/node_modules/expo-camera/expo-module.config.json
@@ -46,11 +192,16 @@ index e688a99..f7da2f0 100644
      "publication": {
        "groupId": "host.exp.exponent",
        "artifactId": "expo.modules.camera",
-diff --git a/node_modules/expo-camera/android/shouldUsePublication.groovy b/node_modules/expo-camera/android/shouldUsePublication.groovy
-new file mode 100644
-index 0000000..1f37027
---- /dev/null
-+++ b/node_modules/expo-camera/android/shouldUsePublication.groovy
-@@ -0,0 +1,2 @@
-+// Only CN needs the patched CameraUtils. Global keeps Expo's prebuilt artifact.
-+return providers.gradleProperty("meetpr.cameraFromSource").getOrElse("false") != "true"
+diff --git a/node_modules/expo-camera/src/Camera.types.ts b/node_modules/expo-camera/src/Camera.types.ts
+index 7cf0a07..7cf0df9 100644
+--- a/node_modules/expo-camera/src/Camera.types.ts
++++ b/node_modules/expo-camera/src/Camera.types.ts
+@@ -402,6 +402,8 @@ export type CameraViewProps = ViewProps & {
+    * @example 10_000_000
+    */
+   videoBitrate?: number;
++  /** Fixed target frame rate on Android. Omit for the CameraX default. */
++  videoFrameRate?: number;
+   /**
+    * A boolean that determines whether the camera shutter animation should be enabled.
+    * @default true

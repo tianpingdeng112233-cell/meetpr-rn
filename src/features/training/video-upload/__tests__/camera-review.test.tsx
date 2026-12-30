@@ -1,5 +1,5 @@
 import { registerStudentTelemetry } from '@/analytics/student-action';
-import { afterEach, beforeAll, beforeEach, expect, jest, test } from '@jest/globals';
+import { afterEach, beforeAll, beforeEach, describe, expect, jest, test } from '@jest/globals';
 import { ColorSchemeProvider, resolveColors } from '@/design/theme';
 import { StatusBar, StyleSheet } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -13,7 +13,7 @@ import Video from 'react-native-video';
 import { setLocaleOverride, t } from '@/i18n';
 import { sampleEngine } from '../../vbt/sample-engine';
 import { speedEngine } from '../../vbt/speed-engine';
-import { CameraRecorder } from '../CameraRecorder';
+import { CameraRecorder, resetLensCacheForTests } from '../CameraRecorder';
 import type { VideoBadgeInfo } from '@/features/video-player/types';
 import { VideoBadgeCard } from '@/features/video-player/VideoBadgeCard';
 import { aliasRecordingSource, beginUploadPreparation, uploadPreparationFinished } from '../recording-gallery';
@@ -45,6 +45,7 @@ jest.mock('expo-media-library', () => ({
   getPermissionsAsync: async () => ({ granted: true }),
   Asset: { create: jest.fn() },
 }));
+const mockStartRate = jest.fn<(rate?: number) => void>();
 let mockFinishRecording: ((video: { uri: string }) => void) | undefined;
 let mockFailRecording: ((error: Error) => void) | undefined;
 const mockStopRecording = jest.fn(() =>
@@ -59,6 +60,7 @@ jest.mock('expo-camera', () => {
     CameraView: React.forwardRef(function MockCameraView(_props, ref) {
       React.useImperativeHandle(ref, () => ({
         recordAsync: () => new Promise<{ uri: string }>((resolve, reject) => {
+          mockStartRate((_props as { videoFrameRate?: number }).videoFrameRate);
           mockFinishRecording = resolve;
           mockFailRecording = reject;
         }),
@@ -75,6 +77,7 @@ jest.mock('@/features/video-player/BadgeCaptureHost', () => ({ useBadgeCapture: 
 const burnt = 'file:///cache/badged.mp4';
 const mockCommit = jest.fn(async (replacement: string | null) => replacement !== null);
 const mockMedia = {
+  getCameraIdAsync: async (facing: string) => 'selected-' + facing,
   reserveGalleryOriginal: jest.fn(async (_uri: string) => ({ finish: mockCommit, release: jest.fn() })),
   burnBadge: jest.fn(async () => ({ uri: burnt })),
   trimInfo: jest.fn(async (_uri: string) => ({ durationMs: 3000, videoTrackCount: 1, displayWidth: 1080, displayHeight: 1920 })),
@@ -921,4 +924,227 @@ test('145 camera measures the original selection, then Use hands off only its tr
     expect.objectContaining({ lift: 'squat', reps: 5, startSeconds: 1, endSeconds: 3 }));
   expect(onUse.mock.calls[0][2]).not.toHaveProperty('uri');
   expect(deleteLocalVideo).toHaveBeenCalledWith(uri);
+});
+
+test('Global opens and flips the same default CameraView without waiting for either probe', async () => {
+  jest.replaceProperty(jest.requireActual<typeof import('@/config/build-track')>('@/config/build-track'), 'BUILD_TRACK', 'global');
+  const getCameraIdAsync = jest.fn(() => new Promise(() => {}));
+  const cameraFrameRate = jest.fn();
+  jest.spyOn(jest.requireMock<typeof import('expo-modules-core')>('expo-modules-core'), 'requireNativeModule')
+    .mockReturnValue({ ...mockMedia, getCameraIdAsync, cameraFrameRate });
+  await mountCamera();
+  const view = renderer.root.findByType(CameraView);
+  expect(view.props).not.toHaveProperty('videoFrameRate');
+  await act(async () => view.props.onCameraReady());
+  await press('Switch to front camera');
+  expect(renderer.root.findByType(CameraView)).toBe(view);
+  expect(view.props.facing).toBe('front');
+  expect(view.props).not.toHaveProperty('videoFrameRate');
+  await completeRecording();
+  expect(mockStartRate.mock.calls).toEqual([[undefined]]);
+  expect(getCameraIdAsync).not.toHaveBeenCalled();
+  expect(cameraFrameRate).not.toHaveBeenCalled();
+});
+
+describe('CN camera frame rate', () => {
+  beforeEach(() => {
+    resetLensCacheForTests();
+    jest.replaceProperty(jest.requireActual<typeof import('@/config/build-track')>('@/config/build-track'), 'BUILD_TRACK', 'china');
+  });
+
+  test('review reads the recorded original and confirms that URI before handing off a trim', async () => {
+    const sampleFrameRate = jest.fn(async (_uri: string) => 60);
+    jest.spyOn(jest.requireMock<typeof import('expo-modules-core')>('expo-modules-core'), 'requireNativeModule')
+      .mockReturnValue({ ...mockMedia, sampleFrameRate });
+    const onConfirm = jest.fn();
+    const onUse = jest.fn();
+    registerStudentTelemetry({ scope: () => 'owner', emit: () => {} });
+    try {
+      await AsyncStorage.setItem('training.video.saveToPhotos.v1', 'false');
+      await act(async () => {
+        renderer = create(<ColorSchemeProvider scheme="light"><CameraRecorder
+          onClose={() => {}} onConfirm={onConfirm} onUse={onUse} /></ColorSchemeProvider>);
+      });
+      await completeRecording();
+      expect(sampleFrameRate.mock.calls).toEqual([[uri]]);
+      expect(onConfirm).not.toHaveBeenCalled();
+      await loadReview();
+      await adjust('start');
+      await press(t('student.allDay.upload'));
+      expect(onConfirm.mock.calls).toEqual([[uri]]);
+      expect(onUse).toHaveBeenCalledWith('file:///cache/trimmed.mp4', expect.any(Promise));
+    } finally {
+      registerStudentTelemetry({ scope: () => undefined, emit: () => {} });
+    }
+  });
+
+  test('only the capable lens gets a rate, and a failed 60 fps mount silently reopens at defaults', async () => {
+    const cameraFrameRate = jest.fn(async (lens: string) => lens === 'selected-front' ? 60 : null);
+    jest.spyOn(jest.requireMock<typeof import('expo-modules-core')>('expo-modules-core'), 'requireNativeModule')
+      .mockReturnValue({ ...mockMedia, cameraFrameRate });
+    const { onClose } = await mountCamera();
+    const lens = () => renderer.root.findByType(CameraView);
+    expect(lens().props).not.toHaveProperty('videoFrameRate');
+    await act(async () => lens().props.onCameraReady());
+    await press('Switch to front camera');
+    expect(lens().props).toMatchObject({ facing: 'front', videoFrameRate: 60, videoQuality: '720p', videoBitrate: 2_750_000 });
+    await act(async () => lens().props.onMountError());
+    expect(onClose).not.toHaveBeenCalled();
+    expect(lens().props.facing).toBe('front');
+    expect(lens().props).not.toHaveProperty('videoFrameRate');
+    await act(async () => lens().props.onCameraReady());
+    await press('Switch to rear camera');
+    expect(lens().props).not.toHaveProperty('videoFrameRate');
+    expect(cameraFrameRate.mock.calls).toEqual([['selected-back'], ['selected-front']]);
+    act(() => renderer.unmount());
+    await mountCamera();
+    expect(lens().props).not.toHaveProperty('videoFrameRate');
+    await act(async () => lens().props.onCameraReady());
+    await press('Switch to front camera');
+    expect(lens().props.videoFrameRate).toBe(60);
+    expect(cameraFrameRate).toHaveBeenCalledTimes(2);
+  });
+
+  test.each(['timeout', 'exception'])('a probe %s uses defaults only until the next open', async failure => {
+    const cameraFrameRate = jest.fn(async () => 60);
+    if (failure === 'timeout') cameraFrameRate.mockImplementationOnce(() => new Promise(() => {}));
+    else cameraFrameRate.mockRejectedValueOnce(new Error('probe failed'));
+    jest.spyOn(jest.requireMock<typeof import('expo-modules-core')>('expo-modules-core'), 'requireNativeModule')
+      .mockReturnValue({ ...mockMedia, cameraFrameRate });
+    await mountCamera();
+    if (failure === 'timeout') {
+      await act(async () => jest.advanceTimersByTime(999));
+      expect(renderer.root.findAllByType(CameraView)).toHaveLength(0);
+      await act(async () => jest.advanceTimersByTime(1));
+    }
+    expect(renderer.root.findByType(CameraView).props).not.toHaveProperty('videoFrameRate');
+    act(() => renderer.unmount());
+    await mountCamera();
+    expect(cameraFrameRate).toHaveBeenCalledTimes(2);
+    expect(renderer.root.findByType(CameraView).props.videoFrameRate).toBe(60);
+  });
+
+  test('a timeout after unmount cannot overwrite a later successful 60 fps probe', async () => {
+    const cameraFrameRate = jest.fn(async () => 60).mockImplementationOnce(() => new Promise(() => {}));
+    jest.spyOn(jest.requireMock<typeof import('expo-modules-core')>('expo-modules-core'), 'requireNativeModule')
+      .mockReturnValue({ ...mockMedia, cameraFrameRate });
+    await mountCamera();
+    expect(cameraFrameRate).toHaveBeenCalledTimes(1);
+    act(() => renderer.unmount());
+    await mountCamera();
+    expect(renderer.root.findByType(CameraView).props.videoFrameRate).toBe(60);
+    await act(async () => jest.advanceTimersByTime(1000));
+    act(() => renderer.unmount());
+    await mountCamera();
+    expect(renderer.root.findByType(CameraView).props.videoFrameRate).toBe(60);
+    expect(cameraFrameRate).toHaveBeenCalledTimes(2);
+  });
+
+  test.each(['NO_DATA first', 'mount error first'])('60 fps retries once without closing or showing an error: %s', async order => {
+    jest.spyOn(jest.requireMock<typeof import('expo-modules-core')>('expo-modules-core'), 'requireNativeModule')
+      .mockReturnValue({ ...mockMedia, cameraFrameRate: async () => 60 });
+    const { onClose } = await mountCamera();
+    const toast = jest.spyOn(ToastAndroid, 'show').mockImplementation(() => {});
+    const expectSilent = () => {
+      expect(onClose).not.toHaveBeenCalled();
+      expect(toast).not.toHaveBeenCalled();
+      expect(renderer.root.findAllByType(Text).map(node => node.props.children)).not.toContain(t('student.cameraRecorderView.copy008'));
+    };
+    const lens = () => renderer.root.findByType(CameraView);
+    expect(lens().props.videoFrameRate).toBe(60);
+    await act(async () => lens().props.onCameraReady());
+    await press('Start recording');
+    const old = lens().props;
+    if (order === 'mount error first') {
+      act(() => old.onMountError());
+      expectSilent();
+      expect(mockStopRecording).not.toHaveBeenCalled();
+      expect(lens().props.videoFrameRate).toBe(60);
+    }
+    await act(async () => {
+      mockFailRecording?.(Object.assign(new Error('start'), { code: 'E_RECORDING_NO_DATA' }));
+      await Promise.resolve();
+      old.onCameraReady();
+      if (order === 'NO_DATA first') old.onMountError();
+    });
+    expectSilent();
+    expect(mockStartRate.mock.calls).toEqual([[60]]);
+    expect(lens().props).not.toHaveProperty('videoFrameRate');
+    mockFinishRecording = undefined;
+    await act(async () => {
+      lens().props.onCameraReady();
+      lens().props.onCameraReady();
+    });
+    expect(mockFinishRecording).toBeDefined();
+    expect(mockStartRate.mock.calls).toEqual([[60], [undefined]]);
+    expectSilent();
+    await press(t('student.cameraRecorderComponents.copy003'));
+    expect(renderer.root.findByType(Video).props.source.uri).toBe(uri);
+    expectSilent();
+  });
+
+  test.each(['file', 'other error'])('a pending 60 fps recording keeps its native %s after a mount error', async result => {
+    jest.spyOn(jest.requireMock<typeof import('expo-modules-core')>('expo-modules-core'), 'requireNativeModule')
+      .mockReturnValue({ ...mockMedia, cameraFrameRate: async () => 60 });
+    const { onClose } = await mountCamera();
+    await startRecording();
+    act(() => renderer.root.findByType(CameraView).props.onMountError());
+    expect(onClose).not.toHaveBeenCalled();
+    if (result === 'file') {
+      await act(async () => mockFinishRecording?.({ uri }));
+      expect(renderer.root.findByType(Video).props.source.uri).toBe(uri);
+    } else {
+      await act(async () => mockFailRecording?.(new Error('interrupted')));
+      expect(renderer.root.findByType(CameraView).props.videoFrameRate).toBe(60);
+      expect(renderer.root.findAllByType(Text).map(node => node.props.children)).toContain(t('student.cameraRecorderView.copy008'));
+    }
+    expect(mockStartRate.mock.calls).toEqual([[60]]);
+  });
+
+  test.each(['timeout', 'mount error'])('old ready in the same batch as %s cannot enable recording', async reason => {
+    jest.spyOn(jest.requireMock<typeof import('expo-modules-core')>('expo-modules-core'), 'requireNativeModule')
+      .mockReturnValue({ ...mockMedia, cameraFrameRate: async () => 60 });
+    const { onClose } = await mountCamera();
+    expect(renderer.root.findByType(CameraView).props.videoFrameRate).toBe(60);
+    const old = renderer.root.findByType(CameraView).props;
+    act(() => {
+      if (reason === 'timeout') jest.advanceTimersByTime(8000);
+      else old.onMountError();
+      old.onCameraReady();
+    });
+    const start = renderer.root.findAll(node => node.props.accessibilityLabel === 'Start recording' && node.props.onPress)[0];
+    expect(start.props.disabled).toBe(true);
+    expect(renderer.root.findByType(CameraView).props).not.toHaveProperty('videoFrameRate');
+    expect(onClose).not.toHaveBeenCalled();
+    await completeRecording();
+  });
+
+  test.each([undefined, 'E_RECORDING_FAILED', 'ERR_VIDEO_RECORDING_FAILED', 'E_RECORDING_INTERRUPTED'])(
+    'a recording failure without explicit zero-data evidence (%s) never silently restarts', async code => {
+      jest.spyOn(jest.requireMock<typeof import('expo-modules-core')>('expo-modules-core'), 'requireNativeModule')
+        .mockReturnValue({ ...mockMedia, cameraFrameRate: async () => 60 });
+      await mountCamera();
+      await startRecording();
+      await act(async () => mockFailRecording?.(Object.assign(new Error(), { code })));
+      expect(renderer.root.findByType(CameraView).props.videoFrameRate).toBe(60);
+      expect(renderer.root.findAllByType(Text).some(node => node.props.children === t('student.cameraRecorderView.copy008'))).toBe(true);
+    });
+
+  test.each(['mount', 'record'] as const)('development %s fault also exercises recovery on a 30-only lens', async fault => {
+    const debug = (globalThis as typeof globalThis & { meetpr148: { fault(stage: string): void } }).meetpr148;
+    debug.fault(fault);
+    const { onClose } = await mountCamera();
+    const lens = () => renderer.root.findByType(CameraView);
+    const initial = lens();
+    expect(initial.props).not.toHaveProperty('videoFrameRate');
+    await act(async () => initial.props.onCameraReady());
+    if (fault === 'record') await press('Start recording');
+    expect(lens()).not.toBe(initial);
+    expect(lens().props).not.toHaveProperty('videoFrameRate');
+    await act(async () => lens().props.onCameraReady());
+    if (fault === 'mount') await press('Start recording');
+    await press(t('student.cameraRecorderComponents.copy003'));
+    expect(renderer.root.findByType(Video).props.source.uri).toBe(uri);
+    expect(onClose).not.toHaveBeenCalled();
+  });
 });

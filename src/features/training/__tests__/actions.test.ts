@@ -95,7 +95,7 @@ test('an unsaved student exercise retains the day, exercise and row in the video
   const plan_day_id = '10000000-0000-4000-8000-000000000001';
   const exercise_id = '10000000-0000-4000-8000-000000000002';
   const row = addStudentExercises(day(plan_day_id, { exercises: [] }), [exercise_id], [])![0];
-  const delivery = beginDelivery(rowContext(row));
+  const delivery = beginDelivery(rowContext(row), 'album');
   expect(events).toMatchObject([{action:'delivery',stage:'confirm',send_id:delivery?.id,plan_day_id,exercise_id,set_index:0}]);
   expect(events[0]).not.toHaveProperty('plan_exercise_id');
   expect(events[0]).not.toHaveProperty('set_id');

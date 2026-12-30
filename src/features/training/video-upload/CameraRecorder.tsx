@@ -1,15 +1,18 @@
 import { useStudentFeedback } from '@/navigation/student-feedback';
 import { studentAction, operationId, studentScope, type StudentContext } from '@/analytics/student-action';
-import { TrimMetrics } from './telemetry';
+import { BUILD_TRACK } from '@/config/build-track';
+import { readOptionalRate } from './fps';
+import { preloadDeliveryFps, TrimMetrics } from './telemetry';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CameraView, Camera, type CameraType } from 'expo-camera';
+import { requireNativeModule } from 'expo-modules-core';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { useBadgeCapture } from '@/features/video-player/BadgeCaptureHost';
 import { VideoBadgeCard } from '@/features/video-player/VideoBadgeCard';
 import type { VideoBadgeInfo } from '@/features/video-player/types';
 import { videoBadgeLayout } from '@/features/video-player/video-badge-layout';
 import { GallerySaveCancelled, galleryPermission, saveRecordingVideo, saveReplayVideo } from './gallery-save';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Modal } from '@/navigation/student-visibility';
 import { AppState, Linking, StatusBar, StyleSheet, Text, ToastAndroid, useWindowDimensions, View } from 'react-native';
 import { FeedbackPressable as Pressable } from '@/design/FeedbackPressable';
@@ -29,6 +32,25 @@ import { TrimTimeline } from './TrimTimeline';
 import { useTrimSource, warnTrimPreparation } from './useTrimSource';
 import { videoTranscodes } from './recording-gallery';
 import { trimVideo } from './trim-native';
+type Lens = { facing: CameraType; fps?: 60; fault?: 'mount' | 'record' };
+const lensCache = new Map<CameraType, Lens>();
+export function resetLensCacheForTests() { lensCache.clear(); }
+
+let nextFault: Lens['fault'];
+if (__DEV__) {
+  Object.assign(globalThis, { meetpr148: { fault(value?: Lens['fault']) { nextFault = value; } } });
+}
+
+async function resolveLens(facing: CameraType): Promise<Lens> {
+  const fps = await readOptionalRate(async () => {
+    const camera = requireNativeModule<{ getCameraIdAsync(facing: CameraType): Promise<string> }>('ExpoCamera');
+    const id = await camera.getCameraIdAsync(facing);
+    return requireNativeModule<{ cameraFrameRate(id: string): Promise<number | null> }>('TrainingVideo').cameraFrameRate(id);
+  });
+  const lens: Lens = fps === 60 ? { facing, fps } : { facing };
+  if (fps !== undefined) lensCache.set(facing, lens);
+  return lens;
+}
 const SAVE_TO_PHOTOS_KEY = 'training.video.saveToPhotos.v1';
 const TRIM_HINT_DISMISSED_KEY = 'training.video.trimHintDismissed.v1';
 const clockText = (seconds: number) =>
@@ -38,7 +60,7 @@ const clockText = (seconds: number) =>
 type CameraRecorderProps = {
   speedSet?: SpeedSet;
   context?: StudentContext;
-  onConfirm?:()=>void;
+  onConfirm?: (uri: string) => void;
   onProcessingError?:()=>void;
   badge?: VideoBadgeInfo | null;
   getBadge?: () => VideoBadgeInfo | null | undefined;
@@ -81,13 +103,45 @@ export function CameraRecorder({
   useEffect(()=>{
     if (permission==='denied') studentAction('camera',{...captureSession.context,stage:'permission'},captureSession.owner);
   },[permission,captureSession]);
+  const cn = BUILD_TRACK === 'china';
   const [facing, setFacing] = useState<CameraType>('back');
+  const [lens, setLens] = useState<Lens & { mount: number }>();
+  // Invalidate callbacks immediately, even when React batches the replacement with a late event.
+  const closed = useRef(false);
+  const activeMount = useRef(0);
+  const readyMount = useRef<number | undefined>(undefined);
+  const retryStart = useRef<number | undefined>(undefined);
+  const mountLens = useCallback((next: Lens, resume = false) => {
+    const mount = ++activeMount.current;
+    retryStart.current = resume ? mount : undefined;
+    setLens({ ...next, mount });
+  }, []);
+  const isCurrentMount = () => !cn || (!closed.current && activeMount.current === lens?.mount);
+  const stopRequested = useRef(false);
+  const selectLens = useCallback((direction: CameraType) => {
+    setFacing(direction);
+    if (!cn) return;
+    const request = ++activeMount.current;
+    const apply = (result: Lens) => {
+      if (request !== activeMount.current || closed.current) return;
+      // Simulate a failure on 30-only devices without altering cached capabilities.
+      const fault = __DEV__ ? nextFault : undefined;
+      nextFault = undefined;
+      mountLens({ ...result, fault });
+    };
+    const cached = lensCache.get(direction);
+    if (cached) apply(cached);
+    else void resolveLens(direction).then(apply);
+  }, [cn, mountLens]);
   const [canFlip, setCanFlip] = useState(true);
   const switchingFrom = useRef<CameraType | null>(null);
   const [ready, setReady] = useState(false);
   const [recording, setRecording] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [review, setReview] = useState<string | null>(null);
+  useEffect(() => {
+    if (review && !onSavedToAlbum) void preloadDeliveryFps(review);
+  }, [review, onSavedToAlbum]);
   const [trimHintVisible, setTrimHintVisible] = useState(false);
   const [hintClosed, setHintClosed] = useState(false);
   const [saveToPhotos, setSaveToPhotos] = useState(true);
@@ -126,7 +180,6 @@ export function CameraRecorder({
   const ownedUri = useRef<string | null>(null);
   const startedAt = useRef(0);
   const photosPermission = useRef<Promise<boolean> | null>(null);
-  const closed = useRef(false);
   const recordingActive = useRef(false);
   const closeRef = useRef(onClose);
   useEffect(() => {
@@ -148,10 +201,10 @@ export function CameraRecorder({
     void (async () => {
       const camera = await Camera.getCameraPermissionsAsync();
       const microphone = await Camera.getMicrophonePermissionsAsync();
-      if (live)
-        setPermission(
-          camera.granted && microphone.granted ? 'granted' : 'denied',
-        );
+      if (!live) return;
+      const granted = camera.granted && microphone.granted;
+      setPermission(granted ? 'granted' : 'denied');
+      if (granted && cn) selectLens('back');
     })().catch(() => {
       if (live) setPermission('denied');
     });
@@ -174,6 +227,10 @@ export function CameraRecorder({
       // Only interrupt an in-flight recording; completed reviews still own their local video.
       // Android also reports a transient 'background' while the camera / permission activity attaches,
       // so closing the recorder here would dismiss it before the user ever sees it.
+      if (backgrounded.current) {
+        retryStart.current = undefined;
+        stopRequested.current = true;
+      }
       if (backgrounded.current && recordingActive.current) {
         studentAction('camera',{...captureSession.context,stage:'interrupted'},captureSession.owner);
         cameraRefStop();
@@ -192,7 +249,7 @@ export function CameraRecorder({
       deleteLocalVideo(ownedUri.current);
       subscription.remove();
     };
-  }, [captureSession]);
+  }, [captureSession, cn, selectLens]);
   useEffect(() => {
     if (!onSavedToAlbum && review && preferenceLoaded && saveToPhotos) void requestPhotos();
   }, [review, preferenceLoaded, saveToPhotos, onSavedToAlbum]);
@@ -205,25 +262,46 @@ export function CameraRecorder({
       );
       setElapsed(seconds);
       if (seconds >= maxDurationSeconds) {
+        stopRequested.current = true;
         releaseKeepAwake.current();
         camera.current?.stopRecording();
       }
     }, 200);
     return () => clearInterval(timer);
   }, [recording, maxDurationSeconds]);
+  // Some devices neither open nor reject the bind. Bound the preferred attempt only.
+  useEffect(() => {
+    if (!lens?.fps || lens.facing !== facing || ready || review || !foreground) return;
+    const timer = setTimeout(() => {
+      if (closed.current || backgrounded.current || activeMount.current !== lens.mount || readyMount.current === lens.mount) return;
+      mountLens({ facing });
+    }, 8000);
+    return () => clearTimeout(timer);
+  }, [lens, facing, ready, review, foreground, mountLens]);
   const flipCamera = () => {
     if (!ready || switchingFrom.current || recordingActive.current || closed.current) return;
+    if (!isCurrentMount()) return;
     switchingFrom.current = facing;
     setReady(false);
-    setFacing(facing === 'back' ? 'front' : 'back');
+    selectLens(facing === 'back' ? 'front' : 'back');
   };
-  const record = async () => {
+  const reopenAtDefault = (resume: boolean) => {
+    if (!isCurrentMount() || (!lens?.fps && !lens?.fault)) return false;
+    if (__DEV__) console.debug('[148] Reopening camera at default rate', facing, resume ? 'record' : 'mount');
+    mountLens({ facing }, resume);
+    setReady(false);
+    return true;
+  };
+  const record = async (resuming = false) => {
+    if (!isCurrentMount()) return;
     if (recordingActive.current) {
+      stopRequested.current = true;
       releaseKeepAwake.current();
       camera.current?.stopRecording();
       return;
     }
-    if (!ready || switchingFrom.current || closed.current) return;
+    if ((!ready && !resuming) || switchingFrom.current || closed.current) return;
+    stopRequested.current = false;
     recordingActive.current = true;
     const current = ++generation.current;
     setError(false);
@@ -233,7 +311,9 @@ export function CameraRecorder({
     startedAt.current = started;
     const readyAt = cameraReadyAt.current;
     const offset = -new Date(started).getTimezoneOffset();
+    let receivedFile = false;
     try {
+      if (__DEV__ && lens?.fault === 'record') throw Object.assign(new Error('[148] Injected start failure'), { code: 'E_RECORDING_NO_DATA' });
       const video = await camera.current?.recordAsync({
         maxDuration: maxDurationSeconds,
       });
@@ -241,19 +321,25 @@ export function CameraRecorder({
         deleteLocalVideo(video?.uri ?? null);
         return;
       }
-      if (!video?.uri || localVideoSize(video.uri) <= 0) throw new Error('Recording incomplete');
+      if (!video?.uri) throw new Error('Recording incomplete');
+      // Never silently record again if validation or telemetry fails after native handoff.
+      receivedFile = true;
+      if (localVideoSize(video.uri) <= 0) throw new Error('Recording incomplete');
       // Expo resolves recordAsync on completion and exposes no recording-start callback.
       // Use a nonempty native recording as evidence, retaining the original attempt time.
       if (captureSession.owner) studentAction('camera',{
         ...captureSession.context,stage:'start',lens:facing,offset_min:offset,
         duration_ms:readyAt?Math.max(0,started-readyAt):undefined,
       },captureSession.owner,started);
+      if (cn) activeMount.current++;
       ownedUri.current = video.uri;
       setHintClosed(false);
       trimTouched.current = false;
       if (!backgrounded.current) setReview(video.uri);
-    } catch {
+    } catch (failure) {
       if (current === generation.current && !closed.current) {
+        const noData = (failure as { code?: string } | null)?.code === 'E_RECORDING_NO_DATA';
+        if (!receivedFile && noData && !stopRequested.current && !backgrounded.current && reopenAtDefault(true)) return;
         if (!backgrounded.current) studentAction('camera',{...captureSession.context,stage:'failed',lens:facing},captureSession.owner);
         setError(true);
       }
@@ -293,7 +379,7 @@ export function CameraRecorder({
       return;
     }
     if (!onUse) return;
-    trimMetrics.report('confirm',selection); onConfirm?.();
+    trimMetrics.report('confirm',selection); onConfirm?.(review);
     usingRef.current = true;
     setUsing(true);
     const current = session.current;
@@ -369,6 +455,7 @@ export function CameraRecorder({
     setTrimMetrics(new TrimMetrics('camera',context));
     deleteLocalVideo(review);
     ownedUri.current = null;
+    if (lens) mountLens(lens);
     setReview(null);
     setAspect(null);
     setReady(false);
@@ -424,7 +511,9 @@ export function CameraRecorder({
             />
 
           ) : (
-            <CameraView
+            (!cn || lens?.facing === facing) && <CameraView
+              key={lens?.mount}
+              {...(lens?.fps ? { videoFrameRate: lens.fps } : {})}
               ref={camera}
               style={StyleSheet.absoluteFill}
               facing={facing}
@@ -432,15 +521,31 @@ export function CameraRecorder({
               videoQuality="720p"
               videoBitrate={2_750_000}
               onCameraReady={() => {
+                if (!isCurrentMount()) return;
+                if (__DEV__ && lens?.fault === 'mount') {
+                  reopenAtDefault(false);
+                  return;
+                }
                 if (switchingFrom.current) studentAction('camera',{...captureSession.context,stage:'flip',lens:facing},captureSession.owner);
                 if (!cameraReadyAt.current) {
                   cameraReadyAt.current=Date.now();
                   studentAction('camera',{...captureSession.context,stage:'ready',lens:facing,duration_ms:Math.max(0,cameraReadyAt.current-captureSession.opened)},captureSession.owner);
                 }
                 switchingFrom.current = null;
+                readyMount.current = lens?.mount;
                 setReady(true);
+                if (lens && retryStart.current === lens.mount && !backgrounded.current) {
+                  retryStart.current = undefined;
+                  void record(true);
+                }
               }}
               onMountError={() => {
+                if (!isCurrentMount()) return;
+                // A queued mount error cannot tell whether recordAsync has already written data.
+                if (lens?.fps && recordingActive.current) return;
+                if (!recordingActive.current && reopenAtDefault(false)) return;
+                if (cn) activeMount.current++;
+                retryStart.current = undefined;
                 const previous = switchingFrom.current;
                 studentAction('camera',{...captureSession.context,stage:previous?'flip_failed':'failed',lens:facing},captureSession.owner);
                 if (previous) {
@@ -448,7 +553,7 @@ export function CameraRecorder({
                   feedback.android(t('student.camera.switchFailed'), ToastAndroid.SHORT);
                   setCanFlip(false);
                   setReady(false);
-                  setFacing(previous);
+                  selectLens(previous);
                   return;
                 }
                 releaseKeepAwake.current();

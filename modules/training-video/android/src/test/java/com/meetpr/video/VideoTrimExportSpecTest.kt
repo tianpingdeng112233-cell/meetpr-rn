@@ -34,6 +34,17 @@ class VideoTrimExportSpecTest {
     assertEquals(2_750_000, videoTrimExportSpec(source(640, 480, bitrate = null)).videoBitrate)
   }
 
+  @Test fun trimmingDoesNotInstallAFrameDropEffectOrOverrideSixtyFps() {
+    // VideoTrimInfo is independent of fps. Check the actual compiled Media3 adapter too:
+    // its resize path must never acquire the low tier's frame filter or a rate override.
+    val exporter = VideoTrimExporter::class.java.getResourceAsStream("VideoTrimExporter.class")!!
+      .use { it.readBytes().toString(Charsets.ISO_8859_1) }
+    assertTrue(exporter.contains("androidx/media3/effect/Presentation"))
+    for (filter in listOf("FrameDropEffect", "thirtyFramesPerSecond", "setFrameRate", "setMaxFramesPerSecond")) {
+      assertFalse("Unexpected frame rate change: $filter", exporter.contains(filter))
+    }
+  }
+
   @Test fun hdrBecomesSdrAndSilentSourcesStaySilent() {
     val hdr = source(3840, 2160).copy(isHdr = true)
     assertTrue(videoTrimExportSpec(hdr).toneMapToSdr)

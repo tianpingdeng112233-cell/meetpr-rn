@@ -1,5 +1,5 @@
 import { coachAlert } from '@/navigation/student-visibility';
-import { beginDelivery, deliveryEvent, type Delivery } from './telemetry';
+import { beginDelivery, deliveryEvent, preloadDeliveryFps, type Delivery } from './telemetry';
 import { studentAction, type StudentContext } from '@/analytics/student-action';
 import { allowRecorder } from '@/features/permissions/recording-permission';
 import { offerUploadNotification } from '@/features/permissions/notification-permission';
@@ -136,6 +136,9 @@ export function VideoAttachmentControls({
   const [choosing, setChoosing] = useState(false);
   const [cameraPresented, setCameraPresented] = useState(false);
   const [videoToTrim, setVideoToTrim] = useState<SelectedVideo | null>(null);
+  useEffect(() => {
+    if (videoToTrim) void preloadDeliveryFps(videoToTrim.uri);
+  }, [videoToTrim]);
   const releasePicker = useRef<(() => void) | null>(null);
   const releaseOriginal = useRef<(() => void) | null>(null);
   const mounted = useRef(true);
@@ -203,7 +206,9 @@ export function VideoAttachmentControls({
   };
   const identity = { studentId, stableSetId };
   const delivery = useRef<Delivery | null>(null);
-  const confirm = () => { delivery.current = beginDelivery(context ?? {set_id:stableSetId}) ?? null; };
+  const confirm = (source: 'camera' | 'album', uri: string) => {
+    delivery.current = beginDelivery(context ?? { set_id: stableSetId }, source, uri) ?? null;
+  };
   const processingFailed = () => {
     deliveryEvent({delivery:delivery.current ?? undefined,setLogId:null,attachmentId:null},'failed');
     delivery.current = null;
@@ -222,7 +227,7 @@ export function VideoAttachmentControls({
         if (!(await allowRecorder())) { studentAction('camera',{...context,stage:'permission'}); return; }
         if (!mounted.current) return;
         present(
-          <CameraRecorder speedSet={speedSet} context={context} onConfirm={confirm} onProcessingError={processingFailed} badge={badge} getBadge={() => logCallbacks.current.badge}
+          <CameraRecorder speedSet={speedSet} context={context} onConfirm={uri => confirm('camera', uri)} onProcessingError={processingFailed} badge={badge} getBadge={() => logCallbacks.current.badge}
             onClose={dismiss}
             onLibrary={() => { dismiss(); void choose('library'); }}
             onUse={(uri, photoSave, speed) => {
@@ -309,10 +314,12 @@ export function VideoAttachmentControls({
   const delivered = record.status === 'uploaded' && Boolean(record.setLogId && record.attachmentId);
   const transferring = record.status === 'uploading';
   const cameraState = setVideoCameraState(record, delivered, detailVisible ? selecting || working === 'replace' : isPreparing);
-  const trim = videoToTrim ? <VideoTrimView speedSet={speedSet} badge={badge} context={context} onConfirm={confirm} onProcessingError={processingFailed} uri={videoToTrim.uri} onOutcome={(outcome, speed) => {
+  const trim = videoToTrim ? <VideoTrimView speedSet={speedSet} badge={badge} context={context} onConfirm={() => confirm('album', videoToTrim.uri)} onProcessingError={processingFailed} uri={videoToTrim.uri} onOutcome={(outcome, speed) => {
       releaseOriginal.current?.(); releaseOriginal.current = null; releasePicker.current?.(); releasePicker.current = null; setVideoToTrim(null);
-      if (outcome.type === 'saved' && !canFinishSelection()) deleteLocalVideo(outcome.video.uri);
-      else if (outcome.type === 'saved') attach({ ...videoToTrim, ...outcome.video, mimeType: 'video/mp4', fileName: null }, undefined, speed);
+      if (outcome.type === 'saved' && !canFinishSelection()) {
+        delivery.current = null;
+        deleteLocalVideo(outcome.video.uri);
+      } else if (outcome.type === 'saved') attach({ ...videoToTrim, ...outcome.video, mimeType: 'video/mp4', fileName: null }, undefined, speed);
       else if (outcome.type === 'failed') showActionError(new Error('Trim failed'));
     }} /> : null;
   if (cameraOnly) {
