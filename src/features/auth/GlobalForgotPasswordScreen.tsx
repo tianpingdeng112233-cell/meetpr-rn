@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Text } from 'react-native';
 
 import { getLocale, t } from '@/i18n';
@@ -61,6 +61,8 @@ function PhoneOrEmailReset() {
   const { fail, message, clearFailure, missing, invalidCode } = useAuthFailure();
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
   const otp = useCode();
   const phone = isPhone(account);
   const valid = phone || isValidEmail(account);
@@ -77,9 +79,10 @@ function PhoneOrEmailReset() {
     try {
       if (phone) await phoneReset({ phone: account, code: otp.code, password });
       else await resetPassword({ email: account, code: otp.code, newPassword: password });
-      router.replace({ pathname: '/login', params: { passwordReset: '1' } });
-    } catch (error) { failed(error); }
-    finally { submitting.current = false; setBusy(false); }
+      // A late reply must not replace whatever page the user opened after leaving.
+      if (mounted.current) router.replace({ pathname: '/login', params: { passwordReset: '1' } });
+    } catch (error) { if (mounted.current) failed(error); }
+    finally { submitting.current = false; if (mounted.current) setBusy(false); }
   };
   return <AuthForm title={t('auth.resetTitle')}>
     <PhoneField account busy={busy} value={account} invalid={missing}

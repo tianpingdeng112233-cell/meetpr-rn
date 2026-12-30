@@ -32,9 +32,10 @@ export function useSecuritySubmission(close: () => void) {
     setBusy(false);
     finish();
   }
-  function recover(error: unknown, failure: (error: unknown) => void) {
-    if (!login || !(error instanceof ApiError) || error.status !== 409 ||
-      (error.code !== 'PASSWORD_ALREADY_SET' && error.code !== 'PHONE_ALREADY_BOUND' && error.code !== 'PHONE_NOT_BOUND')) {
+  function recover(error: unknown, failure: (error: unknown) => void, passwordless = false) {
+    const stale = error instanceof ApiError && ((passwordless && error.code === 'PASSWORD_MISMATCH') || (error.status === 409 &&
+      (error.code === 'PASSWORD_ALREADY_SET' || error.code === 'PHONE_ALREADY_BOUND' || error.code === 'PHONE_NOT_BOUND')));
+    if (!login || !stale) {
       failure(error);
       return;
     }
@@ -81,7 +82,8 @@ export function PhoneDialog({ current, hasPassword = true, close }: {
   const [password, setPassword] = useState('');
   const { fail, message, clearFailure: clear, taken, invalidCode, invalidCurrentCode } = useAuthFailure();
   const { busy, run, recover } = useSecuritySubmission(close);
-  const onFailure = (error: unknown) => recover(error, fail);
+  // No password field was shown, so another device must have set one meanwhile.
+  const onFailure = (error: unknown) => recover(error, fail, !!current && !hasPassword);
   const otp = useCode();
   const old = useCode();
   const valid = isPhone(phone) && otp.code.length === 6 && !otp.sending && !old.sending &&

@@ -586,6 +586,7 @@ export function saveAccount(login: User, patch: Partial<Pick<User, 'phone' | 'ha
     if (current.user !== login || (read && current.account !== read.account)) return;
     const account = { ...(current.account ?? login), ...patch };
     useSessionStore.setState({ account });
-    await tokenStore.setCachedUser(account);
+    // The server already accepted the change. The next /me read repairs a stale cache.
+    await tokenStore.setCachedUser(account).catch(() => undefined);
   });
 }

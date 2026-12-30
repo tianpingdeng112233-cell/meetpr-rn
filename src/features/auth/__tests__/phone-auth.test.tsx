@@ -210,6 +210,7 @@ test.each<[api.ApiErrorCode, string]>([
   ['PHONE_NOT_BOUND', '更换'],
   ['PHONE_NOT_BOUND', '获取验证码'],
   ['PASSWORD_ALREADY_SET', '保存'],
+  ['PASSWORD_MISMATCH', '更换'],
 ])('146R4 %s from %s replaces cached account and opens the updated action', async (code, action) => {
   const bind = code === 'PHONE_ALREADY_BOUND';
   const password = code === 'PASSWORD_ALREADY_SET';
@@ -223,8 +224,9 @@ test.each<[api.ApiErrorCode, string]>([
     fill(bind ? 0 : 1, '13800138001');
     fill(bind ? 1 : 2, '123456');
   }
-  const updated = { phone: bind || password ? '+8613800138002' : null, hasPassword: true };
-  request.mockRejectedValueOnce(new api.ApiError('backend', '', { status: 409, code }))
+  const mismatch = code === 'PASSWORD_MISMATCH';
+  const updated = { phone: bind || password || mismatch ? '+8613800138002' : null, hasPassword: true };
+  request.mockRejectedValueOnce(new api.ApiError('backend', '', { status: mismatch ? 403 : 409, code }))
     .mockResolvedValueOnce({ user: { id: user.id, ...updated } });
   await press(action);
   expect(request.mock.calls.filter(([path]) => path === '/me')).toHaveLength(2);
@@ -232,9 +234,36 @@ test.each<[api.ApiErrorCode, string]>([
   expect(copy()).toContain('账号信息已更新');
   expect(await getCachedUser()).toMatchObject(updated);
   expect(copy()).toContain('改密码');
-  await press(password ? '改密码' : bind ? '手机号, 138****8002' : '手机号, 去绑定');
+  await press(password ? '改密码' : bind || mismatch ? '手机号, 138****8002' : '手机号, 去绑定');
   if (password) expect(tree.root.findAllByType(TextInput)).toHaveLength(3);
-  else expect(field(0).accessibilityLabel).toBe(bind ? '登录密码' : '手机号');
+  else expect(field(0).accessibilityLabel).toBe(bind || mismatch ? '登录密码' : '手机号');
+});
+
+test('a saved change stays a success when the local cache write fails', async () => {
+  const request = await settings({ phone: '+8613800138000', hasPassword: false });
+  await press('设置密码');
+  fill(0, 'password8');
+  fill(1, 'password8');
+  request.mockResolvedValueOnce(undefined);
+  jest.mocked(SecureStore.setItemAsync).mockRejectedValueOnce(new Error('disk full'));
+  await press('保存');
+  expect(tree.root.findAllByType(Modal)).toHaveLength(0);
+  expect(copy()).toContain('改密码');
+});
+
+test('a late reset reply leaves the page opened afterwards alone', async () => {
+  let reply = (): void => undefined;
+  jest.mocked(api.apiRequest).mockResolvedValueOnce(undefined)
+    .mockImplementationOnce(() => new Promise<never>(resolve => { reply = () => resolve(undefined as never); }));
+  await open(<Forgot />);
+  fill(0, phone);
+  await press('获取验证码');
+  fill(1, '123456');
+  fill(2, 'password8');
+  await press('重置密码');
+  await act(async () => { tree.unmount(); });
+  await act(async () => { reply(); });
+  expect(router.replace).not.toHaveBeenCalled();
 });
 
 test('146R4 an automatic binding conflict closes with a receipt after the account refresh', async () => {
