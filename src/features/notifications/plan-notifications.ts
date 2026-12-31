@@ -15,7 +15,7 @@ export type PlanNotificationTransport = {
 /** Consumer only: FCM provisioning/token registration stays in the distribution gate. */
 export function startPlanNotifications({ studentId, currentStudent, refresh, openTraining, openCoach, transport }: {
   studentId: string; currentStudent: () => string | null;
-  refresh: (planId: string) => void; openTraining: () => void; openCoach?: () => void;
+  refresh: (planId?: string) => void; openTraining: () => void; openCoach?: () => void;
   transport: PlanNotificationTransport;
 }) {
   let active = true;
@@ -25,13 +25,14 @@ export function startPlanNotifications({ studentId, currentStudent, refresh, ope
     const parsed = payload.safeParse(data);
     return parsed.success && parsed.data.student_id.toLowerCase() === studentId.toLowerCase() ? parsed.data : null;
   };
-  const receive = (data: unknown) => { const value = read(data); if (value && value.kind !== 'chat_message') refresh(value.plan_id); };
+  const receive = (data: unknown) => { const value = read(data); if (value) refresh(value.kind === 'chat_message' ? undefined : value.plan_id); };
   const respond = (id: string, data: unknown) => {
     const value = read(data);
     if (!value || handled.has(id)) return;
     handled.add(id);
+    refresh(value.kind === 'chat_message' ? undefined : value.plan_id);
     if (value.kind === 'chat_message') openCoach?.();
-    else { refresh(value.plan_id); openTraining(); }
+    else openTraining();
     void transport.clearResponse().catch(() => undefined);
   };
   const removeReceive = transport.onReceive(receive);

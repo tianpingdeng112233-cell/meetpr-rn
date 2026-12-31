@@ -267,3 +267,19 @@ test('135 a published day allows open prescriptions and today’s corrections af
   expect(canWriteTrainingDay(plan(days), 'old', new Date(2026, 11, 26, 3, 59), fresh)).toBe(true);
   expect(canWriteTrainingDay(plan(days), 'old', new Date(2026, 11, 26, 4), fresh)).toBe(false);
 });
+
+test('only coach approval removes a missed day from the cursor, even across weeks', () => {
+  const skip = { id: 'request', reason: 'Away', requested_at: done, decided_at: null };
+  const later = [
+    day('25', { day_of_week: 5, completed_at: done }),
+    day('28', { week_number: 2, completed_at: done }),
+    day('30', { week_number: 2, day_of_week: 3 }),
+  ];
+  for (const status of ['pending', 'declined', 'approved'] as const) {
+    const missed = day('23', { day_of_week: 3, skip: { ...skip, status } });
+    expect(cursorDay([missed, ...later])?.id).toBe(status === 'approved' ? '30' : '23');
+    expect(canWriteTrainingDay(plan([missed]), '23')).toBe(status !== 'approved');
+    expect(cursorDay([missed])?.id).toBe(status === 'approved' ? undefined : '23');
+  }
+  expect(cursorDay([day('23', { day_of_week: 3 }), ...later])?.id).toBe('23');
+});

@@ -147,8 +147,11 @@ export function allDayVideoBadge(row: WorkoutSetDraft, exerciseName: string) {
   };
 }
 
-export function AllDayBody({ speedSetFor, warmupEntry, titleRef, keepNoteOpen, swipeOffer, onVideoActivity, onReplay, sheet, editable, completed, hasOpenSets, canEditRow = () => editable, studentId, title, exerciseName, allowsRIR, onSave, onResult, onToggle, onExpand, onNote, noteEntry, measureNoteEntries, onAddWarmup, onAddSet, onRemoveSet, onAddExercise, onRemoveExercise, ensureSetLog, editor, onEffortChoice, unit = 'kg' }: {
+export function AllDayBody({ skipActions, skipped, declined, speedSetFor, warmupEntry, titleRef, keepNoteOpen, swipeOffer, onVideoActivity, onReplay, sheet, editable, completed, hasOpenSets, canEditRow = () => editable, studentId, title, exerciseName, allowsRIR, onSave, onResult, onToggle, onExpand, onNote, noteEntry, measureNoteEntries, onAddWarmup, onAddSet, onRemoveSet, onAddExercise, onRemoveExercise, ensureSetLog, editor, onEffortChoice, unit = 'kg' }: {
   speedSetFor?: (row: WorkoutSetDraft) => import('./vbt/storage').SpeedSet | undefined;
+  skipActions?: ReactNode;
+  skipped?: boolean;
+  declined?: boolean;
   warmupEntry?: ReactNode;
   titleRef?: (id: string, view: View | null) => void;
   keepNoteOpen?: string;
@@ -184,11 +187,19 @@ export function AllDayBody({ speedSetFor, warmupEntry, titleRef, keepNoteOpen, s
   }
   const count = sheet.exercises.reduce((n, block) => n + block.rows.filter(row => row.kind !== 'warmup').length, 0);
   const body = <>
-    {warmupEntry ?? <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
+    {skipActions ? <>
+      <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, minHeight: 44 }}>
+        <Text style={{ ...font.body(16, 'semibold'), color: colors.textPrimary, marginRight: 'auto' }}>{t('training.allDay.summary', [title, sheet.exercises.length])}</Text>
+        {skipActions}
+      </View>
+      {declined && <CoachNote testID="skip-declined" note={t('daySkip.declined')} look="open" />}
+      {!skipped && warmupEntry}
+    </> : warmupEntry ?? <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
       <Text style={{ ...font.body(15, 'semibold'), color: colors.textPrimary }}>{t('training.allDay.summary', [title, sheet.exercises.length])}</Text>
       {!editable && <Text style={{ ...font.body(12), color: colors.textMuted, flexShrink: 1 }}>{t('training.allDay.setCount', [count])}</Text>}
     </View>}
-    <View testID="all-day-exercises" style={{ gap: 22 }}>
+    <View testID="all-day-exercises" pointerEvents={skipped ? 'none' : 'auto'}
+      importantForAccessibility={skipped ? 'no-hide-descendants' : 'auto'} style={{ gap: 22, opacity: skipped ? 0.42 : 1 }}>
     {sheet.exercises.map(block => {
       const name = exerciseName(block.exercise.exercise_id);
       const done = block.node === 'complete';
