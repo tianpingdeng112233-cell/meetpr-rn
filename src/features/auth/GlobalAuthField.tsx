@@ -13,10 +13,12 @@ type GlobalAuthFieldProps = TextInputProps & {
   helper?: string;
   error?: string;
   mono?: boolean;
+  leading?: ReactNode;
+  invalid?: boolean;
   trailing?: ReactNode;
 };
 
-export function GlobalAuthField({ login = false, label, helper, error, mono = false, trailing, secureTextEntry = false, style, onFocus, onBlur, onChangeText, ...props }: GlobalAuthFieldProps) {
+export function GlobalAuthField({ login = false, label, helper, error, mono = false, leading, invalid, trailing, secureTextEntry = false, style, onFocus, onBlur, onChangeText, ...props }: GlobalAuthFieldProps) {
   const colors = useColors();
   const [focused, setFocused] = useState(false);
   const [visible, setVisible] = useState(false);
@@ -27,11 +29,12 @@ export function GlobalAuthField({ login = false, label, helper, error, mono = fa
   return <View style={{ gap: 6 }}>
     <View style={{
       backgroundColor: colors.surfaceCard, borderRadius: login ? 20 : 14, paddingHorizontal: login ? 16 : 14, paddingVertical: login ? 16 : 12,
-      borderWidth: 1, borderColor: error ? `${colors.danger}80` : focused ? colors.gold500 : colors.borderSubtle,
+      borderWidth: 1, borderColor: error || invalid ? `${colors.danger}80` : focused ? colors.gold500 : colors.borderSubtle,
       ...(!login && { shadowColor: colors.cardShadow, shadowOpacity: 0.67, shadowRadius: 5, shadowOffset: { width: 0, height: 2 }, elevation: 2 }),
     }}>
-      {label ? <Text style={{ ...font.mono(9.5, 'bold'), letterSpacing: 1.33, ...authTypography('label'), color: error ? colors.danger : focused ? colors.goldText : colors.textMuted }}>{label}</Text> : null}
+      {label ? <Text style={{ ...font.mono(9.5, 'bold'), letterSpacing: 1.33, ...authTypography('label'), color: error || invalid ? colors.danger : focused ? colors.goldText : colors.textMuted }}>{label}</Text> : null}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: label ? 5 : 0 }}>
+        {leading}
         <TextInput {...props}
           accessibilityLabel={props.accessibilityLabel ?? label}
           accessibilityHint={error ?? helper ?? props.accessibilityHint}
@@ -59,6 +62,6 @@ export function GlobalAuthField({ login = false, label, helper, error, mono = fa
         </Pressable> : null}
       </View>
     </View>
-    {error || helper ? <Text accessibilityRole={error ? 'alert' : undefined} style={{ ...typography.footnote, ...authTypography(), color: error ? colors.danger : colors.textTertiary }}>{error || helper}</Text> : null}
+    {error || helper ? <Text accessibilityRole={error ? 'alert' : undefined} style={{ ...typography.footnote, ...authTypography(), color: error || invalid ? colors.danger : colors.textTertiary }}>{error || helper}</Text> : null}
   </View>;
 }

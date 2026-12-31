@@ -12,7 +12,7 @@ import { PrivacyResetContext } from '@/navigation/privacy-reset';
 
 void SplashScreen.preventAutoHideAsync();
 
-type Startup = 'checking' | 'first' | 'update' | 'accepted' | 'returning';
+type Startup = 'checking' | 'first' | 'update' | 'accepted' | 'updated' | 'returning';
 
 async function checkConsent(): Promise<Startup> {
   if (await isPrivacyNoticeConfirmed()) return 'returning';
@@ -39,7 +39,7 @@ export default function RootLayout() {
   if (startup === 'checking') return null;
   if (startup === 'first' || startup === 'update') {
     return <DeferMotionPreference.Provider value>
-      <PrivacyNoticeSheet visible startup={startup} onConfirmed={() => setStartup('accepted')} />
+      <PrivacyNoticeSheet visible startup={startup} onConfirmed={() => setStartup(startup === 'update' ? 'updated' : 'accepted')} />
     </DeferMotionPreference.Provider>;
   }
 
@@ -52,6 +52,6 @@ export default function RootLayout() {
     setStartup('first');
   };
   return <PrivacyResetContext.Provider value={resetConsent}>
-    <AppShell reportLaunch={startup === 'returning'} skipSplash={skipSplash} />
+    <AppShell privacyUpdated={startup === 'updated'} reportLaunch={startup === 'returning'} skipSplash={skipSplash} />
   </PrivacyResetContext.Provider>;
 }

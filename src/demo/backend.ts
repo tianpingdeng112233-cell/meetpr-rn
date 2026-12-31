@@ -1,6 +1,7 @@
+import { BUILD_TRACK } from '@/config/build-track';
 import { latestUpdate } from '@/features/update-notes/catalog';
 import { memoryStorage } from './memory-storage';
-import { isDaySkipDemo, isUpdateNotesDemo } from './mode';
+import { isDaySkipDemo, isPhoneBindDemo, isUpdateNotesDemo } from './mode';
 import { createUUID } from '@/analytics/uuid';
 import { seedDemoVideos, demoVideoUrl, demoVideos, resetDemoUploads, uploadRoute } from './uploads';
 import { BodyWeightRecordSchema } from '@/api/domains/body-weights';
@@ -24,6 +25,7 @@ let serial = 100000;
 function seed(today: string) {
   const data = buildDemoSeed(today, { coachedHistoryDemo: true });
   const { notice, user, plan, binding } = data;
+  if (BUILD_TRACK === 'china' && isPhoneBindDemo()) user.name = null;
   if (!isUpdateNotesDemo()) intros.add('student_update_' + latestUpdate);
   if (data.coachedHistory) {
     seedDemoVideos(data.logs);
@@ -110,7 +112,11 @@ export async function demoResponse(path: string, options: ApiRequestOptions<unkn
   const current = plans.length > 1 && (nextRecorded || state.plan.days.every(day => day.completed_at || day.skip?.status === 'approved')) ? state.upcoming : state.plan;
   let status = 200;
   let payload: unknown;
-  if (method === 'POST' && ['/auth/email/login', '/auth/email/register', '/auth/login', '/auth/register', '/auth/refresh'].includes(route)) {
+  const phoneResult = BUILD_TRACK === 'china' ? phoneRoute(route, method, options.body) : undefined;
+  if (phoneResult) {
+    status = phoneResult.status;
+    payload = phoneResult.payload;
+  } else if (method === 'POST' && ['/auth/email/login', '/auth/email/register', '/auth/login', '/auth/refresh'].includes(route)) {
     payload = { user: state.user, access_token: 'demo-access', refresh_token: 'demo-refresh' };
   } else if ((method === 'PATCH' && route === '/me/timezone') ||
     (method === 'PUT' && route === '/me/password') || (method === 'DELETE' && route === '/me') ||
@@ -350,4 +356,47 @@ export async function demoResponse(path: string, options: ApiRequestOptions<unkn
   }
   const text = status === 204 ? '' : JSON.stringify(payload);
   return { status, ok: status >= 200 && status < 300, text: async () => text };
+}
+
+// One in-memory student fixture. Never retain the submitted password or OTP.
+function phoneRoute(route: string, method: string, input: unknown): { status: number; payload?: unknown } | undefined {
+  const user = state.user;
+  if (method === 'GET' && route === '/app/config') return { status: 200, payload: { studentPhoneAuth: true } };
+  if (method === 'GET' && route === '/me') return { status: 200, payload: { user } };
+  if (method === 'POST' && route === '/auth/email/register/code') return { status: 204 };
+  if (method === 'POST' && route === '/me/password') {
+    user.hasPassword = true;
+    return { status: 204 };
+  }
+  if (!route.startsWith('/auth/student/') && route !== '/auth/login' && !route.startsWith('/me/phone')) return;
+  const body = z.object({
+    phone: z.string().optional(), purpose: z.string().optional(), code: z.string().optional(),
+    currentCode: z.string().optional(), password: z.string().optional(),
+  }).parse(input);
+  const { phone, purpose, code } = body;
+  const error = (status: number, reason: string) => ({ status, payload: { error: reason } });
+  const session = { user, access_token: 'demo-access', refresh_token: 'demo-refresh' };
+  if (purpose === 'current') return { status: 204 };
+  if (!phone) return error(422, 'VALIDATION_ERROR');
+  const signup = purpose === 'register' || route === '/auth/student/register';
+  const link = route.startsWith('/me/phone');
+  if ((link || signup) && (phone === '+8613800138002' || phone === user.phone)) return error(409, 'STUDENT_PHONE_TAKEN');
+  if (!link && !signup && phone === '+8613800138001' && phone !== user.phone) return error(404, 'STUDENT_NOT_FOUND');
+  if (route.endsWith('/sms')) return { status: 204 };
+  if (route !== '/auth/login' && !/^\d{6}$/.test(code ?? '')) return error(422, 'INVALID_OTP');
+  if (link) {
+    if (method === 'PUT' && user.hasPassword === false && !/^\d{6}$/.test(body.currentCode ?? '')) return error(422, 'INVALID_CURRENT_OTP');
+    if (method === 'PUT' && user.hasPassword !== false && !body.password) return error(403, 'PASSWORD_MISMATCH');
+    user.phone = phone;
+    return { status: 200, payload: { phone } };
+  }
+  if (route === '/auth/student/reset-password') {
+    user.phone = phone;
+    user.hasPassword = true;
+    return { status: 204 };
+  }
+  if (signup || route === '/auth/student/sms-login' || route === '/auth/login') {
+    if (signup || phone !== user.phone) Object.assign(user, { name: null, email: null, phone, hasPassword: !signup });
+    return { status: signup ? 201 : 200, payload: session };
+  }
 }

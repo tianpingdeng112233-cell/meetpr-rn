@@ -1,3 +1,5 @@
+import { PhoneDialog } from '@/features/account/PhoneDialog';
+import { useTrainingPhonePrompt } from '@/features/update-notes/use-update-notes';
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Modal, Pressable, RefreshControl, ScrollView, useWindowDimensions, View } from 'react-native';
@@ -60,6 +62,7 @@ export function trainingDays(list: Workout[], catalog: State['catalog'], days: S
 }
 
 type Props = {
+  focused?: boolean;
   notify: (notice: Notice) => void;
   tab: Tab;
   setTab: (tab: Tab) => void;
@@ -159,7 +162,7 @@ function weekLabel(name: string) {
   return getLocale() === 'en' ? name.trim().split(/\s+/, 1)[0] : Array.from(name).slice(0, 4).join('');
 }
 
-export function Shell({ reopen, notify, tab, setTab, begin, resume, openPicker }: Props) {
+export function Shell({ focused, reopen, notify, tab, setTab, begin, resume, openPicker }: Props) {
   const { state: s, store } = useSelf();
   const { catalog, active: w } = s;
   const router = useRouter();
@@ -185,12 +188,14 @@ export function Shell({ reopen, notify, tab, setTab, begin, resume, openPicker }
     [list, monday, today],
   );
   const [trend, setTrend] = useState(false);
+  const phone = useTrainingPhonePrompt(!!focused && tab === 'home' && !month && !trend && !selected && !w?.rest);
   const openTrend = () => setTrend(true);
   const showHistory = setSelected;
   const detail = selected ? list.filter(w => w.workout_date === selected).reverse() : [];
   if (selected && !detail.length) setSelected(undefined);
   return (
     <>
+      {phone && <PhoneDialog close={phone.close} />}
       {month && (
         <Modal onRequestClose={() => setMonth(undefined)}>
           <Stats

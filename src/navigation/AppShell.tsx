@@ -1,4 +1,5 @@
-import { useUpdateCheck } from '@/features/update-notes/use-update-notes';
+import { PhoneConfigProvider } from '@/features/auth/PhoneConfig';
+import { updateLaunch, useUpdateCheck } from '@/features/update-notes/use-update-notes';
 import { SelfSession } from '@/features/self-train/Session';
 import { bindKeys } from '@/api/domains/bind';
 import { loadTrainingBinding } from '@/features/onboarding/offline-binding';
@@ -30,7 +31,7 @@ import { IBMPlexMono_500Medium } from '@expo-google-fonts/ibm-plex-mono/500Mediu
 import { IBMPlexMono_600SemiBold } from '@expo-google-fonts/ibm-plex-mono/600SemiBold';
 import { IBMPlexMono_700Bold } from '@expo-google-fonts/ibm-plex-mono/700Bold';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState, type PropsWithChildren } from 'react';
+import { useEffect, useLayoutEffect, useState, type PropsWithChildren } from 'react';
 import { AppState } from 'react-native';
 
 import { t } from '@/i18n';
@@ -235,7 +236,7 @@ function PermissionNotices() {
   return userId ? <PermissionNoticeHost key={userId} /> : null;
 }
 
-type LaunchProps = { reportLaunch: boolean; skipSplash: boolean };
+type LaunchProps = { privacyUpdated?: boolean; reportLaunch: boolean; skipSplash: boolean };
 
 function ThemedRoot({ reportLaunch, skipSplash }: LaunchProps) {
   const { colors, scheme } = useTheme();
@@ -325,6 +326,18 @@ function ThemedRoot({ reportLaunch, skipSplash }: LaunchProps) {
 let gallerySweepStarted = false;
 
 export default function AppShell(props: LaunchProps) {
+  useLayoutEffect(() => {
+    if (BUILD_TRACK !== 'china') return;
+    if (props.privacyUpdated) {
+      updateLaunch.used = true;
+      updateLaunch.suppressPlan = true;
+    }
+    const subscription = AppState.addEventListener('change', state => {
+      const user = useSessionStore.getState().user;
+      if (state === 'background' && user) updateLaunch.deferredPhone.add(user);
+    });
+    return () => subscription.remove();
+  }, [props.privacyUpdated]);
   useEffect(() => {
     // The CN native module can exist before consent. Sweep once after the gate opens.
     if (BUILD_TRACK === 'china' && !isDemoMode() && !gallerySweepStarted) {
@@ -339,5 +352,5 @@ export default function AppShell(props: LaunchProps) {
   }, [loaded, error]);
   // A failed font load falls back to the platform font instead of stranding startup.
   if (!loaded && !error) return null;
-  return <ThemeProvider><MinimumVersionGate><ThemedRoot {...props} /></MinimumVersionGate></ThemeProvider>;
+  return <ThemeProvider><PhoneConfigProvider><MinimumVersionGate><ThemedRoot {...props} /></MinimumVersionGate></PhoneConfigProvider></ThemeProvider>;
 }
