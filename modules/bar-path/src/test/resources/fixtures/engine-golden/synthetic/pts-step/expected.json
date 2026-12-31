@@ -1,0 +1,1 @@
+{"error":{"code":"NO_REPS"},"tolerances":{"boundarySeconds":0.0200,"centerPx":0.500,"exact":["count","doubts","confidenceReasons","confidence","error.code"],"meanMps":0.0050,"rimRadiusPct":0.50,"travelCM":0.30,"velocityLossPercentagePoints":0.50}}
