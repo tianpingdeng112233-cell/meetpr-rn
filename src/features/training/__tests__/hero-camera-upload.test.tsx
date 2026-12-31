@@ -1,16 +1,21 @@
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import type { PlanDetail } from '@/api/domains/plans';
-import type { SetLog } from '@/api/domains/sets';
+import { setKeys, type SetLog } from '@/api/domains/sets';
 import { authenticatedRequest, useSessionStore } from '@/api/session';
+import { planLogRange } from '@/domain/plan/sequence';
 import { setLocaleOverride, t } from '@/i18n';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { Alert } from 'react-native';
+import { Alert, Modal } from 'react-native';
+import * as track from '@/config/build-track';
+import { STORAGE_KEYS } from '../constants';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { accountSetSync } from '../set-sync/runtime';
 import { SetEntrySheet } from '../SetEntrySheet';
 import { TodayWorkoutView } from '../TodayWorkoutView';
-import { CameraRecorder } from '../video-upload/CameraRecorder';
+import { CameraRecorder, resetLensCacheForTests } from '../video-upload/CameraRecorder';
+import { VideoAttachmentControls } from '../video-upload/VideoAttachmentControls';
 import { VIDEO_UPLOAD_CONSENT_KEY } from '../video-upload/model';
 import { deleteLocalVideo } from '../video-upload/native';
 import { resetVideoUploadStoreForTests, useVideoUploadStore } from '../video-upload/store';
@@ -25,6 +30,11 @@ jest.mock('@/api/session', () => ({
 }));
 jest.mock('expo-notifications', () => ({ setNotificationHandler: jest.fn() }));
 jest.mock('expo-media-library', () => ({}));
+jest.mock('expo-image-picker', () => ({
+  launchImageLibraryAsync: async () => ({ canceled: false, assets: [
+    { uri: 'file:///cache/ImagePicker/first.mp4', type: 'video', width: 720, height: 1280, duration: 8000 },
+  ] }),
+}));
 jest.mock('react-native-compressor', () => ({}));
 jest.mock('react-native-video', () => 'Video');
 jest.mock('expo-camera', () => ({
@@ -103,22 +113,41 @@ beforeEach(() => {
     }
     if (path === '/uploads/initiate') return { attachment_id: '90000000-0000-4000-8000-000000000000', upload_id: 'upload', part_urls: [{ part_number: 1, url: 'https://upload.test/1' }] } as never;
     if (path.startsWith('/uploads/') && path.endsWith('/complete')) return { id: '90000000-0000-4000-8000-000000000000' } as never;
-    if (path.includes('/sets')) return { logs: storedLogs } as never;
+    if (path.includes('/sets')) return { logs: [...storedLogs] } as never;
     if (path === '/bind-requests/mine') return { bind_request: null } as never;
     if (path.includes('/readiness')) return { checkin: null } as never;
     throw new Error(`Unexpected request: ${path}`);
   });
 });
 
-const mount = async () => {
+const waitForWorkout = async (ready: () => boolean) => {
+  const deadline = Date.now() + 2000;
+  while (!ready() && Date.now() < deadline) {
+    await act(async () => { await new Promise<void>(resolve => setImmediate(resolve)); });
+  }
+  expect(ready()).toBe(true);
+};
+
+const cameraButton = () => renderer.root.findAll(node =>
+  node.props.accessibilityLabel === t('student.videoAttachmentV3Controls.copy001') && node.props.onPress && !node.props.disabled)[0];
+
+const mount = async (week = 1) => {
   await act(async () => { renderer = create(<QueryClientProvider client={client}><SafeAreaProvider initialMetrics={{ frame: { x: 0, y: 0, width: 400, height: 800 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } }}><TodayWorkoutView /></SafeAreaProvider></QueryClientProvider>); });
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+  if (week === 2) {
+    const next = () => renderer.root.findAll(node => node.props.accessibilityLabel === 'Next week' && node.props.onPress && !node.props.disabled)[0];
+    await waitForWorkout(() => !!next());
+    await act(async () => next().props.onPress());
+  }
+  const header = () => renderer.root.findAll(node =>
+    node.props.testID === `all-day-exercise-${plan.days[0].exercises[0].id}` && node.props.onPress)[0];
+  await waitForWorkout(() => !!header());
+  if (!header().props.accessibilityState.expanded) await act(async () => header().props.onPress());
+  await waitForWorkout(() => !!cameraButton());
 };
 afterEach(async () => {
   act(() => renderer?.unmount());
   client.clear();
   resetVideoUploadStoreForTests();
-  jest.useRealTimers();
   useSessionStore.setState({ user: null });
   setLocaleOverride(null);
   jest.restoreAllMocks();
@@ -129,11 +158,8 @@ const record = () => useVideoUploadStore.getState().records[`${studentId}:${plan
 
 const openCamera = async (week = 1) => {
   await AsyncStorage.setItem(VIDEO_UPLOAD_CONSENT_KEY, 'true');
-  await mount();
-  if (week === 2) await act(async () => renderer.root.findAll(node => node.props.accessibilityLabel === 'Next week' && node.props.onPress)[0].props.onPress());
-  const header = renderer.root.findAll(node => node.props.testID === `all-day-exercise-${plan.days[0].exercises[0].id}` && node.props.onPress)[0];
-  if (!header.props.accessibilityState.expanded) await act(async () => header.props.onPress());
-  await act(async () => renderer.root.findAll(node => node.props.accessibilityLabel === t('student.videoAttachmentV3Controls.copy001') && node.props.onPress)[0].props.onPress());
+  await mount(week);
+  await act(async () => cameraButton().props.onPress());
   expect(renderer.root.findAllByType(CameraRecorder)).toHaveLength(1);
 };
 
@@ -151,4 +177,105 @@ test.each<['weight' | 'free_weight', number]>([['weight', 1], ['free_weight', 1]
   expect(writes).toBe(1);
   expect(storedLogs[0]).toMatchObject({ weight_kg: mode === 'weight' ? '80' : null, reps: 5, rpe: null });
   expect(deleteLocalVideo).not.toHaveBeenCalledWith('file:///documents/captured.mp4');
+});
+
+const initiations = () => jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path === '/uploads/initiate');
+
+async function withBlockedE1RM(start: () => Promise<void>, beforeRelease: () => void) {
+  const { queue } = accountSetSync(studentId);
+  const stableSetId = plan.days[0].exercises[0].sets[0].id;
+  const receipt = () => queue.snapshot().confirmed[stableSetId];
+  let confirmedId: string | undefined;
+  const unsubscribe = queue.subscribe(() => {
+    confirmedId = receipt()?.log.id ?? confirmedId;
+  });
+  const write = jest.mocked(AsyncStorage.setItem).getMockImplementation()!;
+  let writing = false;
+  let release!: () => void;
+  const localSave = new Promise<void>(resolve => { release = resolve; });
+  jest.mocked(AsyncStorage.setItem).mockImplementation(async (key, value) => {
+    if (key === STORAGE_KEYS.e1rm) {
+      writing = true;
+      await localSave;
+    }
+    return write(key, value);
+  });
+  try {
+    await start();
+    await waitForWorkout(() => writing && !!confirmedId);
+    expect(writing).toBe(true);
+    expect(writes).toBe(1);
+    expect(confirmedId).toBe(storedLogs[0].id);
+    await waitForWorkout(() => !receipt());
+    const range = setKeys.range(studentId, { ...planLogRange(plan), scope: 'all' });
+    expect(client.getQueryData(range)).toMatchObject({ logs: [{ id: confirmedId }] });
+    expect(receipt()).toBeUndefined();
+    expect(initiations()).toHaveLength(0);
+    beforeRelease();
+  } finally {
+    unsubscribe();
+    jest.mocked(AsyncStorage.setItem).mockImplementation(write);
+    await act(async () => { release(); });
+  }
+}
+
+test.each((['china', 'global'] as const).flatMap(build =>
+  ['Photos', 'camera', 'close then Photos'].map(flow => ({ build, flow })),
+))('$build first upload via $flow starts when the set refresh finishes before local e1RM', async ({ build, flow }) => {
+  jest.replaceProperty(track, 'BUILD_TRACK', build);
+  resetLensCacheForTests();
+  const media = {
+    getCameraIdAsync: jest.fn(async () => '0'), cameraFrameRate: async () => null,
+    trimInfo: async () => ({ durationMs: 8000, videoTrackCount: 1 }), thumbnails: async () => [],
+    addListener: () => ({ remove() {} }), stripVideoLocation: async () => false,
+    trim: async () => ({ uri: 'file:///cache/export.mp4', durationMs: 8000 }),
+  };
+  let finishProbe!: (id: string) => void;
+  if (build === 'china' && flow === 'close then Photos') {
+    media.getCameraIdAsync.mockImplementationOnce(() => new Promise(resolve => { finishProbe = resolve; }));
+  }
+  jest.spyOn(jest.requireMock<typeof import('expo-modules-core')>('expo-modules-core'), 'requireNativeModule').mockReturnValue(media);
+  await openCamera();
+  if (build === 'china') expect(media.getCameraIdAsync).toHaveBeenCalledWith('back');
+  else expect(media.getCameraIdAsync).not.toHaveBeenCalled();
+  const camera = () => renderer.root.findByType(CameraRecorder);
+  const press = async (label: string) => {
+    await act(async () => renderer.root.findAll(n => n.props.accessibilityLabel === label && n.props.onPress)[0].props.onPress());
+  };
+  if (flow === 'close then Photos') {
+    await act(async () => camera().findByType(Modal).props.onRequestClose());
+    if (build === 'china') await act(async () => { finishProbe('0'); });
+    expect(renderer.root.findAllByType(CameraRecorder)).toHaveLength(0);
+    expect(writes).toBe(0);
+    expect(record()).toBeUndefined();
+    await press(t('student.videoAttachmentV3Controls.copy001'));
+  }
+  await withBlockedE1RM(async () => {
+    if (flow === 'camera') {
+      await act(async () => camera().props.onUse('file:///cache/captured.mp4'));
+    } else {
+      await press(t('student.videoAttachmentV3Controls.copy002'));
+      await press(t('student.allDay.upload'));
+    }
+  }, () => {
+    expect(record()?.status).toBe('pending');
+  });
+  expect(initiations()).toHaveLength(1);
+  expect(record()).toMatchObject({ status: 'uploaded', setLogId: storedLogs[0].id });
+  expect(writes).toBe(1);
+});
+
+test('ensureSetLog rejects an account switch after confirmation while local e1RM is still saving', async () => {
+  await mount();
+  const { ensureSetLog } = renderer.root.findByType(VideoAttachmentControls).props;
+  let result!: Promise<string>;
+  await withBlockedE1RM(async () => {
+    await act(async () => {
+      result = ensureSetLog();
+      void result.catch(() => {}); // The release act can flush the rejection before we assert it.
+    });
+  }, () => {
+    act(() => useSessionStore.setState({ user: { ...useSessionStore.getState().user!, id: '10000000-0000-4000-8000-000000000001' } }));
+  });
+  await expect(result).rejects.toThrow('Set sync stopped');
 });

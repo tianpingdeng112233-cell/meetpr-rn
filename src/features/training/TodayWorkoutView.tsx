@@ -1108,10 +1108,13 @@ export function TodayWorkoutView() {
     failed: boolean;
     completed?: boolean;
     attachmentOnly?: boolean;
+    forVideo?: boolean;
     accessory?: { request: SetLogUpsertRequest; mode: 'single' | 'all' };
     quickLogDate?: string;
     originalWeightText?: string;
   }) => {
+    let videoLogId: Promise<string> | undefined;
+    const videoWait = input.forVideo ? new AbortController() : undefined;
     const operation = async () => {
       // Individual edits already queued on a finished day keep the rows from their tap.
       const currentDrafts = input.accessory && !leftFinishedDay() ? accessoryDraftsRef.current : liveDrafts;
@@ -1204,6 +1207,12 @@ export function TodayWorkoutView() {
           stableSetId: draft.stableSetId, dayId: draft.exercise.plan_day_id, exerciseId: draft.exercise.exercise_id, loggedDate: logDate,
           request: { ...request, logged_date: logDate },
         });
+        // A refresh can retire the receipt while e1RM is still saving. Subscribe
+        // as soon as this write is queued, but never block the edit queue on network.
+        if (videoWait) {
+          videoLogId = setSyncQueue.waitForSet(draft.stableSetId, videoWait.signal);
+          void videoLogId.catch(() => {}); // Logout can reject before the local save settles.
+        }
         if (!input.attachmentOnly && hasNewSetResult(draft.status, nextStatus)) planNotice.trained();
         const rowsNow = leftFinishedDay() ? currentDrafts : accessoryDraftsRef.current;
         const nextDrafts = (finished ? rowsNow : currentDrafts).map((candidate) =>
@@ -1325,6 +1334,7 @@ export function TodayWorkoutView() {
           row.stableSetId !== draft.stableSetId && (needsSetResult(row) || (editable && isUnrecordedExtra(row))));
         return { id: response.id, hasPendingPrescribedSets, finishedExercise };
       } catch (error) {
+        videoWait?.abort();
         if (!input.attachmentOnly && !input.quickLogDate) coachAlert(t('student.setEntrySheet.copy010'), saveErrorCopy(error), [
           { text: t('student.restTimerExplanationView.copy005') },
         ]);
@@ -1336,12 +1346,12 @@ export function TodayWorkoutView() {
     const saved = saveQueue.current.enqueue(operation).finally(() => {
       if (--savingSets.current === 0) setSaving(false);
     });
-    return input.attachmentOnly ? saved.then(async result => result && {
-      ...result, id: await setSyncQueue.waitForSet(input.stableSetId),
+    return input.attachmentOnly || input.forVideo ? saved.then(async result => result && {
+      ...result, id: await (videoLogId ?? setSyncQueue.waitForSet(input.stableSetId)),
     }) : saved;
   };
 
-  const saveRow = async (row: WorkoutSetDraft, request = allDayLogRequest(row)) => {
+  const saveRow = async (row: WorkoutSetDraft, request = allDayLogRequest(row), purpose?: 'video') => {
     if (row.kind === 'warmup' && !row.weightText.trim()) {
       accessoryDraftsRef.current = accessoryDraftsRef.current.map(item => item.stableSetId === row.stableSetId ? row : item);
       setDraftOverrides(current => ({ ...current, [row.stableSetId]: row }));
@@ -1352,7 +1362,7 @@ export function TodayWorkoutView() {
     if (next.weightText !== row.weightText) request = { ...request, weight_kg: null };
     const result = await commit({ stableSetId: row.stableSetId, weightText: next.weightText, repsText: row.repsText,
       rpeText: row.rpeText, effortKind: row.effortKind, failed: Boolean(request.failed), completed: request.completed,
-      originalWeightText: next.originalWeightText, accessory: { request, mode: 'all' } });
+      originalWeightText: next.originalWeightText, accessory: { request, mode: 'all' }, forVideo: purpose === 'video' });
     if (!result?.id) throw new Error('Set unavailable');
     return result;
   };
@@ -1618,8 +1628,9 @@ export function TodayWorkoutView() {
         : savedLogId(accessoryDraftsRef.current.find(item => item.stableSetId === row.stableSetId));
       if (synced) return synced;
     }
-    await saveRow(row);
-    return setSyncQueue.waitForSet(row.stableSetId);
+    const { id } = await saveRow(row, undefined, 'video');
+    if (useSessionStore.getState().user?.id !== studentId) throw new Error('Set sync stopped');
+    return id;
   };
   const latestReplayPlan = () => replay && refreshedPlan?.id === replay.plan.id
     ? queryClient.getQueryData<PlanDetail>(planKeys.detail(replay.plan.id)) ?? refreshedPlan : undefined;
