@@ -61,9 +61,10 @@ export function TabBar({ state, descriptors, navigation, insets, icons, selected
         style={({ pressed }) => [{ flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', gap: 4 }, pressed && { transform: [{ scale: 0.9 }] }]}>
         <View style={{ width: variant === 'student' ? 20 : 24, height: variant === 'student' ? 20 : 24 }}>
           <TabIcon name={icon} color={color} size={variant === 'student' ? 20 : 24} />
-          {showBadge ? <View style={{ position: 'absolute', right: -10, top: -6, minWidth: badgeDot ? 7 : 16, minHeight: badgeDot ? 7 : 16, paddingHorizontal: badgeDot ? 0 : 3, borderRadius: radius.pill, borderWidth: variant === 'student' ? 1 : 0, borderColor: colors.surfaceCard, backgroundColor: badgeColor ?? colors.dangerFill, alignItems: 'center', justifyContent: 'center' }}>
-            {!badgeDot ? <Text style={{ ...font.mono(variant === 'student' ? 10 : 9, 'bold'), color: variant === 'student' ? colors.ctaTopHighlight : colors.inkOnCTAFill }}>{typeof badge === 'number' && badge > 99 ? '99+' : badge}</Text> : null}
-          </View> : null}
+          {/* An absolute child is measured against the 20-wide icon, which wrapped two-digit counts. */}
+          {showBadge ? <View pointerEvents="none" style={{ position: 'absolute', left: (variant === 'student' ? 30 : 34) - (badgeDot ? 7 : 16), top: -6, width: 80, alignItems: 'flex-start' }}><View style={{ minWidth: badgeDot ? 7 : 16, minHeight: badgeDot ? 7 : 16, paddingHorizontal: badgeDot ? 0 : 3, borderRadius: radius.pill, borderWidth: variant === 'student' ? 1 : 0, borderColor: colors.surfaceCard, backgroundColor: badgeColor ?? colors.dangerFill, alignItems: 'center', justifyContent: 'center' }}>
+            {!badgeDot ? <Text numberOfLines={1} style={{ ...font.mono(variant === 'student' ? 10 : 9, 'bold'), color: variant === 'student' ? colors.ctaTopHighlight : colors.inkOnCTAFill }}>{typeof badge === 'number' && badge > 99 ? '99+' : badge}</Text> : null}
+          </View></View> : null}
         </View>
         <Text style={{ ...font.body(11, variant === 'student' && selected ? 'semibold' : 'regular'), color }}>{title}</Text>
       </Pressable>;
