@@ -2,7 +2,7 @@ import { useContext, useEffect, useLayoutEffect, useState } from 'react';
 import { isDemoMode, isPhoneBindDemo } from '@/demo/mode';
 import { usePhoneConfig } from '@/features/auth/PhoneConfig';
 import { StartupOverlayContext } from '@/navigation/startup-overlay';
-import { AppState, Keyboard } from 'react-native';
+import { Keyboard } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
 import { isStudentRole } from '@/api/auth';
 import { useSessionStore } from '@/api/session';
@@ -11,7 +11,7 @@ import { updateNotes, type UpdatePage } from './catalog';
 import { hasPriorTraining } from './history';
 import { UpdateCheck } from './receipts';
 import { chooseLaunchPrompt, selectPages } from './selection';
-import { updateLaunch } from './launch';
+import { updateLaunch, useLaunchFlags } from './launch';
 
 export { updateLaunch };
 const checks = new WeakMap<object, UpdateCheck>();
@@ -90,11 +90,12 @@ function useLaunchChoice(idle: boolean, planVisible: boolean, checked: boolean, 
   const login = useSessionStore(s => s.user);
   const account = useSessionStore(s => s.account);
   const registered = useSessionStore(s => s.justRegistered);
+  const { used, restIntroShown, phoneDeferred, background } = useLaunchFlags(login);
   const [opened, setOpened] = useState<typeof login>(null);
   const needsPhone = !!login && isStudentRole(login.role) && account?.id === login.id && account.phone === null &&
-    enabled && settled && !offline && !registered && !updateLaunch.restIntroShown && !updateLaunch.deferredPhone.has(login) &&
-    (!isDemoMode() || isPhoneBindDemo()) && AppState.currentState !== 'background';
-  const choice = chooseLaunchPrompt({ used: updateLaunch.used, idle, planVisible, checked, updates, needsPhone });
+    enabled && settled && !offline && !registered && !restIntroShown && !phoneDeferred &&
+    (!isDemoMode() || isPhoneBindDemo()) && !background;
+  const choice = chooseLaunchPrompt({ used, idle, planVisible, checked, updates, needsPhone });
   if (opened && opened !== login) setOpened(null);
   if (!opened && choice === 'phone') setOpened(login);
   useLayoutEffect(() => {
