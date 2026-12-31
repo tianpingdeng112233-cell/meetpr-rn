@@ -32,7 +32,7 @@ import { RestTimer, type RestTimerHandle } from '../RestTimer';
 import { TodayWorkoutView } from '../TodayWorkoutView';
 import { planKeys, plansRepository, type PlanDetail } from '@/api/domains/plans';
 import { setLocaleOverride, t } from '@/i18n';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { notifyManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFocusEffect } from 'expo-router';
 import { AccessibilityInfo, Alert, Animated, AppState, Keyboard, Modal, ScrollView, Text, View } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -42,6 +42,9 @@ import { updateLaunch } from '@/features/update-notes/use-update-notes';
 import { VideoAttachmentControls } from '../video-upload/VideoAttachmentControls';
 import { BodyWeightSheet } from '@/features/history/BodyWeightSheet';
 import { writeDailyWeight } from '@/features/settings/daily-weight';
+import * as nativeVideo from '../video-upload/native';
+import * as trimNative from '../video-upload/trim-native';
+import { VideoTrimView } from '../video-upload/VideoTrimView';
 import { CameraRecorder } from '../video-upload/CameraRecorder';
 import { Toast, dismissToast } from '@/design/Toast';
 import { NumberPad } from '@/design/NumberPad';
@@ -105,7 +108,7 @@ beforeEach(() => {
   useSessionStore.setState({ user: { id: studentId, phone: '', role: 'coached_student', created_at: plan.created_at } });
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
   jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
-    if (path.endsWith('/plan-handoff')) return { current_plan_id: currentPlanID, plans: [servedPlan, upcoming].map((p, i) => ({ ...p, total_training_days: 1, completed_training_days: p.days.filter(d => d.completed_at).length, handoff_status: p.id === currentPlanID ? 'current' : i ? 'upcoming' : 'past' })) } as never;
+    if (path.endsWith('/plan-handoff')) return { current_plan_id: currentPlanID, plans: [servedPlan, upcoming].map((p, i) => ({ ...p, ...trainingCounts(p), handoff_status: p.id === currentPlanID ? 'current' : i ? 'upcoming' : 'past' })) } as never;
     if (path === `/plans/${upcoming.id}`) return upcoming as never;
     if (path.endsWith('/plans?include_all=true')) return { plans: [servedPlan, upcoming] } as never;
     if (path === '/coach/students') return { students: [{ id: studentId, name: 'Student', displayName: 'Student', display_name: 'Student', status: 'active' }] } as never;
@@ -1048,6 +1051,11 @@ test('132 a deep-linked workout reflects the entire saved plan and loss of a dat
   expect(renderer.root.findAll(node => node.props.accessibilityLabel?.startsWith('W1D2, Fri')).length).toBeGreaterThan(0);
 });
 
+function trainingCounts(p: PlanDetail) {
+  const days = p.days.filter(d => d.skip?.status !== 'approved');
+  return { total_training_days: days.length, completed_training_days: days.filter(d => d.completed_at).length };
+}
+
 function noticeFixture(id: string) {
   const coach = '20000000-0000-4000-8000-000000000000';
   const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
@@ -1061,7 +1069,7 @@ function noticeFixture(id: string) {
   jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
     if (path === '/bind-requests/mine') return { bind_request: { ...fixture.binding } } as never;
     if (path === '/me/intros') return { seen: [] } as never;
-    if (path === '/me/intros/student_update_1') return undefined as never;
+    if (path === '/me/intros/student_update_1' || path === '/me/intros/student_update_2') return undefined as never;
     if (path.startsWith('/self-train/workouts?')) return { workouts: [], has_more: false, next: 0 } as never;
     if (path.includes('/sets?')) return { logs: fixture.history } as never;
     if (path === '/plans/' + upcoming.id) return fixture.upcoming as never;
@@ -1069,8 +1077,9 @@ function noticeFixture(id: string) {
       if (fixture.offline) throw new Error('offline');
       if (fixture.empty) return { current_plan_id: null, plans: [] } as never;
       const plans = fixture.next ? [servedPlan, fixture.upcoming] : [servedPlan];
-      return { current_plan_id: plan.id, plans: plans.map((p, i) => ({ ...p, total_training_days: p.days.length,
-        completed_training_days: p.days.filter(d => d.completed_at).length, handoff_status: i ? 'upcoming' : 'current' })) } as never;
+      const current = plans.find(p => p.days.some(d => !d.completed_at && d.skip?.status !== 'approved')) ?? plans.at(-1)!;
+      return { current_plan_id: current.id, plans: plans.map((p, i) => ({ ...p, ...trainingCounts(p),
+        handoff_status: p === current ? 'current' : i && trainingCounts(p).total_training_days > trainingCounts(p).completed_training_days ? 'upcoming' : 'past' })) } as never;
     }
     return original(path, options);
   });
@@ -2170,10 +2179,10 @@ test('144 today’s records alone skip the update', async () => {
   const key = 'training.update-notes.v1.' + studentId;
   const title = 'What’s new';
   const deadline = jest.getRealSystemTime() + 2000;
-  while (!copy().includes(title) && await AsyncStorage.getItem(key) !== '1' && jest.getRealSystemTime() < deadline) {
+  while (!copy().includes(title) && await AsyncStorage.getItem(key) !== '2' && jest.getRealSystemTime() < deadline) {
     await act(async () => { await new Promise(resolve => setImmediate(resolve)); });
   }
-  expect([copy().includes(title), await AsyncStorage.getItem(key)]).toEqual([false, '1']);
+  expect([copy().includes(title), await AsyncStorage.getItem(key)]).toEqual([false, '2']);
 });
 
 test('fix1 video recovery during receipt storage waits for the disk id', async () => {
@@ -2200,4 +2209,693 @@ test('fix1 video recovery during receipt storage waits for the disk id', async (
   release();
   const id = '90000000-0000-4000-8000-000000000000';
   expect(await recovery).toEqual([id, id]);
+});
+
+const skipReceipt = {
+  id: '80000000-0000-4000-8000-000000000000',
+  reason: 'Away',
+  status: 'pending' as const,
+  requested_at: plan.created_at,
+  decided_at: null,
+};
+
+test('147 snapshot preserves the skip gate and approval and accepts old or unknown days', async () => {
+  const approved = { ...skipReceipt, status: 'approved' as const, decided_at: plan.updated_at };
+  const detail = { ...plan, day_skip_enabled: true, days: [{ ...plan.days[0], skip: approved }] };
+  await saveWorkoutSnapshot(studentId, detail);
+  expect((await readWorkoutSnapshot(studentId))?.plan).toMatchObject({ day_skip_enabled: true, days: [{ skip: approved }] });
+  await saveWorkoutSnapshot(studentId, plan);
+  expect((await readWorkoutSnapshot(studentId))?.plan).toMatchObject(plan);
+  await saveWorkoutSnapshot(studentId, { ...plan, days: [{ ...plan.days[0], skip: { ...approved, status: 'future' as never } }] });
+  expect((await readWorkoutSnapshot(studentId))?.plan.days[0]).toMatchObject({ id: plan.days[0].id, skip: null });
+});
+
+const skipPath = '/plans/days/' + plan.days[0].id + '/skip-request';
+const skipButton = (label: string) => renderer.root.findAll((n) => n.props.onPress && n.props.accessibilityLabel === label)[0];
+
+function skipFixture() {
+  const data = noticeFixture('skip');
+  servedPlan = { ...servedPlan, day_skip_enabled: true, published_at: null };
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  const transport = { error: null as Error | null };
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path !== skipPath) return original(path, options);
+    if (transport.error) throw transport.error;
+    const skip = options?.method === 'DELETE' ? null : skipReceipt;
+    servedPlan = { ...servedPlan, days: servedPlan.days.map((day) => (day.id === plan.days[0].id ? { ...day, skip } : day)) };
+    return (skip ? { skip } : undefined) as never;
+  });
+  return { data, transport };
+}
+
+test('147 request, withdraw, decline, reapply and restore after approval with gate off', async () => {
+  skipFixture();
+  await mountCalendarPlan();
+  expect(copy()).toContain('Skip this day');
+  await press('Skip this day');
+  const reason = skipInput;
+  await act(async () => reason().props.onChangeText('  \n '));
+  expect(skipButton('Send to coach').props.disabled).toBe(true);
+  await act(async () => reason().props.onChangeText('🏋'.repeat(201)));
+  expect(reason().props.value).toBe('🏋'.repeat(200));
+  await act(async () => renderer.root.findByType(Modal).props.onRequestClose());
+  await act(async () => renderer.root.findByProps({ testID: 'skip-backdrop' }).props.onPress());
+  await press('Send to coach');
+  await waitForCalendarView(() => !!skipButton('Withdraw'));
+  expect(jest.mocked(authenticatedRequest).mock.calls.find(([path]) => path === skipPath)?.[1]).toMatchObject({
+    method: 'POST',
+    body: { reason: '🏋'.repeat(200), client_id: expect.stringMatching(/^[0-9a-f-]{36}$/i) },
+  });
+  expect(copy()).toContain('Waiting for Alex');
+  expect(renderer.root.findAll((n) => n.props.accessibilityLabel?.includes('Awaiting approval')).length).toBeGreaterThan(0);
+  await press('Withdraw');
+  await waitForCalendarView(() => !!skipButton('Skip this day'));
+  const decide = async (status: 'declined' | 'approved') => {
+    servedPlan = { ...servedPlan, day_skip_enabled: status !== 'approved', days: [{ ...plan.days[0], skip: { ...skipReceipt, status } }] };
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: planKeys.all });
+    });
+  };
+  expect(copy()).toContain('Request withdrawn');
+  await writeReason();
+  await press('Send to coach');
+  await waitForCalendarView(() => !!skipButton('Withdraw'));
+  await decide('declined');
+  await waitForCalendarView(() => copy().includes('Make up this day'));
+  expect(copy()).toContain('Alex declined the request');
+  await press('Skip this day');
+  await act(async () => reason().props.onChangeText('Away'));
+  await press('Send to coach');
+  await waitForCalendarView(() => !!skipButton('Withdraw'));
+  await decide('approved');
+  await waitForCalendarView(() => !!skipButton('Restore'));
+  expect(renderer.root.findAllByType(FinishWorkoutButton)).toHaveLength(0);
+  expect(renderer.root.findByType(AllDayBody).props.editable).toBe(false);
+  expect(renderer.root.findAll((n) => n.props.accessibilityLabel?.includes('Skipped')).length).toBeGreaterThan(0);
+  await press('Restore');
+  await waitForCalendarView(() => !skipButton('Restore'));
+  expect(copy()).toContain('Day restored');
+  expect(skipButton('Skip this day')).toBeUndefined();
+  expect(renderer.root.findAllByType(FinishWorkoutButton)).toHaveLength(1);
+});
+
+function skipSchedule(hour = 12, minute = 0) {
+  jest.useFakeTimers({ doNotFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'nextTick', 'queueMicrotask', 'requestAnimationFrame'] });
+  jest.setSystemTime(new Date(2026, 11, 30, hour, minute));
+  const fixture = skipFixture();
+  const missed = { ...plan.days[0], day_of_week: 3 };
+  const later = { ...upcoming.days[0], plan_id: plan.id, week_number: 2, day_of_week: 3 };
+  const done = { ...missed, completed_at: '2026-12-25T12:00:00Z', exercises: [] };
+  servedPlan = {
+    ...servedPlan,
+    start_date: '2026-12-21',
+    end_date: '2027-01-17',
+    date_window: undefined,
+    days: [
+      { ...done, id: '40000000-0000-4000-8000-000000000004', day_of_week: 1 },
+      missed,
+      { ...done, day_of_week: 5, id: '40000000-0000-4000-8000-000000000002' },
+      { ...done, week_number: 2, day_of_week: 1, id: '40000000-0000-4000-8000-000000000003', completed_at: '2026-12-28T12:00:00Z' },
+      later,
+    ],
+  };
+  return fixture;
+}
+const skipInput = () => renderer.root.findAll((n) => n.props.placeholder === 'Write a reason' && n.props.onChangeText)[0];
+async function writeReason() {
+  await press('Skip this day');
+  await act(async () => skipInput().props.onChangeText(' Away '));
+}
+
+test('147 on approval move from 23 past completed 25 and 28 to 30, also after cold offline mount', async () => {
+  const { data } = skipSchedule();
+  await mountCalendarPlan();
+  expect(weekCell('2026-12-23').accessibilityState.selected).toBe(true);
+  await writeReason();
+  await press('Send to coach');
+  await waitForCalendarView(() => !!skipButton('Withdraw'));
+  expect(weekCell('2026-12-23').accessibilityState.selected).toBe(true);
+  servedPlan = {
+    ...servedPlan,
+    days: servedPlan.days.map((day) => (day.skip ? { ...day, skip: { ...skipReceipt, status: 'approved' } } : day)),
+  };
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: planKeys.all });
+  });
+  const landed = () =>
+    renderer.root.findAll((n) => n.props.testID === 'week-cell-2026-12-30' && n.props.accessibilityState?.selected).length > 0;
+  await waitForCalendarView(landed);
+  expect(copy()).toContain('D2 skipped');
+  expect((await readWorkoutSnapshot(studentId))?.plan.days[1].skip?.status).toBe('approved');
+  act(() => renderer.unmount());
+  client.clear();
+  // BindGate hydrates bindKeys.mine from its accepted offline binding before mounting training.
+  client.setQueryData(bindKeys.mine, { bind_request: data.binding });
+  jest.mocked(authenticatedRequest).mockRejectedValue(new Error('offline'));
+  await mountCalendarPlan();
+  await waitForCalendarView(landed);
+  await press(t('student.trainingWeekStrip.previous'));
+  expect(weekCell('2026-12-23').accessibilityLabel).toContain('Skipped');
+  await act(async () => weekCell('2026-12-23').onPress());
+  expect(!!skipButton('Restore')).toBe(true);
+});
+
+test.each<[number, number, boolean]>([
+  [3, 59, false],
+  [4, 0, true],
+])('147 non-cursor 30th at %i:%i follows the gym day', async (hour, minute, shown) => {
+  skipSchedule(hour, minute);
+  await mountCalendarPlan();
+  await press(t('student.trainingWeekStrip.next'));
+  await act(async () => weekCell('2026-12-30').onPress());
+  expect(!!skipButton('Skip this day')).toBe(shown);
+  await act(async () => weekCell('2026-12-28').onPress());
+  expect(skipButton('Skip this day')).toBeUndefined();
+});
+
+test('147 future cursor is eligible, pending local writes affect only their own day', async () => {
+  skipSchedule();
+  servedPlan = { ...servedPlan, days: servedPlan.days.slice(-1).map((day) => ({ ...day, shifted_to_date: '2027-01-01' })) };
+  await mountCalendarPlan();
+  expect(!!skipButton('Skip this day')).toBe(true);
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path === '/sets/log') throw new TypeError('Network request failed');
+    return original(path, options);
+  });
+  const { queue } = accountSetSync(studentId);
+  const write = async (day: PlanDetail['days'][number]) => {
+    const exercise = day.exercises[0];
+    await act(async () => {
+      await queue.enqueue({
+        stableSetId: exercise.id,
+        dayId: day.id,
+        exerciseId: exercise.exercise_id,
+        loggedDate: '2026-12-30',
+        request: { plan_exercise_id: exercise.id, set_index: 0, weight_kg: '80', reps: 5, completed: true },
+      });
+    });
+  };
+  servedPlan = { ...servedPlan, days: [{ ...servedPlan.days[0], skip: skipReceipt }] };
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: planKeys.all });
+  });
+  await waitForCalendarView(() => !!skipButton('Withdraw'));
+  await write(plan.days[0]);
+  expect(!!skipButton('Withdraw')).toBe(true);
+  await write(servedPlan.days[0]);
+  expect(queue.pending().length).toBeGreaterThan(0);
+  expect(skipButton('Withdraw')).toBeUndefined();
+  expect(skipButton('Skip this day')).toBeUndefined();
+  expect(weekCell('2027-01-01').accessibilityLabel).not.toContain('Awaiting approval');
+});
+
+test('147 all approved hands off to next plan', async () => {
+  const { data } = skipFixture();
+  data.next = true;
+  servedPlan = { ...servedPlan, days: [{ ...plan.days[0], skip: { ...skipReceipt, status: 'approved' } }] };
+  await mountCalendarPlan();
+  await waitForCalendarView(() => copy().includes('Next block · 4 weeks'));
+  expect(skipButton('Skip this day')).toBeUndefined();
+});
+
+test('147 network failure keeps reason and id, cancel resets id, 422 uses chat copy', async () => {
+  const { transport } = skipFixture();
+  await mountCalendarPlan();
+  await writeReason();
+  transport.error = new Error('offline');
+  await press('Send to coach');
+  expect(skipInput().props.value).toBe(' Away ');
+  expect(accountSetSync(studentId).queue.pending()).toHaveLength(0);
+  transport.error = new ApiError('backend', 'CONTENT_BLOCKED', { code: 'CONTENT_BLOCKED', status: 422 });
+  await press('Send to coach');
+  expect(copy()).toContain(t('chat.contentBlocked'));
+  await press('Cancel');
+  await writeReason();
+  await press('Send to coach');
+  transport.error = null;
+  await press('Send to coach');
+  await waitForCalendarView(() => !!skipButton('Withdraw'));
+  const bodies = jest
+    .mocked(authenticatedRequest)
+    .mock.calls.filter(([path]) => path === skipPath)
+    .map(([, options]) => options?.body);
+  expect(bodies).toHaveLength(4);
+  expect(bodies[0]).toEqual(bodies[1]);
+  expect(bodies[1]).not.toEqual(bodies[2]);
+  expect(bodies[2]).toEqual(bodies[3]);
+  expect(bodies[3]).toMatchObject({ reason: 'Away' });
+});
+
+test.each([
+  'DAY_SKIP_DISABLED',
+  'PLAN_NOT_ACTIVE',
+  'PLAN_DAY_REST',
+  'DAY_COMPLETED',
+  'DAY_HAS_RECORDS',
+  'DAY_NOT_SKIPPABLE',
+  'DAY_ALREADY_SKIPPED',
+] as const)('147 conflict %s closes the dialog, refreshes detail and shows the plan notice', async (code) => {
+  const { transport } = skipFixture();
+  await mountCalendarPlan();
+  await writeReason();
+  transport.error = new ApiError('backend', code, { code, status: 409 });
+  jest.mocked(authenticatedRequest).mockClear();
+  await press('Send to coach');
+  expect(skipInput()).toBeUndefined();
+  expect(copy()).toContain(t('daySkip.changed'));
+  expect(jest.mocked(authenticatedRequest).mock.calls.some(([path]) => path === '/plans/' + plan.id)).toBe(true);
+});
+
+test.each(['missing', 'off', 'unbound', 'paused', 'recorded'] as const)('147 hides the action for %s', async (condition) => {
+  const { data } = skipFixture();
+  if (condition === 'missing') delete servedPlan.day_skip_enabled;
+  if (condition === 'off') servedPlan.day_skip_enabled = false;
+  if (condition === 'unbound') data.binding.ended_at = plan.updated_at;
+  if (condition === 'paused') servedPlan.status = 'paused';
+  if (condition === 'recorded')
+    data.history = [
+      {
+        student_id: studentId,
+        logged_at: plan.created_at,
+        logged_date: plan.start_date,
+        plan_exercise_id: plan.days[0].exercises[0].id,
+        is_warmup: true,
+        completed: true,
+        set_index: 99,
+      },
+    ];
+  await mountCalendarPlan();
+  expect(skipButton('Skip this day')).toBeUndefined();
+  expect(skipButton('Withdraw')).toBeUndefined();
+  expect(skipButton('Restore')).toBeUndefined();
+});
+
+test.each(['zh', 'zh-Hant', 'en'] as const)('147 %s dialog, TalkBack names and back before typing', async (locale) => {
+  setLocaleOverride(locale);
+  skipSchedule();
+  await mountCalendarPlan();
+  const ask = t('daySkip.ask');
+  await press(ask);
+  const modal = () => renderer.root.findByType(Modal);
+  expect(skipButton(t('updates.cancel')).props.accessibilityRole).toBe('button');
+  expect(skipButton(t('daySkip.send')).props.accessibilityRole).toBe('button');
+  await act(async () => modal().props.onRequestClose());
+  expect(skipButton(t('daySkip.send'))).toBeUndefined();
+  await press(ask);
+  const reason = renderer.root.findAll((n) => n.props.placeholder === t('daySkip.reason') && n.props.onChangeText)[0];
+  await act(async () => reason.props.onChangeText('Away'));
+  await press(t('daySkip.send'));
+  await waitForCalendarView(() => !!skipButton(t('daySkip.withdraw')));
+  expect(weekCell('2026-12-23').accessibilityLabel).toContain(t('daySkip.waiting'));
+});
+
+test('147 update 2 alone after upgrading from 1, acknowledged once without stacking the reason dialog', async () => {
+  const { data } = skipFixture();
+  data.history = [
+    { student_id: studentId, logged_date: '2026-08-21', logged_at: '2026-08-21T16:00:00Z', plan_day_id: 'earlier', completed: true },
+  ];
+  const key = 'training.update-notes.v1.' + studentId;
+  await AsyncStorage.setItem(key, '1');
+  await AsyncStorage.setItem('meetpr.rest-ring.intro.v1.' + studentId, '{"settingsSeen":true}');
+  await mountCalendarPlan();
+  await waitForCalendarView(() => copy().includes('What’s new'));
+  expect(copy()).toContain('Ask to skip a missed day');
+  expect(renderer.root.findAllByType(Modal)).toHaveLength(1);
+  await press('Got it');
+  expect(await AsyncStorage.getItem(key)).toBe('2');
+  await writeReason();
+  expect(renderer.root.findAllByType(Modal)).toHaveLength(1);
+  expect(copy()).not.toContain('What’s new');
+  expect(jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path === '/me/intros/student_update_2')).toHaveLength(1);
+});
+
+test('147 completion today without any set still hides Skip', async () => {
+  skipSchedule();
+  servedPlan = { ...servedPlan, days: [{ ...plan.days[0], completed_at: '2026-12-30T10:00:00Z' }] };
+  await mountCalendarPlan();
+  expect(skipButton('Skip this day')).toBeUndefined();
+});
+
+test('147 offline reopen keeps the pending day, a failed withdrawal never queues or clears it', async () => {
+  const { data } = skipFixture();
+  await mountCalendarPlan();
+  await writeReason();
+  await press('Send to coach');
+  await waitForCalendarView(() => !!skipButton('Withdraw'));
+  expect((await readWorkoutSnapshot(studentId))?.plan.days[0].skip?.status).toBe('pending');
+  restartTraining();
+  client.setQueryData(bindKeys.mine, { bind_request: data.binding });
+  jest.mocked(authenticatedRequest).mockRejectedValue(new ApiError('network', 'offline'));
+  await mountCalendarPlan();
+  expect(copy()).toContain('Waiting for Alex');
+  await press('Withdraw');
+  expect(copy()).toContain(t('weekDates.offline'));
+  expect(!!skipButton('Withdraw')).toBe(true);
+  expect(accountSetSync(studentId).queue.pending()).toHaveLength(0);
+});
+
+test.each(['NOT_PLAN_STUDENT', 'CHAT_BIND_REQUIRED'] as const)('147 keeps the text on %s', async (code) => {
+  const { transport } = skipFixture();
+  transport.error = new ApiError('backend', code, { code, status: 403 });
+  await mountCalendarPlan();
+  await writeReason();
+  await press('Send to coach');
+  expect(skipInput().props.value).toBe(' Away ');
+  expect(copy()).toContain(t('compliance.failed'));
+});
+
+async function refreshSkipPlans() {
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: planKeys.all });
+    await new Promise<void>(resolve => notifyManager.schedule(resolve));
+  });
+}
+
+const approvedSkip = { ...skipReceipt, status: 'approved' as const, decided_at: plan.updated_at };
+
+test('147R4 approval and restore preserve receipts and a real extension still appears', async () => {
+  noticeFixture('approved-tail');
+  const key = receiptKey('approved-tail');
+  await AsyncStorage.setItem(key, noticeRecord(w1, {}));
+  servedPlan = { ...servedPlan, days: [{ ...plan.days[0], skip: approvedSkip }] };
+  await mountCalendarPlan();
+  await waitForReceipt(key, known => !!known[plan.id]);
+  expect(await AsyncStorage.getItem(key)).toBe(noticeRecord(w1));
+  servedPlan = { ...servedPlan, days: plan.days };
+  await refreshSkipPlans();
+  expect(copy()).not.toContain('Accept plan');
+  servedPlan = { ...servedPlan, days: [{ ...plan.days[0], skip: approvedSkip }, { ...plan.days[0], id: 'second', week_number: 2 }] };
+  await refreshSkipPlans();
+  await waitForCalendarView(() => copy().includes('Alex added more training'));
+});
+
+test('147R4 a mixed approved plan does not block the next plan notice', async () => {
+  noticeFixture('approved-mixed').next = true;
+  servedPlan = { ...servedPlan, days: [...plan.days, { ...plan.days[0], id: 'second', week_number: 2, skip: approvedSkip }] };
+  await AsyncStorage.setItem(receiptKey('approved-mixed'), noticeRecord({ [plan.id]: [2, 1, 0] }));
+  await mountCalendarPlan();
+  await waitForCalendarView(() => copy().includes('Next block · W1 · 1 session'));
+});
+
+test('147R1 restore a past all-approved cycle after cold entry into the next plan', async () => {
+  const { data } = skipFixture();
+  data.next = true;
+  servedPlan = { ...servedPlan, day_skip_enabled: false, days: [{ ...plan.days[0], skip: approvedSkip }] };
+  await mountCalendarPlan();
+  await waitForCalendarView(() => !!renderer.root.findByType(TrainingWeekStrip).props.onPreviousPlan);
+  expect(copy()).toContain('Next block · 4 weeks');
+  await press(t('student.trainingWeekStrip.previous'));
+  await waitForCalendarView(() => !!skipButton('Restore'));
+  await press('Restore');
+  await waitForCalendarView(() => !skipButton('Restore'));
+  expect(servedPlan.days[0].skip).toBeNull();
+});
+
+test.each(['ended', 'paused', 'wrong coach'])('147R1 no restore for %s', async condition => {
+  const { data } = skipFixture();
+  servedPlan = { ...servedPlan, days: [{ ...plan.days[0], skip: approvedSkip }] };
+  if (condition === 'ended') data.binding.ended_at = plan.updated_at;
+  if (condition === 'paused') servedPlan.status = 'paused';
+  if (condition === 'wrong coach') data.binding.coach_id = upcoming.id;
+  await mountCalendarPlan();
+  expect(copy()).toContain('Skipped');
+  expect(skipButton('Restore')).toBeUndefined();
+});
+
+test('147R1 other writable cycle offers request and withdrawal', async () => {
+  const { data } = skipFixture();
+  data.next = true;
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path === '/plans/' + upcoming.id) return { ...data.upcoming, day_skip_enabled: true } as never;
+    return original(path, options);
+  });
+  await mountCalendarPlan();
+  await press(t('student.trainingWeekStrip.next'));
+  await waitForCalendarView(() => copy().includes('Next block · 4 weeks'));
+  expect(!!skipButton('Skip this day')).toBe(true);
+  data.upcoming.days = [{ ...upcoming.days[0], skip: skipReceipt }];
+  await refreshSkipPlans();
+  expect(!!skipButton('Withdraw')).toBe(true);
+});
+
+test('147R9 approving the last day after browsing back exits the last-day selection', async () => {
+  const { data } = skipFixture();
+  data.next = true;
+  servedPlan = { ...servedPlan, days: [{ ...plan.days[0], skip: skipReceipt }] };
+  await mountCalendarPlan();
+  await press(t('student.trainingWeekStrip.next'));
+  await waitForCalendarView(() => copy().includes('Next block · 4 weeks'));
+  await press(t('student.trainingWeekStrip.previous'));
+  await waitForCalendarView(() => !!skipButton('Withdraw'));
+  servedPlan = { ...servedPlan, days: [{ ...plan.days[0], skip: approvedSkip }] };
+  await refreshSkipPlans();
+  await waitForCalendarView(() => copy().includes('Next block · 4 weeks'));
+  expect(skipButton('Restore')).toBeUndefined();
+});
+
+const oldWarmup = {
+  student_id: studentId, logged_at: plan.created_at, logged_date: plan.start_date,
+  plan_exercise_id: plan.days[0].exercises[0].id, is_warmup: true, completed: true, set_index: 99,
+};
+
+test('147R10 DAY_HAS_RECORDS fetches the other device’s first set before another request', async () => {
+  const { data, transport } = skipFixture();
+  await mountCalendarPlan();
+  await writeReason();
+  data.history = [oldWarmup];
+  transport.error = new ApiError('backend', 'DAY_HAS_RECORDS', { code: 'DAY_HAS_RECORDS', status: 409 });
+  await press('Send to coach');
+  await waitForCalendarView(() => !skipButton('Skip this day'));
+  expect(skipInput()).toBeUndefined();
+});
+
+test('147R5 approval beats a deleted warmup even when refreshing sets fails', async () => {
+  const { data } = skipFixture();
+  data.history = [oldWarmup];
+  await mountCalendarPlan();
+  expect(skipButton('Skip this day')).toBeUndefined();
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockClear().mockImplementation(async (path, options) => {
+    if (path.includes('/sets?')) throw new Error('unavailable');
+    return original(path, options);
+  });
+  servedPlan = { ...servedPlan, days: [{ ...plan.days[0], skip: approvedSkip }] };
+  await refreshSkipPlans();
+  expect(!!skipButton('Restore')).toBe(true);
+  expect(renderer.root.findAllByType(FinishWorkoutButton)).toHaveLength(0);
+  expect(jest.mocked(authenticatedRequest).mock.calls.some(([p]) => p.includes('/sets?'))).toBe(true);
+  expect((await readWorkoutSnapshot(studentId))?.logs).toEqual([]);
+});
+
+test.each(['approval', 'request', 'withdraw', 'restore'])('147R6 %s persists despite missing sets and catalog', async action => {
+  skipFixture();
+  const initial = action === 'request' ? null : action === 'restore' ? approvedSkip : skipReceipt;
+  servedPlan = { ...servedPlan, days: [{ ...plan.days[0], skip: initial }] };
+  await saveWorkoutSnapshot(studentId, servedPlan);
+  if (action === 'approval') servedPlan = { ...servedPlan, day_skip_enabled: false, days: [{ ...plan.days[0], skip: approvedSkip }] };
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path.includes('/sets?') || path === '/exercises' || (servedPlan.days[0].skip !== initial && action !== 'approval' && path === '/plans/' + plan.id)) throw new Error('offline');
+    return original(path, options);
+  });
+  await mountCalendarPlan();
+  if (action === 'request') {
+    await writeReason();
+    await press('Send to coach');
+    await waitForCalendarView(() => !!skipButton('Withdraw'));
+  } else if (action !== 'approval') {
+    await press(action === 'withdraw' ? 'Withdraw' : 'Restore');
+    await waitForCalendarView(() => !!skipButton('Skip this day'));
+  } else await waitForCalendarView(() => !!skipButton('Restore'));
+  const snapshot = await readWorkoutSnapshot(studentId);
+  expect(snapshot?.plan.days[0].skip).toEqual(servedPlan.days[0].skip);
+  expect(snapshot?.plan.day_skip_enabled).toBe(servedPlan.day_skip_enabled);
+});
+
+test.each(['off', 'day', 'cycle'] as const)('147R8 short tab return preserves %s behavior during slow refresh', async mode => {
+  const { data } = skipFixture();
+  if (mode === 'day') servedPlan = { ...servedPlan, days: [...plan.days, { ...upcoming.days[0], plan_id: plan.id, day_of_week: 2 }] };
+  if (mode === 'off') servedPlan = { ...servedPlan, day_skip_enabled: false };
+  if (mode === 'cycle') data.next = true;
+  await mountCalendarPlan();
+  const callbacks = new Set(jest.mocked(useFocusEffect).mock.calls.map(([callback]) => callback));
+  const focus = () => { for (const callback of callbacks) callback(); };
+  await act(async () => { focus(); });
+  await waitForCalendarView(() => client.isFetching({ queryKey: planKeys.all }) === 0);
+  let release!: () => void;
+  const slow = new Promise<void>(resolve => { release = resolve; });
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockClear().mockImplementation(async (path, options) => {
+    if (path === '/plans/' + plan.id) await slow;
+    return original(path, options);
+  });
+  await act(async () => { focus(); });
+  const requests = jest.mocked(authenticatedRequest).mock.calls.filter(([p]) => p === '/plans/' + plan.id || p.endsWith('/plan-handoff'));
+  if (mode === 'day') await act(async () => weekCell('2026-09-02').onPress());
+  if (mode === 'cycle') {
+    await press(t('student.trainingWeekStrip.next'));
+    await waitForCalendarView(() => copy().includes('Next block · 4 weeks'));
+  }
+  await act(async () => release());
+  await waitForCalendarView(() => client.isFetching({ queryKey: planKeys.all }) === 0);
+  expect(requests).toHaveLength(mode === 'off' ? 0 : 1);
+  if (mode === 'day') expect(weekCell('2026-09-02').accessibilityState.selected).toBe(true);
+  if (mode === 'cycle') expect(copy()).toContain('Next block · 4 weeks');
+});
+
+test.each(['range', 'future'])('147R2 failed draft and client_id survive a %s refresh', async scenario => {
+  const { transport } = skipFixture();
+  const earlier = { ...upcoming.days[0], plan_id: plan.id, day_of_week: 1 };
+  const target = { ...plan.days[0], day_of_week: 2 };
+  servedPlan = { ...servedPlan, days: [earlier, target] };
+  await mountCalendarPlan();
+  await act(async () => weekCell('2026-09-02').onPress());
+  await writeReason();
+  transport.error = new Error('offline');
+  await press('Send to coach');
+  let release!: () => void;
+  const slow = new Promise<void>(resolve => { release = resolve; });
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path.includes('/sets?')) await slow;
+    return original(path, options);
+  });
+  const existing = servedPlan;
+  servedPlan = { ...existing, days: scenario === 'range'
+    ? [...existing.days, { ...earlier, week_number: 100, id: 'extension' }]
+    : [earlier, { ...target, shifted_to_date: '2099-01-02' }] };
+  try {
+    await refreshSkipPlans();
+    expect(skipInput()?.props.value).toBe(' Away ');
+    expect(skipButton('Send to coach').props.disabled).toBe(true);
+  } finally { release(); }
+  servedPlan = existing;
+  await refreshSkipPlans();
+  transport.error = null;
+  await press('Send to coach');
+  const requests = jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path === skipPath);
+  expect(requests).toHaveLength(2);
+  expect(requests[1][1]?.body).toEqual(requests[0][1]?.body);
+});
+
+test.each(['camera', 'trim', 'upload', 'recorded', 'last'] as const)('147R3 approval waits for %s and checks the local first set', async mode => {
+  await AsyncStorage.setItem('video_upload_consent_v1', 'true');
+  skipFixture();
+  const first = { ...plan.days[0], skip: skipReceipt };
+  const second = { ...upcoming.days[0], plan_id: plan.id, day_of_week: 2 };
+  servedPlan = { ...servedPlan, days: mode === 'last' ? [first] : [first, second] };
+  await mountCalendarPlan();
+  await expandFirst();
+  const controls = renderer.root.findByType(VideoAttachmentControls);
+  if (mode === 'upload') {
+    act(() => useVideoUploadStore.setState({ records: { [studentId + ':' + controls.props.stableSetId]:
+      { ...EMPTY_VIDEO_UPLOAD, status: 'uploading', createdAt: 1 } } }));
+  } else {
+    await press(t('student.videoAttachmentV3Controls.copy001'));
+    const camera = renderer.root.findByType(CameraRecorder);
+    if (mode === 'trim') {
+      jest.spyOn(nativeVideo, 'pickTrainingVideo').mockResolvedValue({ release: jest.fn(), video: {
+        uri: 'file:///clip.mp4', width: 720, height: 1280, durationMs: 15000, mimeType: 'video/mp4', fileName: null, codec: null, rotationDegrees: 0,
+      } });
+      jest.spyOn(trimNative, 'copyTrimSource').mockReturnValue(new Promise(() => {}));
+      await act(async () => camera.props.onLibrary());
+      expect(renderer.root.findAllByType(VideoTrimView)).toHaveLength(1);
+    }
+  }
+  servedPlan = { ...servedPlan, days: servedPlan.days.map(day => day.id === first.id ? { ...day, skip: approvedSkip } : day) };
+  await refreshSkipPlans();
+  expect(weekCell('2026-09-01').accessibilityState.selected).toBe(true);
+  expect(renderer.root.findAllByType(VideoAttachmentControls)[0] === controls).toBe(true);
+  expect(skipButton('Restore')).toBeUndefined();
+  if (mode === 'recorded') {
+    await act(async () => {
+      renderer.root.findByType(CameraRecorder).props.onClose();
+      await controls.props.ensureSetLog();
+    });
+  } else if (mode === 'upload') act(() => useVideoUploadStore.setState({ records: {} }));
+  else if (mode === 'trim') await act(async () => renderer.root.findByType(VideoTrimView).props.onOutcome({ type: 'cancelled' }));
+  else await act(async () => renderer.root.findByType(CameraRecorder).props.onClose());
+  if (mode === 'last') expect(!!skipButton('Restore')).toBe(true);
+  else if (mode === 'recorded') {
+    expect(weekCell('2026-09-01').accessibilityState.selected).toBe(true);
+    expect(skipButton('Restore')).toBeUndefined();
+    expect(skipButton('Withdraw')).toBeUndefined();
+  } else expect(weekCell('2026-09-02').accessibilityState.selected).toBe(true);
+});
+
+async function waitForReceipt(key: string, ready: (record: Record<string, number[]>) => boolean) {
+  const deadline = jest.getRealSystemTime() + 3000;
+  while (jest.getRealSystemTime() < deadline) {
+    const raw = await AsyncStorage.getItem(key);
+    if (raw && ready(JSON.parse(raw).known)) return;
+    await act(async () => { await new Promise<void>(resolve => setImmediate(resolve)); });
+  }
+  throw new Error('Plan receipt was not updated');
+}
+
+test('147R4 browsing a past plan preserves the all-approved current plan receipt', async () => {
+  const fixture = noticeFixture('unselected');
+  fixture.next = true;
+  const key = receiptKey('unselected');
+  const done = { ...plan.days[0], completed_at: plan.updated_at };
+  servedPlan = { ...servedPlan, days: [done] };
+  await AsyncStorage.setItem(key, noticeRecord(bothCycles));
+  await mountCalendarPlan();
+  await press(t('student.trainingWeekStrip.previous'));
+  await waitForCalendarView(() => copy().includes('Strength · 4 weeks'));
+  fixture.upcoming = { ...fixture.upcoming, days: [{ ...upcoming.days[0], skip: approvedSkip }] };
+  servedPlan = { ...servedPlan, days: [done, { ...done, week_number: 2, id: 'finished' }] };
+  await act(async () => { await client.invalidateQueries({ queryKey: planKeys.all }); });
+  await waitForReceipt(key, known => known[plan.id]?.[0] === 2);
+  expect(JSON.parse((await AsyncStorage.getItem(key))!).received[upcoming.id]).toEqual([1, 1, 0]);
+});
+
+test('147R3 another day’s upload cannot keep an approved day writable', async () => {
+  skipFixture();
+  servedPlan = { ...servedPlan, days: [{ ...plan.days[0], skip: skipReceipt }] };
+  await mountCalendarPlan();
+  act(() => useVideoUploadStore.setState({ records: { [studentId + ':other-set']:
+    { ...EMPTY_VIDEO_UPLOAD, status: 'uploading', createdAt: 1 } } }));
+  servedPlan = { ...servedPlan, days: [{ ...plan.days[0], skip: approvedSkip }] };
+  await act(async () => { await client.invalidateQueries({ queryKey: planKeys.all }); });
+  await waitForCalendarView(() => !!skipButton('Restore'));
+  expect(renderer.root.findByType(AllDayBody).props.editable).toBe(false);
+});
+
+test('147R3 first set saving to disk stays mounted until the local write is visible', async () => {
+  skipFixture();
+  servedPlan = { ...servedPlan, days: [{ ...plan.days[0], skip: skipReceipt }, { ...upcoming.days[0], plan_id: plan.id, day_of_week: 2 }] };
+  await mountCalendarPlan();
+  await expandFirst();
+  const body = renderer.root.findByType(AllDayBody);
+  const row = body.props.sheet.exercises[0].rows[0];
+  const storage = jest.mocked(AsyncStorage.setItem);
+  const write = storage.getMockImplementation()!;
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  let saving = false;
+  storage.mockImplementation(async (key, value) => {
+    if (key === 'training.set-sync.v1.' + studentId && JSON.parse(value).originalWeights?.[row.stableSetId]) {
+      saving = true;
+      await blocked;
+    }
+    return write(key, value);
+  });
+  try {
+    await act(async () => body.props.onSave({ ...row, originalWeightText: '80', weightText: '85' }));
+    await waitForCalendarView(() => saving);
+    servedPlan = { ...servedPlan, days: servedPlan.days.map(day => day.skip ? { ...day, skip: approvedSkip } : day) };
+    await refreshSkipPlans();
+    expect(renderer.root.findByType(AllDayBody) === body).toBe(true);
+    expect(body.props.editable).toBe(true);
+  } finally {
+    storage.mockImplementation(write);
+    await act(async () => release());
+  }
+  await waitForCalendarView(() => !!body.props.sheet.exercises[0].rows[0].sourceLog);
+  expect(weekCell('2026-09-01').accessibilityState.selected).toBe(true);
+  expect(skipButton('Withdraw')).toBeUndefined();
+  expect(skipButton('Restore')).toBeUndefined();
 });

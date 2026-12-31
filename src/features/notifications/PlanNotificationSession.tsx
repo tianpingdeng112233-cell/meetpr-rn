@@ -1,3 +1,4 @@
+import { useChatRealtime } from '@/features/chat/realtime';
 import { openStudentNotification } from './open-student';
 import { SelfContext } from '@/features/self-train/context';
 import { useQueryClient } from '@tanstack/react-query';
@@ -5,7 +6,9 @@ import { useRouter } from 'expo-router';
 import * as Notifications from 'expo-notifications';
 import { useContext, useEffect } from 'react';
 import { bindKeys } from '@/api/domains/bind';
-import { planKeys } from '@/api/domains/plans';
+import { hasDaySkip } from '@/domain/plan/sequence';
+import { createRefreshQueue } from '@/features/chat/conversation-model';
+import { planKeys, type PlanDetail, type PlanHandoff } from '@/api/domains/plans';
 import { useSessionStore } from '@/api/session';
 import { startPlanNotifications } from './plan-notifications';
 
@@ -20,15 +23,59 @@ export function PlanNotificationSession() {
   const bootstrapped = useSessionStore(state => state.bootstrapped);
   const queryClient = useQueryClient();
   const router = useRouter();
+  const { subscribe } = useChatRealtime();
   useEffect(() => {
     const studentId = currentStudent();
     if (!studentId) return;
+    const handoff = planKeys.handoff(studentId);
+    const currentId = () => queryClient.getQueryData<PlanHandoff>(handoff)?.current_plan_id;
+    const active = () => currentStudent() === studentId && useSessionStore.getState().user?.role === 'coached_student';
+    // Adopt a load already in progress, including the very first GET without cached data.
+    const inflight = (queryKey: readonly string[]) => {
+      const query = queryClient.getQueryCache().find({ queryKey, exact: true });
+      return query?.state.fetchStatus === 'fetching' ? query.promise : undefined;
+    };
+    let adopted: Promise<unknown> | undefined;
+    const queue = createRefreshQueue(async () => {
+      if (adopted) {
+        const flight = adopted;
+        adopted = undefined;
+        await flight;
+        return;
+      }
+      const id = currentId();
+      if (!id || !active()) return;
+      const detail = planKeys.detail(id);
+      const plan = queryClient.getQueryData<PlanDetail>(detail);
+      if (plan?.trainee_id !== studentId || !hasDaySkip(plan)) return;
+      await Promise.all([detail, handoff].map(queryKey =>
+        queryClient.invalidateQueries({ queryKey, exact: true }, { cancelRefetch: false })));
+    });
+    const refreshSkip = () => {
+      if (!active()) return;
+      if (!queue.refreshing) {
+        const id = currentId();
+        const flights = [inflight(handoff), id && inflight(planKeys.detail(id))].filter(Boolean);
+        if (flights.length) {
+          adopted = Promise.allSettled(flights);
+          void queue.refresh().catch(() => {});
+        }
+      }
+      void queue.refresh().catch(() => {});
+    };
+    const unsubscribe = subscribe(event => {
+      if (event.type === 'chat.message' && event.senderId !== studentId) refreshSkip();
+    });
     const open = (path: '/(student)/training' | '/(student)/chat') => {
       void openStudentNotification(self, studentId, () => router.navigate(path)).catch(() => undefined);
     };
-    return startPlanNotifications({
+    const stop = startPlanNotifications({
       studentId, currentStudent,
       refresh: planId => {
+        if (!planId) {
+          refreshSkip();
+          return;
+        }
         // Inactive tabs become stale too; their first focus must load the new recommendation.
         void queryClient.invalidateQueries({ queryKey: planKeys.list(studentId) }).catch(() => undefined);
         void queryClient.invalidateQueries({ queryKey: planKeys.detail(planId) }).catch(() => undefined);
@@ -46,6 +93,7 @@ export function PlanNotificationSession() {
         clearResponse: () => Notifications.clearLastNotificationResponseAsync(),
       },
     });
-  }, [user?.id, user?.role, status, bootstrapped, queryClient, router, self]);
+    return () => { queue.stop(); unsubscribe(); stop(); };
+  }, [user?.id, user?.role, status, bootstrapped, queryClient, router, self, subscribe]);
   return null;
 }

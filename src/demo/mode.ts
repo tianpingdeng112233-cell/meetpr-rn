@@ -3,6 +3,10 @@ export function isDemoMode(): boolean {
   return process.env.EXPO_PUBLIC_DEMO_MODE === '1' || selfDemo() !== null;
 }
 
+export function isDaySkipDemo(): boolean {
+  return process.env.EXPO_PUBLIC_DEMO_MODE === '1' && process.env.EXPO_PUBLIC_DEMO_DAY_SKIP === '1';
+}
+
 export function isUpdateNotesDemo(): boolean {
   return process.env.EXPO_PUBLIC_DEMO_MODE === '1' && process.env.EXPO_PUBLIC_DEMO_UPDATE_NOTES === '1';
 }
