@@ -18,12 +18,6 @@ export function canUseCoachApp(role: string | undefined): boolean {
   return COACH_APP_ENABLED && role === 'coach';
 }
 
-export const UserRoleSchema = z.enum([
-  'coach',
-  'coached_student',
-  'self_train_student',
-]);
-
 // The backend responds in camelCase while requests are accepted in snake_case;
 // iOS's convertFromSnakeCase decoder tolerates both, so we must too.
 function tolerateCamelCase(aliases: Record<string, string>) {
@@ -45,7 +39,8 @@ export const UserSchema = z.preprocess(
   tolerateCamelCase({ created_at: 'createdAt' }),
   z.object({
     id: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i),
-    phone: z.string().nullable(),
+    phone: z.string().nullable().default(null),
+    hasPassword: z.boolean().optional(),
     email: z.string().nullable().optional(),
     name: z.string().nullish(),
     // Preserve future server roles so session admission can reject and revoke them.
@@ -53,12 +48,6 @@ export const UserSchema = z.preprocess(
     created_at: Iso8601DateTimeSchema,
   }),
 );
-
-export const RegisterRequestSchema = z.object({
-  phone: z.string(),
-  password: z.string(),
-  role: UserRoleSchema,
-});
 
 export const LoginRequestSchema = z.object({
   phone: z.string(),
@@ -86,9 +75,7 @@ export const RefreshResponseSchema = z.preprocess(
   }),
 );
 
-export type UserRole = z.infer<typeof UserRoleSchema>;
 export type User = z.infer<typeof UserSchema>;
-export type RegisterRequest = z.infer<typeof RegisterRequestSchema>;
 export type LoginRequest = z.infer<typeof LoginRequestSchema>;
 export type RefreshRequest = z.infer<typeof RefreshRequestSchema>;
 export type AuthResponse = z.infer<typeof AuthResponseSchema>;
@@ -111,23 +98,6 @@ export async function loginRequest(
   });
 
   return apiRequest('/auth/login', {
-    method: 'POST',
-    body,
-    schema: AuthResponseSchema,
-    signal,
-  });
-}
-
-export async function registerRequest(
-  input: RegisterRequest,
-  signal?: AbortSignal,
-): Promise<AuthResponse> {
-  const body = RegisterRequestSchema.parse({
-    ...input,
-    phone: normalizeWirePhone(input.phone),
-  });
-
-  return apiRequest('/auth/register', {
     method: 'POST',
     body,
     schema: AuthResponseSchema,
@@ -188,4 +158,30 @@ export async function resetPassword({ email, code, newPassword }: { email: strin
 
 export async function requestSignupCode({ email }: { email: string }): Promise<void> {
   await apiRequest('/auth/email/register/code', { method: 'POST', body: { email: email.trim() } });
+}
+
+export type PhoneCode = { phone: string; code: string };
+
+export function requestStudentSms(phone: string, purpose: 'login' | 'register' | 'reset') {
+  return apiRequest('/auth/student/sms', {
+    method: 'POST', body: { phone: normalizeWirePhone(phone.trim()), purpose },
+  });
+}
+
+export function smsLogin({ phone, code }: PhoneCode) {
+  return apiRequest('/auth/student/sms-login', {
+    method: 'POST', body: { phone: normalizeWirePhone(phone), code }, schema: AuthResponseSchema,
+  });
+}
+
+export function phoneRegister({ phone, code }: PhoneCode, timezone: string) {
+  return apiRequest('/auth/student/register', {
+    method: 'POST', body: { phone: normalizeWirePhone(phone), code, agreed: true, timezone }, schema: AuthResponseSchema,
+  });
+}
+
+export function phoneReset({ phone, code, password }: PhoneCode & { password: string }) {
+  return apiRequest('/auth/student/reset-password', {
+    method: 'POST', body: { phone: normalizeWirePhone(phone.trim()), code, password },
+  });
 }

@@ -12,7 +12,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'rea
 import { z } from 'zod';
 
 import LoginRoute from '@/app/login';
-import { loginRequest, normalizeWirePhone, refreshRequest, registerRequest, UserSchema } from '../auth';
+import { loginRequest, normalizeWirePhone, refreshRequest, phoneRegister, UserSchema } from '../auth';
 import { setLocaleOverride, type Locale } from '@/i18n';
 import { ApiError, apiRequest, isAccountSuspended } from '../client';
 import {
@@ -225,7 +225,7 @@ describe('auth wire format', () => {
     });
   });
 
-  test('register sends snake_case-compatible JSON and normalizes +86', async () => {
+  test('student registration sends the agreed SMS code and normalizes +86', async () => {
     jest.mocked(fetch).mockResolvedValueOnce(
       mockResponse(200, {
         user: studentUser,
@@ -234,19 +234,14 @@ describe('auth wire format', () => {
       }),
     );
 
-    await registerRequest({
-      phone: '13900139000',
-      password: 'secret',
-      role: 'coached_student',
-    });
+    await phoneRegister({ phone: '13900139000', code: '123456' }, 'Asia/Shanghai');
 
     const [url, init] = jest.mocked(fetch).mock.calls[0];
-    expect(url).toEqual(expect.stringContaining('/auth/register'));
+    expect(url).toEqual(expect.stringContaining('/auth/student/register'));
     expect(init?.method).toBe('POST');
     expect(requestBody(init)).toEqual({
       phone: '+8613900139000',
-      password: 'secret',
-      role: 'coached_student',
+      code: '123456', agreed: true, timezone: 'Asia/Shanghai',
     });
     expect(requestHeaders(init)).toEqual({
       accept: 'application/json',

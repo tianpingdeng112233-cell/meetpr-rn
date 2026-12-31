@@ -11,6 +11,7 @@ import { useContext as mockUseContext } from 'react';
 import { PrivacyResetContext as mockPrivacyResetContext } from '@/navigation/privacy-reset';
 import { LEGAL_VERSION } from '../legal';
 import * as buildTrack from '@/config/build-track';
+import * as api from '@/api/client';
 import * as tokens from '@/api/token-store';
 import NetInfo from '@react-native-community/netinfo';
 import { WebView } from 'react-native-webview';
@@ -375,6 +376,7 @@ function chinaStartup(cached = false) {
 
 test('CN first launch stays offline through review and refusal, agreement opens an unchecked login', async () => {
   const offline = chinaStartup();
+  const requests = jest.spyOn(api, 'apiRequest').mockResolvedValue({ studentPhoneAuth: true });
   let tree!: ReactTestRenderer;
   const press = async (label: string) => act(async () => {
     await tree.root.findAll(node => node.props.accessibilityLabel === label && node.props.onPress)[0].props.onPress();
@@ -400,7 +402,9 @@ test('CN first launch stays offline through review and refusal, agreement opens 
     offline();
     await press('Review and agree');
     expect(mockCleanGallery).not.toHaveBeenCalled();
+    expect(requests).not.toHaveBeenCalled();
     await press('Agree');
+    expect(requests).toHaveBeenCalledWith('/app/config', expect.anything());
     expect(mockCleanGallery).toHaveBeenCalledTimes(1);
     expect(await AsyncStorage.getItem('meetpr.legal.accepted_version')).toBe(LEGAL_VERSION);
     expect(tree.root.findAllByType(Stack.Screen).some(screen => screen.props.name === 'login')).toBe(true);
@@ -450,12 +454,14 @@ test.each(['zh', 'zh-Hant', 'en'] as const)('CN %s first notice is branded, scro
 
 test('Global fresh install never shows a first-launch notice or starts the CN gallery sweep', async () => {
   jest.replaceProperty(buildTrack, 'BUILD_TRACK', 'global');
+  const requests = jest.spyOn(api, 'apiRequest');
   const read = jest.spyOn(tokens, 'getCachedUser');
   let tree!: ReactTestRenderer;
   try {
     await act(async () => { tree = create(<RootLayout />); });
     expect(tree.root.findAllByType(Text).map(node => node.props.children)).not.toContain('Terms of Service and Privacy Policy');
     expect(tree.root.findByProps({ testID: 'privacy-notice-sheet' }).props.visible).toBe(false);
+    expect(requests).not.toHaveBeenCalled();
     expect(read).not.toHaveBeenCalled();
     expect(mockCleanGallery).not.toHaveBeenCalled();
     expect(useSessionStore.getState().bootstrap).toHaveBeenCalledTimes(1);

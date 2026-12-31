@@ -1,3 +1,4 @@
+import * as build from '@/config/build-track';
 import { buildCalendar } from '@/features/history/calendar/calendar-model';
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import { Image } from 'react-native';
@@ -458,6 +459,36 @@ test('144 demo opens as a bound returning student with unread notes and supports
   } finally {
     if (original === undefined) delete process.env.EXPO_PUBLIC_DEMO_UPDATE_NOTES;
     else process.env.EXPO_PUBLIC_DEMO_UPDATE_NOTES = original;
+  }
+});
+
+test('146 CN demo covers unregistered, taken, signup, SMS reset, link and change without network', async () => {
+  const track = jest.replaceProperty(build, 'BUILD_TRACK', 'china');
+  const originalBind = process.env.EXPO_PUBLIC_DEMO_PHONE_BIND;
+  const phone = '+8613800138000';
+  const code = '654321';
+  const post = (path: string, body: object) => apiRequest(path, { method: 'POST', body });
+  try {
+    process.env.EXPO_PUBLIC_DEMO_PHONE_BIND = '1';
+    resetDemoBackend();
+    await useSessionStore.getState().bootstrap();
+    expect(useSessionStore.getState().user).toMatchObject({ name: null, email: 'alex@example.test', phone: null });
+    expect(await apiRequest('/app/config')).toEqual({ studentPhoneAuth: true });
+    await expect(post('/auth/student/sms', { phone: '+8613800138001', purpose: 'login' })).rejects.toMatchObject({ code: 'STUDENT_NOT_FOUND' });
+    await expect(post('/auth/student/sms', { phone: '+8613800138002', purpose: 'register' })).rejects.toMatchObject({ code: 'STUDENT_PHONE_TAKEN' });
+    await post('/me/phone/sms', { purpose: 'bind', phone });
+    await post('/me/phone', { phone, code });
+    expect(await apiRequest('/me')).toMatchObject({ user: { phone } });
+    await apiRequest('/me/phone', { method: 'PUT', body: { phone: '+8613800138003', code, password: 'password8' } });
+    await post('/auth/student/register', { phone, code, agreed: true });
+    expect(await post('/auth/student/sms-login', { phone, code })).toMatchObject({ user: { phone, hasPassword: false } });
+    await post('/auth/student/reset-password', { phone, code, password: 'password8' });
+    expect(await apiRequest('/me')).toMatchObject({ user: { hasPassword: true } });
+    expect(global.fetch).not.toHaveBeenCalled();
+  } finally {
+    if (originalBind === undefined) delete process.env.EXPO_PUBLIC_DEMO_PHONE_BIND;
+    else process.env.EXPO_PUBLIC_DEMO_PHONE_BIND = originalBind;
+    track.restore();
   }
 });
 

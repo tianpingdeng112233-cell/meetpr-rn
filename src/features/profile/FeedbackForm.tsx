@@ -1,6 +1,8 @@
 import * as ImagePicker from 'expo-image-picker';
 import { useRef, useState } from 'react';
 import { Image, KeyboardAvoidingView, ScrollView, Text, TextInput, ToastAndroid, View } from 'react-native';
+import { BUILD_TRACK } from '@/config/build-track';
+import { useSessionStore } from '@/api/session';
 import { feedbackCategories } from '@/api/domains/student-feedback';
 import { AppButton, font, radius, Screen, spacing, useColors } from '@/design';
 import { FeedbackPressable } from '@/design/FeedbackPressable';
@@ -18,7 +20,9 @@ export function FeedbackForm({ onBack, initialMessage, topic }: {
   const feedback = useStudentFeedback();
   const form = useFeedback(() => {
     onBack();
-    feedback.android(t('compliance.sent'), ToastAndroid.LONG);
+    const session = useSessionStore.getState();
+    const phoneOnly = BUILD_TRACK === 'china' && !(session.account ?? session.user)?.email;
+    feedback.android(t(phoneOnly ? 'phone.feedbackSent' : 'compliance.sent'), ToastAndroid.LONG);
   }, initialMessage, topic);
   const pickingRef = useRef(false);
   const [picking, setPicking] = useState(false);

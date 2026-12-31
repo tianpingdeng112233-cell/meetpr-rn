@@ -10,7 +10,10 @@ const common = z.object({
   plan_day_id:id, plan_exercise_id:id, exercise_id:id, set_id:id, set_log_id:id, set_index:count.optional(),
   operation_id:id, offset_min:z.number().int().optional(),
 });
+const auth = z.object({ method: z.enum(['phone', 'email']) });
 const shapes = {
+  login: auth,
+  register: auth,
   review: z.object({ plan_day_id: z.uuid(), stage: z.enum(['shown', 'open']), entry: z.enum(['reward', 'dock']) }),
   field_edit: common.extend({ field, source:z.enum(['coach','calculated','student','inherited','restored','copied','unknown']),
     direction:z.enum(['up','down','same','filled','cleared','changed','unknown']), count,

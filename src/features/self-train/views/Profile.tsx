@@ -29,7 +29,7 @@ export function Profile({ list }: { list: Workout[] }) {
     state: { catalog, entries },
   } = useSelf();
   const router = useRouter();
-  const user = useSessionStore((s) => s.user);
+  const user = useSessionStore((s) => s.account ?? s.user);
   const c = useColors();
   const [editing, edit] = useState<Metric>();
   const [terms, showTerms] = useState(false);

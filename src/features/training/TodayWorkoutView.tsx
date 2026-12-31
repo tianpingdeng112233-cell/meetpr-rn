@@ -39,7 +39,8 @@ import { useSelfRoute } from '@/features/self-train/context';
 import { PlanNoticeDialog } from './PlanNoticeDialog';
 import { resumePlanNotices, usePlanNotice } from './use-plan-notice';
 import { WeekDatePill } from './WeekDateControls';
-import { useUpdateNotes } from '@/features/update-notes/use-update-notes';
+import { PhoneDialog } from '@/features/account/PhoneDialog';
+import { updateLaunch, useUpdateNotes } from '@/features/update-notes/use-update-notes';
 import { UpdateNotesDialog } from '@/features/update-notes/UpdateNotesDialog';
 import { TrainingDateCalendar } from './TrainingDateCalendar';
 import { mondayOf, trainingWeekStrip, type CalendarPage } from '@/domain/plan/week-strip';
@@ -1761,17 +1762,18 @@ export function TodayWorkoutView() {
       canManage={manageSkip} open={false} setOpen={open => {
         if (open) { editor.close(); setSkipDialog({ plan, day: planDay }); }
       }} /> : null;
-  const safeForIntro = !replay && !startupBlocked && !(bond && restBusy) && !saving && !filling && !completion.isPending &&
-    !undoCompletion.isPending && syncCompletionState !== 'syncing' && trainingVisible && foreground && state.kind === 'loaded' &&
-    !showEmpty && !trainingModalVisible && !outlookOpen && !confirming && !completionPhase && !editor.editing && !noteRow &&
+  const idleForPrompt = !replay && !startupBlocked && !(bond && restBusy) && !saving && !filling && !completion.isPending &&
+    !undoCompletion.isPending && syncCompletionState !== 'syncing' && trainingVisible && foreground &&
+    !trainingModalVisible && !outlookOpen && !confirming && !completionPhase && !editor.editing && !noteRow &&
     !pickerVisible && phase !== 'during' && !pendingDates.length;
+  const safeForIntro = idleForPrompt && state.kind === 'loaded' && !showEmpty;
   const planNotice = usePlanNotice({
     today, studentId, binding: bond, handoff: plansQuery, restoredHistory,
     detailUnavailable: planQuery.isPaused || (planQuery.isError && !planQuery.isFetching),
     history: historyQuery.isSuccess && historyQuery.fetchStatus === 'idle' ? historyQuery.data.logs : undefined,
     selected: syncReadyOwner === studentId && binding.isSuccess && !binding.isFetching && planQuery.isFetchedAfterMount &&
       planQuery.isSuccess && planQuery.fetchStatus === 'idle' ? planQuery.data : undefined,
-    eligible: safeForIntro,
+    eligible: safeForIntro && !updateLaunch.suppressPlan,
   });
   const calendarToday = localDateText(clockNow);
   const [childModals, setChildModals] = useState(0);
@@ -1780,11 +1782,13 @@ export function TodayWorkoutView() {
     return () => setChildModals(count => count - 1);
   }, []);
   const noticeVisible = useNoticeToastVisible();
-  const updates = useUpdateNotes({
+  const { updates, phone } = useUpdateNotes({
     idle: safeForIntro && childModals === 0,
+    emptyIdle: idleForPrompt && showEmpty && childModals === 0 && !plansQuery.isFetching,
     bound: coachBound,
     daySkipEnabled: currentDetail && plan?.day_skip_enabled,
-    deferred: noticeVisible || planNotice.deferIntro || !binding.isSuccess || binding.isFetching,
+    // A successful empty handoff has no plan detail for usePlanNotice to await.
+    deferred: noticeVisible || (!!selectedPlan && planNotice.deferIntro) || !binding.isSuccess || binding.isFetching,
     planVisible: !!planNotice.notice,
   });
   const backToCurrent = () => {
@@ -1888,7 +1892,7 @@ export function TodayWorkoutView() {
         ) : null}
       </ScrollView>
       <RestTimer key={studentId} onBusyChange={setRestBusy} ref={restTimer} studentId={studentId} {...restTarget(restExercise, lastCompletedSetId)}
-        startupBlocked={outlookOpen || trainingModalVisible || !!updates || !!planNotice.notice}
+        startupBlocked={outlookOpen || trainingModalVisible || !!updates || !!phone || !!planNotice.notice}
         visible={trainingVisible && canTrain && state.kind === 'loaded' && !showEmpty && Boolean(restExercise) && !editor.editing && !completionPhase && !pickerVisible && !noteRow}
         top={restTop} bottom={completionDockHeight - spacing.md} completionSignal={restCompletionSignal} />
       </View>
@@ -1923,7 +1927,7 @@ export function TodayWorkoutView() {
           : dayState?.kind === 'completed' && !waitingForVideos && !filling ? <View testID="training.completedDay">
           <DayCompletionBanner progress={hasOpenSets ? progress : undefined} past={!editable}
             count={completedDrafts.length} dayId={selectedDayID ?? undefined}
-            visible={trainingVisible && foreground && !completionPhase && !trainingModalVisible && !outlookOpen && !updates && !planNotice.notice}
+            visible={trainingVisible && foreground && !completionPhase && !trainingModalVisible && !outlookOpen && !updates && !phone && !planNotice.notice}
             onPress={() => selectedDayID && setCompletionFlow({ dayId: selectedDayID, phase: 'review' })} undoing={undoCompletion.isPending}
             undo={dayState.canUndo && !gateIntent ? () => void completeDay('undo') : undefined} />
         </View> : <VideoCompletionControl studentId={studentId} videos={completionVideos} waiting={waitingForVideos && !filling}
@@ -2027,6 +2031,7 @@ export function TodayWorkoutView() {
       <ModalActivityProvider register={registerModal} focused={trainingVisible}>
         {workout}
       </ModalActivityProvider>
+      {phone && <PhoneDialog close={phone.close} />}
       {updates && (
         <UpdateNotesDialog
           visible={!noticeVisible}

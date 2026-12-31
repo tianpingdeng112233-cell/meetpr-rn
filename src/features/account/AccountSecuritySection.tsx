@@ -9,7 +9,14 @@ import { BUILD_TRACK } from '@/config/build-track';
 import { shareGlobalCsv } from '../../../modules/global-sharing';
 import { systemDocuments } from './system-documents';
 import { useQueryClient } from '@tanstack/react-query';
-import { accountRepository } from '@/api/domains/account';
+import { PhoneDialog, SecurityDialog, useSecuritySubmission } from './PhoneDialog';
+import { usePhoneConfig } from '@/features/auth/PhoneConfig';
+import { phoneError } from '@/features/auth/PhoneFields';
+import { GlobalAuthField } from '@/features/auth/GlobalAuthField';
+import { AuthNotice } from '@/features/auth/AuthForm';
+import { isValidExistingPassword, isValidPassword, utf8Length } from '@/features/auth/validation';
+import { maskedPhone } from '@/features/profile/model';
+import { accountRepository, setFirstPassword } from '@/api/domains/account';
 import { setsRepository } from '@/api/domains/sets';
 import { exercisesRepository } from '@/api/domains/exercises';
 import { ApiError } from '@/api/client';
@@ -19,40 +26,64 @@ import { t } from '@/i18n';
 import { MyProfileDivider, MyProfileGroupCard, ProfileModal, ProfileText } from '@/features/profile/components';
 import { ProfilePageRow } from '@/features/profile/ProfilePage';
 import { csvFileName, trainingLogCSV } from './csv';
-type Action = 'password' | 'export' | 'delete';
+type Action = 'phone' | 'password' | 'export' | 'delete';
 export function AccountSecuritySection({ studentId }: { studentId: string }) {
   const paused=useContext(CoachQueuesPaused);
   // Coach queues keep running behind self-training, so a live queue does not mean the coach side is on screen.
   const self = useSelfRoute() === 'self';
   const coached = useSessionStore(state => state.user?.role === 'coached_student');
+  const { enabled, settled } = usePhoneConfig();
+  const account = useSessionStore(s => s.account);
+  const canLink = enabled && settled && account?.id === studentId;
+  const first = canLink && account.hasPassword === false;
   const [action, setAction] = useState<Action | null>(null);
   return <>
-    <MyProfileGroupCard><ProfilePageRow singleLine title={t('student.accountSecuritySheets.copy001')} onPress={() => setAction('password')} /><MyProfileDivider inset /><ProfilePageRow singleLine title={t('student.accountSecuritySheets.copy002')} onPress={() => setAction('export')} /><MyProfileDivider inset />{coached && !paused && !self ? <UnbindCoachRow studentId={studentId} /> : null}<ProfilePageRow singleLine danger title={t('student.accountSecuritySheets.copy003')} onPress={() => setAction('delete')} /></MyProfileGroupCard>
-    {action === 'password' ? <ChangePasswordSheet onClose={() => setAction(null)} /> : null}
+    <MyProfileGroupCard>
+      {canLink && <>
+        <ProfilePageRow singleLine title={t('phone.number')} value={account.phone ? maskedPhone(account.phone) : t('phone.link')}
+          chip={!account.phone} onPress={() => setAction('phone')} />
+        <MyProfileDivider inset />
+      </>}
+      <ProfilePageRow singleLine title={t(first ? 'phone.setPassword' : 'student.accountSecuritySheets.copy001')} onPress={() => setAction('password')} /><MyProfileDivider inset /><ProfilePageRow singleLine title={t('student.accountSecuritySheets.copy002')} onPress={() => setAction('export')} /><MyProfileDivider inset />{coached && !paused && !self ? <UnbindCoachRow studentId={studentId} /> : null}<ProfilePageRow singleLine danger title={t('student.accountSecuritySheets.copy003')} onPress={() => setAction('delete')} /></MyProfileGroupCard>
+    {action === 'phone' && canLink && <PhoneDialog current={account.phone} hasPassword={account.hasPassword} close={() => setAction(null)} />}
+    {action === 'password' ? <ChangePasswordSheet first={first} onClose={() => setAction(null)} /> : null}
     {action === 'export' ? <ExportDataSheet studentId={studentId} onClose={() => setAction(null)} /> : null}
     {action === 'delete' ? <DeleteAccountScreen onClose={() => setAction(null)} /> : null}
   </>;
 }
-function utf8Length(value: string): number {
-  return [...value].reduce((count, char) => { const code = char.codePointAt(0)!; return count + (code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4); }, 0);
-}
-function ChangePasswordSheet({ onClose }: { onClose: () => void }) {
+function ChangePasswordSheet({ onClose, first }: { onClose: () => void; first: boolean }) {
   const feedback = useStudentFeedback();
   const [oldPassword, setOldPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirm, setConfirm] = useState('');
-  const [busy, setBusy] = useState(false);
-  const submitting = useRef(false);
+  const { busy, run, recover } = useSecuritySubmission(onClose);
   const [error, setError] = useState('');
   const validation = utf8Length(oldPassword) > 72 || utf8Length(newPassword) > 72 ? t('appShell.auth.invalidPassword') : newPassword && newPassword.length < 8 ? t('student.accountSecurityViewModels.copy003') : confirm && newPassword !== confirm ? t('student.accountSecurityViewModels.copy004') : '';
-  const valid = oldPassword.length >= 8 && newPassword.length >= 8 && utf8Length(oldPassword) <= 72 && utf8Length(newPassword) <= 72 && newPassword === confirm;
-  const submit = async () => {
-    if (!valid || submitting.current) return;
-    submitting.current = true; setBusy(true); setError('');
-    try { await accountRepository.changePassword({ old_password: oldPassword, new_password: newPassword }); feedback.android(t('student.accountSecuritySheets.copy004'), ToastAndroid.LONG); onClose(); }
-    catch (failure) { setError(t(failure instanceof ApiError && failure.code === 'PASSWORD_MISMATCH' ? 'student.accountSecurityViewModels.copy005' : 'student.accountSecurityViewModels.copy006')); }
-    finally { submitting.current = false; setBusy(false); }
+  const valid = first ? isValidPassword(newPassword) && newPassword === confirm : isValidExistingPassword(oldPassword) && newPassword.length >= 8 && utf8Length(newPassword) <= 72 && newPassword === confirm;
+  const submit = () => {
+    if (!valid) return;
+    setError('');
+    return run(
+      () => first ? setFirstPassword(newPassword) : accountRepository.changePassword({ old_password: oldPassword, new_password: newPassword }),
+      () => {
+        if (first) feedback.toast(t('phone.saved'), 'receipt');
+        else feedback.android(t('student.accountSecuritySheets.copy004'), ToastAndroid.LONG);
+        onClose();
+      },
+      failure => {
+        if (first) return recover(failure, error => setError(phoneError(error)));
+        setError(t(failure instanceof ApiError && failure.code === 'PASSWORD_MISMATCH' ? 'student.accountSecurityViewModels.copy005' : 'student.accountSecurityViewModels.copy006'));
+      },
+    );
   };
+  if (first) return <SecurityDialog title={t('phone.setPassword')} cancel={t('phone.cancel')} close={onClose}
+    valid={valid} busy={busy} action={t('phone.save')} submit={submit}>
+    <GlobalAuthField label={t('auth.newPassword')} placeholder={t('phone.minimum')} secureTextEntry autoComplete="new-password"
+      editable={!busy} value={newPassword} onChangeText={setNewPassword} />
+    <GlobalAuthField label={t('auth.confirmPassword')} placeholder={t('auth.confirmPlaceholder')} secureTextEntry autoComplete="new-password"
+      editable={!busy} value={confirm} onChangeText={setConfirm} />
+    <AuthNotice message={validation || error} />
+  </SecurityDialog>;
   return <ProfileModal sheet title={t('student.accountSecuritySheets.copy001')} onClose={onClose} busy={busy}>
     <TextField label={t('student.accountSecuritySheets.copy014')} secureTextEntry autoCapitalize="none" autoCorrect={false} value={oldPassword} onChangeText={setOldPassword} editable={!busy} />
     <TextField label={t('student.accountSecuritySheets.copy015')} secureTextEntry autoCapitalize="none" autoCorrect={false} value={newPassword} onChangeText={setNewPassword} editable={!busy} />

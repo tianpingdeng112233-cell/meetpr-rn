@@ -15,9 +15,11 @@ import { AuthConsent, useAuthConsent } from './AuthConsent';
 import { AuthForm, AuthNotice, EmailField } from './AuthForm';
 import { GlobalAuthButton } from './GlobalAuthButton';
 import { GlobalAuthField } from './GlobalAuthField';
-import { globalAuthErrorMessage } from './error-copy';
 import { useGoogleOAuth } from './google-oauth';
-import { isValidEmail, isValidPassword } from './validation';
+import { requestStudentSms } from '@/api/auth';
+import { usePhoneConfig } from './PhoneConfig';
+import { AuthModes, CodeField, PhoneField, PhoneNotice, carryPhone, useDraftPhoneMode, usePhoneDraft, useAuthFailure, useCode } from './PhoneFields';
+import { isPhone, isValidEmail, isValidExistingPassword, isValidPassword } from './validation';
 
 export default function GlobalLoginScreen() {
   const colors = useColors();
@@ -29,8 +31,17 @@ export default function GlobalLoginScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const { fail, message, clearFailure, missing, invalidCode } = useAuthFailure();
   const { passwordReset } = useLocalSearchParams<{ passwordReset?: string }>();
+  const china = BUILD_TRACK === 'china';
+  const [passwordMode, setPasswordMode] = useState(passwordReset === '1');
+  const [phone, setPhone] = usePhoneDraft('login');
+  const otp = useCode();
+  const enabled = useDraftPhoneMode(usePhoneConfig().enabled, !!(phone || otp.code || email || password));
+  const sms = enabled && !passwordMode;
+  const passwordValid = china ? isValidExistingPassword(password) : isValidPassword(password);
+  const valid = sms ? isPhone(phone) && otp.code.length === 6 :
+    (isValidEmail(email) || (china && isPhone(email))) && passwordValid;
   const [passwordResetNotice, setPasswordResetNotice] = useState(passwordReset === '1');
   const submitting = useRef(false);
   useEffect(() => {
@@ -40,19 +51,35 @@ export default function GlobalLoginScreen() {
   const run = async (operation: () => Promise<unknown>) => {
     if (submitting.current) return;
     clearCoachNotice();
-    setMessage(null);
+    clearFailure();
     setPasswordResetNotice(false);
     if (!consent.validate()) return;
     submitting.current = true;
     setBusy(true);
     try { await operation(); } catch (error) {
-      if (!(error instanceof CoachAppBlockedError) && !isAccountSuspended(error)) setMessage(globalAuthErrorMessage(error));
+      if (!(error instanceof CoachAppBlockedError) && !isAccountSuspended(error)) fail(error, china ? 'phone' : 'email');
     }
     finally { submitting.current = false; setBusy(false); }
   };
   const navigate = (path: '/register' | '/forgot-password') => {
     consent.reset();
     router.push(path);
+  };
+  const clear = () => {
+    clearCoachNotice();
+    clearFailure();
+    setPasswordResetNotice(false);
+  };
+  const send = () => {
+    clear();
+    if (!consent.validate()) return;
+    void otp.send(() => requestStudentSms(phone, 'login'), fail);
+  };
+  const submit = () => {
+    const session = useSessionStore.getState();
+    if (sms) return session.loginWithCode({ phone, code: otp.code });
+    if (china && isPhone(email)) return session.login({ phone: email.trim(), password });
+    return session.loginWithEmail({ email, password });
   };
   return <AuthForm login footer={
     <Pressable accessibilityRole="link" accessibilityLabel={t('auth.registerButton')} disabled={busy}
@@ -62,27 +89,40 @@ export default function GlobalLoginScreen() {
       </Text>
     </Pressable>
   }>
+    {enabled && <View style={{ marginBottom: 18 }}>
+      <AuthModes labels={[t('phone.codeLogin'), t('phone.passwordLogin')]} second={passwordMode}
+        busy={busy || otp.sending} select={mode => { clear(); setPasswordMode(mode); }} />
+    </View>}
+    {sms ? <View style={{ gap: 14, marginBottom: 14 }}>
+      <PhoneField login value={phone} busy={busy} invalid={!!message && !invalidCode}
+        change={value => { if (phone !== value) { clear(); otp.reset(); setPhone(value); } }} />
+      <CodeField login state={otp} valid={isPhone(phone)} busy={busy} send={send} clear={clear} invalid={invalidCode} />
+    </View> : <>
     <View style={{ gap: 18 }}>
-      <EmailField login value={email} onChangeText={value => { clearCoachNotice(); setEmail(value); }} editable={!busy} />
-      <GlobalAuthField login label={t('auth.password')} placeholder={getLocale() !== 'en' ? t('auth.loginPasswordPlaceholder') : undefined} error={password.length > 0 && !isValidPassword(password) ? t('auth.invalidPassword') : undefined}
+      {china ? <PhoneField account login value={email} change={value => { clear(); setEmail(value); }} busy={busy} /> :
+      <EmailField login value={email} onChangeText={value => { clearCoachNotice(); setEmail(value); }} editable={!busy} />}
+      <GlobalAuthField login label={t('auth.password')} placeholder={getLocale() !== 'en' ? t('auth.loginPasswordPlaceholder') : undefined} error={password.length > 0 && !passwordValid ? t('auth.invalidPassword') : undefined}
         secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="current-password" value={password} onChangeText={value => { clearCoachNotice(); setPassword(value); }} editable={!busy} />
     </View>
     <Pressable accessibilityRole="link" accessibilityLabel={t('auth.forgotLink')} disabled={busy}
       onPress={() => navigate('/forgot-password')} style={{ minHeight: 44, alignSelf: 'flex-end', justifyContent: 'center' }}>
       <Text style={{ ...font.body(14, 'semibold'), ...authTypography(), color: colors.goldCTA }}>{t('auth.forgotLink')}</Text>
     </Pressable>
+    </>}
     {coachBlocked ? <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 6 }}>
       <AuthNotice message={t('auth.coachAppBlocked')} />
       <Pressable accessibilityRole="link" accessibilityLabel={t('auth.registerStudent')} onPress={() => navigate('/register')} hitSlop={8}>
         <Text style={{ ...font.body(13, 'semibold'), ...authTypography(), color: colors.goldText }}>{t('auth.registerStudent')}</Text>
       </Pressable>
-    </View> : <AuthNotice success={passwordResetNotice} message={passwordResetNotice ? t('auth.passwordUpdated') : message ?? consent.hint} />}
+    </View> : sms && missing ?
+      <PhoneNotice message={message} action="phone.signup" onPress={() => { carryPhone('register', phone); navigate('/register'); }} />
+      : <AuthNotice success={passwordResetNotice} message={passwordResetNotice ? t('auth.passwordUpdated') : message ?? consent.hint} />}
     <View style={{ marginTop: 6, gap: 5 }}>
-      <GlobalAuthButton login label={t('auth.signIn')} loading={busy} disabled={!isValidEmail(email) || !isValidPassword(password)}
-        onPress={() => void run(() => useSessionStore.getState().loginWithEmail({ email, password }))} />
-      <AuthConsent checked={consent.checked} toggle={consent.toggle} disabled={busy} onError={error => {
+      <GlobalAuthButton login label={t('auth.signIn')} loading={busy} disabled={!valid || otp.sending}
+        onPress={() => void run(submit)} />
+      <AuthConsent required={china && !!consent.hint} checked={consent.checked} toggle={consent.toggle} disabled={busy} onError={error => {
         setPasswordResetNotice(false);
-        setMessage(globalAuthErrorMessage(error));
+        fail(error, china ? 'phone' : 'email');
       }} />
     </View>
     {BUILD_TRACK === 'global' ? <View style={{ gap: 14, marginTop: 10 }}>

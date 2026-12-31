@@ -72,7 +72,7 @@ async function press(id: string) {
 }
 test('choice → home → workout → keyboard → check → medal → review → history → profile', async () => {
   await mount();
-  expect(texts()).toContain('有教练带你吗');
+  expect(texts()).toContain('你怎么训练');
   await press('mode-self');
   expect(texts()).toContain('深蹲卧推日');
   await press('play-day0');

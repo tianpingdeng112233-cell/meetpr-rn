@@ -258,7 +258,7 @@ export function BindGate({ children, client, studentId: explicitStudentId, hidde
   if (state === 'inviteShell' || state === 'waitingShell') {
     const close = () => setDetail(null);
     const pending = state === 'waitingShell' ? snapshot.request : null;
-    return <UnboundShellContext.Provider value={{ pending, openDetails: () => setDetail(state) }}>
+    return <UnboundShellContext.Provider value={{ pending, detailsOpen: !!detail, openDetails: () => setDetail(state) }}>
       {children}
       {!hidden && detail === state && <Modal visible animationType="none" onRequestClose={close}>
         {pending ? <PendingBindView onBack={close} onReload={() => setReload({})}

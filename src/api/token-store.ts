@@ -50,6 +50,10 @@ export async function setTokens(accessToken: string, refreshToken: string): Prom
   ]);
 }
 
+export function setCachedUser(user: User) {
+  return SecureStore.setItemAsync(TOKEN_STORE_KEYS.cachedUser, JSON.stringify(user));
+}
+
 export async function setSession(
   accessToken: string,
   refreshToken: string,
@@ -60,7 +64,7 @@ export async function setSession(
     Promise.resolve(SecureStore.setItemAsync(GENERATION_KEY, credentialGeneration)).catch(() => undefined),
     SecureStore.setItemAsync(TOKEN_STORE_KEYS.accessToken, accessToken),
     SecureStore.setItemAsync(TOKEN_STORE_KEYS.refreshToken, refreshToken),
-    SecureStore.setItemAsync(TOKEN_STORE_KEYS.cachedUser, JSON.stringify(user)),
+    setCachedUser(user),
   ]);
 }
 
