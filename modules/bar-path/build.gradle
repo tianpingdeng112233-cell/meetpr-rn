@@ -1,0 +1,25 @@
+buildscript {
+  repositories { mavenCentral() }
+  dependencies { classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.1.20' }
+}
+apply plugin: 'org.jetbrains.kotlin.jvm'
+
+group = 'com.meetpr'
+repositories { mavenCentral() }
+
+java {
+  sourceCompatibility = JavaVersion.VERSION_17
+  targetCompatibility = JavaVersion.VERSION_17
+}
+kotlin {
+  compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+}
+dependencies {
+  testImplementation 'junit:junit:4.13.2'
+  testImplementation 'com.google.code.gson:gson:2.11.0'
+}
+
+test {
+  maxHeapSize = '384m'
+  testLogging { exceptionFormat = 'full' }
+}
