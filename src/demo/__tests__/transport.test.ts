@@ -26,7 +26,7 @@ import { trainingDateTargets, trainingWeekStrip } from '@/domain/plan/week-strip
 import { preTrainingWarmup } from '@/features/training/pre-training-warmup';
 import { cursorDay, recommendedDate } from '@/domain/plan/sequence';
 import { memoryStorage } from '../memory-storage';
-import { resetDemoBackend } from '../backend';
+import { decideDemoSkip, resetDemoBackend } from '../backend';
 import { gymDayToday } from '@/domain/plan/workout-date-policy';
 import { ChatSetCardPresentation } from '@/features/chat/set-ref';
 import { exerciseDisplayName, setLocaleOverride } from '@/i18n';
@@ -458,5 +458,41 @@ test('144 demo opens as a bound returning student with unread notes and supports
   } finally {
     if (original === undefined) delete process.env.EXPO_PUBLIC_DEMO_UPDATE_NOTES;
     else process.env.EXPO_PUBLIC_DEMO_UPDATE_NOTES = original;
+  }
+});
+
+test('147 demo requests are idempotent and coach decisions change the cursor through plan detail', async () => {
+  const previous = process.env.EXPO_PUBLIC_DEMO_DAY_SKIP;
+  try {
+    process.env.EXPO_PUBLIC_DEMO_DAY_SKIP = '1';
+    resetDemoBackend('2026-12-30');
+    await useSessionStore.getState().bootstrap();
+    const student = useSessionStore.getState().user!.id;
+    const id = (await plansRepository.list(student)).plans[0].id;
+    const plan = await plansRepository.detail(id);
+    expect(plan.day_skip_enabled).toBe(true);
+    const missed = cursorDay(plan.days)!;
+    expect(recommendedDate(plan, missed)).toBe('2026-12-23');
+    const request = (n: number) => plansRepository.requestDaySkip(missed.id, '90000000-0000-4000-8000-00000000000' + n, ' Away ');
+    const receipt = await request(1);
+    expect(receipt.skip).toMatchObject({ status: 'pending', reason: 'Away', decided_at: null });
+    expect(await request(1)).toEqual(receipt);
+    expect(await request(2)).toEqual(receipt);
+    await plansRepository.removeDaySkip(missed.id);
+    await plansRepository.removeDaySkip(missed.id);
+    expect(cursorDay((await plansRepository.detail(id)).days)?.skip).toBeNull();
+    await request(3);
+    decideDemoSkip(missed.id, 'declined');
+    expect(cursorDay((await plansRepository.detail(id)).days)?.skip?.status).toBe('declined');
+    await request(4);
+    decideDemoSkip(missed.id, 'approved');
+    expect((await plansRepository.handoff(student)).plans.find(p => p.id === id)?.total_training_days).toBe(plan.days.length - 1);
+    expect(recommendedDate(plan, cursorDay((await plansRepository.detail(id)).days)!)).toBe('2026-12-30');
+    await plansRepository.removeDaySkip(missed.id);
+    expect(cursorDay((await plansRepository.detail(id)).days)?.id).toBe(missed.id);
+    expect(global.fetch).not.toHaveBeenCalled();
+  } finally {
+    if (previous === undefined) delete process.env.EXPO_PUBLIC_DEMO_DAY_SKIP;
+    else process.env.EXPO_PUBLIC_DEMO_DAY_SKIP = previous;
   }
 });

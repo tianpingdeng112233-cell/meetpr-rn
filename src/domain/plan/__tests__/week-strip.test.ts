@@ -44,6 +44,17 @@ test('week navigation selects the first day except when returning to the current
   expect(trainingWeekStrip(plan(expanded)).nextPage?.dayID).toBe('future-first');
 });
 
+test('147 paging avoids approved days, manual selection and calendar moves still work', () => {
+  const skip = { id: 'request', status: 'approved' as const, requested_at: done, decided_at: done, reason: 'Away' };
+  const fixture = plan([...days, day('skipped', { week_number: 3, day_of_week: 2, skip })], {
+    date_window: { from: '2026-09-07', to: null },
+  });
+  expect(trainingWeekStrip(fixture).nextPage?.dayID).toBe('future');
+  const selected = trainingWeekStrip(fixture, 'skipped');
+  expect(selected.selectedDay?.id).toBe('skipped');
+  expect(calendarSource(selected)?.day.id).toBe('skipped');
+});
+
 test('a Wednesday start puts the end of W2 and start of W3 together without renumbering', () => {
   const fixture = plan([
     day('sat', { week_number: 2, day_of_week: 4, completed_at: done }),

@@ -1,6 +1,6 @@
 import { latestUpdate } from '@/features/update-notes/catalog';
 import { memoryStorage } from './memory-storage';
-import { isUpdateNotesDemo } from './mode';
+import { isDaySkipDemo, isUpdateNotesDemo } from './mode';
 import { createUUID } from '@/analytics/uuid';
 import { seedDemoVideos, demoVideoUrl, demoVideos, resetDemoUploads, uploadRoute } from './uploads';
 import { BodyWeightRecordSchema } from '@/api/domains/body-weights';
@@ -28,10 +28,10 @@ function seed(today: string) {
   if (data.coachedHistory) {
     seedDemoVideos(data.logs);
   }
-  if (data.finishLater || data.coachedHistory) {
+  if (data.finishLater || data.coachedHistory || isDaySkipDemo()) {
     void memoryStorage.setItem('meetpr.rest-ring.intro.v1.' + user.id, '{"settingsSeen":true}');
     void memoryStorage.setItem('meetpr.finish-reminder.v2.' + user.id, 'true');
-    const received = { [plan.id]: data.coachedHistory ? [plan.plan_weeks, 7, 3] : [5, 6, 3] };
+    const received = { [plan.id]: data.coachedHistory || isDaySkipDemo() ? [plan.plan_weeks, 7, 3] : [5, 6, 3] };
     void memoryStorage.setItem('training.plan-notice.v1.' + user.id + '.' + binding.id,
       JSON.stringify({ received, known: received, trainedBefore: false }));
   } else if (notice) {
@@ -54,6 +54,12 @@ export function resetDemoBackend(today = gymDayToday()): void {
   state = seed(today);
 }
 
+export function decideDemoSkip(dayId: string, status: 'declined' | 'approved') {
+  if (!isDaySkipDemo()) return;
+  const day = state.plan.days.find(item => item.id === dayId);
+  if (day?.skip?.status === 'pending') day.skip = { ...day.skip, status, decided_at: new Date().toISOString() };
+}
+
 function messageWire(message: DemoMessage) {
   return { ...message, video_url: message.video_id ? demoVideoUrl(message.video_id) : null, video_expires_in: null };
 }
@@ -64,6 +70,7 @@ function belongsToDay(log: SetLog, day: PlanDay) {
 
 function finishDemoDay(day: PlanDay, source: 'auto' | 'hold' | 'silent', at: string, body?: CompletionBody) {
   if (day.completed_at) return;
+  if (day.skip) day.skip = null;
   day.completed_at = at;
   day.actual_completion_date = body?.actual_completion_date ?? gymDayToday(new Date(at));
   day.completion_source = source === 'hold' ? 'manual' : source;
@@ -98,9 +105,9 @@ export async function demoResponse(path: string, options: ApiRequestOptions<unkn
   const student = `/students/${state.user.id}`;
   const hasInjuries = !!(state.profile.injury_notes || state.profile.injury_areas?.length);
   const plans = state.coachedHistory ? (state.plan.days.length ? [state.plan] : []) :
-    state.finishLater || state.weekDates || (state.notice && state.notice !== 'next') ? [state.plan] : [state.plan, state.upcoming];
+    isDaySkipDemo() || state.finishLater || state.weekDates || (state.notice && state.notice !== 'next') ? [state.plan] : [state.plan, state.upcoming];
   const nextRecorded = state.upcoming.days.some(day => state.logs.some(log => !log.filled_by && belongsToDay(log, day)));
-  const current = plans.length > 1 && (nextRecorded || state.plan.days.every(day => day.completed_at)) ? state.upcoming : state.plan;
+  const current = plans.length > 1 && (nextRecorded || state.plan.days.every(day => day.completed_at || day.skip?.status === 'approved')) ? state.upcoming : state.plan;
   let status = 200;
   let payload: unknown;
   if (method === 'POST' && ['/auth/email/login', '/auth/email/register', '/auth/login', '/auth/register', '/auth/refresh'].includes(route)) {
@@ -125,12 +132,27 @@ export async function demoResponse(path: string, options: ApiRequestOptions<unkn
     state.binding.status = 'cancelled'; payload = {};
   }
   else if (method === 'GET' && route === `${student}/plan-handoff`) payload = !plans.length || state.binding.status !== 'accepted' ? { current_plan_id: null, plans: [] } : {
-    current_plan_id: current.id, plans: plans.map(plan => ({ ...plan, completed_training_days: plan.days.filter(day => day.completed_at).length, total_training_days: plan.days.length, handoff_status: plan.id === current.id ? 'current' : plan.id === state.upcoming.id ? 'upcoming' : 'past' })),
+    current_plan_id: current.id, plans: plans.map(plan => ({ ...plan, completed_training_days: plan.days.filter(day => day.completed_at).length, total_training_days: plan.days.filter(day => day.skip?.status !== 'approved').length, handoff_status: plan.id === current.id ? 'current' : plan.id === state.upcoming.id ? 'upcoming' : 'past' })),
   };
   else if (method === 'GET' && route === '/me/intros') payload = { seen: [...intros] };
   else if (method === 'PUT' && /^\/me\/intros\/student_update_[1-9]\d*$/.test(route)) {
     intros.add(route.split('/').at(-1)!);
     status = 204;
+  } else if (isDaySkipDemo() && ['POST', 'DELETE'].includes(method) && /^\/plans\/days\/[^/]+\/skip-request$/.test(route)) {
+    const day = state.plan.days.find(item => item.id === route.split('/')[3]);
+    if (!day) { status = 404; payload = { error: 'PLAN_NOT_FOUND' }; }
+    else if (method === 'DELETE') { day.skip = null; status = 204; }
+    else if (day.completed_at || day.skip?.status === 'approved' || state.logs.some(log => belongsToDay(log, day))) {
+      status = 409;
+      payload = { error: day.completed_at ? 'DAY_COMPLETED' : day.skip?.status === 'approved' ? 'DAY_ALREADY_SKIPPED' : 'DAY_HAS_RECORDS' };
+    } else {
+      const { reason } = z.object({ client_id: z.uuid(), reason: z.string().trim().min(1).refine(s => Array.from(s).length <= 200) }).parse(options.body);
+      if (day.skip?.status !== 'pending') {
+        status = 201;
+        day.skip = { id: demoId(serial++), status: 'pending', reason, requested_at: now, decided_at: null };
+      }
+      payload = { skip: day.skip };
+    }
   } else if (method === 'PUT' && route === `/plans/${state.plan.id}/training-dates`) {
     const plan = state.plan;
     const window = plan.date_window;
@@ -217,6 +239,7 @@ export async function demoResponse(path: string, options: ApiRequestOptions<unkn
       const days = plans.flatMap(plan => plan.days);
       const dayIndex = days.findIndex(day => day.id === (exercise?.plan_day_id ?? ('plan_day_id' in body ? body.plan_day_id : null)));
       const day = days[dayIndex];
+      if (day?.skip) day.skip = null;
       const firstLog = day && !day.completed_at && !state.logs.some(log => belongsToDay(log, day));
       if (existing) Object.assign(existing, row); else state.logs.push(row);
       if (exercise?.sets[body.set_index]) exercise.sets[body.set_index].filled_by = null;

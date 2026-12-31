@@ -41,8 +41,8 @@ export function useUpdateCheck() {
   return ready?.login === login ? ready : undefined;
 }
 
-type Options = { idle: boolean; bound: boolean; deferred: boolean; planVisible: boolean };
-export function useUpdateNotes({ idle, bound, deferred, planVisible }: Options) {
+type Options = { daySkipEnabled?: boolean; idle: boolean; bound: boolean; deferred: boolean; planVisible: boolean };
+export function useUpdateNotes({ daySkipEnabled, idle, bound, deferred, planVisible }: Options) {
   const ready = useUpdateCheck();
   const route = useSelfRoute();
   const coached = route === undefined || route === 'coached';
@@ -64,7 +64,7 @@ export function useUpdateNotes({ idle, bound, deferred, planVisible }: Options) 
   }, [planVisible, visible]);
   if (open && !visible) setOpen(undefined);
   if (!open && !updateLaunch.used && safe && !deferred && !planVisible && ready) {
-    const pages = selectPages(updateNotes, ready.seen, { coached, bound, returning: true });
+    const pages = selectPages(updateNotes, ready.seen, { coached, bound, returning: true, daySkipEnabled });
     if (pages.length) setOpen({ check: ready.check, pages });
   }
   if (!visible) return;

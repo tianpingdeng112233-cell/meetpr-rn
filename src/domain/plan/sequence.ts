@@ -13,6 +13,9 @@ export function sequenceDays<
       a.id.localeCompare(b.id),
   );
 }
+export function hasDaySkip(plan?: PlanDetail | null) {
+  return !!plan && (plan.day_skip_enabled === true || plan.days.some(day => !!day.skip));
+}
 export function cursorDay(days: readonly PlanDay[], logs: readonly Pick<SetLog, 'plan_day_id' | 'plan_exercise_id' | 'logged_at' | 'filled_by'>[] = [], today?: string): PlanDay | null {
   const dayByExercise = new Map(days.flatMap(day => day.exercises.map(exercise => [exercise.id, day.id] as const)));
   const lastSet = new Map<string, number>();
@@ -22,7 +25,7 @@ export function cursorDay(days: readonly PlanDay[], logs: readonly Pick<SetLog, 
   }
   return sequenceDays(days).find(day => {
     const last = lastSet.get(day.id);
-    return !day.completed_at && (!today || !last || gymDayToday(new Date(last)) >= today);
+    return day.skip?.status !== 'approved' && !day.completed_at && (!today || !last || gymDayToday(new Date(last)) >= today);
   }) ?? null;
 }
 export function dayAfter(
@@ -177,7 +180,7 @@ export function canWriteTrainingDay(
   set?: { kind?: string; needsResult: boolean; sourceLog: Pick<SetLog, 'logged_date' | 'filled_by'> | null },
 ): boolean {
   const day = plan.days.find(candidate => candidate.id === dayId);
-  if (plan.status !== 'published' || !day || day.completion_source === 'backfill') return false;
+  if (plan.status !== 'published' || !day || day.skip?.status === 'approved' || day.completion_source === 'backfill') return false;
   const today = gymDayToday(now);
   if (!day.completed_at || (day.actual_completion_date ?? gymDayToday(new Date(day.completed_at))) === today) return true;
   return !!set && !set.kind && (set.needsResult || (!set.sourceLog?.filled_by && set.sourceLog?.logged_date === today));

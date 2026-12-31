@@ -11,6 +11,7 @@ import { mondayOf } from '@/domain/plan/week-strip';
 import { recommendedDate } from '@/domain/plan/sequence';
 import { getLocale, t } from '@/i18n';
 import { canonicalBody } from '@/features/chat/set-ref';
+import { isDaySkipDemo } from './mode';
 import warmups from './warmups.json';
 
 export const demoId = (number: number) => `de000000-0000-4000-8000-${number.toString(16).padStart(12, '0')}`;
@@ -29,15 +30,16 @@ export type DemoMessage = {
 export function buildDemoSeed(today: string, { coachedHistoryDemo = false } = {}) {
   let serial = 1;
   const id = () => demoId(serial++);
-  const choice = process.env.EXPO_PUBLIC_DEMO_FINISH_LATER;
+  const daySkip = isDaySkipDemo();
+  const choice = daySkip ? null : process.env.EXPO_PUBLIC_DEMO_FINISH_LATER;
   const finishLater = choice === 'now' || choice === 'later' || choice === 'silent' || choice === 'zero' ? choice : null;
-  const scene = finishLater ? null : process.env.EXPO_PUBLIC_DEMO_PLAN_NOTICE;
+  const scene = finishLater || daySkip ? null : process.env.EXPO_PUBLIC_DEMO_PLAN_NOTICE;
   const notice = scene === 'first' || scene === 'extended' || scene === 'half' || scene === 'next' ? scene : null;
-  const rpeRange = !finishLater && !notice && process.env.EXPO_PUBLIC_DEMO_RPE_RANGE === '1';
-  const weekDates = !finishLater && !notice && !rpeRange && process.env.EXPO_PUBLIC_DEMO_WEEK_DATES === '1';
+  const rpeRange = !daySkip && !finishLater && !notice && process.env.EXPO_PUBLIC_DEMO_RPE_RANGE === '1';
+  const weekDates = !daySkip && !finishLater && !notice && !rpeRange && process.env.EXPO_PUBLIC_DEMO_WEEK_DATES === '1';
   // The four notice scenes match the fixed Wednesday schedule in the signed-off prototype.
   const cutoff = notice ? '2026-12-25' : today;
-  const start = finishLater ? offsetDate(mondayOf(today), -21) : notice ? (notice === 'first' ? '2026-12-30' : '2026-12-02') : offsetDate(cutoff, weekDates ? -19 : -21);
+  const start = daySkip ? offsetDate(today, -23) : finishLater ? offsetDate(mondayOf(today), -21) : notice ? (notice === 'first' ? '2026-12-30' : '2026-12-02') : offsetDate(cutoff, weekDates ? -19 : -21);
   const timestamp = `${start}T12:00:00Z`;
   const user: User = { id: id(), phone: null, email: 'alex@example.test', name: 'Alex Chen', role: 'coached_student', created_at: timestamp };
   const coach: User = { id: id(), phone: null, email: 'sam@example.test', name: notice || finishLater ? t('demo.planNotice.coach', [], 'zh') : 'Sam Carter', role: 'coach', created_at: timestamp };
@@ -92,7 +94,7 @@ export function buildDemoSeed(today: string, { coachedHistoryDemo = false } = {}
     profile.competition_date = null;
     seedFinishLater(finishLater, today, plan, logs, exercises, id);
   } else for (let week = 1; week <= (notice === 'next' ? 8 : plan.plan_weeks); week++) {
-    const slots = notice ? [1, 3, 4, 6] : weekDates ? [1, 3, 4] : [1, 3, 5, 7];
+    const slots = daySkip ? [1, 3, 5] : notice ? [1, 3, 4, 6] : weekDates ? [1, 3, 4] : [1, 3, 5, 7];
     for (const [slot, weekday] of slots.entries()) {
       const day: PlanDay = { id: id(), plan_id: plan.id, day_of_week: weekday, week_number: week, sort_order: slot,
         shifted_to_date: null, completed_at: null, completion_source: null, exercises: [] };
@@ -101,7 +103,7 @@ export function buildDemoSeed(today: string, { coachedHistoryDemo = false } = {}
         day.shifted_to_date = offsetDate(today, -1);
       }
       const date = recommendedDate(plan, day);
-      const completed = weekDates ? week === 1 : date < cutoff;
+      const completed = weekDates ? week === 1 : date < cutoff && !(daySkip && week === 3 && slot === 1);
       if (completed) { day.completed_at = `${date}T15:00:00Z`; day.completion_source = 'manual'; }
       const indexes = [...mainPairs[slot], ...(slot % 2 === 0 ? [6, 7, 8] : [9, 10, 11])];
       indexes.forEach((index, order) => {
@@ -219,7 +221,8 @@ export function buildDemoSeed(today: string, { coachedHistoryDemo = false } = {}
   const conversation: Conversation = { id: conversationId, other_party: { id: coach.id, display_name: coach.name! },
     last_message: { id: last.id, seq: last.seq, kind: last.kind, preview: last.body, preview_kind: 'text', created_at: last.created_at, sender_id: last.sender_id },
     last_message_at: last.created_at, unread_count: 1, my_last_read: { message_id: messages[3].id, seq: 4 }, other_last_read: { message_id: messages[3].id, seq: 4 } };
-  if (weekDates) plan.date_window = { from: start, to: null };
+  if (daySkip) plan.day_skip_enabled = true;
+  if (weekDates || daySkip) plan.date_window = { from: start, to: null };
   // The saved names are the coach's verbatim sample copy, independent of the picker catalog.
   const ids = new Map<string, string>();
   plan.warmup_contents = Object.fromEntries(Object.entries(warmups).map(([key, template]) => [key, {
@@ -233,14 +236,14 @@ export function buildDemoSeed(today: string, { coachedHistoryDemo = false } = {}
   }]));
   const index = finishLater === 'silent' ? 2 : plan.days.indexOf(current);
   for (const [i, day] of plan.days.entries()) {
-    if (i < index - 1 || i > index + 1) continue;
+    if (daySkip || i < index - 1 || i > index + 1) continue;
     const squat = day.exercises.some(row => row.is_main_lift && row.exercise_id === exercises[0].id);
     day.warmup = { keys: ['general', squat ? 'squat' : 'bench'], done_at: i < index ? day.completed_at ?? timestamp : null };
   }
   // Expo folds this branch before Metro collects the history fixtures.
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const history: typeof import('./coached-history') | undefined = process.env.EXPO_PUBLIC_DEMO_MODE === '1' ? require('./coached-history') : undefined;
-  const coachedHistory = coachedHistoryDemo && !finishLater && !notice && !rpeRange && !weekDates
+  const coachedHistory = coachedHistoryDemo && !daySkip && !finishLater && !notice && !rpeRange && !weekDates
     ? history?.seedCoachedHistory(plan, logs, exercises, id, d => offsetDate(today, d - 27)) : undefined;
   if (coachedHistory === 'unbound') { binding.status = 'cancelled'; binding.ended_at = timestamp; }
   return { coachedHistory, weekDates, user, coach, profile, grant, exercises, plan, upcoming, logs, binding, feedback, conversation, messages, bodyWeights, notice, finishLater };

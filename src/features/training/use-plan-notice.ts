@@ -29,14 +29,14 @@ type Summary = PlanHandoff['plans'][number];
 function matches(summary: Summary, detail?: PlanDetail): detail is PlanDetail {
   return !!detail && detail.id === summary.id && detail.trainee_id === summary.trainee_id &&
     detail.coach_id === summary.coach_id && detail.status === 'published' &&
-    detail.updated_at === summary.updated_at && detail.days.length === summary.total_training_days;
+    detail.updated_at === summary.updated_at && detail.days.filter(day => day.skip?.status !== 'approved').length === summary.total_training_days;
 }
 
 // Student details already exclude rest days and placeholders. The handoff has counts but no positions.
 async function readPlan(client: QueryClient, summary: Summary, selected: PlanDetail): Promise<NoticePlan> {
   const status = summary.completed_training_days === summary.total_training_days ? 'past' : summary.handoff_status;
   const plan: NoticePlan = { id: summary.id, name: summary.name, status, days: [] };
-  if (!summary.total_training_days) return plan;
+  // An all-approved cycle still has a tail. Keep receipt positions in the original sequence.
   const queryKey = planKeys.detail(summary.id);
   const cached = client.getQueryState<PlanDetail>(queryKey);
   // The observed detail is refreshed by the screen. A mismatch must await a later

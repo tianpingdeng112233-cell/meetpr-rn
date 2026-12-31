@@ -68,14 +68,17 @@ export function TrainingWeekStrip({ plan, strip, remainingByDay, onSelect, onPag
     const open = source ? () => onOpenCalendar?.(source.day.id) : undefined;
     const training = cell.kind === 'training' ? cell : undefined;
     const selected = training?.isSelected;
+    const skipped = training?.day.skip?.status === 'approved';
+    const pending = plan.day_skip_enabled && training?.day.skip?.status === 'pending';
     const remaining = training?.status === 'done' ? remainingByDay?.get(training.day.id) ?? 0 : 0;
     const weekday = weekDateLabel(cell.date, true);
     const number = Number(cell.date.slice(-2));
     const original = training?.day.coach_date;
     const label = training ? [
-      training.isBehind ? t('student.trainingWeekStrip.behindAccessibility', [`${dayCode(training.day, plan.days)}, ${weekday}`])
+      training.isBehind && !skipped ? t('student.trainingWeekStrip.behindAccessibility', [`${dayCode(training.day, plan.days)}, ${weekday}`])
         : `${dayCode(training.day, plan.days)}, ${weekDateLabel(cell.date)}`,
       original && original !== cell.date ? t('weekDates.original', [weekDateLabel(original, true)]) : '',
+      skipped ? t('daySkip.approved') : pending ? t('daySkip.waiting') : '',
       remaining ? t('training.finish.open', [remaining]) : '',
     ].filter(Boolean).join(', ') : t(cell.kind === 'rest' && cell.original ? 'weekDates.original' : 'student.trainingWeekStrip.restAccessibility', [weekday]);
     return <DateButton key={extraRow || cell.weekday} accessible testID={'week-cell-' + cell.date + (extraRow ? '-' + extraRow : '')}
@@ -103,10 +106,15 @@ export function TrainingWeekStrip({ plan, strip, remainingByDay, onSelect, onPag
             borderRadius: circle / 2, borderWidth: 1.5, borderColor: colors.textGhost }} />}
           <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={styles.restLabel}>{number}</Text>
         </> : <View testID={`week-day-circle-${cell.day.id}`} style={{ width: circle, height: circle, borderRadius: circle / 2,
-          alignItems: 'center', justifyContent: 'center', backgroundColor: scheme === 'dark' ? colors.textPrimary : colors.gold200 }}>
+          alignItems: 'center', justifyContent: 'center', backgroundColor: skipped ? colors.borderHairline : pending ? colors.surfaceCard : scheme === 'dark' ? colors.textPrimary : colors.gold200 }}>
+            {pending && <View style={{ ...StyleSheet.absoluteFill, borderWidth: 1.5, borderColor: colors.goldMuted, borderRadius: circle / 2 }} />}
             {selected ? <View testID="week-day-ring" pointerEvents="none" style={{ position: 'absolute', top: -4, right: -4, bottom: -4, left: -4, borderRadius: circle / 2 + 4, borderWidth: 2, borderColor: colors.gold500 }} /> : null}
-            <Text style={{ ...font.mono(circle >= 30 ? 15 : 13, 'semibold'), color: scheme === 'dark' ? colors.bgBase : colors.gold900 }}>{number}</Text>
-            {remaining ? <View testID={'week-open-' + cell.day.id} style={{ position: 'absolute', right: -5, bottom: -5,
+            <Text style={{ ...font.mono(circle >= 30 ? 15 : 13, 'semibold'), color: skipped ? colors.textMuted : pending ? colors.goldText : scheme === 'dark' ? colors.bgBase : colors.gold900 }}>{number}</Text>
+            {skipped || pending ? <View style={{ position: 'absolute', right: -4, bottom: -4, width: 17, height: 17,
+              borderRadius: 9, borderWidth: 2, borderColor: colors.bgBase, alignItems: 'center', justifyContent: 'center',
+              backgroundColor: skipped ? colors.textMuted : colors.gold500 }}>
+              <MaterialCommunityIcons name={skipped ? 'skip-next-outline' : 'clock-outline'} size={11} color={colors.inkOnCTAFill} />
+            </View> : remaining ? <View testID={'week-open-' + cell.day.id} style={{ position: 'absolute', right: -5, bottom: -5,
               minWidth: 19, minHeight: 19, paddingHorizontal: 4, borderRadius: radius.pill, backgroundColor: colors.surfaceCard,
               borderWidth: 1.5, borderColor: colors.gold500, alignItems: 'center', justifyContent: 'center' }}>
               <Text maxFontSizeMultiplier={1.2} style={{ ...font.mono(11, 'bold'), color: colors.goldText }}>{remaining}</Text>
