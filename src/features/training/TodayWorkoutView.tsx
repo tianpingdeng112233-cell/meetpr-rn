@@ -40,7 +40,8 @@ import { PlanNoticeDialog } from './PlanNoticeDialog';
 import { resumePlanNotices, usePlanNotice } from './use-plan-notice';
 import { WeekDatePill } from './WeekDateControls';
 import { PhoneDialog } from '@/features/account/PhoneDialog';
-import { updateLaunch, useUpdateNotes } from '@/features/update-notes/use-update-notes';
+import { useLaunchFlags } from '@/features/update-notes/launch';
+import { useUpdateNotes } from '@/features/update-notes/use-update-notes';
 import { UpdateNotesDialog } from '@/features/update-notes/UpdateNotesDialog';
 import { TrainingDateCalendar } from './TrainingDateCalendar';
 import { mondayOf, trainingWeekStrip, type CalendarPage } from '@/domain/plan/week-strip';
@@ -1767,13 +1768,14 @@ export function TodayWorkoutView() {
     !trainingModalVisible && !outlookOpen && !confirming && !completionPhase && !editor.editing && !noteRow &&
     !pickerVisible && phase !== 'during' && !pendingDates.length;
   const safeForIntro = idleForPrompt && state.kind === 'loaded' && !showEmpty;
+  const { suppressPlan } = useLaunchFlags();
   const planNotice = usePlanNotice({
     today, studentId, binding: bond, handoff: plansQuery, restoredHistory,
     detailUnavailable: planQuery.isPaused || (planQuery.isError && !planQuery.isFetching),
     history: historyQuery.isSuccess && historyQuery.fetchStatus === 'idle' ? historyQuery.data.logs : undefined,
     selected: syncReadyOwner === studentId && binding.isSuccess && !binding.isFetching && planQuery.isFetchedAfterMount &&
       planQuery.isSuccess && planQuery.fetchStatus === 'idle' ? planQuery.data : undefined,
-    eligible: safeForIntro && !updateLaunch.suppressPlan,
+    eligible: safeForIntro && !suppressPlan,
   });
   const calendarToday = localDateText(clockNow);
   const [childModals, setChildModals] = useState(0);
