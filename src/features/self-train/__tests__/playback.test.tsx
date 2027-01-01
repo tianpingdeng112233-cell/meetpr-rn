@@ -1,4 +1,4 @@
-import { afterEach, expect, jest, test } from '@jest/globals';
+import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { AppState, Dimensions, Modal, StyleSheet, Text, View } from 'react-native';
 import Video from 'react-native-video';
@@ -44,6 +44,19 @@ const text = (value: string) =>
   tree.root.findAllByType(Text).some((n) => [n.props.children].flat().join('') === value);
 const decoder = () => tree.root.findByType(Video).props;
 
+// The demo workout is six days old and History opens on the current month, so pin a day
+// late in the month. Only Date is faked. Timers stay real.
+beforeEach(() => {
+  jest.useFakeTimers({
+    now: new Date('2026-12-28T12:00:00'),
+    doNotFake: [
+      'hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame',
+      'requestIdleCallback', 'cancelIdleCallback', 'setImmediate', 'clearImmediate', 'setInterval',
+      'clearInterval', 'setTimeout', 'clearTimeout',
+    ],
+  });
+});
+
 async function history(locale: 'zh' | 'en' | 'zh-Hant' = 'zh') {
   setLocaleOverride(locale);
   const seed = demoState('regular');
@@ -74,6 +87,7 @@ afterEach(async () => {
   store?.stop();
   mockProbe.mockClear();
   setLocaleOverride();
+  jest.useRealTimers();
 });
 
 test('F04 list and F01 detail open the selected album video, including warm-ups only in detail', async () => {
