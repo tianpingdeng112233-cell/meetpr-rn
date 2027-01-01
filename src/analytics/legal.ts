@@ -2,8 +2,8 @@ import { Linking } from 'react-native';
 import { openGlobalBrowser } from '../../modules/global-browser';
 import { BUILD_TRACK } from '@/config/build-track';
 
-// Android 同意版本的唯一来源。v2.4 正式生效日，与 iOS currentNoticeVersion 同步。
-export const LEGAL_VERSION = '2026-12-15';
+// Android 同意版本的唯一来源。v2.5 正式生效日，与 iOS currentNoticeVersion 同步。
+export const LEGAL_VERSION = '2027-01-06';
 export function legalDocuments(track: typeof BUILD_TRACK) {
   return track === 'china'
     ? { terms: 'https://meetpr.cn/terms/', privacy: 'https://meetpr.cn/privacy/' }
