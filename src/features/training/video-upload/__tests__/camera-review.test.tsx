@@ -45,6 +45,7 @@ jest.mock('expo-media-library', () => ({
   getPermissionsAsync: async () => ({ granted: true }),
   Asset: { create: jest.fn() },
 }));
+const mockRecordOptions = jest.fn();
 let mockFinishRecording: ((video: { uri: string }) => void) | undefined;
 let mockFailRecording: ((error: Error) => void) | undefined;
 const mockStopRecording = jest.fn(() =>
@@ -58,7 +59,8 @@ jest.mock('expo-camera', () => {
     },
     CameraView: React.forwardRef(function MockCameraView(_props, ref) {
       React.useImperativeHandle(ref, () => ({
-        recordAsync: () => new Promise<{ uri: string }>((resolve, reject) => {
+        recordAsync: (options: unknown) => new Promise<{ uri: string }>((resolve, reject) => {
+          mockRecordOptions(options);
           mockFinishRecording = resolve;
           mockFailRecording = reject;
         }),
@@ -159,6 +161,40 @@ const completeRecording = async () => {
 const changeAppState = async (...states: AppStateStatus[]) => {
   for (const state of states) await act(async () => { changeState(state); });
 };
+
+test('the only recording clock passes two minutes and the safety stop preserves the whole recording', async () => {
+  mockMedia.trimInfo.mockResolvedValueOnce({ durationMs: 1800000, videoTrackCount: 1, displayWidth: 720, displayHeight: 1280 });
+  const { onUse } = await mountCamera();
+  await startRecording();
+  expect(mockRecordOptions).toHaveBeenCalledWith(expect.objectContaining({ maxDuration: 1800 }));
+  act(() => jest.advanceTimersByTime(118000));
+  expect(mockStopRecording).not.toHaveBeenCalled();
+  const header = renderer.root.findAllByProps({ testID: 'trim-header' })[0];
+  expect(header.findAllByType(Text).map(n => n.props.children).filter(value => typeof value === 'string')).toEqual(['02:01']);
+  await act(async () => { jest.advanceTimersByTime(1679000); });
+  expect(mockStopRecording).toHaveBeenCalledTimes(1);
+  await loadReview();
+  expect(renderer.root.findAllByType(Text).map(n => n.props.children)).toContain('Selected 30:00');
+  await press(t('student.allDay.upload'));
+  expect(onUse.mock.calls[0][0]).toBe(uri);
+  expect(mockMedia.trim).not.toHaveBeenCalled();
+  expect(await AsyncStorage.getItem('training.video.trimHintDismissed.v1')).toBeNull();
+});
+
+test('a delayed safety stop exports the first 30 minutes without counting as a manual trim', async () => {
+  mockMedia.trimInfo.mockResolvedValueOnce({ durationMs: 1800250, videoTrackCount: 1, displayWidth: 720, displayHeight: 1280 });
+  mockMedia.trim.mockResolvedValueOnce({ uri: 'file:///cache/capped.mp4', durationMs: 1800000 });
+  const { onUse } = await mountCamera();
+  await startRecording();
+  await act(async () => { jest.advanceTimersByTime(1797000); });
+  expect(mockStopRecording).toHaveBeenCalledTimes(1);
+  await act(async () => { renderer.root.findByType(Video).props.onLoad({ duration: 1800.25 }); });
+  await press(t('student.allDay.upload'));
+  expect(mockMedia.trim).toHaveBeenCalledWith(expect.any(String), 0, 1800000, 1800000);
+  expect(onUse.mock.calls[0][0]).toBe('file:///cache/capped.mp4');
+  expect(MediaLibrary.Asset.create).toHaveBeenCalledWith('file:///cache/capped.mp4');
+  expect(await AsyncStorage.getItem('training.video.trimHintDismissed.v1')).toBeNull();
+});
 
 test('switch lenses before recording and again after Retake', async () => {
   await mountCamera();
@@ -300,7 +336,7 @@ test('the recording time limit releases keep-awake before native completion', as
   await mountCamera();
   await startRecording();
   mockStopRecording.mockImplementationOnce(() => undefined);
-  act(() => jest.advanceTimersByTime(117_000));
+  act(() => jest.advanceTimersByTime(1_797_000));
   expect(mockStopRecording).toHaveBeenCalledTimes(1);
   expect(deactivateKeepAwake).toHaveBeenCalledWith(jest.mocked(activateKeepAwakeAsync).mock.calls[0][0]);
 });
@@ -487,7 +523,7 @@ test('moving handles then Use exports the selected range, saves that file to Pho
   await adjust('start');
   await adjust('end', 'decrement');
   await press(t('student.allDay.upload'));
-  expect(mockMedia.trim).toHaveBeenCalledWith(expect.any(String), 1000, 2000);
+  expect(mockMedia.trim).toHaveBeenCalledWith(expect.any(String), 1000, 2000, 1800000);
   expect(MediaLibrary.Asset.create).toHaveBeenCalledWith('file:///cache/trimmed.mp4');
   expect(onUse.mock.calls[0][0]).toBe('file:///cache/trimmed.mp4');
   expect(await onUse.mock.calls[0][1]).toBe(true);
@@ -539,25 +575,71 @@ test('review Play loops within the selection, ignores stale progress and preserv
   expect(renderer.root.findByType(Video).props.paused).toBe(true);
 });
 
-test('hint bubble closes for this review only, while do-not-remind persists across reviews', async () => {
-  await mountCamera();
+const hintTitle = 'Trim the waiting, upload faster';
+const hint = () => renderer.root.findAllByType(Text).find(n => n.props.children === hintTitle);
+async function reviewClip(seconds: number) {
+  mockMedia.trimInfo.mockResolvedValueOnce({ durationMs: seconds * 1000, videoTrackCount: 1, displayWidth: 720, displayHeight: 1280 });
   await completeRecording();
-  const hint = () => renderer.root.findAllByType(Text).find(n => n.props.children === t('student.cameraRecorderComponents.copy007'));
+  expect(hint()).toBeUndefined();
+  await act(async () => { renderer.root.findByType(Video).props.onLoad({ duration: seconds }); });
+}
+
+test.each([59, 60])('a %is recording plays without coaching', async seconds => {
+  await mountCamera();
+  await reviewClip(seconds);
+  expect(hint()).toBeUndefined();
+  expect(renderer.root.findByType(Video).props.paused).toBe(false);
+});
+
+test('self training records with the same limit but never offers a trim', async () => {
+  await act(async () => {
+    renderer = create(<CameraRecorder badge={squat} onClose={() => {}} onSavedToAlbum={async () => true} />);
+  });
+  await completeRecording();
+  await act(async () => renderer.root.findByType(Video).props.onLoad({ duration: 181 }));
+  expect(mockRecordOptions).toHaveBeenCalledWith(expect.objectContaining({ maxDuration: 1800 }));
+  expect(hint()).toBeUndefined();
+  expect(mockMedia.trimInfo).not.toHaveBeenCalled();
+});
+
+test('Got it closes only this review, while Don’t remind persists across reviews', async () => {
+  await mountCamera();
+  await reviewClip(61);
   expect(hint()).toBeDefined();
-  expect(hint()!.props.numberOfLines).toBe(3);
-  expect(hint()!.props.ellipsizeMode).not.toBe('tail');
-  await press(t('student.cameraRecorderView.copy005'));
+  expect(renderer.root.findByType(Video).props.paused).toBe(true);
+  await press('Got it');
   expect(hint()).toBeUndefined();
   expect(await AsyncStorage.getItem('training.video.trimHintDismissed.v1')).toBeNull();
   await press(t('student.cameraRecorderView.copy009'));
-  await completeRecording();
+  await reviewClip(181);
   expect(hint()).toBeDefined();
-  await press(t('student.cameraRecorderComponents.copy008'));
+  expect(renderer.root.findAllByType(Text).map(n => n.props.children)).toContain('Selected 3:01');
+  await press('Don’t remind');
   expect(hint()).toBeUndefined();
   act(() => renderer.unmount());
   await mountCamera();
-  await completeRecording();
+  await reviewClip(61);
   expect(hint()).toBeUndefined();
+});
+
+test('retaking a long clip clears its selection immediately, even before the new clip loads', async () => {
+  await mountCamera();
+  await reviewClip(181);
+  expect(hint()).toBeDefined();
+  await press('Got it');
+  await press(t('student.cameraRecorderView.copy009'));
+  await reviewClip(59);
+  expect(hint()).toBeUndefined();
+  expect(renderer.root.findByType(Video).props.paused).toBe(false);
+});
+
+test('touching a camera handle dismisses the reminder without marking a successful edit', async () => {
+  await mountCamera();
+  await reviewClip(61);
+  expect(hint()).toBeDefined();
+  await adjust('start');
+  expect(hint()).toBeUndefined();
+  expect(await AsyncStorage.getItem('training.video.trimHintDismissed.v1')).toBeNull();
 });
 
 test('export locks Retry, Close, back, handles, Play and Photos until completion', async () => {
@@ -592,7 +674,7 @@ test.each(['metadata', 'thumbnails'])('%s preparation failure hides trim tools a
   const { onUse } = await mountCamera();
   await completeRecording();
   expect(renderer.root.findAllByType(View).filter(n => n.props.accessibilityLabel === t('student.videoTrimTimeline.copy002'))).toHaveLength(0);
-  expect(renderer.root.findAllByType(Text).map(n => n.props.children)).not.toContain(t('student.cameraRecorderComponents.copy007'));
+  expect(renderer.root.findAllByType(Text).map(n => n.props.children)).not.toContain(hintTitle);
   await press(t('student.allDay.upload'));
   expect(mockMedia.trim).not.toHaveBeenCalled();
   expect(onUse.mock.calls[0][0]).toBe(uri);
@@ -650,7 +732,7 @@ test('export failure keeps the source and range, reports the existing error and 
   expect(await AsyncStorage.getItem('training.video.trimHintDismissed.v1')).toBeNull();
   await press(t('student.allDay.upload'));
   expect(mockMedia.trim).toHaveBeenCalledTimes(2);
-  expect(mockMedia.trim).toHaveBeenLastCalledWith(expect.any(String), 1000, 3000);
+  expect(mockMedia.trim).toHaveBeenLastCalledWith(expect.any(String), 1000, 3000, 1800000);
   expect(onUse).toHaveBeenCalledTimes(1);
 });
 
@@ -745,10 +827,10 @@ test.each(['light', 'dark'] as const)('trim presentation uses %s theme tokens an
   expect(renderer.root.findByType(Video).props.paused).toBe(true);
   expect(style('trim-time-bubble').backgroundColor).toBe(colors.gold500);
   expect(node('trim-time-bubble').findAllByType(Text)[0].props.style.color).toBe(colors.inkOnGold);
-  expect(renderer.root.findAllByType(Text).map(n => n.props.children)).not.toContain(t('student.cameraRecorderComponents.copy007'));
+  expect(renderer.root.findAllByType(Text).map(n => n.props.children)).not.toContain(hintTitle);
   act(() => scrubber.props.onResponderRelease(touch));
   expect(renderer.root.findAllByProps({ testID: 'trim-time-bubble' })).toHaveLength(0);
-  expect(renderer.root.findAllByType(Text).map(n => n.props.children)).toContain(t('student.cameraRecorderComponents.copy007'));
+  expect(renderer.root.findAllByType(Text).map(n => n.props.children)).not.toContain(hintTitle);
 });
 
 test('a failed Photos save never claims the camera video has an album backup', async () => {

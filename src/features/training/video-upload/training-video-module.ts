@@ -13,7 +13,7 @@ type TrimNativeModule = {
   burnBadge(uri: string, bitmap: BadgeBitmap, left: number, bottom: number, scale: number, jobId: string): Promise<TrimmedVideo>;
   trimInfo(uri: string): Promise<{ durationMs: number; videoTrackCount: number; displayWidth: number; displayHeight: number }>;
   thumbnails(uri: string, count: number): Promise<string[]>;
-  trim(uri: string, startMs: number, endMs: number): Promise<TrimmedVideo>;
+  trim(uri: string, startMs: number, endMs: number, maxDurationMs: number): Promise<TrimmedVideo>;
   cancelTrim(uri: string): Promise<void>;
   addListener(event: 'onTrimDiagnostic', listener: (event: { uri: string; code: unknown }) => void): { remove(): void };
 };

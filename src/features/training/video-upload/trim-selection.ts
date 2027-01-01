@@ -11,6 +11,13 @@ export function createTrimSelection(sourceDurationSeconds: number, maxDurationSe
   return { sourceDurationSeconds, maxDurationSeconds, startSeconds: 0, endSeconds: Math.min(sourceDurationSeconds, maxDurationSeconds) };
 }
 
+// Compare the exported millisecond boundaries with the initial selection, including any automatic cap.
+export function hasTrimEdit(selection: TrimSelection): boolean {
+  const initialEnd = Math.min(selection.sourceDurationSeconds, selection.maxDurationSeconds);
+  return Math.round(selection.startSeconds * 1000) > 0 ||
+    Math.round(selection.endSeconds * 1000) < Math.round(initialEnd * 1000);
+}
+
 export function isTrimSelectionValid(selection: TrimSelection): boolean {
   const duration = selection.endSeconds - selection.startSeconds;
   return duration > 0 && duration <= selection.maxDurationSeconds;

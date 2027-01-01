@@ -8,7 +8,7 @@ import { aliasRecordingSource, beginUploadPreparation, uploadPreparationFinished
 import { holdPickerVideo } from './picker-cache';
 import { cleanAbandoned } from './abandoned';
 import { debugTierFault, uploadNow } from './debug';
-import { selectUploadTier, WEAK_PART_BYTES } from './tier';
+import { selectUploadTier } from './tier';
 import { ZodError } from 'zod';
 import { reportUploadCode, uploadErrorCode, reportVideoProcessingFailure } from './diagnostics';
 import { ensureVideoSet } from '../set-sync/runtime';
@@ -26,7 +26,7 @@ import type {
   VideoUploadEvent,
   VideoUploadRecord,
 } from './model';
-import { sameVideo, VIDEO_PART_SIZE_BYTES, VIDEO_UPLOAD_ERRORS } from './model';
+import { sameVideo, VIDEO_UPLOAD_ERRORS } from './model';
 import {
   cancelVideoCompression,
   deleteLocalVideo,
@@ -274,11 +274,11 @@ async function transfer(
         session: record.session,
         parts: record.parts,
         sessionPartBytes: record.sessionPartBytes,
-        newPartBytes:
-          record.lowFile || record.hadNetworkFailure ? WEAK_PART_BYTES : VIDEO_PART_SIZE_BYTES,
+        sessionWeak: record.sessionWeak,
+        weakNetwork: !!(record.lowFile || record.hadNetworkFailure),
         sampleSpeed: !record.tierDecision,
-        onSession: async (session, partBytes) => {
-          if (session) dispatch(id, { type: 'uploadSession', session, partBytes });
+        onSession: async (session, partBytes, weak) => {
+          if (session) dispatch(id, { type: 'uploadSession', session, partBytes, weak });
           await flushVideoUploads();
         },
         onExpired: async () => {

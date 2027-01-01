@@ -184,7 +184,7 @@ export async function prepareTrainingVideo(
     const durationLimit = VIDEO_MAX_DURATION_SECONDS + allowance;
     if (metadata.duration > durationLimit || (source.durationMs ?? 0) > durationLimit * 1000) {
       throw new VideoNativeError(
-        VIDEO_UPLOAD_ERRORS.tooLong(VIDEO_MAX_DURATION_SECONDS),
+        VIDEO_UPLOAD_ERRORS.tooLong,
         { deterministic: true, cause: { code: 'DURATION_EXCEEDED' } },
       );
     }

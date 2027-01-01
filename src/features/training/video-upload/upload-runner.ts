@@ -4,11 +4,10 @@ import {
   type UploadInitiateResponse,
   type UploadCompleteRequest,
 } from '@/api/domains/uploads';
-import { WEAK_PART_BYTES } from './tier';
 import { debugStatus } from './debug';
 import { stripUploadLocation } from './training-video-module';
 import type { UploadStage } from './diagnostics';
-import { VIDEO_PART_SIZE_BYTES, videoPartCount } from './model';
+import { VIDEO_PART_SIZE_BYTES, VIDEO_UPLOAD_CONCURRENCY, videoPartCount, weakPartBytes } from './model';
 import {
   uploadFileParts,
   PartUploadError, SwitchToLowVideo,
@@ -31,13 +30,14 @@ export type PreparedUploadInput = {
   signal: AbortSignal;
   session?: UploadInitiateResponse | null;
   parts?: UploadCompleteRequest['parts'];
-  newPartBytes?: number;
+  weakNetwork?: boolean;
+  sessionWeak?: boolean;
   sessionPartBytes?: number;
   sampleSpeed?: boolean;
   onError?: (stage: UploadStage, error: unknown) => void;
   onInvalidParts?: () => Promise<boolean>;
   onExpired?: () => Promise<void>;
-  onSession?: (session: UploadInitiateResponse | null, partBytes?: number) => Promise<void>;
+  onSession?: (session: UploadInitiateResponse | null, partBytes?: number, weak?: boolean) => Promise<void>;
   onPart?: MultipartOptions['onPart'];
   onInitiated: (attachmentId: string) => void;
   onProgress: (progress: number) => void;
@@ -81,7 +81,11 @@ export async function runPreparedVideoUpload(
   const uploadParts = dependencies.uploadParts ?? uploadFileParts;
   let session = input.session;
   let parts = input.parts ?? [];
-  let partBytes = (session ? input.sessionPartBytes : input.newPartBytes) ?? VIDEO_PART_SIZE_BYTES;
+  const newWeak = input.weakNetwork ?? false;
+  const newPartBytes = newWeak ? weakPartBytes(input.sizeBytes) : VIDEO_PART_SIZE_BYTES;
+  let partBytes = session ? input.sessionPartBytes ?? VIDEO_PART_SIZE_BYTES : newPartBytes;
+  // Older sessions had only two sizes and no flag. New weak sessions can also use 5 MiB.
+  let weak = session ? input.sessionWeak ?? (partBytes < VIDEO_PART_SIZE_BYTES) : newWeak;
   if (input.signal.aborted) throw new UploadCancelledError();
   if (session && parts.length) {
     // A pre-upgrade PUT may contain the old metadata. Invalidate its ETags
@@ -89,7 +93,7 @@ export async function runPreparedVideoUpload(
     if (await stripUploadLocation(input.localUri, 'inspect')) {
       if (input.signal.aborted) throw new UploadCancelledError();
       parts = [];
-      await input.onSession?.(session, partBytes);
+      await input.onSession?.(session, partBytes, weak);
       await stripUploadLocation(input.localUri);
     }
   } else {
@@ -121,12 +125,12 @@ export async function runPreparedVideoUpload(
           set_log_id: input.setLogId,
         });
         // Persist the session before sending any parts, even if cancellation raced initiate.
-        await input.onSession?.(session, partBytes);
+        await input.onSession?.(session, partBytes, weak);
         input.onInitiated(session.attachment_id);
       }
       if (input.signal.aborted) throw new UploadCancelledError();
       stage = 'part';
-      const lanes = partBytes === WEAK_PART_BYTES ? 1 : 3;
+      const lanes = weak ? 1 : VIDEO_UPLOAD_CONCURRENCY;
       if (__DEV__) console.log(`[122] session ${session.upload_id} lanes=${lanes} savedParts=[${parts.map(p => p.part_number)}]`);
       const completed = hasAllVideoParts(session, parts) ? parts : await uploadParts(input.localUri, session.part_urls, {
         signal: input.signal,
@@ -183,7 +187,8 @@ export async function runPreparedVideoUpload(
         }
         session = null;
         parts = [];
-        partBytes = input.newPartBytes ?? VIDEO_PART_SIZE_BYTES;
+        partBytes = newPartBytes;
+        weak = newWeak;
         continue;
       }
       if (

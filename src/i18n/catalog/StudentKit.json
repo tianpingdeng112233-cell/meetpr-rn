@@ -199,14 +199,6 @@
 "en": "Up to {0}",
 "zh": "最多 {0}"
 },
-"student.cameraRecorderComponents.copy002": {
-"en": "{0} seconds remaining",
-"zh": "剩余 {0} 秒"
-},
-"student.cameraRecorderComponents.copy002.one": {
-"en": "{0} second remaining",
-"zh": "剩余 {0} 秒"
-},
 "student.camera.flip": {
 "en": "Flip",
 "zh": "翻转"
@@ -238,14 +230,6 @@
 "student.cameraRecorderComponents.copy006": {
 "en": "Save to Photos",
 "zh": "保存到相册"
-},
-"student.cameraRecorderComponents.copy007": {
-"en": "Trim the waiting time at the start and end for faster uploads and playback",
-"zh": "剪掉前后等待，上传和查看都更快"
-},
-"student.cameraRecorderComponents.copy008": {
-"en": "Do not remind me again",
-"zh": "不再提醒"
 },
 "student.cameraRecorderComponents.copy009": {
 "en": "Edit",
@@ -292,7 +276,7 @@
 "zh": "录制未完成"
 },
 "student.cameraRecorderView.copy009": {
-"en": "Retry",
+"en": "Retake",
 "zh": "重试"
 },
 "student.cameraRecorderView.copy010": {
@@ -3488,8 +3472,8 @@
 "zh": "本地视频已不存在,请删除后重新选择"
 },
 "student.videoAttachmentViewModel.copy003": {
-"en": "The video exceeds the {0}-second limit. Trim it before uploading",
-"zh": "视频超过 {0} 秒上限,请截短后再上传"
+"en": "The video exceeds the {0}-minute limit. Trim it before uploading",
+"zh": "视频超过 {0} 分钟上限，请截短后再上传"
 },
 "student.videoAttachmentViewModel.copy004": {
 "en": "Could not transcode video. Try again",

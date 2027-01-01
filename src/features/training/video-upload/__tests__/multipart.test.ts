@@ -1,3 +1,4 @@
+import { UploadInitiateRequestSchema } from '@/api/domains/uploads';
 import { ApiError } from '@/api/client';
 import { test, expect, jest } from '@jest/globals';
 import * as buildTrack from '@/config/build-track';
@@ -18,6 +19,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
     '@react-native-async-storage/async-storage/jest/async-storage-mock',
   ),
 );
+const mib = 1024 * 1024;
 const session = {
   attachment_id: 'attachment',
   upload_id: 'upload',
@@ -27,7 +29,7 @@ test('session and each ETag survive store persistence and cold hydration', async
   await AsyncStorage.clear();
   resetVideoUploadStoreForTests();
   const dispatch = useVideoUploadStore.getState().dispatch;
-  dispatch('student', 'set', { type: 'uploadSession', session });
+  dispatch('student', 'set', { type: 'uploadSession', session, partBytes: 5 * mib, weak: true });
   dispatch('student', 'set', {
     type: 'partCompleted',
     part: { part_number: 1, etag: '"etag"' },
@@ -36,7 +38,7 @@ test('session and each ETag survive store persistence and cold hydration', async
   resetVideoUploadStoreForTests();
   await useVideoUploadStore.getState().hydrate();
   expect(useVideoUploadStore.getState().records['student:set']).toMatchObject({
-    session,
+    session, sessionPartBytes: 5 * mib, sessionWeak: true,
     parts: [{ part_number: 1, etag: '"etag"' }],
     status: 'uploading',
   });
@@ -550,8 +552,7 @@ test('a part still times out at ten minutes despite continuing byte progress', a
 
 
 test('byte progress includes resumed parts and all active parts with a shorter final part', async () => {
-  const mib = 1024 * 1024;
-  mockFiles.clear();
+    mockFiles.clear();
   mockFiles.set('file:///source', 12 * mib);
   mockCreateUploadTask.mockClear();
   const releases: ((response: unknown) => void)[] = [];
@@ -658,40 +659,36 @@ test('training upload persists a successful sibling after another PUT fails', as
 });
 
 test.each([
-  [undefined, 2, 3],
-  [1024 * 1024, 6, 1],
-])(
-  'each new session requests the part count for its chunk size',
-  async (partBytes, count, concurrency) => {
-    const initiate = jest.fn(async () => session);
-    const put = jest.fn(async () => [{ part_number: 1, etag: 'tag' }]);
-    await runPreparedVideoUpload(
-      {
-        localUri: 'file:///video',
-        sizeBytes: 6 * 1024 * 1024,
-        setLogId: 'set',
-        signal: new AbortController().signal,
-        newPartBytes: partBytes,
-        onInitiated: () => {},
-        onProgress: () => {},
-      },
-      {
-        repository: {
-          initiate,
-          complete: async () => ({ id: 'v' }),
-          abort: async () => {},
-        } as never,
-        uploadParts: put,
-      },
-    );
-    expect(initiate).toHaveBeenCalledWith(expect.objectContaining({ part_count: count }));
-    expect(put).toHaveBeenCalledWith(
-      'file:///video',
-      session.part_urls,
-      expect.objectContaining({ concurrency, partBytes: partBytes ?? 5 * 1024 * 1024 }),
-    );
-  },
-);
+  [6 * mib, false, 5, 2, 3],
+  [200 * mib, true, 1, 200, 1],
+  [200 * mib + 1, true, 2, 101, 1],
+  [401 * mib, true, 3, 134, 1],
+  [800 * mib, true, 4, 200, 1],
+  [820 * mib, true, 5, 164, 1],
+  [1000 * mib, false, 5, 200, 3],
+])('upload %i bytes, weak=%s requests legal parts and independent concurrency', async (sizeBytes, weakNetwork, chunk, count, concurrency) => {
+  const initiate = jest.fn(async () => session);
+  const put = jest.fn(async () => [{ part_number: 1, etag: 'tag' }]);
+  await runPreparedVideoUpload({
+    localUri: 'file:///video', sizeBytes, weakNetwork, setLogId: '10000000-0000-4000-8000-000000000000',
+    signal: new AbortController().signal, onInitiated: () => {}, onProgress: () => {},
+  }, {
+    repository: { initiate, complete: async () => ({ id: 'v' }), abort: async () => {} } as never,
+    uploadParts: put,
+  });
+  expect(initiate).toHaveBeenCalledWith(expect.objectContaining({ part_count: count }));
+  expect(UploadInitiateRequestSchema.safeParse(initiate.mock.calls[0].at(0)).success).toBe(true);
+  expect(put).toHaveBeenCalledWith('file:///video', session.part_urls,
+    expect.objectContaining({ concurrency, partBytes: chunk * mib }));
+});
+
+test('only set videos get the 1000 MiB budget', () => {
+  const valid = (kind: string, size_bytes: number) => UploadInitiateRequestSchema.safeParse({
+    kind, size_bytes, content_type: 'video/mp4', part_count: 200,
+  }).success;
+  expect(valid('set_video', 1000 * mib + 1)).toBe(false);
+  for (const kind of ['chat_video', 'onboarding_video']) expect(valid(kind, 200 * mib + 1)).toBe(false);
+});
 
 test('at 15 seconds slow bytes request low video; restored ETags and zero-byte windows do not', async () => {
   jest.useFakeTimers();
@@ -761,15 +758,21 @@ test.each([
   }
 });
 
-test('a resumed normal session keeps its original part boundaries after a network failure', async () => {
+test.each([
+  [undefined, undefined, 5, 3],
+  [mib, undefined, 1, 1],
+  [3 * mib, true, 3, 1],
+  [5 * mib, true, 5, 1],
+  [5 * mib, false, 5, 3],
+])('resume with saved bytes %s and weak flag %s keeps the session boundaries', async (sessionPartBytes, sessionWeak, chunk, concurrency) => {
   const put = jest.fn(async () => [{part_number:1,etag:'tag'}]);
   const initiate = jest.fn();
   await runPreparedVideoUpload({
     localUri: 'file:///video', setLogId:'set', sizeBytes: 2*1024*1024, signal: new AbortController().signal,
-    session, newPartBytes: 1024*1024, onInitiated:()=>{}, onProgress:()=>{},
+    session, sessionPartBytes, sessionWeak, weakNetwork: true, onInitiated:()=>{}, onProgress:()=>{},
   }, { repository: { initiate, abort:async()=>{}, complete:async()=>({id:'video'}) } as never, uploadParts:put });
   expect(initiate).not.toHaveBeenCalled();
-  expect(put).toHaveBeenCalledWith('file:///video',session.part_urls,expect.objectContaining({partBytes:5242880, concurrency:3}));
+  expect(put).toHaveBeenCalledWith('file:///video',session.part_urls,expect.objectContaining({partBytes:chunk * mib, concurrency}));
 });
 
 test.each([

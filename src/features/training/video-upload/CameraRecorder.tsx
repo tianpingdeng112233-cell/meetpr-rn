@@ -25,12 +25,12 @@ import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { t } from '@/i18n';
 import { deleteLocalVideo, localVideoSize } from './native';
 import { VIDEO_MAX_DURATION_SECONDS } from './model';
+import { TrimHint, useTrimHint } from './TrimHint';
 import { TrimTimeline } from './TrimTimeline';
 import { useTrimSource, warnTrimPreparation } from './useTrimSource';
 import { videoTranscodes } from './recording-gallery';
 import { trimVideo } from './trim-native';
 const SAVE_TO_PHOTOS_KEY = 'training.video.saveToPhotos.v1';
-const TRIM_HINT_DISMISSED_KEY = 'training.video.trimHintDismissed.v1';
 const clockText = (seconds: number) =>
   `${Math.floor(seconds / 60)
     .toString()
@@ -67,7 +67,6 @@ export function CameraRecorder({
   const geometry = videoBadgeLayout(width, height, 'export');
   const previewBadge = getBadge ? getBadge() : badge;
   const { scheme } = useTheme();
-  const [dragging, setDragging] = useState(false);
   const camera = useRef<CameraView>(null);
   const [captureSession] = useState(()=>({owner:studentScope(),context:{...context,operation_id:operationId()},opened:Date.now()}));
   const cameraReadyAt = useRef(0);
@@ -88,13 +87,10 @@ export function CameraRecorder({
   const [recording, setRecording] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [review, setReview] = useState<string | null>(null);
-  const [trimHintVisible, setTrimHintVisible] = useState(false);
-  const [hintClosed, setHintClosed] = useState(false);
   const [saveToPhotos, setSaveToPhotos] = useState(true);
   const [preferenceLoaded, setPreferenceLoaded] = useState(false);
   const [using, setUsing] = useState(false);
   const usingRef = useRef(false);
-  const trimTouched = useRef(false);
   const [error, setError] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [foreground, setForeground] = useState(AppState.currentState !== 'background');
@@ -121,6 +117,7 @@ export function CameraRecorder({
   }, [keepAwakeId, keepAwake]);
   const { session, workingUri, thumbnails, status, playback } = useTrimSource(onSavedToAlbum ? null : review, (outcome,current) => { if (outcome.type === 'failed') trimMetrics.report('failed', current); }, 'review');
   const { player, selection, ready: trimReady, playing, setPlaying, move, toggle, onLoad, onSeek, onProgress, onEnd } = playback;
+  const hint = useTrimHint(!!review && !onSavedToAlbum && !using && !error && status === 'ready' && trimReady, selection.sourceDurationSeconds);
   const speed = useEditorSpeed(speedSet, previewBadge, review, selection, () => setPlaying(false), using || !trimReady);
   const generation = useRef(0);
   const ownedUri = useRef<string | null>(null);
@@ -165,9 +162,6 @@ export function CameraRecorder({
       .catch(() => {
         if (live) setPreferenceLoaded(true);
       });
-    void AsyncStorage.getItem(TRIM_HINT_DISMISSED_KEY)
-      .then(value => { if (live) setTrimHintVisible(value !== 'true'); })
-      .catch(() => { if (live) setTrimHintVisible(true); });
     const subscription = AppState.addEventListener('change', (state) => {
       backgrounded.current = state === 'background';
       setForeground(!backgrounded.current);
@@ -205,6 +199,7 @@ export function CameraRecorder({
       );
       setElapsed(seconds);
       if (seconds >= maxDurationSeconds) {
+        clearInterval(timer);
         releaseKeepAwake.current();
         camera.current?.stopRecording();
       }
@@ -249,8 +244,7 @@ export function CameraRecorder({
         duration_ms:readyAt?Math.max(0,started-readyAt):undefined,
       },captureSession.owner,started);
       ownedUri.current = video.uri;
-      setHintClosed(false);
-      trimTouched.current = false;
+      hint.reset();
       if (!backgrounded.current) setReview(video.uri);
     } catch {
       if (current === generation.current && !closed.current) {
@@ -293,14 +287,16 @@ export function CameraRecorder({
       return;
     }
     if (!onUse) return;
+    hint.close();
     trimMetrics.report('confirm',selection); onConfirm?.();
     usingRef.current = true;
     setUsing(true);
     const current = session.current;
-    const changed = trimTouched.current && status === 'ready' &&
+    // A delayed stop can leave extra footage beyond the default selection.
+    const needsExport = status === 'ready' &&
       (selection.startSeconds > 0 || selection.endSeconds < selection.sourceDurationSeconds);
     let result: { uri: string; durationMs: number } | null = null;
-    if (changed && workingUri && current?.active) {
+    if (needsExport && workingUri && current?.active) {
       setPlaying(false);
       try {
         // The user is waiting on this trim: it never queues behind another video's background work.
@@ -337,7 +333,7 @@ export function CameraRecorder({
     if (result) {
       current?.saved(result);
       deleteLocalVideo(ownedUri.current);
-      dismissTrimHint();
+      if (playback.edited) hint.dismiss();
     } else {
       current?.dispose();
     }
@@ -359,16 +355,13 @@ export function CameraRecorder({
     ownedUri.current = null;
     onClose();
   };
-  const dismissTrimHint = () => {
-    setTrimHintVisible(false);
-    void AsyncStorage.setItem(TRIM_HINT_DISMISSED_KEY, 'true').catch(() => undefined);
-  };
   const retake = () => {
     if (usingRef.current) return;
     session.current?.dispose();
     setTrimMetrics(new TrimMetrics('camera',context));
     deleteLocalVideo(review);
     ownedUri.current = null;
+    playback.reset();
     setReview(null);
     setAspect(null);
     setReady(false);
@@ -384,13 +377,12 @@ export function CameraRecorder({
               style={{ backgroundColor: review ? colors.surfaceRaised : colors.numberPadScrim }}
               icon={({ size }) => <MaterialCommunityIcons name="close" size={size} color={review ? colors.textPrimary : colors.inkOnCTAFill} />}
             />
-            {review && !onSavedToAlbum ? <AppButton variant="link" disabled={using} label={t('student.cameraRecorderView.copy009')} onPress={retake} /> : null}
+            {review && !onSavedToAlbum ? <AppButton variant="link"
+              style={{ backgroundColor: colors.surfaceCard, borderWidth: 1.5, borderColor: colors.textGhost, paddingHorizontal: 18 }}
+              labelStyle={{ ...font.body(16, 'semibold'), color: colors.textPrimary }} disabled={using} label={t('student.cameraRecorderView.copy009')} onPress={retake} /> : null}
             {permission === 'granted' && !review ? (
               <View style={{ alignItems: 'flex-end', gap: spacing.xs, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderRadius: radius.control, backgroundColor: colors.numberPadScrim }}>
                 <Text style={{ color: colors.inkOnCTAFill, ...font.mono(18) }}>{clockText(elapsed)}</Text>
-                <Text style={{ color: colors.inkOnCTAFill, ...font.body(12) }}>
-                  {t('student.cameraRecorderComponents.copy002', [maxDurationSeconds - elapsed])}
-                </Text>
               </View>
             ) : null}
           </View>
@@ -407,7 +399,7 @@ export function CameraRecorder({
               source={{ uri: review }}
               ref={player}
               repeat={!trimReady}
-              paused={!playing || using}
+              paused={!playing || using || hint.visible}
               resizeMode="contain"
               style={StyleSheet.absoluteFill}
               onLoad={event => {
@@ -464,22 +456,12 @@ export function CameraRecorder({
           </View> : null}
           {!review ? toolbar : null}
           {!review && permission !== 'granted' && onLibrary ? <Pressable accessibilityRole="button" accessibilityLabel={t('student.videoAttachmentV3Controls.copy002')} onPress={onLibrary} style={{ position: 'absolute', left: 20, bottom: 40, zIndex: 2, padding: 12 }}><MaterialCommunityIcons name="image-outline" size={26} color={colors.inkOnCTAFill} /><Text style={{ color: colors.inkOnCTAFill }}>{t('student.videoAttachmentV3Controls.copy002')}</Text></Pressable> : null}
-          {review && !onSavedToAlbum && <TrimSurface playing={playing} disabled={using} onPress={() => { if (!usingRef.current) toggle(); }} />}
+          {review && !onSavedToAlbum && !hint.visible && <TrimSurface playing={playing} disabled={using} onPress={() => { if (!usingRef.current) toggle(); }} />}
           {review ? <View pointerEvents="box-none" style={{ position: 'absolute', bottom: spacing.base, left: spacing.base, right: spacing.base, alignItems: 'center', gap: spacing.space2 }}>
             {onSavedToAlbum && <TrimPlayButton playing={playing} disabled={using} onPress={() => { if (!usingRef.current) toggle(); }} />}
             {speed.action && <View style={{ alignSelf: 'flex-end', maxWidth: '54%' }}>{speed.action}</View>}
-            {!onSavedToAlbum && trimHintVisible && !hintClosed && !dragging && status === 'ready' ? <View style={{ alignSelf: 'stretch', borderRadius: radius.sm, backgroundColor: colors.surfaceRaised, padding: spacing.space2 }}>
-              <IconButton accessibilityLabel={t('student.cameraRecorderView.copy005')} onPress={() => setHintClosed(true)}
-                style={{ position: 'absolute', top: 0, right: 0, backgroundColor: 'transparent', zIndex: 1 }}
-                icon={({ size }) => <MaterialCommunityIcons name="close" size={size} color={colors.textSecondary} />} />
-              <Text numberOfLines={3} adjustsFontSizeToFit ellipsizeMode="clip" style={{ paddingRight: spacing.minimumHitTarget, color: colors.textSecondary, ...font.body(12) }}>{t('student.cameraRecorderComponents.copy007')}</Text>
-              <Pressable accessibilityRole="button" accessibilityLabel={t('student.cameraRecorderComponents.copy008')} onPress={dismissTrimHint}
-                style={{ alignSelf: 'flex-end', minHeight: spacing.minimumHitTarget, justifyContent: 'center' }}>
-                <Text style={{ color: colors.textSecondary, ...font.body(11, 'semibold') }}>{t('student.cameraRecorderComponents.copy008')}</Text>
-              </Pressable>
-              <View pointerEvents="none" style={{ position: 'absolute', bottom: -8, alignSelf: 'center', borderLeftWidth: 8, borderRightWidth: 8, borderTopWidth: 8, borderLeftColor: 'transparent', borderRightColor: 'transparent', borderTopColor: colors.surfaceRaised }} />
-            </View> : null}
           </View> : null}
+          {hint.visible && <TrimHint close={hint.close} dismiss={hint.dismiss} />}
           {permission === 'denied' ? (
             <View style={{ padding: spacing.xl, gap: spacing.base }}>
               <Text style={{ color: colors.inkOnCTAFill }}>{t('student.cameraRecorderView.copy002')}</Text>
@@ -532,10 +514,10 @@ export function CameraRecorder({
           </View>
         ) : permission === 'granted' && review ? (
           <View style={{ padding: spacing.base, gap: spacing.md }}>
-            {status !== 'failed' ? <TrimTimeline metrics={trimMetrics} selection={selection} thumbnails={thumbnails} enabled={status === 'ready' && trimReady && !using} position={playback.position} onDraggingChange={setDragging}
-              onScrub={(seconds, exact) => { if (status === 'ready' && trimReady && !usingRef.current) playback.scrub(seconds, exact); }}
+            {status !== 'failed' ? <TrimTimeline metrics={trimMetrics} selection={selection} thumbnails={thumbnails} enabled={status === 'ready' && trimReady && !using} position={playback.position}
+              onScrub={(seconds, exact) => { if (status === 'ready' && trimReady && !usingRef.current) { hint.close(); playback.scrub(seconds, exact); } }}
               onMove={(edge, seconds) => {
-              if (status === 'ready' && trimReady && !usingRef.current) { trimTouched.current = true; move(edge, seconds); }
+              if (status === 'ready' && trimReady && !usingRef.current) { hint.close(); move(edge, seconds); }
             }} /> : null}
             {error ? <Text style={{ color: colors.danger }}>{t('student.cameraRecorderView.copy008')}</Text> : null}
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md }}>

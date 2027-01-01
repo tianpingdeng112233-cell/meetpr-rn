@@ -17,6 +17,7 @@ import { videoTranscodes } from './recording-gallery';
 import { trimAlbumVideo } from './trim-native';
 import { type TrimOutcome } from './trim-session';
 import { isTrimSelectionValid } from './trim-selection';
+import { TrimHint, useTrimHint } from './TrimHint';
 import { TrimTimeline } from './TrimTimeline';
 import { useTrimSource, warnTrimPreparation } from './useTrimSource';
 
@@ -37,10 +38,11 @@ export function VideoTrimView({ speedSet, badge, uri, onOutcome, context, onConf
   const ready = status === 'ready' && isTrimSelectionValid(selection);
   const canPreview = !previewFailed;
   const [exporting, setExporting] = useState(false);
+  const hint = useTrimHint(ready && canPreview && playback.ready && !exporting, selection.sourceDurationSeconds);
   const speed = useEditorSpeed(speedSet, badge, workingUri, selection, () => setPlaying(false), exporting || !ready);
   const exportingRef = useRef(false);
   const move = (edge: 'start' | 'end', seconds: number) => {
-    if (ready && !exportingRef.current) playback.move(edge, seconds);
+    if (ready && !exportingRef.current) { hint.close(); playback.move(edge, seconds); }
   };
   const close = () => {
     if (!exportingRef.current) session.current?.cancelled();
@@ -48,6 +50,7 @@ export function VideoTrimView({ speedSet, badge, uri, onOutcome, context, onConf
   const save = async () => {
     const current = session.current;
     if (!ready || !workingUri || !current?.active || exportingRef.current) return;
+    hint.close();
     metrics.report('confirm',selection); onConfirm?.();
     exportingRef.current = true;
     setExporting(true);
@@ -58,7 +61,10 @@ export function VideoTrimView({ speedSet, badge, uri, onOutcome, context, onConf
         if (!current.active) throw new Error('Trim cancelled');
         return trimAlbumVideo(workingUri, Math.round(selection.startSeconds * 1000), Math.round(selection.endSeconds * 1000));
       });
-      if (current.active) handoff.current = speed.measurement;
+      if (current.active) {
+        handoff.current = speed.measurement;
+        if (playback.edited) hint.dismiss();
+      }
       current.saved(result);
     } catch (error) {
       if (!current.active) return;
@@ -75,12 +81,14 @@ export function VideoTrimView({ speedSet, badge, uri, onOutcome, context, onConf
             <MaterialCommunityIcons name="close" size={22} color={colors.textPrimary} />
           </Pressable>
           <Text numberOfLines={1} adjustsFontSizeToFit style={{ flex: 1, textAlign: 'center', color: colors.textPrimary, ...font.body(17, 'semibold') }}>{t('student.videoTrimView.copy002')}</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel={t('student.allDay.upload')} disabled={!ready || exporting} onPress={() => void save()} style={styles.toolbarButton}>
-            {exporting ? <ActivityIndicator color={colors.gold500} /> : <Text style={{ color: colors.gold500, opacity: ready ? 1 : 0.4, ...font.body(16, 'semibold') }}>{t('student.allDay.upload')}</Text>}
+          <Pressable testID="trim-upload" accessibilityRole="button" accessibilityLabel={t('student.allDay.upload')}
+            accessibilityState={{ disabled: !ready || exporting, busy: exporting }} feedback={exporting ? 'none' : 'standard'} disabled={!ready || exporting} onPress={() => void save()}
+            style={[styles.toolbarButton, { paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: colors.gold500 }]}>
+            {exporting ? <ActivityIndicator color={colors.inkOnGold} /> : <Text style={{ color: colors.inkOnGold, ...font.body(16, 'bold') }}>{t('student.allDay.upload')}</Text>}
           </Pressable>
         </View>
         <View testID="trim-video" style={{ flex: 1, minHeight: 180, marginHorizontal: spacing.base, backgroundColor: colors.chatImageBackground }}>
-          {workingUri && canPreview ? <Video disableFocus ref={player} source={{ uri: workingUri }} paused={!playing} resizeMode="contain" style={StyleSheet.absoluteFill}
+          {workingUri && canPreview ? <Video disableFocus ref={player} source={{ uri: workingUri }} paused={!playing || hint.visible} resizeMode="contain" style={StyleSheet.absoluteFill}
             progressUpdateInterval={50} onLoad={playback.onLoad} onError={event => {
               if (!session.current?.active || previewFailureReported.current) return;
               previewFailureReported.current = true;
@@ -90,12 +98,13 @@ export function VideoTrimView({ speedSet, badge, uri, onOutcome, context, onConf
             }}
             onSeek={playback.onSeek} onProgress={playback.onProgress} onEnd={playback.onEnd} /> : null}
           {!ready ? <View style={styles.loading}><ActivityIndicator color={colors.inkOnCTAFill} /><Text style={{ color: colors.inkOnCTAFill, ...font.body(14) }}>{t('student.videoTrimView.copy001')}</Text></View> : null}
-          <TrimSurface playing={playing && canPreview} disabled={!canPreview || !playback.ready || exporting}
-            onPress={() => { if (canPreview && playback.ready && !exportingRef.current) playback.toggle(); }} />
+          {!hint.visible && <TrimSurface playing={playing && canPreview} disabled={!canPreview || !playback.ready || exporting}
+            onPress={() => { if (canPreview && playback.ready && !exportingRef.current) playback.toggle(); }} />}
           {speed.action && <View style={{ position: 'absolute', bottom: 12, right: 12 }}>{speed.action}</View>}
+          {hint.visible && <TrimHint close={hint.close} dismiss={hint.dismiss} />}
         </View>
         <TrimTimeline metrics={metrics} selection={selection} thumbnails={thumbnails} enabled={ready && !exporting} onMove={move}
-          position={playback.position} onScrub={(seconds, exact) => { if (ready && !exportingRef.current) playback.scrub(seconds, exact); }} />
+          position={playback.position} onScrub={(seconds, exact) => { if (ready && !exportingRef.current) { hint.close(); playback.scrub(seconds, exact); } }} />
       </SafeAreaView>
     </Modal>
   );

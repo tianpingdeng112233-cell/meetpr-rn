@@ -56,10 +56,9 @@ internal class VideoTrimExporter(private val onDiagnostic: (String, String) -> U
   private val worker = Executors.newSingleThreadExecutor()
   private val jobs = mutableMapOf<String, Job>()
 
-  fun export(context: Context, uri: String, startMs: Double, requestedEndMs: Double?, promise: Promise, badge: BurnInBadge? = null) {
+  fun export(context: Context, uri: String, startMs: Double, requestedEndMs: Double?, promise: Promise, badge: BurnInBadge? = null, maxDurationMs: Double = 0.0) {
     check(Looper.myLooper() == Looper.getMainLooper())
-    val invalidSelection = badge == null && (requestedEndMs == null || !requestedEndMs.isFinite() ||
-      !startMs.isFinite() || startMs < 0 || requestedEndMs <= startMs || requestedEndMs - startMs > 120_000)
+    val invalidSelection = badge == null && !validTrimRange(startMs, requestedEndMs, maxDurationMs)
     if (invalidSelection || jobs.containsKey(uri)) {
       if (badge != null) Log.w("TrainingVideo", "BURN_BUSY")
       promise.reject("ERR_VIDEO_TRIM_INVALID_SELECTION", "Invalid or busy trim selection", null)
