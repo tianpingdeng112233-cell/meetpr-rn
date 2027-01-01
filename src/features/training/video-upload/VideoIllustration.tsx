@@ -37,7 +37,7 @@ export const SquatScene = memo(function SquatScene({ depth, waitingX = 0, thumbn
   const knee = (hip + 330) / 2 + 4 * depth;
   const bar = waitingX ? 160 : shoulder;
   const sides = [-1, 1];
-  const skin = c.finishEnd;
+  const skin = c.goldMuted;
   return (
     <Svg width="100%" height="100%" viewBox={thumbnail ? '0 0 393 450' : '-38 -92 469 537'} preserveAspectRatio="xMidYMid slice">
       <Rect x={-100} y={-200} width={600} height={650} fill={c.videoStageBorder} />
