@@ -200,6 +200,7 @@ export function SelfRoot({ focused = true }: { focused?: boolean }) {
       >
         {!foreground && (
           <Shell
+            focused={focused && !notice && !busy}
             reopen={openWorkout}
             notify={notify}
             tab={tab}

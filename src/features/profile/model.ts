@@ -1,3 +1,4 @@
+import { BUILD_TRACK } from '@/config/build-track';
 import type { OnboardingProfile, OnboardingUpsertInput } from '@/api/domains/onboarding';
 import { formatBodyWeightKg } from '@/domain/profile/body-weight';
 import { injuryConsent } from '@/features/onboarding/injury-consent';
@@ -49,9 +50,16 @@ export function profileInitials(identity: string): string {
   return /^\p{L}+$/u.test(initials) ? initials : '';
 }
 
+export function maskedPhone(value: string) {
+  return value.trim().replace(/^(?:\+86)?(1\d{2})\d{4}(\d{4})$/, '$1****$2');
+}
+
 /** Step one supplies only session email/phone; a later caller can supply a profile name. */
 export function profileIdentity(user: { email?: string | null; phone?: string | null } | null, name?: string | null): string {
-  return name?.trim() || user?.email?.trim() || user?.phone?.trim() || '';
+  const phone = user?.phone?.trim();
+  const email = user?.email?.trim();
+  if (BUILD_TRACK === 'china') return maskedPhone(name?.trim() || phone || email || '');
+  return name?.trim() || email || phone || '';
 }
 export function profileCoachName(binding: { status: string; coach_display_name: string | null } | null | undefined): string {
   return binding?.status === 'accepted' ? binding.coach_display_name?.trim() ?? '' : '';

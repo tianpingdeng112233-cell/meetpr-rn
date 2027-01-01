@@ -1,6 +1,6 @@
 import { expect, test } from '@jest/globals';
 import { updateNotes } from '../catalog';
-import { selectPages, seenVersion } from '../selection';
+import { chooseLaunchPrompt, selectPages, seenVersion } from '../selection';
 
 const student = { bound: true, coached: true, returning: true };
 test('skipping a release merges newest first, stable within each release, capped at five eligible pages', () => {
@@ -27,4 +27,15 @@ test('only positive integer update keys advance the higher of local and server p
   const keys = ['student_unknown', 'student_update_12x', 'student_update_3.5', 'student_update_2', 'student_update_10'];
   expect(seenVersion(1, keys)).toBe(10);
   expect(seenVersion(11, keys)).toBe(11);
+});
+
+test('B5 privacy, plan, updates and phone share one launch slot', () => {
+  const ready = { used: false, idle: true, planVisible: false, updates: false, checked: true, needsPhone: true };
+  expect(chooseLaunchPrompt(ready)).toBe('phone');
+  expect(chooseLaunchPrompt({ ...ready, updates: true })).toBe('updates');
+  expect(chooseLaunchPrompt({ ...ready, updates: true, planVisible: true })).toBe('plan');
+  expect(chooseLaunchPrompt({ ...ready, updates: true, used: true })).toBeNull();
+  for (const block of [{ idle: false }, { checked: false }, { needsPhone: false }, { used: true }]) {
+    expect(chooseLaunchPrompt({ ...ready, ...block })).toBeNull();
+  }
 });

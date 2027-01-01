@@ -1,20 +1,20 @@
 {
  "strings": {
   "mode.question": {
-   "zh": "有教练带你吗？",
-   "en": "Do you have a coach?"
+   "zh": "你怎么训练？",
+   "en": "How do you train?"
   },
   "mode.coach": {
    "zh": "有教练",
-   "en": "Yes, I have a coach"
+   "en": "With a coach"
   },
   "mode.coachHint": {
    "zh": "照教练排的计划练",
    "en": "Train the plan your coach writes"
   },
   "mode.self": {
-   "zh": "没有，我自己练",
-   "en": "No, I train on my own"
+   "zh": "自己练",
+   "en": "On my own"
   },
   "mode.noCoach": {
    "zh": "没有教练，我自己练",

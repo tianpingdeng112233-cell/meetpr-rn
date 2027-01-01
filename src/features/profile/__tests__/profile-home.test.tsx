@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
+import * as build from '@/config/build-track';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { Alert, Text } from 'react-native';
@@ -131,4 +132,12 @@ test.each(['+0 000 000 0000', ''])('phone or empty identity %s uses a noninterac
   expect(card.findAllByType(MaterialCommunityIcons).filter(node => node.props.name === 'account-outline')).toHaveLength(1);
   expect(card.findAllByType(MaterialCommunityIcons).find(node => node.props.name === 'account-outline')!.props.color).toBe(resolveColors('light').textMuted);
   expect(card.findAllByType(Text).map(node => node.props.children)).not.toContain('+');
+});
+
+test.each([null, 'Alex'])('146 CN profile prefers nickname %s and never exposes the wire phone', async name => {
+  jest.replaceProperty(build, 'BUILD_TRACK', 'china');
+  useSessionStore.setState({ user: { id: studentId, phone: '+8613800138000', email: 'student@example.test', name, role: 'coached_student', created_at: profile.created_at } });
+  await act(async () => { renderer = create(<QueryClientProvider client={client}><MyProfileScreen /></QueryClientProvider>); });
+  expect(texts()).toContain(name ?? '138****8000');
+  expect(texts()).not.toContain('+8613800138000');
 });

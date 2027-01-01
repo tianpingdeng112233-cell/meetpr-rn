@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 
-import { authenticatedRequest } from '../session';
+import { normalizeWirePhone, type User } from '../auth';
+import { authenticatedRequest, saveAccount, useSessionStore } from '../session';
 
 export const ChangePasswordRequestSchema = z
   .object({
@@ -46,4 +47,40 @@ export function useDeleteAccount() {
     mutationFn: accountRepository.deleteAccount,
     onSuccess: () => queryClient.clear(),
   });
+}
+
+const accountSchema = z.object({
+  user: z.object({ id: z.string().optional(), phone: z.string().nullable(), hasPassword: z.boolean().optional() }),
+});
+
+export async function refreshAccount(login: User) {
+  const { account } = useSessionStore.getState();
+  const { user } = await authenticatedRequest('/me', { schema: accountSchema });
+  if ((user.id && user.id !== login.id) || user.phone === undefined) return false;
+  await saveAccount(login, { phone: user.phone, hasPassword: user.hasPassword ?? true }, { account });
+  return useSessionStore.getState().user === login;
+}
+
+export function requestAccountSms(purpose: 'bind' | 'change' | 'current', phone: string) {
+  return authenticatedRequest('/me/phone/sms', {
+    method: 'POST', body: purpose === 'current' ? { purpose } : { purpose, phone: normalizeWirePhone(phone) },
+  });
+}
+
+type Proof = { password: string } | { currentCode: string };
+export async function linkPhone(phone: string, code: string, proof?: Proof) {
+  const login = useSessionStore.getState().user;
+  if (!login) return;
+  const result = await authenticatedRequest('/me/phone', {
+    method: proof ? 'PUT' : 'POST', body: { phone: normalizeWirePhone(phone), code, ...proof },
+    schema: z.object({ phone: z.string() }),
+  });
+  await saveAccount(login, { phone: result.phone });
+}
+
+export async function setFirstPassword(newPassword: string) {
+  const login = useSessionStore.getState().user;
+  if (!login) return;
+  await authenticatedRequest('/me/password', { method: 'POST', body: { newPassword } });
+  await saveAccount(login, { hasPassword: true });
 }
