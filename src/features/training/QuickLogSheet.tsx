@@ -1,3 +1,4 @@
+import { isFailureSet, repsLabel } from '@/domain/plan/failure-reps';
 import { EffortHelpButton } from './EffortHelpButton';
 import { EffortToggleLabel } from './EffortToggleLabel';
 import { effortKindFor } from './actual-effort';
@@ -37,6 +38,8 @@ export function QuickLogSheet({ initialPlan, dayCode, subtitle, exerciseName, on
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
   const [attempted, setAttempted] = useState(false);
+  const cellText = (row: QuickLogRow, field: QuickLogField) => field === 'reps' && isFailureSet(row.draft.planSet)
+    ? repsLabel(true, Number(row.draft.repsText)) : row.draft[fieldKey[field]];
   const modeFor = (row: QuickLogRow) => effectiveLoadMode(row.draft.planSet);
   const missingWeight = (row: QuickLogRow) => row.included && !row.readOnly && modeFor(row) === 'free_weight' && !row.draft.weightText.trim();
   const inFlight = useRef(false);
@@ -47,7 +50,7 @@ export function QuickLogSheet({ initialPlan, dayCode, subtitle, exerciseName, on
   const update = (value: number, sync = false) => {
     if (!cell || locked || busy) return;
     setPlan(previous => ({ ...previous, rows: previous.rows.map(row => !row.readOnly && (row.draft.stableSetId === cell.id || (sync && cell.field === 'weight' && row.draft.exercise.id === selected?.draft.exercise.id))
-      ? { ...row, automaticWeight: cell.field === 'weight' ? false : row.automaticWeight, draft: { ...row.draft, [fieldKey[cell.field]]: String(value) } } : row) }));
+      ? { ...row, automaticWeight: cell.field === 'weight' ? false : row.automaticWeight, draft: { ...row.draft, [fieldKey[cell.field]]: cell.field === 'reps' && isFailureSet(row.draft.planSet) && !value ? '' : String(value) } } : row) }));
   };
   const next = (value: number) => {
     update(value);
@@ -109,9 +112,9 @@ export function QuickLogSheet({ initialPlan, dayCode, subtitle, exerciseName, on
               </View>
               {group.rows.map(row => <View key={row.draft.stableSetId} style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
                 <Text style={{ flex: 0.45, textAlign: 'center', ...font.mono(12), color: colors.textMuted }}>{row.readOnly ? t('student.added.extra') : row.draft.setIndex + 1}</Text>
-                {(['weight', 'reps', 'rpe'] as QuickLogField[]).map(field => <Pressable key={field} accessibilityRole="button" accessibilityLabel={copy.cell(exerciseName(row.draft.exercise.exercise_id), row.draft.setIndex + 1, field, row.draft[fieldKey[field]] || '—')} disabled={busy || locked || !row.included} onPress={() => setCell({ id: row.draft.stableSetId, field })} style={({ pressed }) => ({ flex: 1, minWidth: field === 'rpe' ? 88 : 0, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 8, backgroundColor: colors.surfaceRaised, borderWidth: 1, borderColor: field === 'weight' && attempted && missingWeight(row) ? colors.danger : cell?.id === row.draft.stableSetId && cell.field === field ? colors.gold500 : 'transparent', opacity: row.included || row.readOnly ? pressed ? 0.85 : 1 : 0.35 })}>
+                {(['weight', 'reps', 'rpe'] as QuickLogField[]).map(field => <Pressable key={field} accessibilityRole="button" accessibilityLabel={copy.cell(exerciseName(row.draft.exercise.exercise_id), row.draft.setIndex + 1, field, cellText(row, field) || '—')} disabled={busy || locked || !row.included} onPress={() => setCell({ id: row.draft.stableSetId, field })} style={({ pressed }) => ({ flex: 1, minWidth: field === 'rpe' ? 88 : 0, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 8, backgroundColor: colors.surfaceRaised, borderWidth: 1, borderColor: field === 'weight' && attempted && missingWeight(row) ? colors.danger : cell?.id === row.draft.stableSetId && cell.field === field ? colors.gold500 : 'transparent', opacity: row.included || row.readOnly ? pressed ? 0.85 : 1 : 0.35 })}>
                   {field === 'weight' && modeFor(row) === 'free_weight' ? <Text style={{ ...font.body(10), color: attempted && missingWeight(row) ? colors.danger : colors.textMuted, textAlign: 'center' }}>{t('loadTypes.requiredWeight', ['kg'])}</Text> : null}
-                  <Text style={{ ...font.mono(15, 'semibold'), color: colors.textPrimary, textDecorationLine: row.included || row.readOnly ? 'none' : 'line-through' }}>{(field === 'rpe' && row.draft[fieldKey[field]] ? `${row.draft.effortKind?.toUpperCase() ?? 'RPE'} ${row.draft[fieldKey[field]]}` : row.draft[fieldKey[field]]) || (field === 'weight' && ['free_weight', 'bodyweight'].includes(modeFor(row) ?? '') ? modeFor(row) === 'bodyweight' ? '0' : t('loadTypes.requiredPlaceholder') : '—')}</Text>
+                  <Text {...(field === 'reps' && isFailureSet(row.draft.planSet) ? { numberOfLines: 1, adjustsFontSizeToFit: true } : {})} style={{ ...font.mono(15, 'semibold'), color: colors.textPrimary, textDecorationLine: row.included || row.readOnly ? 'none' : 'line-through' }}>{(field === 'rpe' && row.draft[fieldKey[field]] ? `${row.draft.effortKind?.toUpperCase() ?? 'RPE'} ${row.draft[fieldKey[field]]}` : cellText(row, field)) || (field === 'weight' && ['free_weight', 'bodyweight'].includes(modeFor(row) ?? '') ? modeFor(row) === 'bodyweight' ? '0' : t('loadTypes.requiredPlaceholder') : '—')}</Text>
                   {field === 'weight' && row.automaticWeight ? <Text style={{ ...font.body(9), color: colors.textMuted }}>{copy.auto}</Text> : null}
                 </Pressable>)}
                 <Pressable accessibilityRole="checkbox" accessibilityLabel={copy.includeSet(row.draft.setIndex + 1)} accessibilityState={{ checked: row.included, disabled: busy || locked || row.readOnly }} disabled={busy || locked || row.readOnly} onPress={() => setPlan(previous => ({ ...previous, rows: previous.rows.map(item => item === row ? { ...item, included: !item.included } : item) }))} style={{ flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center' }}><MaterialCommunityIcons name={row.included ? 'checkbox-marked-circle' : 'checkbox-blank-circle-outline'} color={row.included ? colors.success : colors.textMuted} size={24} /></Pressable>
@@ -126,7 +129,7 @@ export function QuickLogSheet({ initialPlan, dayCode, subtitle, exerciseName, on
         <Text style={{ ...font.body(12), color: colors.textSecondary, alignSelf: 'center', paddingHorizontal: 14, paddingVertical: 7, borderRadius: 20, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.borderStrong }}>{included.length ? copy.summary(new Set(included.map(row => row.draft.exercise.id)).size, included.length) : copy.empty}</Text>
         <FinishWorkoutButton label={busy ? copy.saving : copy.finish} syncing={busy} disabled={!included.length} onComplete={() => void submit()} />
       </View>
-      {cell && selected ? <NumberPad key={`${cell.id}:${cell.field}`} field={cell.field === 'rpe' && selected?.draft.effortKind === 'rir' ? 'rir' : cell.field} initialValue={selected.draft[fieldKey[cell.field]] || '0'} minimumWeight={0} contextText={copy.padContext(selected.draft.setIndex + 1, cell.field === 'rpe' && selected.draft.effortKind === 'rir' ? 'rir' : cell.field)} syncTitle={copy.sync(groups.find(group => group.id === selected.draft.exercise.id)?.rows.length ?? 0)} nextTitle={copy.next} commitTitle={copy.done} onSync={cell.field === 'weight' ? value => update(value, true) : undefined} onNext={next} onCancel={() => setCell(null)} onCommit={value => { update(value); setCell(null); }} /> : null}
+      {cell && selected ? <NumberPad allowEmptyReps={isFailureSet(selected.draft.planSet)} key={`${cell.id}:${cell.field}`} field={cell.field === 'rpe' && selected?.draft.effortKind === 'rir' ? 'rir' : cell.field} initialValue={cell.field === 'reps' && isFailureSet(selected.draft.planSet) ? selected.draft.repsText : selected.draft[fieldKey[cell.field]] || '0'} minimumWeight={0} contextText={copy.padContext(selected.draft.setIndex + 1, cell.field === 'rpe' && selected.draft.effortKind === 'rir' ? 'rir' : cell.field)} syncTitle={copy.sync(groups.find(group => group.id === selected.draft.exercise.id)?.rows.length ?? 0)} nextTitle={copy.next} commitTitle={copy.done} onSync={cell.field === 'weight' ? value => update(value, true) : undefined} onNext={next} onCancel={() => setCell(null)} onCommit={value => { update(value); setCell(null); }} /> : null}
       {calendarOpen ? <QuickLogCalendar selected={plan.selectedDate} minimum={plan.minimumDate} maximum={plan.maximumDate} onClose={() => setCalendarOpen(false)} onSelect={date => { setPlan(previous => ({ ...previous, selectedDate: date })); setCalendarOpen(false); }} /> : null}
     </Screen>
   </Modal>;

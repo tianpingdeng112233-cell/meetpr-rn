@@ -112,7 +112,7 @@ export function AccessoryLogCard({ drafts, previousLogs, unit, studentId, onReco
     if (!active) return;
     const { index, field, kind } = active;
     if (value !== null || (field === 'rpeText' && active.preview !== undefined)) {
-      change(index, { [field]: value === null ? '' : String(value), ...(field === 'rpeText' ? { effortKind: kind as 'rpe' | 'rir' } : {}) });
+      change(index, { [field]: value === null || (field === 'repsText' && rows[index].failure && !value) ? '' : String(value), ...(field === 'rpeText' ? { effortKind: kind as 'rpe' | 'rir' } : {}) });
     }
     if (advance && nextCell) openPad(nextCell.index, nextCell.field);
     else closePad();
@@ -201,7 +201,7 @@ export function AccessoryLogCard({ drafts, previousLogs, unit, studentId, onReco
             </View>
             <View style={{ flex: 1, gap: spacing.xs }}>
               <Text style={{ ...font.body(fontMetrics.size11), color: colors.textMuted }}>{t('student.setEntrySheet.copy004')}</Text>
-              {numericCell(index, 'repsText', t('student.accessory.repsLabel', [row.setIndex + 1]), '', { minHeight: spacing.minimumHitTarget, backgroundColor: colors.surfaceCard, borderWidth: 1, borderRadius: radius.inset, borderColor: attempted.has(row.stableSetId) && validation.invalidFields.includes('repsText') ? colors.danger : colors.borderStrong })}
+              {numericCell(index, 'repsText', t('student.accessory.repsLabel', [row.setIndex + 1]), row.failure ? t('loadTypes.failure') : '', { minHeight: spacing.minimumHitTarget, backgroundColor: colors.surfaceCard, borderWidth: 1, borderRadius: radius.inset, borderColor: attempted.has(row.stableSetId) && validation.invalidFields.includes('repsText') ? colors.danger : colors.borderStrong })}
             </View>
             <Pressable accessibilityRole="button" accessibilityLabel={t(isCancel(index) ? 'student.accessory.undo' : 'student.accessory.complete', [row.setIndex + 1])} disabled={disabled}
               onPress={() => void saveRow(index)} style={{ minHeight: spacing.minimumHitTarget, paddingHorizontal: spacing.sm, justifyContent: 'center', borderRadius: radius.inset, backgroundColor: complete ? colors.success : colors.ctaFill }}>
@@ -221,13 +221,13 @@ export function AccessoryLogCard({ drafts, previousLogs, unit, studentId, onReco
             {row.hasVideo ? <MaterialCommunityIcons name="video-outline" size={spacing.point14} color={colors.success} /> : null}
           </Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel={t('student.accessory.useLast', [row.setIndex + 1])} disabled={readOnly || !row.previous || batchBusy || busyRows.has(row.stableSetId)}
-            onPress={() => row.previous && change(index, { weightText: row.previous.weightText, repsText: String(row.previous.reps) })}
+            onPress={() => row.previous && change(index, { weightText: row.previous.weightText, repsText: String(row.previous.reps ?? '') })}
             style={{ ...column(1), minHeight: spacing.minimumHitTarget, justifyContent: 'center' }}>
             <PreviousLogText text={row.previousText} />
           </Pressable>
           {fields.map(([field, , label], offset) => numericCell(index, field,
             field === 'rpeText' && input.effortKind === 'rir' ? t('training.effort.rirLabel', [row.setIndex + 1]) : t(label, [row.setIndex + 1]),
-            field === 'weightText' ? row.weightPlaceholder : field === 'rpeText' && !complete && input.effortKind === row.effortKind ? typeof row.rpePlaceholder === 'string' ? row.rpePlaceholder : t('student.accessory.rir', [row.rpePlaceholder.value]) : '',
+            field === 'repsText' && row.failure ? t('loadTypes.failure') : field === 'weightText' ? row.weightPlaceholder : field === 'rpeText' && !complete && input.effortKind === row.effortKind ? typeof row.rpePlaceholder === 'string' ? row.rpePlaceholder : t('student.accessory.rir', [row.rpePlaceholder.value]) : '',
             { ...column(offset + 2), minHeight: spacing.minimumHitTarget, paddingVertical: spacing.xs, backgroundColor: complete ? undefined : colors.surfaceCard, borderRadius: radius.inset, borderWidth: complete && !invalidFields.includes(field) ? 0 : spacing.point1, borderColor: invalidFields.includes(field) ? colors.danger : colors.borderStrong }))}          <Pressable accessibilityRole="button" accessibilityLabel={t(isCancel(index) ? 'student.accessory.undo' : 'student.accessory.complete', [row.setIndex + 1])}
             accessibilityHint={!canAct ? t('student.accessory.needsWeightOne') : undefined} disabled={readOnly || batchBusy || !canAct || busyRows.has(row.stableSetId)} onPress={() => void saveRow(index)}
             accessibilityState={{ disabled: readOnly || batchBusy || !canAct || busyRows.has(row.stableSetId), busy: busyRows.has(row.stableSetId) }}
@@ -247,7 +247,7 @@ export function AccessoryLogCard({ drafts, previousLogs, unit, studentId, onReco
     {!readOnly && onAddSet ? <TrainingAddButton kind="set" disabled={batchBusy || busyRows.size > 0 || (added ? rows.length : rows.filter(row => row.kind === 'extra').length) >= 10} onPress={onAddSet} /> : null}
     {!readOnly && !added && rows.some(row => !row.kind && row.status === 'pending') ? <AppButton label={t('student.accessory.completeAll')} labelStyle={{ textAlign: 'center' }}  disabled={batchBusy} onPress={() => void completeAll()} /> : null}
     {active ? <Modal transparent visible animationType="none" onRequestClose={() => pad.current?.dismiss()}>
-      <NumberPad ref={pad} key={`${rows[active.index].stableSetId}:${active.field}`} mode="accessory" field={active.kind}
+      <NumberPad allowEmptyReps={rows[active.index].failure} ref={pad} key={`${rows[active.index].stableSetId}:${active.field}`} mode="accessory" field={active.kind}
         initialValue={active.initialValue} unit={unit}
         onChangeText={preview => setActive(current => current ? { ...current, preview } : null)}
         onDismiss={value => value === undefined ? closePad() : commitPad(value)}

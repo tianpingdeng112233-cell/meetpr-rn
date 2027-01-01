@@ -12,6 +12,7 @@ export const StudentVideoSchema = z.object({
   set_index: z.number().int().nullable().default(null),
   /** Optional Decimal wire value; kept as a string. */
   weight_kg: DecimalStringSchema.nullable().default(null),
+  to_failure: z.boolean().optional(),
   reps: z.number().int().nullable().default(null),
   rpe: z.string().nullish(),
   content_type: z.string(),

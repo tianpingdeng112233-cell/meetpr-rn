@@ -23,8 +23,8 @@ test.each([400, 503])('only completion saves locally, retries %i once next launc
   expect(await next.prepare()).toBe(0);
   expect(plansRepository.acknowledgeUpdate).not.toHaveBeenCalled();
   jest.mocked(plansRepository.acknowledgeUpdate).mockRejectedValueOnce({ status });
-  await next.finish(2);
-  expect(plansRepository.acknowledgeUpdate).toHaveBeenCalledWith(2);
+  await next.finish(3);
+  expect(plansRepository.acknowledgeUpdate).toHaveBeenCalledWith(3);
   expect(await launch('two').prepare()).toBe(0);
   const restart = launch();
   expect(await restart.prepare()).toBeUndefined();
@@ -43,7 +43,7 @@ test.each(['broken', '-1', '1.5', 'Infinity', '9007199254740992', '0x10'])(
 
 test('a first day account skips this release even after training and restarting', async () => {
   expect(await launch('new', async () => false).prepare()).toBeUndefined();
-  expect(plansRepository.acknowledgeUpdate).toHaveBeenCalledWith(2);
+  expect(plansRepository.acknowledgeUpdate).toHaveBeenCalledWith(3);
   expect(await launch('new').prepare()).toBeUndefined();
 });
 test('history or receipt failure stays quiet across remounts, without recording progress', async () => {
@@ -60,7 +60,7 @@ test('history or receipt failure stays quiet across remounts, without recording 
   expect(plansRepository.acknowledgeUpdate).not.toHaveBeenCalled();
 });
 test('server progress on a second device skips history and is mirrored locally', async () => {
-  jest.mocked(plansRepository.seenIntros).mockResolvedValueOnce({ seen: ['student_update_2'] });
+  jest.mocked(plansRepository.seenIntros).mockResolvedValueOnce({ seen: ['student_update_3'] });
   const history = jest.fn(async () => true);
   expect(await launch('other', history).prepare()).toBeUndefined();
   expect(history).not.toHaveBeenCalled();

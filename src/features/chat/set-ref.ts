@@ -1,14 +1,15 @@
+import { failureAt, orderedPlanSets, recordedReps } from '@/domain/plan/failure-reps';
 import { t } from '@/i18n';
 import { ChatSetRefSchema, type ChatMessage, type ChatSetRef } from '@/api/domains/chat';
 import { decodePrescription } from '@/domain/plan/prescription';
 
 // Frozen cross-client message wire copy. Never translate this protocol constant.
 const CANONICAL = { logged: '[训练分享]', planned: '[训练计划]', ordinal: '第', set: '组', plannedMarker: ' 计划' };
-function repsText(ref: ChatSetRef): string {
-  return ref.repsMax != null ? `${ref.reps}-${ref.repsMax}` : String(ref.reps ?? '-');
+function repsText(ref: ChatSetRef, missing: string): string {
+  return ref.repsMax != null ? `${ref.reps}-${ref.repsMax}` : String(ref.reps ?? missing);
 }
-function metrics(ref: ChatSetRef, emptyWeight = '-'): string {
-  return `${ref.weightKg ?? emptyWeight}kg×${repsText(ref)}${ref.rpe == null ? '' : ` @RPE${ref.rpe}`} (${ref.dayDate})`;
+function metrics(ref: ChatSetRef, emptyWeight = '-', emptyReps = '-'): string {
+  return `${ref.weightKg ?? emptyWeight}kg×${repsText(ref, emptyReps)}${ref.rpe == null ? '' : ` @RPE${ref.rpe}`} (${ref.dayDate})`;
 }
 export function canonicalFirstLine(ref: ChatSetRef): string {
   return `${CANONICAL[ref.source]} ${ref.exerciseName} ${CANONICAL.ordinal}${ref.setNumber}${CANONICAL.set}${ref.setTotal == null ? '' : `/${ref.setTotal}`}${ref.source === 'planned' ? CANONICAL.plannedMarker : ''} ${metrics(ref)}`;
@@ -19,7 +20,7 @@ export function canonicalBody(ref: ChatSetRef, note?: string | null): string {
 }
 export function displayFirstLine(ref: ChatSetRef, exerciseName = ref.exerciseName): string {
   const position = ref.setTotal == null ? t('chat.setPosition %@', [ref.setNumber]) : t('chat.setPosition %@ of %@', [ref.setNumber, ref.setTotal]);
-  return `${t(ref.source === 'logged' ? 'chat.setReference.loggedTag' : 'chat.setReference.plannedTag')} ${exerciseName} ${position}${ref.source === 'planned' ? t('chat.setReference.plannedMarker') : ''} ${metrics(ref, '—')}`;
+  return `${t(ref.source === 'logged' ? 'chat.setReference.loggedTag' : 'chat.setReference.plannedTag')} ${exerciseName} ${position}${ref.source === 'planned' ? t('chat.setReference.plannedMarker') : ''} ${metrics(ref, '—', t('loadTypes.failure'))}`;
 }
 export type SetRefSource = Omit<ChatSetRef, 'v'> & { v?: 1 };
 export function normalizeSetRef(source: SetRefSource): ChatSetRef {
@@ -71,14 +72,16 @@ export function buildCandidates({ planDay, drafts, dayDate, exerciseNames, video
   const candidates: SetRefCandidate[] = logged.map(draft => {
     const log = draft.sourceLog!;
     // set_index is an ordinal in the sorted prescription, even when set_number has gaps.
-    const planSet = [...draft.exercise.sets].sort((a,b)=>a.set_number-b.set_number)[draft.setIndex];
+    const planSet = orderedPlanSets(draft.exercise.sets)[draft.setIndex];
     const video = localVideo(log.id,planSet?.id);
+    const toFailure = failureAt(draft.exercise.sets, draft.setIndex, log.is_warmup, log.to_failure);
+    const reps = toFailure && !log.completed && !log.failed ? null : recordedReps(toFailure, log.reps);
     return { id: log.id, exerciseId: draft.exercise.id, video, source: { source: 'logged', exerciseName: exerciseNames.get(draft.exercise.exercise_id) ?? t('student.todayWorkoutView.copy011'),
       setNumber: draft.setIndex + 1, setTotal: draft.exercise.sets.length >= draft.setIndex + 1 ? draft.exercise.sets.length : null,
-      weightKg: log.weight_kg, reps: log.reps, repsMax: null, rpe: log.rpe, dayDate, setLogId: log.id, planSetId: null } };
+      weightKg: log.weight_kg, reps, repsMax: null, rpe: log.rpe, dayDate, setLogId: log.id, planSetId: null } };
   });
   for (const exercise of [...planDay.exercises].sort((a, b) => a.sort_order - b.sort_order)) {
-    for (const set of [...exercise.sets].sort((a, b) => a.set_number - b.set_number)) {
+    for (const set of orderedPlanSets(exercise.sets)) {
       if (recorded.has(`${exercise.id}:${set.set_number - 1}`)) continue;
       const prescription = decodePrescription(set);
       const independentLoad = prescription.loadMode === 'free_weight' || prescription.loadMode === 'bodyweight';
@@ -87,7 +90,7 @@ export function buildCandidates({ planDay, drafts, dayDate, exerciseNames, video
         weightKg: independentLoad ? null : set.load_mode == null ? (set.intensity_mode === 'weight' ? set.target_value : null) : set.target_weight ?? null,
         rpe: independentLoad ? prescription.intensity?.kind === 'rpe' ? String(prescription.intensity.value) : null
           : set.load_mode == null ? (set.intensity_mode === 'rpe' ? set.target_value : null) : set.load_mode === 'rpe' ? set.target_rpe ?? null : null,
-        reps: set.target_reps, repsMax: set.target_reps_max, dayDate, setLogId: null, planSetId: set.id };
+        reps: prescription.failure ? null : set.target_reps, repsMax: prescription.failure ? null : set.target_reps_max, dayDate, setLogId: null, planSetId: set.id };
       try { normalizeSetRef(source); candidates.push({ id: set.id, exerciseId: exercise.id, source, video:localVideo(null,set.id),
         videoUnknown: uploads.some(([key, row]) => key.endsWith(':'+set.id) && !!row.setLogId && row.status !== 'none') || undefined }); } catch { /* iOS excludes invalid prescriptions. */ }
     }
@@ -114,7 +117,7 @@ export class SetRefPickerPresentation {
       const id = candidate.exerciseId ?? source.exerciseName;
       const group = groups.get(id) ?? { id, exerciseName: candidate.displayExerciseName ?? source.exerciseName, dayLabel: candidate.dayLabel, cells: [] };
       group.cells.push({ id: candidate.id, title: t('chat.setPosition %@', [source.setNumber]),
-        metrics: `${source.weightKg ?? '—'}kg × ${source.repsMax != null ? `${source.reps}–${source.repsMax}` : source.reps ?? '—'}`,
+        metrics: `${source.weightKg ?? '—'}kg × ${source.repsMax != null ? `${source.reps}–${source.repsMax}` : source.reps ?? t('loadTypes.failure')}`,
         status: source.source === 'planned' ? t('chat.pickerPlanned') : candidate.video
           ? t('chat.pickerLoggedVideo') : source.rpe != null ? t('chat.pickerLoggedRPE', [source.rpe]) : t('chat.pickerLogged'),
       });

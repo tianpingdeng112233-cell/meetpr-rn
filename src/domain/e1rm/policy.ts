@@ -18,7 +18,7 @@ export function isE1RMEligible({
   rpe,
   family,
 }: E1RMEligibilityInput): boolean {
-  if (!completed || failed) {
+  if (!completed || failed || reps < E1RM_MATH.minimumReps) {
     return false;
   }
   if (rpe !== null && rpe > E1RM_MATH.maximumRPE) {

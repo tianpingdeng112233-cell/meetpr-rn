@@ -7,6 +7,7 @@ import { prescriptionNote } from '@/domain/plan/prescription';
 import { day, set } from '@/domain/plan/test-fixtures';
 import { synthesizeDrafts } from '../drafts';
 import { WorkoutBody } from '../WorkoutBody';
+import type { SetLog } from '@/api/domains/sets';
 import type { PlanDay, PlanSet } from '@/api/domains/plans';
 import type { WorkoutSetDraft } from '../model';
 
@@ -24,10 +25,10 @@ async function renderNotes(exerciseNote: string | null, setNote: string | null, 
   const planDay = day('day', { exercises: [{ id: 'exercise', plan_day_id: 'day', exercise_id: 'squat', sort_order: 0, is_main_lift: true, notes: exerciseNote, sets: [set({ coach_note: setNote, target_value: '80', ...prescription })] }] });
   await renderWorkout(planDay, synthesizeDrafts(planDay, []), editable);
 }
-async function renderWorkout(planDay: PlanDay, drafts: WorkoutSetDraft[], editable = true) {
+async function renderWorkout(planDay: PlanDay, drafts: WorkoutSetDraft[], editable = true, historyLogs: SetLog[] = []) {
   const body = <WorkoutBody exercises={planDay.exercises} drafts={drafts}
     editable={editable} recording startLoading={false} onStart={() => {}}
-    suggestionForDraft={() => ({ suggestion: null, reason: null })} historyLogs={[]}
+    suggestionForDraft={() => ({ suggestion: null, reason: null })} historyLogs={historyLogs}
     studentId="student" onVideo={() => {}} onRecord={() => {}} onToggleComplete={() => {}}
     resolveExerciseMetadata={() => null} />;
   await act(async () => { if (renderer) renderer.update(body); else renderer = create(body); });
@@ -142,4 +143,13 @@ test('129 a drop keeps the normal exercise card, real note and effort target', a
   expect(copy.join(' ')).toContain('Top set −10');
   expect(copy.join(' ')).toContain('RPE 7');
   expect(copy.join(' ')).not.toContain('顶组 -10 kg');
+});
+
+test('150 a blank failure set cannot replace a recorded single as the best reference', async () => {
+  const planDay = day('day', { exercises: [{ id: 'exercise', plan_day_id: 'day', exercise_id: 'squat',
+    sort_order: 0, is_main_lift: true, notes: null, sets: [set()] }] });
+  const logs = [1, 0].map(reps => ({ exercise_id: 'squat', reps, to_failure: true, completed: true,
+    weight_kg: reps ? '100' : '110', logged_at: '2027-01-01T10:00:00Z' } as SetLog));
+  await renderWorkout(planDay, synthesizeDrafts(planDay, []), true, logs);
+  expect(heroCopy().join(' ')).toContain('Best: 100 kg × Failure');
 });

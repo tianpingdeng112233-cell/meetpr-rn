@@ -182,7 +182,8 @@ export class SetCompletionCoordinator {
     try { await this.queue.ready; await this.callbacks.prepareVideos?.(); }
     catch (error) { if (generation === this.generation) this.callbacks.error?.(error); return; }
     finally { this.preparingVideos = false; }
-    if (generation !== this.generation) return;
+    // A last-set result still completes its day if the screen left during video preparation.
+    if (generation !== this.generation && !immediate) return;
     const video = context && !this.callbacks.videosDelivered(dayId, context) ? { ...context, heldAt } : undefined;
     const localCompletion = immediate || !this.queue.isOnline();
     // intent() deliberately hides prepared, unreleased days. Only arm's serialized
@@ -192,12 +193,13 @@ export class SetCompletionCoordinator {
     if (first && generation === this.generation) {
       try { onFirstPersisted?.(); } catch { /* An observer never blocks completion. */ }
     }
-    // Leaving the day while this was saving already reset the button. Never show it as syncing again.
-    if (generation !== this.generation) return;
+    // Leaving only dismisses the UI for a last-set finish. The released gate still needs a sync attempt.
+    if (generation !== this.generation && !immediate) return;
     const reward = async () => {
-      this.clear();
-      if (generation !== this.generation) return;
-      this.set('reward'); this.callbacks.reward(dayId);
+      if (generation === this.generation) {
+        this.clear();
+        this.set('reward'); this.callbacks.reward(dayId);
+      }
       try {
         if (!localCompletion) await this.gate.release(dayId);
         await this.gate.updateConditions(dayId, { setsSynchronized: this.queue.pending(dayId).length === 0, videosDelivered: this.callbacks.videosDelivered(dayId, context) });

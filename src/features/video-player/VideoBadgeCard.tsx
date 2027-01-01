@@ -43,7 +43,7 @@ export function VideoBadgeCard({ info, form, renderDetails, scale: s }: {
             <Text allowFontScaling={false} style={number(38)}>{weightText}</Text>
             <Text allowFontScaling={false} style={[styles.unit, font.body(20 * s, 'medium')]}>kg</Text>
           </> : null}
-          {reps !== null ? <Text allowFontScaling={false} style={number(weightText === null ? 38 : 29)}>{`× ${reps}`}</Text> : null}
+          {reps !== null ? <Text allowFontScaling={false} {...(typeof reps === 'string' ? { numberOfLines: 1, adjustsFontSizeToFit: true } : {})} style={number(typeof reps === 'string' && weightText !== null ? 21 : weightText === null ? 38 : 29)}>{`× ${reps}`}</Text> : null}
         </View> : null}
         {rpeText !== null ? <View style={[styles.row, { columnGap: 6 * s }]}>
           <Text allowFontScaling={false} style={[styles.unit, font.body(17 * s, 'medium')]}>RPE</Text>

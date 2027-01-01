@@ -64,9 +64,10 @@ test('header count adds one unseen plan, unread feedback and coach chat messages
 test('shared-set attachment presents the note before compact metrics and omits unavailable fields', () => {
   const ref = { v: 1 as const, source: 'logged' as const, exerciseName: 'Squat', setNumber: 2, setTotal: 3, weightKg: '50', reps: 5, rpe: '8', dayDate: '2026-10-02', setLogId: null };
   expect(sharedSetAttachment(ref, 'Check depth', 'https://video')).toEqual({ note: 'Check depth', title: 'Squat', subtitle: 'Set 2 of 3 · 50kg × 5 · RPE 8', hasVideo: true });
-  expect(sharedSetAttachment({ ...ref, setTotal: null, weightKg: null, reps: null, rpe: null }, '', null)).toEqual({ note: null, title: 'Squat', subtitle: 'Set 2 · —kg', hasVideo: false });
+  expect(sharedSetAttachment({ ...ref, setTotal: null, weightKg: null, reps: null, rpe: null }, '', null)).toEqual({ note: null, title: 'Squat', subtitle: 'Set 2 · —kg × Failure', hasVideo: false });
   expect(sharedSetAttachment({ ...ref, weightKg: null, repsMax: 8, rpe: null }, null, null).subtitle).toBe('Set 2 of 3 · —kg × 5–8');
-  expect(sharedSetAttachment({ ...ref, reps: null, rpe: null }, null, null).subtitle).toBe('Set 2 of 3 · 50kg');
+  expect(sharedSetAttachment({ ...ref, reps: null, rpe: null }, null, null).subtitle).toBe('Set 2 of 3 · 50kg × Failure');
+  expect(sharedSetAttachment({ ...ref, reps: undefined, rpe: null }, null, null).subtitle).toBe('Set 2 of 3 · 50kg');
 });
 
 

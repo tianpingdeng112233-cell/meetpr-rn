@@ -11,6 +11,7 @@ export const FeedbackVideoSchema = z.object({
   exercise_name_en: z.string().nullish(),
   set_index: z.number().int().nullable().default(null),
   weight_kg: DecimalStringSchema.nullable().default(null),
+  to_failure: z.boolean().optional(),
   reps: z.number().int().nullable().default(null),
   rpe: z.string().nullish(),
   poster_url: z.string().nullish(),

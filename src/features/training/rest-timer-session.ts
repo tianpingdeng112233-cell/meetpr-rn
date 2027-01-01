@@ -71,6 +71,7 @@ export class RestTimerSession {
     body: string,
     context: Omit<StudentProps<"timer">, "stage">,
     triggerSetId: string,
+    tappedAt?: number,
   ) {
     if (this.endAt !== null) this.stop();
     this.notifications.bindDay?.(typeof context.plan_day_id === "string" ? context.plan_day_id : triggerSetId);
@@ -85,7 +86,7 @@ export class RestTimerSession {
       this.telemetry = { owner, fields: { ...context, operation_id: operationId(), offset_min: -new Date().getTimezoneOffset(), start_sec: this.total } };
       this.event("start");
     }
-    this.endAt = this.now() + this.total * 1_000;
+    this.endAt = (tappedAt ?? this.now()) + this.total * 1_000;
     this.doneAt = null;
     // A zero-second check still sounds at expiry, but the check already vibrated.
     this.zeroSecondCheck = this.total === 0;

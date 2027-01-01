@@ -1,3 +1,4 @@
+import { isFailureSet } from '@/domain/plan/failure-reps';
 import type { PlanSet } from '@/api/domains/plans';
 import type { SetLog } from '@/api/domains/sets';
 import { POUNDS_PER_KG } from '@/domain/measurement';
@@ -62,7 +63,7 @@ export function suggestedWeightRange(input: RangeInput) {
 }
 
 export function rangeIntensities(set: PlanSet) {
-  if (set.set_type === 'warmup' || set.set_type === 'amrap' ||
+  if (isFailureSet(set) || set.set_type === 'warmup' || set.set_type === 'amrap' ||
     set.ref_row_key || set.top_set_drop_kg != null || set.target_weight != null) return null;
   const prescription = decodePrescription(set);
   const { intensity, reps, repsMax = reps, loadMode } = prescription;

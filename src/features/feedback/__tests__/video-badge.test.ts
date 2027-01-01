@@ -1,6 +1,6 @@
 import { afterEach, expect, jest, test } from '@jest/globals';
 import { setsRepository } from '@/api/domains/sets';
-import { FeedbackResponseSchema } from '@/api/domains/feedback';
+import { FeedbackVideoSchema, FeedbackResponseSchema } from '@/api/domains/feedback';
 import { setLocaleOverride } from '@/i18n';
 import { StudentVideoSchema } from '@/api/domains/videos';
 import { currentFeedbackExportBadge, feedbackVideoAssociation, feedbackVideoBadge, feedbackVideoName, feedbackVideoSummary } from '../video-presentation';
@@ -73,4 +73,20 @@ test('feedback export reads this video’s current set log including a revised R
     expect(query).toHaveBeenCalledTimes(1);
     expect(badge).toMatchObject({ exerciseName: 'Squat', rpe: 9, reps: 6, setOrdinal: 2 });
   } finally { query.mockRestore(); }
+});
+
+test.each([false, true])('150 feedback keeps explicit to_failure=%s and only replaces missing reps', to_failure => {
+  setLocaleOverride('en');
+  const listed = StudentVideoSchema.parse({ ...wireVideo, to_failure: !to_failure });
+  const embedded = FeedbackVideoSchema.parse({ ...wireVideo, reps: 1, to_failure });
+  expect(listed.to_failure).toBe(!to_failure);
+  expect(embedded.to_failure).toBe(to_failure);
+  const linked = feedbackVideoAssociation(listed.id, [listed], embedded);
+  if (linked.kind !== 'available') throw Error('expected video');
+  expect(feedbackVideoBadge(linked.video)?.reps).toBe(to_failure ? null : 1);
+  expect(feedbackVideoSummary(linked.video)).toContain(to_failure ? 'Failure' : '1 rep');
+  expect(feedbackVideoSummary({ ...embedded, reps: 12 })).toContain('12 reps');
+  expect(feedbackVideoBadge({ ...embedded, reps: 12 })?.reps).toBe(12);
+  const legacy = feedbackVideoAssociation(listed.id, [listed], FeedbackVideoSchema.parse(wireVideo));
+  expect(legacy).toMatchObject({ video: { to_failure: !to_failure } });
 });

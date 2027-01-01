@@ -1,3 +1,4 @@
+import { t } from '@/i18n';
 import type { VideoBadgeInfo } from './types';
 
 export type VideoBadgeForm = 'playback' | 'export';
@@ -6,7 +7,7 @@ export type VideoBadgePresentation = {
   exerciseName: string | null;
   weightText: string | null;
   rpeText: string | null;
-  reps: number | null;
+  reps: number | string | null;
   setOrdinal: number | null;
 };
 
@@ -18,7 +19,7 @@ function numberText(value: number | null | undefined): string | null {
 export function presentBadge(info: VideoBadgeInfo, form: VideoBadgeForm): VideoBadgePresentation | null {
   const weightText = numberText(info.weightKg);
   const rpeText = numberText(info.rpe);
-  const reps = Number.isFinite(info.reps) ? info.reps ?? null : null;
+  const reps = info.missingFailureReps ? t('loadTypes.failure') : Number.isFinite(info.reps) ? info.reps ?? null : null;
   const exerciseName = info.exerciseName?.trim() || null;
   if (exerciseName === null && weightText === null && reps === null && rpeText === null) return null;
   return { exerciseName, weightText, reps, rpeText, setOrdinal: form === 'playback' ? info.setOrdinal ?? null : null };

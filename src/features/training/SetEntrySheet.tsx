@@ -1,3 +1,4 @@
+import { recordedReps, videoReps } from '@/domain/plan/failure-reps';
 import { rowContext } from './training-actions';
 import { EffortHelpButton } from './EffortHelpButton';
 import { rirStepperCopy } from './effort-explainer';
@@ -201,7 +202,7 @@ export function SetEntrySheet({
     if (numberPad === 'reps' && value > 99) { closeNumberPad(); return; }
     if (numberPad === 'weight') updateWeight(String(value));
     else if (numberPad === 'rpe') setRpeText(String(value));
-    else { setRepsText(String(value)); updateWeight(weightText); }
+    else { setRepsText(prescription.failure && !value ? '' : String(value)); updateWeight(weightText); }
     closeNumberPad();
   };
   const save = async (failed: boolean) => {
@@ -281,8 +282,8 @@ export function SetEntrySheet({
                     onChange={direction => updateWeight(String(direction < 0 ? Math.max(weightFloor, parsedWeight - TRAINING_LIMITS.weightStepKg) : parsedWeight + TRAINING_LIMITS.weightStepKg))} />
                   {caption ? <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} style={styles.caption}>{caption}</Text> : null}
                 </View>
-                <Stepper label={t('student.setEntrySheet.copy003')} stepLabel="± 1" unit={t('student.setEntrySheet.copy004')}
-                  value={numberPad === 'reps' ? padPreview ?? repsText : repsText} editable={editable} onOpenPad={() => setNumberPad('reps')}
+                <Stepper placeholder={prescription.failure ? t('loadTypes.failure') : undefined} label={t('student.setEntrySheet.copy003')} stepLabel="± 1" unit={t('student.setEntrySheet.copy004')}
+                  value={numberPad === 'reps' ? padPreview ?? repsText : prescription.failure ? String(recordedReps(true, Number(repsText)) ?? '') : repsText} editable={editable} onOpenPad={() => setNumberPad('reps')}
                   onChange={direction => setRepsText(String(Math.max(0, (Number(repsText) || 0) + direction * TRAINING_LIMITS.repsStep)))} />
                 <View style={{ gap: spacing.space2 }}>
                   <View style={styles.sectionHeader}>
@@ -301,7 +302,7 @@ export function SetEntrySheet({
                   badge={{
                     exerciseName,
                     weightKg: parseFiniteDecimal(weightText),
-                    reps: /^\d+$/.test(repsText.trim()) ? parseFiniteDecimal(repsText) : null,
+                    ...videoReps(!!prescription.failure, /^\d+$/.test(repsText.trim()) ? parseFiniteDecimal(repsText) : null),
                     rpe: effortKind === 'rpe' ? parseFiniteDecimal(rpeText) : null,
                     setOrdinal: draft.setIndex + 1,
                     coachName: null,
@@ -351,7 +352,7 @@ export function SetEntrySheet({
               </Pressable>
             </View>
           </View>
-          {numberPad ? <NumberPad ref={pad} key={numberPad} field={numberPad === 'rpe' && effortKind === 'rir' ? 'rir' : numberPad} initialValue={numberPad === 'weight' ? weightText : numberPad === 'rpe' ? rpeText : repsText}
+          {numberPad ? <NumberPad allowEmptyReps={prescription.failure} ref={pad} key={numberPad} field={numberPad === 'rpe' && effortKind === 'rir' ? 'rir' : numberPad} initialValue={numberPad === 'weight' ? weightText : numberPad === 'rpe' ? rpeText : repsText}
             minimumWeight={weightFloor} onCancel={closeNumberPad} onCommit={commitNumberPad}
             onChangeText={setPadPreview} onDismiss={value => value === undefined ? closeNumberPad() : commitNumberPad(value)} /> : null}
         </SafeAreaView>
