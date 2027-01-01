@@ -1,4 +1,5 @@
 import Feather from '@expo/vector-icons/Feather';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { Animated, StyleSheet, View } from 'react-native';
 import { useColors } from '@/design';
 import { t } from '@/i18n';
@@ -74,7 +75,8 @@ export function FailureRepsDemo({ active }: { active: boolean }) {
     <Animated.View style={[styles.tap, { backgroundColor: c.gold500,
       opacity: Animated.multiply(windowAt(p, start, end, .015), .35) }]} />
   );
-  const actions = [t('training.pad.addSet'), t('training.pad.fillUp'), t('training.pad.fillDown'), '✓ ' + t('training.allDay.done')];
+  const fill = t('training.pad.fill');
+  const actions = [[t('training.pad.addSet')], [fill, t('training.pad.up')], [fill, t('training.pad.down')], ['✓ ' + t('training.allDay.done')]];
   return <>
     <Animated.View style={{ height: 260, transform: [{ translateY: Animated.multiply(open, -56) }] }}>
       {([0, .2, .24, .42, .52, .78] as const).map((start, i, frames) =>
@@ -84,7 +86,10 @@ export function FailureRepsDemo({ active }: { active: boolean }) {
     </Animated.View>
     <Animated.View style={{ position: 'absolute', bottom: 0, left: 0, right: 0, padding: 16, gap: 10,
       backgroundColor: c.surfaceCard, borderTopLeftRadius: 22, borderTopRightRadius: 22, elevation: 5,
-      transform: [{ translateY: Animated.multiply(Animated.subtract(1, open), 346) }] }}>
+      transform: [{ translateY: Animated.multiply(Animated.subtract(1, open), 394) }] }}>
+      <View style={{ ...center, position: 'absolute', right: 16, top: -44, width: 48, height: 44, borderRadius: 12, backgroundColor: c.surfaceRaised }}>
+        <MaterialCommunityIcons name="keyboard-close" size={24} color={c.textSecondary} />
+      </View>
       <View style={{ ...row, justifyContent: 'space-between' }}>
         <Label weight="semibold" size={14}>RPE</Label>
         <Label size={12} color={c.textSecondary}>{t('shell.pullUp')} · {t('loadTypes.set', [1])}</Label>
@@ -103,7 +108,8 @@ export function FailureRepsDemo({ active }: { active: boolean }) {
               {digit === 1 ? tap(.39, .45) : digit === 2 ? tap(.49, .55) : null}
             </View>)}
             <View style={{ ...center, flex: 1, height: 48, borderRadius: 12, backgroundColor: i === 3 ? c.success : c.surfaceRaised }}>
-              <Label size={i === 3 ? 14 : 12} weight="semibold" color={i === 3 ? c.inkOnCTAFill : c.textPrimary}>{actions[i]}</Label>
+              <Label size={i === 3 ? 14 : 12} weight="semibold" color={i === 3 ? c.inkOnCTAFill : c.textPrimary}>{actions[i][0]}</Label>
+              {actions[i][1] && <Label size={10} color={c.textSecondary}>{actions[i][1]}</Label>}
               {i === 3 && tap(.72, .78)}
             </View>
           </View>)}
