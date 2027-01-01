@@ -40,7 +40,8 @@
 4. 请求 60 帧之后相机打不开（`onMountError`）或开录失败时，本次自动以现状参数重开；学员看不到提示。给仅开发包可用的故障注入入口来验这一条，做法参照 `debug.ts` 里的 `debugTierFault`。
 5. 前后镜头分别判定，切换镜头后重新判定。现有的切换镜头埋点与失败处理不变。
 6. 分辨率（`videoQuality="720p"`）、码率（`videoBitrate={2_750_000}`）、时长上限不动。
-7. 埋点：只有国内版（`BUILD_TRACK === 'china'`）的 `confirm` 带 `source` 和 `fps`；Global 版发出的属性与改动前逐字段相同。`fps` 量的是交给上传流水线的那个本机文件，分档按 SPEC R3.2，读不到记 `unknown`。
+7. 埋点：只有国内版（`BUILD_TRACK === 'china'`）的 `confirm` 带 `source` 和 `fps`；Global 版发出的属性与改动前逐字段相同。`fps` 量的是学员确认上传的那条片子的本机源文件，进入剪辑或回看页时预先读好；`confirm` 在点击时立即发出，不延后、不补发，没读到就记 `unknown`（SPEC R3.2）。
+7a. 相机 60 帧只在国内版启用（SPEC R1.9）：Global 版不探测、不重挂，`shouldUsePublication.groovy` 保持原来「只有 CN 从源码编」的写法。
 8. 读帧率和发埋点不得让上传失败、卡住或迟迟不开始；任何一步出错都吞掉并记 `unknown`。
 9. 不改上传记录的持久化结构。如果必须改，停下来在 JOURNAL 写明并回报。
 10. 只有 `stage=confirm` 带这两个字段。自动重试仍然不产生新的 `confirm`。没同意统计的账号不发（沿用 `studentScope()`）。
@@ -65,3 +66,45 @@
 ## 交付
 
 工作树里的改动、JOURNAL、先红后绿的测试输出、验收包路径、每条验收的证据（命令输出或截图路径）。没验到的写明没验到，不写成通过。
+
+---
+
+# 返修卡 148-Android-R3 — 撤回相机 60 帧（2027-01-01）
+
+先读仓根 `CONTEXT.md`、`specs/148-student-video-60fps/SPEC.md`（R1 已改成「撤回」，以它为准）和 `docs/journal/2026-12-30-148-android.md` 末尾两节（真机实测）。本卡上面的内容里，凡与相机 60 帧有关的都作废。
+
+## 目标
+
+把本分支里「安卓 App 内相机拍 60 帧」的全部改动撤掉，让相机行为、相机库补丁、相机库构建方式与 `origin/main` 完全相同；帧率埋点（R3）、下游不降帧的测试（R2）、首次上传竞态的修复原样保留。
+
+## 要撤的
+
+- `patches/expo-camera+57.0.4.patch`：恢复成 `origin/main` 的内容（`git diff origin/main -- patches/` 必须为空）。
+- `modules/training-video/android`：删掉 `CameraFrameRate.kt`、`CameraFrameRateTest.kt`，以及 `TrainingVideoModule.kt` 里的 `cameraFrameRate` 和只为它服务的代码。**这个文件里为埋点读帧率、为别的功能加的改动不要动**，逐段对着 `git diff origin/main` 判断。
+- `src/features/training/video-upload/CameraRecorder.tsx`：镜头能力探测、`videoFrameRate`、按镜头重挂、请求 60 失败后的自动重开、相机故障注入，全部撤掉；撤完后这个文件里与相机有关的部分应与 `origin/main` 一致，只留埋点需要的改动（例如把来源 `camera` 和预读的帧率传下去）。
+- `debug.ts` 或别处为相机 60 帧加的仅开发包入口。
+- `shouldUsePublication.groovy` 等构建文件：与 `origin/main` 一致。
+- 只测相机 60 帧的用例（`camera-native.test.ts`、`camera-review.test.tsx`、`hero-camera-upload.test.tsx` 里的相关部分）删掉或改回；**测埋点、测首次上传竞态、测 R2 的用例必须留下并且仍然通过**。
+- `PARITY.md`、`specs/127-student-telemetry/WIRE.md` 里提到安卓相机 60 帧的句子改成现状；埋点那一行不动。
+
+## 不要动
+
+- `src/features/training/TodayWorkoutView.tsx` 的竞态修复及其测试。
+- `telemetry.ts`、`fps.ts`、`student-action.ts`、`manager.ts`、`VideoAttachmentControls.tsx` 里的埋点逻辑。App 内相机拍的片照样上报 `source=camera` 和实测帧率档。
+- `VideoTrimExportSpecTest.kt`、`passthrough.test.ts`、`tier.test.ts` 这些钉 R2 的测试。
+- 后端、iOS、spec、journal。
+
+## 约束
+
+- 不 commit、不 push、不跑 adb、不编安装包；改动留在工作树，由主持方收货。
+- 不引入新逻辑：这是撤回，拿不准某段该不该留时，以「`origin/main` 的相机行为 + 本分支的埋点与竞态修复」为准，并在交付说明里列出这类判断。
+- 守仓内 lint、format、tsc 配置。
+
+## 验收标准
+
+1. `git diff origin/main -- patches/` 为空；`git diff origin/main -- modules/training-video/android/src/main` 里没有 `cameraFrameRate`、`CameraFrameRate`。
+2. 全仓 `grep -rn "videoFrameRate\|cameraFrameRate\|CameraFrameRate" src modules patches` 没有命中（测试里也没有）。
+3. `CameraRecorder.tsx` 对 `origin/main` 的差异只剩埋点相关，逐段说明每一处为什么留。
+4. `tsc --noEmit`、`npm run lint`、`src/features/training` 与 `src/analytics` 的 Jest、`modules/training-video` 的 JVM 测试全部通过，贴数字。
+5. 交付说明列出：改了哪些文件、删了哪些用例（按名字）、保留了哪些与相机相邻的改动及理由。
+
