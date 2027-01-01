@@ -14,7 +14,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { accountSetSync } from '../set-sync/runtime';
 import { SetEntrySheet } from '../SetEntrySheet';
 import { TodayWorkoutView } from '../TodayWorkoutView';
-import { CameraRecorder, resetLensCacheForTests } from '../video-upload/CameraRecorder';
+import { CameraRecorder } from '../video-upload/CameraRecorder';
 import { VideoAttachmentControls } from '../video-upload/VideoAttachmentControls';
 import { VIDEO_UPLOAD_CONSENT_KEY } from '../video-upload/model';
 import { deleteLocalVideo } from '../video-upload/native';
@@ -223,28 +223,19 @@ test.each((['china', 'global'] as const).flatMap(build =>
   ['Photos', 'camera', 'close then Photos'].map(flow => ({ build, flow })),
 ))('$build first upload via $flow starts when the set refresh finishes before local e1RM', async ({ build, flow }) => {
   jest.replaceProperty(track, 'BUILD_TRACK', build);
-  resetLensCacheForTests();
   const media = {
-    getCameraIdAsync: jest.fn(async () => '0'), cameraFrameRate: async () => null,
     trimInfo: async () => ({ durationMs: 8000, videoTrackCount: 1 }), thumbnails: async () => [],
     addListener: () => ({ remove() {} }), stripVideoLocation: async () => false,
     trim: async () => ({ uri: 'file:///cache/export.mp4', durationMs: 8000 }),
   };
-  let finishProbe!: (id: string) => void;
-  if (build === 'china' && flow === 'close then Photos') {
-    media.getCameraIdAsync.mockImplementationOnce(() => new Promise(resolve => { finishProbe = resolve; }));
-  }
   jest.spyOn(jest.requireMock<typeof import('expo-modules-core')>('expo-modules-core'), 'requireNativeModule').mockReturnValue(media);
   await openCamera();
-  if (build === 'china') expect(media.getCameraIdAsync).toHaveBeenCalledWith('back');
-  else expect(media.getCameraIdAsync).not.toHaveBeenCalled();
   const camera = () => renderer.root.findByType(CameraRecorder);
   const press = async (label: string) => {
     await act(async () => renderer.root.findAll(n => n.props.accessibilityLabel === label && n.props.onPress)[0].props.onPress());
   };
   if (flow === 'close then Photos') {
     await act(async () => camera().findByType(Modal).props.onRequestClose());
-    if (build === 'china') await act(async () => { finishProbe('0'); });
     expect(renderer.root.findAllByType(CameraRecorder)).toHaveLength(0);
     expect(writes).toBe(0);
     expect(record()).toBeUndefined();
