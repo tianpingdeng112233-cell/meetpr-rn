@@ -31,7 +31,9 @@ export function useTrimHint(ready: boolean, durationSeconds: number) {
 }
 
 const Filmstrip = memo(function Filmstrip() {
-  return <View style={{ flexDirection: 'row', flex: 1 }}>
+  const c = useColors();
+  // Fractional frame widths leave hairline gaps. Match the scene behind them.
+  return <View style={{ flexDirection: 'row', flex: 1, backgroundColor: c.videoStageFill }}>
     {[-120, -95, -60, 0, 1, 0.2, 1, 0, 70, 120].map((pose, i) =>
       <View key={i} style={{ flex: 1, overflow: 'hidden' }}>
         <SquatScene thumbnail waitingX={Math.abs(pose) > 1 ? pose : 0} depth={Math.abs(pose) > 1 ? 0 : pose} />
