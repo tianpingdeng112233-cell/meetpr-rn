@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, beforeEach, expect, jest, test } from '@jest/globals';
+import { registerStudentTelemetry } from '@/analytics/student-action';
 import { configure, flushNow, resetAnalyticsForTests, confirmPrivacyNotice } from '@/analytics/client';
 import { LEGAL_ACCEPTED_VERSION_KEY } from '@/analytics/storage';
 import { LEGAL_VERSION } from '@/analytics/legal';
@@ -205,6 +206,32 @@ test.each(['copyTrimSource', 'trimInfo', 'thumbnails', 'player.onError'])('prepa
   } finally {
     warn.mockRestore();
     development.restore();
+  }
+});
+
+test('CN album editor reads the picker original and confirms before export completes', async () => {
+  const track = jest.replaceProperty(jest.requireActual<typeof import('@/config/build-track')>('@/config/build-track'), 'BUILD_TRACK', 'china');
+  const emit = jest.fn();
+  const sampleFrameRate = jest.fn(async (_uri: string) => 29.97);
+  registerStudentTelemetry({ scope: () => 'owner', emit });
+  jest.spyOn(jest.requireMock<typeof import('expo-modules-core')>('expo-modules-core'), 'requireNativeModule')
+    .mockReturnValue({ ...mockMedia, sampleFrameRate });
+  try {
+    await mount();
+    expect(sampleFrameRate.mock.calls).toEqual([['file:///cache/picked.mp4']]);
+    let finish!: (value: { uri: string; durationMs: number }) => void;
+    mockMedia.trim.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await act(async () => { renderer.root.findByType(Video).props.onLoad({ duration: 8 }); });
+    await press(t('student.allDay.upload'));
+    expect(emit).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'delivery', stage: 'confirm', source: 'album', fps: '30',
+    }), undefined);
+    expect(videoUploadManager.attach).not.toHaveBeenCalled();
+    await act(async () => { finish({ uri: 'file:///cache/export.mp4', durationMs: 4000 }); });
+    expect(videoUploadManager.attach).toHaveBeenCalledTimes(1);
+  } finally {
+    track.restore();
+    registerStudentTelemetry({ scope: () => undefined, emit: () => {} });
   }
 });
 

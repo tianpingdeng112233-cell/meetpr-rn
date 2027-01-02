@@ -13,6 +13,8 @@ import { accountSetSync } from '../../set-sync/runtime';
 import { uploadsRepository } from '@/api/domains/uploads';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { videoUploadManager } from '../manager';
+import { registerStudentTelemetry } from '@/analytics/student-action';
+import { beginDelivery, preloadDeliveryFps } from '../telemetry';
 import { flushVideoUploads, resetVideoUploadStoreForTests, useVideoUploadStore } from '../store';
 import * as Compressor from 'react-native-compressor';
 import type { TrackMetadata } from '../passthrough';
@@ -1236,4 +1238,60 @@ test('145 a measured transcode survives retry and the next day’s ordinary clea
     expect(mockFiles.has(pending.localUri!)).toBe(false);
     expect(await readSpeed({ ...id, attachmentId: 'attachment' })).toMatchObject(measurement);
   } finally { stop(); }
+});
+
+test('normal transcode passes the 60 fps source to the compressor without any frame rate override', async () => {
+  mockLowExport.mockClear();
+  mockReadTracks.mockResolvedValueOnce({ codec: 'hevc', width: 1920, height: 1080, bitrate: 6_000_000, audio: null, frameRate: 60 });
+  await videoUploadManager.attach(id, source, async () => 'set-log');
+  expect(Compressor.Video.compress).toHaveBeenCalledWith(expect.any(String), {
+    compressionMethod: 'manual', maxSize: 1280, bitrate: 2_750_000,
+    minimumFileSizeForCompress: 0, getCancellationId: expect.any(Function),
+  });
+  expect(mockLowExport).not.toHaveBeenCalled();
+});
+
+function captureChinaDelivery() {
+  const build = jest.requireActual<typeof import('@/config/build-track')>('@/config/build-track');
+  jest.replaceProperty(build, 'BUILD_TRACK', 'china');
+  const emit = jest.fn();
+  registerStudentTelemetry({ scope: () => 'owner', emit });
+  return emit;
+}
+
+test.each([false, true])('CN missing-file replacement uses only a synchronous album cache hit (%s)', async cached => {
+  const emit = captureChinaDelivery();
+  await useVideoUploadStore.getState().hydrate();
+  useVideoUploadStore.setState({ records: { 'student:set': {
+    ...EMPTY_VIDEO_UPLOAD, status: 'failed', setLogId: 'original-log', localUri: 'file:///missing.mp4',
+  } } });
+  mockSampleRate.mockReset().mockResolvedValue(60);
+  if (cached) await preloadDeliveryFps(source.uri);
+  mockSampleRate.mockClear();
+  const upload = videoUploadManager.replaceMissing(id, source);
+  expect(emit).toHaveBeenCalledWith(expect.objectContaining({
+    action: 'delivery', stage: 'confirm', source: 'album', fps: cached ? '60' : 'unknown',
+  }), undefined);
+  await upload;
+  const record = useVideoUploadStore.getState().records['student:set'];
+  expect(record.status).toBe('uploaded');
+  expect(record.delivery).toStrictEqual({ id: expect.any(String), owner: 'owner' });
+  expect(mockSampleRate).not.toHaveBeenCalled();
+});
+
+test('a pending original rate never delays the upload or adds a second confirm', async () => {
+  const emit = captureChinaDelivery();
+  let resolveRate!: (rate: number) => void;
+  mockSampleRate.mockReset().mockImplementationOnce(() => new Promise(resolve => { resolveRate = resolve; }));
+  mockNeedsTranscode = true;
+  const pending = preloadDeliveryFps('file:///recording.mp4');
+  const delivery = beginDelivery({}, 'camera', 'file:///recording.mp4');
+  await videoUploadManager.attach(id, source, async () => 'set-log', undefined, delivery);
+  expect(useVideoUploadStore.getState().records['student:set'].status).toBe('uploaded');
+  expect(mockSampleRate.mock.calls).toEqual([['file:///recording.mp4']]);
+  resolveRate(60);
+  await pending;
+  expect(emit.mock.calls.filter(([props]) => (props as { stage: string }).stage === 'confirm')).toEqual([
+    [expect.objectContaining({ source: 'camera', fps: 'unknown', send_id: delivery?.id }), undefined],
+  ]);
 });

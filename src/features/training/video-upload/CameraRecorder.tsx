@@ -1,6 +1,6 @@
 import { useStudentFeedback } from '@/navigation/student-feedback';
 import { studentAction, operationId, studentScope, type StudentContext } from '@/analytics/student-action';
-import { TrimMetrics } from './telemetry';
+import { preloadDeliveryFps, TrimMetrics } from './telemetry';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CameraView, Camera, type CameraType } from 'expo-camera';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
@@ -38,7 +38,7 @@ const clockText = (seconds: number) =>
 type CameraRecorderProps = {
   speedSet?: SpeedSet;
   context?: StudentContext;
-  onConfirm?:()=>void;
+  onConfirm?: (uri: string) => void;
   onProcessingError?:()=>void;
   badge?: VideoBadgeInfo | null;
   getBadge?: () => VideoBadgeInfo | null | undefined;
@@ -88,6 +88,9 @@ export function CameraRecorder({
   const [recording, setRecording] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [review, setReview] = useState<string | null>(null);
+  useEffect(() => {
+    if (review && !onSavedToAlbum) void preloadDeliveryFps(review);
+  }, [review, onSavedToAlbum]);
   const [trimHintVisible, setTrimHintVisible] = useState(false);
   const [hintClosed, setHintClosed] = useState(false);
   const [saveToPhotos, setSaveToPhotos] = useState(true);
@@ -293,7 +296,7 @@ export function CameraRecorder({
       return;
     }
     if (!onUse) return;
-    trimMetrics.report('confirm',selection); onConfirm?.();
+    trimMetrics.report('confirm',selection); onConfirm?.(review);
     usingRef.current = true;
     setUsing(true);
     const current = session.current;

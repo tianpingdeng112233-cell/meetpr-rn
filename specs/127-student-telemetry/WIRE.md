@@ -12,7 +12,7 @@
     camera stage!:open|ready|start|flip|flip_failed|permission|interrupted|failed|exit lens:front|back duration_ms
     trim stage!:confirm|exit|failed source!:camera|album edge:none|start|end|both count is_reverted removed:none|lt5|5_15|15_30|gte30
     album stage!:saved|denied|failed
-    delivery stage!:confirm|linked|retry|removed|replaced|failed send_id! attachment_id
+    delivery stage!:confirm|linked|retry|removed|replaced|failed send_id! attachment_id source:camera|album fps:30|60|other|unknown（source、fps 仅 CN 轨 confirm）
     feedback stage!:shown|click|opened|failed|visible_2s|marker|displayed|display_failed|dwell kind!:text|video|marker|annotation entry!:coach|replay feedback_id marker_id attachment_id open_id! duration_ms
     message stage!:shown|open|exit|confirm|accepted|failed|retry|selected|coverage kind!:note|chat|share phase:before|during|after|unknown message_id client_id visit_id coverage:all|partial|none|no_records|load_failed attachment:none|included|pending|failed is_logged total visible
 

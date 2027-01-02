@@ -922,3 +922,30 @@ test('145 camera measures the original selection, then Use hands off only its tr
   expect(onUse.mock.calls[0][2]).not.toHaveProperty('uri');
   expect(deleteLocalVideo).toHaveBeenCalledWith(uri);
 });
+
+test('review reads the recorded original and confirms that URI before handing off a trim', async () => {
+  jest.replaceProperty(jest.requireActual<typeof import('@/config/build-track')>('@/config/build-track'), 'BUILD_TRACK', 'china');
+  const sampleFrameRate = jest.fn(async (_uri: string) => 60);
+  jest.spyOn(jest.requireMock<typeof import('expo-modules-core')>('expo-modules-core'), 'requireNativeModule')
+    .mockReturnValue({ ...mockMedia, sampleFrameRate });
+  const onConfirm = jest.fn();
+  const onUse = jest.fn();
+  registerStudentTelemetry({ scope: () => 'owner', emit: () => {} });
+  try {
+    await AsyncStorage.setItem('training.video.saveToPhotos.v1', 'false');
+    await act(async () => {
+      renderer = create(<ColorSchemeProvider scheme="light"><CameraRecorder
+        onClose={() => {}} onConfirm={onConfirm} onUse={onUse} /></ColorSchemeProvider>);
+    });
+    await completeRecording();
+    expect(sampleFrameRate.mock.calls).toEqual([[uri]]);
+    expect(onConfirm).not.toHaveBeenCalled();
+    await loadReview();
+    await adjust('start');
+    await press(t('student.allDay.upload'));
+    expect(onConfirm.mock.calls).toEqual([[uri]]);
+    expect(onUse).toHaveBeenCalledWith('file:///cache/trimmed.mp4', expect.any(Promise));
+  } finally {
+    registerStudentTelemetry({ scope: () => undefined, emit: () => {} });
+  }
+});

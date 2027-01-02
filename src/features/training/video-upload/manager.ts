@@ -597,7 +597,8 @@ export const videoUploadManager = {
       plan_day_id:target && 'plan_day_id' in target ? target.plan_day_id : undefined,
       set_log_id:recordFor(id)?.setLogId ?? undefined,
     };
-    const delivery = confirmed === null ? undefined : confirmed ?? beginDelivery(context);
+    // The only direct re-selection path (replaceMissing) uses the system picker.
+    const delivery = confirmed === null ? undefined : confirmed ?? beginDelivery(context, 'album', source.uri);
     const releaseEdit = preserveVideoAttachment(id.studentId, id.stableSetId, target);
     const selectedAt = uploadNow();
     const finishPreparation = beginUploadPreparation(source.uri);
