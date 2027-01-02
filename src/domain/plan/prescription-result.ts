@@ -15,7 +15,7 @@ export function prescriptionDifferences(log: Actuals, set: PlanSet) {
       : effort?.kind === 'rir' ? log.actual_rir === effort.value && rpe == null : rpe == null && log.actual_rir == null;
   return {
     weight: weightMatches ? null : p.weightRange ? `${p.weightRange.low}–${p.weightRange.high}` : String(p.weightKg ?? '—'),
-    reps: log.reps >= p.reps && log.reps <= (p.repsMax ?? p.reps) ? null : p.repsMax == null ? String(p.reps) : `${p.reps}–${p.repsMax}`,
+    reps: p.failure || (log.reps >= p.reps && log.reps <= (p.repsMax ?? p.reps)) ? null : p.repsMax == null ? String(p.reps) : `${p.reps}–${p.repsMax}`,
     effort: effortMatches ? null : effort?.kind === 'rpeRange' ? `RPE ${effort.low}–${effort.high}` : effort?.kind === 'rpe' ? `RPE ${effort.value}` : effort?.kind === 'rir' ? `RIR ${effort.value}` : '—',
   };
 }

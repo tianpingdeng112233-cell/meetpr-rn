@@ -27,13 +27,14 @@ function seed(today: string) {
   const { notice, user, plan, binding } = data;
   if (BUILD_TRACK === 'china' && isPhoneBindDemo()) user.name = null;
   if (!isUpdateNotesDemo()) intros.add('student_update_' + latestUpdate);
+  else if (data.failureReps) intros.add('student_update_1');
   if (data.coachedHistory) {
     seedDemoVideos(data.logs);
   }
-  if (data.finishLater || data.coachedHistory || isDaySkipDemo()) {
+  if (data.finishLater || data.coachedHistory || data.failureReps || isDaySkipDemo()) {
     void memoryStorage.setItem('meetpr.rest-ring.intro.v1.' + user.id, '{"settingsSeen":true}');
     void memoryStorage.setItem('meetpr.finish-reminder.v2.' + user.id, 'true');
-    const received = { [plan.id]: data.coachedHistory || isDaySkipDemo() ? [plan.plan_weeks, 7, 3] : [5, 6, 3] };
+    const received = { [plan.id]: data.coachedHistory || data.failureReps || isDaySkipDemo() ? [plan.plan_weeks, 7, 3] : [5, 6, 3] };
     void memoryStorage.setItem('training.plan-notice.v1.' + user.id + '.' + binding.id,
       JSON.stringify({ received, known: received, trainedBefore: false }));
   } else if (notice) {
@@ -107,7 +108,7 @@ export async function demoResponse(path: string, options: ApiRequestOptions<unkn
   const student = `/students/${state.user.id}`;
   const hasInjuries = !!(state.profile.injury_notes || state.profile.injury_areas?.length);
   const plans = state.coachedHistory ? (state.plan.days.length ? [state.plan] : []) :
-    isDaySkipDemo() || state.finishLater || state.weekDates || (state.notice && state.notice !== 'next') ? [state.plan] : [state.plan, state.upcoming];
+    state.failureReps || isDaySkipDemo() || state.finishLater || state.weekDates || (state.notice && state.notice !== 'next') ? [state.plan] : [state.plan, state.upcoming];
   const nextRecorded = state.upcoming.days.some(day => state.logs.some(log => !log.filled_by && belongsToDay(log, day)));
   const current = plans.length > 1 && (nextRecorded || state.plan.days.every(day => day.completed_at || day.skip?.status === 'approved')) ? state.upcoming : state.plan;
   let status = 200;

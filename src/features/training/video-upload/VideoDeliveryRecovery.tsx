@@ -46,7 +46,7 @@ export function useVideoDeliveryRetry(studentId: string, callbacks?: {
   const close = () => { if (!busy) { setMissing([]); setError(null); } };
   const badge = selected?.badge;
   const details = [badge?.exerciseName, badge?.setOrdinal ? t('student.historyEntriesView.copy001', [badge.setOrdinal]) : null,
-    badge?.weightKg != null && badge?.reps != null ? `${badge.weightKg} kg × ${badge.reps}` : null,
+    badge?.missingFailureReps ? [badge.weightKg != null ? `${badge.weightKg} kg` : null, t('loadTypes.failure')].filter(Boolean).join(' × ') : badge?.weightKg != null && badge?.reps != null ? `${badge.weightKg} kg × ${badge.reps}` : null,
     badge?.rpe != null ? `RPE ${badge.rpe}` : null].filter(Boolean).join(' · ');
   const recovery = selected ? <Modal transparent visible animationType="slide" onRequestClose={close}>
     <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: colors.modalShadow }}>

@@ -16,6 +16,8 @@ type NumberPadProps = {
   field: NumberPadField;
   initialValue: string;
   minimumWeight?: number;
+  allowEmptyReps?: boolean;
+  compactKeys?: boolean;
   contextText?: string;
   syncTitle?: string;
   nextTitle?: string;
@@ -54,7 +56,8 @@ type NumberPadProps = {
 
 const singleLineKey = { numberOfLines: 1, adjustsFontSizeToFit: true };
 
-export function NumberPadDigits({ field, text, pristine, enter, fitKeyLabels }: {
+export function NumberPadDigits({ field, text, pristine, enter, fitKeyLabels, keyHeight = 52 }: {
+  keyHeight?: number;
   fitKeyLabels?: boolean;
   field: NumberPadField; text: string; pristine: boolean; enter: (next: string) => void;
 }) {
@@ -64,7 +67,7 @@ export function NumberPadDigits({ field, text, pristine, enter, fitKeyLabels }: 
       const disabled = ch === '.' && (field === 'reps' || field === 'rir');
       return <Pressable key={ch} accessibilityRole="button" accessibilityLabel={ch === '⌫' ? t('designSystem.numberPad.backspace') : ch === '.' ? t('designSystem.numberPad.decimalPoint') : ch}
         disabled={disabled} accessibilityState={{ disabled }} onPress={() => enter(ch === '⌫' ? text.slice(0, -1) : appendAccessory(pristine ? '' : text, ch, field))}
-        style={{ flex: 1, height: 52, borderRadius: radius.control, backgroundColor: colors.surfaceKey, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.25 : 1 }}>
+        style={{ flex: 1, height: keyHeight, borderRadius: radius.control, backgroundColor: colors.surfaceKey, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.25 : 1 }}>
         <Text {...(fitKeyLabels && singleLineKey)} style={{ ...font.mono(21, 'bold'), color: colors.textPrimary }}>{ch}</Text>
       </Pressable>;
     })}</View>)}
@@ -80,15 +83,22 @@ export const NumberPad = forwardRef<NumberPadHandle, NumberPadProps>(function Nu
   const colors = useColors();
   const [text, setText] = useState(accessory || props.onDismiss || props.layout === 'bodyWeight' ? initialValue : '');
   const [pristine, setPristine] = useState(true);
-  const invalid = accessory && accessoryValue(text, field) === undefined;
-  const resolvedValue = () => snapped(text && Number.isFinite(Number(text)) ? Number(text) : Number(initialValue), field, minimumWeight);
+  const emptyReps = props.allowEmptyReps && field === 'reps' && (!text || text === '0');
+  const cleared = emptyReps && !pristine;
+  const invalid = accessory && !emptyReps && accessoryValue(text, field) === undefined;
+  const resolvedValue = () => emptyReps && (!pristine || !initialValue) ? 0 : snapped(text && Number.isFinite(Number(text)) ? Number(text) : Number(initialValue), field, minimumWeight);
   const dismiss = () => {
     if (!props.onDismiss) { onCancel(); return; }
     const value = accessory ? accessoryValue(text, field) : text && Number.isFinite(Number(text)) ? Number(text) : undefined;
-    props.onDismiss(!pristine && value != null ? accessory ? value : snapped(value, field, minimumWeight) : undefined);
+    props.onDismiss(cleared ? 0 : !pristine && value != null ? accessory ? value : snapped(value, field, minimumWeight) : undefined);
   };
   useImperativeHandle(ref, () => ({ dismiss }));
   const confirm = () => {
+    if (cleared) {
+      if (props.mode === 'accessory') (props.onNext ?? props.onCommit)(0);
+      else onCommit(0);
+      return;
+    }
     if (props.mode === 'accessory') {
       const value = accessoryValue(text, field);
       if (value !== undefined) (props.onNext ?? props.onCommit)(value);
@@ -108,12 +118,18 @@ export const NumberPad = forwardRef<NumberPadHandle, NumberPadProps>(function Nu
         props.onPickEffort(String(value));
       }
     };
-    const enter = (next: string) => { setText(next); setPristine(false); props.onChangeText?.(next); };
+    const keyHeight = props.compactKeys ? 48 : 52;
+    const enter = (next: string) => {
+      if (props.allowEmptyReps && field === 'reps' && next.length > 2) return;
+      setText(next);
+      setPristine(false);
+      props.onChangeText?.(next);
+    };
     // Two lines share the fixed 52dp fill key. Leave existing callers' typography untouched.
     const keyLabel = props.fitKeyLabels && { ...singleLineKey, maxFontSizeMultiplier: 1.5 };
     const functionKey = (label: string, onPress: () => void, subtitle?: string, disabled = false) =>
       <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
-        style={{ height: 52, borderRadius: radius.control, backgroundColor: colors.surfaceRaised, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.4 : 1 }}>
+        style={{ height: keyHeight, borderRadius: radius.control, backgroundColor: colors.surfaceRaised, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.4 : 1 }}>
         <Text {...keyLabel} style={{ ...font.body(12, 'semibold'), color: colors.textPrimary }}>{subtitle ? t('training.pad.fill') : label}</Text>
         {subtitle ? <Text {...keyLabel} style={{ ...font.body(10), color: colors.textSecondary }}>{subtitle}</Text> : null}
       </Pressable>;
@@ -137,19 +153,19 @@ export const NumberPad = forwardRef<NumberPadHandle, NumberPadProps>(function Nu
             const selected = !!props.effortText && Number(props.effortText) === value;
             return <Pressable key={value} testID={`effort-preset-${value}`} accessibilityRole="button" accessibilityLabel={`${effortKind} ${value}`}
               accessibilityState={{ selected }} onPress={() => pick(value)}
-              style={{ flex: 1, height: 44, borderRadius: radius.control, backgroundColor: selected ? colors.gold500 : colors.surfaceKey, alignItems: 'center', justifyContent: 'center' }}>
+              style={{ flex: 1, height: props.compactKeys ? 42 : 44, borderRadius: radius.control, backgroundColor: selected ? colors.gold500 : colors.surfaceKey, alignItems: 'center', justifyContent: 'center' }}>
               <Text {...(props.fitKeyLabels && singleLineKey)} style={{ ...font.mono(12), color: selected ? colors.inkOnGold : colors.textPrimary }}>{value}</Text>
             </Pressable>;
           })}
         </View>
         <View style={{ flexDirection: 'row', gap: 8 }}>
-          <NumberPadDigits fitKeyLabels={props.fitKeyLabels} field={field} text={text} pristine={pristine} enter={enter} />
+          <NumberPadDigits keyHeight={keyHeight} fitKeyLabels={props.fitKeyLabels} field={field} text={text} pristine={pristine} enter={enter} />
           <View style={{ flex: 1, gap: 8 }}>
             {functionKey(t('training.pad.addSet'), props.onAddSet, undefined, props.addSetDisabled)}
             {functionKey(t('training.pad.fillUp'), () => props.onFill('up'), t('training.pad.up'))}
             {functionKey(t('training.pad.fillDown'), () => props.onFill('down'), t('training.pad.down'))}
             <Pressable accessibilityRole="button" testID={props.commitTestID} accessibilityLabel={commitTitle} onPress={props.onCommit}
-              style={{ height: 52, borderRadius: radius.control, backgroundColor: colors.success, alignItems: 'center', justifyContent: 'center' }}>
+              style={{ height: keyHeight, borderRadius: radius.control, backgroundColor: colors.success, alignItems: 'center', justifyContent: 'center' }}>
               <Text {...(props.fitKeyLabels && singleLineKey)} style={{ ...font.body(14, 'semibold'), color: colors.inkOnCTAFill }}>{`✓ ${commitTitle}`}</Text>
             </Pressable>
           </View>
@@ -197,7 +213,7 @@ export const NumberPad = forwardRef<NumberPadHandle, NumberPadProps>(function Nu
             {accessory ? contextText : field === 'rir' ? 'RIR' : field === 'rpe' ? 'RPE' : t(field === 'weight' ? 'designSystem.numberPad.enterWeight' : 'designSystem.numberPad.enterReps')}
           </Text>
           <Text style={{ ...font.mono(30, 'bold'), color: text ? colors.textPrimary : colors.textFaint, textAlign: 'right', minWidth: 80 }}>
-            {accessory ? text || '—' : text || initialValue}
+            {cleared ? '' : accessory ? text || '—' : text || initialValue}
           </Text>
           <Text style={{ ...font.mono(13, 'bold'), color: colors.textMuted, marginLeft: 5 }}>
             {field === 'weight' ? unit.toUpperCase() : field === 'rpe' || field === 'rir' ? '' : t('designSystem.repsUnit')}

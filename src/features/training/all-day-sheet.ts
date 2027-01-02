@@ -1,3 +1,4 @@
+import { isFailureSet, orderedPlanSets } from '@/domain/plan/failure-reps';
 import { suggestedWeightRange, type RangeInput, type SuggestedWeightRange } from '@/domain/e1rm/suggested-weight-range';
 import { calculateE1RM, classifyE1RMAnomaly, isE1RMPointEligible, type E1RMHistoryPoint, type LiftFamily } from '@/domain/e1rm';
 import { prefillTopSetDrop, usesLiveWeight, type ReferenceDisplay } from './suggestion-gating';
@@ -25,7 +26,7 @@ type RangeDisplay = {
 };
 export type AllDaySheet = RangeDisplay & { exercises: AllDayExercise[] };
 
-const orderedSets = (exercise: PlanExercise) => [...exercise.sets].sort((a, b) => a.set_number - b.set_number);
+const orderedSets = (exercise: PlanExercise) => orderedPlanSets(exercise.sets);
 
 export const prescribedWarmups = (days: readonly PlanDay[]) => days.flatMap(day => day.exercises.flatMap(exercise =>
   orderedSets(exercise).flatMap((set, index) => set.set_type === 'warmup' ? [`${exercise.id}:${index}`] : [])));
@@ -190,9 +191,17 @@ export function allDayWeightRanges(
   return ranges;
 }
 
-/** An added set with content that has not been recorded yet. */
+export const incompleteWarmup = (row: WorkoutSetDraft) =>
+  row.kind === 'warmup' && (!row.weightText.trim() || (!row.sourceLog && !(Number(row.repsText) > 0)));
+
+// A copied weight is a default, not a logged rep or a tap on the extra circle.
+export function emptyFailureExtra(row: WorkoutSetDraft) {
+  return row.kind === 'extra' && isFailureSet(row.planSet) && row.status === 'pending' &&
+    !row.repsText.trim() && !row.rpeText.trim() && !(row.weightText.trim() && row.weightEdited);
+}
+
 export const isUnrecordedExtra = (row: WorkoutSetDraft) => row.kind === 'extra' && row.status === 'pending' &&
-  Boolean(row.weightText.trim() || row.repsText.trim() || row.rpeText.trim());
+  !emptyFailureExtra(row) && Boolean(row.weightText.trim() || row.repsText.trim() || row.rpeText.trim());
 
 export function buildAllDaySheet(planDay: PlanDay, logs: readonly SetLog[], suggestions: readonly AllDayWeightSuggestion[],
   options: ReferenceDisplay & RangeDisplay & { accessoryHistory?: AccessoryWeightHistory; effortPreferences?: Readonly<Record<string, EffortKind>>; drafts?: readonly WorkoutSetDraft[]; exerciseChecks?: Readonly<Record<string, boolean>>; expandedExerciseId?: string | null } = {}): AllDaySheet {
@@ -214,7 +223,7 @@ export function buildAllDaySheet(planDay: PlanDay, logs: readonly SetLog[], sugg
     const effort = prescription.intensity;
     const targetOnly = prescription.loadMode === 'weight_range' || prescription.loadMode === 'bodyweight' ||
       (effort?.kind === 'rpeRange' && (options.ranges?.has(row.stableSetId) || options.pendingRanges?.has(row.stableSetId)));
-    const suggestion = !hasCoachWeight(prescription) && (effort?.kind === 'rpe' || effort?.kind === 'rpeRange')
+    const suggestion = !isFailureSet(row.planSet) && !hasCoachWeight(prescription) && (effort?.kind === 'rpe' || effort?.kind === 'rpeRange')
       ? suggestions.find(item => item.plan_set_id === row.planSet.id) : undefined;
     return { ...row,
       weightText: row.weightText || (prescription.weightRange ? String(prescription.weightRange.low) : suggestion ? String(Number(suggestion.weight_kg)) : ''),
@@ -239,14 +248,17 @@ export function buildAllDaySheet(planDay: PlanDay, logs: readonly SetLog[], sugg
     const node = complete ? 'complete' : hasCurrent ? 'pending' : 'current';
     if (!complete) hasCurrent = true;
     return { exercise, rows: exerciseRows, collapsed: exercise.id !== expandedId,
-      repeatName: index > 0 && exercises[index - 1].exercise_id === exercise.exercise_id, node, lastSet: exerciseRows.filter(row => row.kind !== 'warmup').at(-1) ?? null };
+      repeatName: index > 0 && exercises[index - 1].exercise_id === exercise.exercise_id, node, lastSet: exerciseRows.filter(row => row.kind !== 'warmup' && !emptyFailureExtra(row)).at(-1) ?? null };
   }) };
 }
 
 
 export function allDayLogRequest(row: WorkoutSetDraft): SetLogUpsertRequest {
+  // A recorded legacy single looks blank. Editing another field must preserve its stored value.
+  const keepSingle = isFailureSet(row.planSet) && !row.repsEdited && !row.repsText && row.sourceLog?.reps === 1 &&
+    (row.sourceLog.completed || row.sourceLog.failed);
   const fields = { ...(row.kind === 'warmup' ? { is_warmup: true } : {}), set_index: row.setIndex, weight_kg: row.weightText.trim() ? String(Number(row.weightText)) : null,
-    reps: Number(row.repsText), ...effortFields(row.effortKind ?? 'rpe', row.rpeText), completed: true, failed: false };
+    reps: keepSingle ? 1 : Number(row.repsText), ...effortFields(row.effortKind ?? 'rpe', row.rpeText), completed: true, failed: false };
   return row.kind === 'added'
     ? { ...fields, exercise_id: row.exercise.exercise_id, plan_day_id: row.exercise.plan_day_id, logged_date: row.loggedDate ?? row.sourceLog?.logged_date ?? '' }
     : { ...fields, plan_exercise_id: row.exercise.id };
@@ -256,7 +268,8 @@ export function allDayLogRequest(row: WorkoutSetDraft): SetLogUpsertRequest {
 export function completionWrites(sheet: AllDaySheet | WorkoutSetDraft[], exerciseId?: string) {
   const rows = Array.isArray(sheet) ? sheet : sheet.exercises.flatMap(block => block.rows);
   return rows.filter(row => !exerciseId || row.exercise.id === exerciseId)
-    .filter(row => row.kind !== 'warmup' || Boolean(row.weightText.trim())).filter(row => !(row.kind && !row.sourceLog && !row.weightText.trim() && !row.repsText.trim() && !row.rpeText.trim()))
+    .filter(row => !incompleteWarmup(row) && !emptyFailureExtra(row))
+    .filter(row => !(row.kind && !row.sourceLog && !row.weightText.trim() && !row.repsText.trim() && !row.rpeText.trim()))
     .filter(row => exerciseId || (row.kind && !row.sourceLog?.completed && !row.sourceLog?.failed))
     .map(row => ({ row, request: allDayLogRequest(row) }));
 }
@@ -266,7 +279,7 @@ export function holdCompletionBody(rows: readonly WorkoutSetDraft[]): Completion
   const fill = rows.flatMap(row => {
     if (row.kind || row.sourceLog?.completed || row.sourceLog?.failed) return [];
     const suggested = !row.sourceLog && row.weightText && decodePrescription(row.planSet).weightKg == null;
-    if (!suggested && !row.sourceLog && !row.weightEdited) return [];
+    if (!isFailureSet(row.planSet) && !suggested && !row.sourceLog && !row.weightEdited) return [];
     const { weight_kg, reps, rpe } = allDayLogRequest(row);
     return [{ plan_exercise_id: row.exercise.id, set_index: row.setIndex, weight_kg, reps,
       ...(rpe != null ? { rpe } : {}) }];

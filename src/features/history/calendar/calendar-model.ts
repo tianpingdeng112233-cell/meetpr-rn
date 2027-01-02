@@ -1,3 +1,4 @@
+import { failureAt, orderedPlanSets, repsLabel } from '@/domain/plan/failure-reps';
 import type { PlanDay, PlanExercise, PlanSet, SetLog } from '@/api/domains';
 import { coachNoteWithoutDropHint, decodePrescription, intensityText } from '@/domain/plan/prescription';
 import { dayCode, recommendedDate } from '@/domain/plan/sequence';
@@ -19,6 +20,7 @@ export type CalendarSet = {
   effort: string;
   originalRpe?: string;
   extra: boolean;
+  failure?: boolean;
   volume: number;
   plannedVolume: number;
   plannedReps: number;
@@ -62,7 +64,7 @@ function summaryLabels() {
     topSet: t('training.allDay.topSet'), unrecorded: '—' };
 }
 
-function setRow(id: string, index: number, origin: SetOrigin, plan?: PlanSet, log?: SetLog): CalendarSet {
+function setRow(id: string, index: number, origin: SetOrigin, plan?: PlanSet, log?: SetLog, failure = log?.to_failure ?? false): CalendarSet {
   const prescription = plan && decodePrescription(plan);
   const kg = prescription?.weightKg;
   const intensity = intensityText(prescription?.intensity);
@@ -73,13 +75,13 @@ function setRow(id: string, index: number, origin: SetOrigin, plan?: PlanSet, lo
   const filled = log ? log.filled_by : plan?.filled_by;
   const imported = log?.assumed && !filled;
   const recorded = log && !filled;
-  const short = recorded && !imported && plan && log.reps < plan.target_reps;
+  const short = !failure && recorded && !imported && plan && log.reps < plan.target_reps;
   const success = recorded && log.completed && !log.failed;
-  const reps = recorded ? String(log.reps) + (short ? '/' + plan.target_reps : '')
+  const reps = failure ? repsLabel(true, log?.reps ?? 0) : recorded ? String(log.reps) + (short ? '/' + plan.target_reps : '')
     : plan ? String(plan.target_reps) + (plan.set_type === 'amrap' ? '+' : plan.target_reps_max ? '–' + plan.target_reps_max : '') : '—';
   return {
     stableId: plan?.id ?? (origin === 'standalone' ? 'history:' + log?.id : (origin === 'added' ? 'added:' : 'extra:') + id + ':' + index),
-    log, extra: origin === 'planned' && !plan, target,
+    log, failure, extra: origin === 'planned' && !plan, target,
     // The grid and list need individual loads before compressing adjacent equal sets.
     pendingLoad: plan && !log && !filled ? summarizeExercise([plan], [], [], { labels: summaryLabels() })[0].load : undefined,
     status: filled ? 'filled' : !recorded ? 'pending' : imported ? 'imported' : success && !short ? 'complete' : 'missed',
@@ -88,12 +90,12 @@ function setRow(id: string, index: number, origin: SetOrigin, plan?: PlanSet, lo
       : intensity.startsWith('RPE ') ? intensity.slice(4) : intensity.startsWith('RIR ') ? intensity : '—',
     originalRpe: recorded && log.actual_rir != null && log.rpe != null ? String(Number(log.rpe)) : undefined,
     volume: success && !imported ? Number(log.weight_kg) * log.reps : 0,
-    plannedVolume: (kg ?? 0) * (plan?.target_reps ?? 0),
-    plannedReps: plan?.target_reps ?? 0,
+    plannedVolume: failure ? 0 : (kg ?? 0) * (plan?.target_reps ?? 0),
+    plannedReps: failure ? 0 : plan?.target_reps ?? 0,
   };
 }
 
-function exerciseSets(id: string, plan: PlanSet[], logs: SetLog[], origin: SetOrigin) {
+function exerciseSets(id: string, plan: readonly PlanSet[], logs: SetLog[], origin: SetOrigin) {
   // Deleting plan exercises can leave unrelated records with the same set index. Keep each attachment's log ID.
   if (origin === 'standalone' && !logs[0]?.plan_exercise_id) {
     return logs.map(log => setRow(id, log.set_index, origin, undefined, log));
@@ -106,7 +108,7 @@ function exerciseSets(id: string, plan: PlanSet[], logs: SetLog[], origin: SetOr
     actual.set(log.set_index, log);
   }
   const indices = [...new Set([...plan.keys(), ...actual.keys()])].sort((a, b) => a - b);
-  return indices.filter(i => plan[i]?.set_type !== 'warmup').map(i => setRow(id, i, origin, plan[i], actual.get(i)));
+  return indices.filter(i => plan[i]?.set_type !== 'warmup').map(i => setRow(id, i, origin, plan[i], actual.get(i), failureAt(plan, i, false, actual.get(i)?.to_failure)));
 }
 
 function exerciseRows(day: PlanDay | undefined, logs: SetLog[], names: ReadonlyMap<string, string>): CalendarExercise[] {
@@ -121,12 +123,12 @@ function exerciseRows(day: PlanDay | undefined, logs: SetLog[], names: ReadonlyM
     groups.get(id)!.logs.push(log);
   }
   return [...groups].map(([id, group]) => {
-    const plan = [...(group.plan?.sets ?? [])].sort((a, b) => a.set_number - b.set_number);
+    const plan = orderedPlanSets(group.plan?.sets ?? []);
     const added = !group.plan && group.logs.some(log => log.adhoc);
     const sets = exerciseSets(id, plan, group.logs, added ? 'added' : group.plan ? 'planned' : 'standalone');
     // A missed rep stays in its original block. Show the shortfall on the specific set, not as a new prescription.
     const summary = summarizeExercise(plan.filter(item => item.set_type !== 'warmup'),
-      sets.flatMap((row, index) => row.log && row.status !== 'filled' ? [{ ...row.log, set_index: index,
+      sets.flatMap((row, index) => row.log && (row.status !== 'filled' || row.failure) ? [{ ...row.log, set_index: index,
         reps: row.status === 'missed' && row.plannedReps ? row.plannedReps : row.log.reps }] : []), [], {
         labels: summaryLabels(),
       }).map(segment => ({ reps: segment.setsReps, weight: segment.intensityOnly && segment.load === '—' ? segment.effort : segment.load }));

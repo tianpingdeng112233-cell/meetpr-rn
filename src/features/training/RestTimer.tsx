@@ -60,7 +60,7 @@ type RestTarget = RestContext & {
   prescribed?: number | null;
 };
 export type RestTimerHandle = {
-  startForSet(target: RestTarget, setId: string): void;
+  startForSet(target: RestTarget, setId: string, tappedAt?: number): void;
   clearSet(setId: string): void;
 };
 type Props = Omit<RestTarget, "exerciseName"> & {
@@ -325,7 +325,7 @@ export function RestTimer({
     };
   }, [session]);
   // A local check can finish before the initial preference read.
-  const pendingCheck = useRef<{ target: RestTarget; setId: string } | null>(
+  const pendingCheck = useRef<{ target: RestTarget; setId: string; tappedAt?: number } | null>(
     null,
   );
   useEffect(() => {
@@ -341,9 +341,9 @@ export function RestTimer({
   }, [session, savedRest]);
   const context = timerContext({ dayId, exerciseId, accessory });
   const start = useCallback(
-    (target: RestTarget, setId: string) => {
+    (target: RestTarget, setId: string, tappedAt?: number) => {
       if (!preference) {
-        pendingCheck.current = { target, setId };
+        pendingCheck.current = { target, setId, tappedAt };
         return;
       }
       pendingCheck.current = null;
@@ -352,14 +352,14 @@ export function RestTimer({
         resolveRestSeconds({ ...target, preference }),
         target.exerciseName,
         { ...fields, preset_sec: preference[fields.kind] },
-        setId,
+        setId, tappedAt,
       );
     },
     [preference, session],
   );
   useEffect(() => {
     const check = pendingCheck.current;
-    if (check && preference) start(check.target, check.setId);
+    if (check && preference) start(check.target, check.setId, check.tappedAt);
   }, [preference, start]);
   useImperativeHandle(
     ref,

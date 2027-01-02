@@ -1,3 +1,4 @@
+import { failureAt, orderedPlanSets, recordedReps, repsLabel } from '@/domain/plan/failure-reps';
 import { t } from '@/i18n';
 import { emptyEffortKind, type EffortKind } from './actual-effort';
 import type { PlanSet } from '@/api/domains/plans';
@@ -8,11 +9,11 @@ import { prescriptionDifferences } from '@/domain/plan/prescription-result';
 
 type SummaryPart = { text: string; changed: boolean };
 export type ExerciseSummarySegment = {
-  setsReps: string; load: string; effort: string; repsChanged: boolean; short: boolean;
+  setsReps: string; failureCount?: number; load: string; effort: string; repsChanged: boolean; short: boolean;
   loadChanged: boolean; effortChanged: boolean; intensityOnly: boolean; loadParts: SummaryPart[];
 };
 export type ExerciseSummaryActual = Pick<SetLog, 'set_index' | 'weight_kg' | 'reps'> &
-  Partial<Pick<SetLog, 'rpe' | 'actual_rir' | 'completed' | 'failed'>>;
+  Partial<Pick<SetLog, 'rpe' | 'actual_rir' | 'completed' | 'failed' | 'to_failure'>>;
 export type ExerciseSummaryOptions = {
   unit?: 'kg' | 'lb';
   alignRangeSets?: boolean;
@@ -59,7 +60,7 @@ function bodyweightLoad(label: string, weights: string[]) {
 export function summarizeExercise(sets: readonly PlanSet[], logs: readonly ExerciseSummaryActual[], suggestions: readonly Suggestion[], options: ExerciseSummaryOptions = {}): ExerciseSummarySegment[] {
   const labels = options.labels ?? { bodyweight: 'BW', freeWeight: 'Choose', topSet: 'top set', unrecorded: 'Not recorded' };
   const weight = (value: number | string) => options.unit === 'lb' && Number(value) !== 0 ? metricDisplay(String(value), POUNDS_PER_KG) : String(Number(value));
-  const ordered = [...sets].sort((a, b) => a.set_number - b.set_number);
+  const ordered = orderedPlanSets(sets);
   const indices = [...new Set([...ordered.map((_, index) => index), ...logs.map(log => log.set_index)])].sort((a, b) => a - b);
   if (!indices.length) return [{ setsReps: '—', load: labels.unrecorded, effort: `${(options.effortKinds?.[0] ?? 'rpe').toUpperCase()} —`, effortChanged: false, repsChanged: false, short: false, loadChanged: false, intensityOnly: false, loadParts: [{ text: labels.unrecorded, changed: false }] }];
   const bodyweightExtras = extraSetsUseBodyweight(ordered);
@@ -73,7 +74,7 @@ export function summarizeExercise(sets: readonly PlanSet[], logs: readonly Exerc
     section: string;
     drops: (number | undefined)[];
     align: boolean;
-    reps: string;
+    reps: string; unfilled: boolean;
     loads: string[];
     weightChanges: boolean[];
     efforts: string[];
@@ -111,7 +112,8 @@ export function summarizeExercise(sets: readonly PlanSet[], logs: readonly Exerc
       intensityOnly = resolved == null;
     }
     const differences = actual && set ? prescriptionDifferences(actual, set) : null;
-    const short = Boolean(actual && set && actual.reps < p.reps);
+    const failure = failureAt(ordered, index, false, actual?.to_failure);
+    const short = Boolean(!failure && actual && set && actual.reps < p.reps);
     const repsChanged = differences?.reps != null;
     const bodyweight = set ? p.loadMode === 'bodyweight' && set.set_type !== 'warmup' : bodyweightExtras;
     const weightChanged = !bodyweight && differences?.weight != null;
@@ -124,6 +126,7 @@ export function summarizeExercise(sets: readonly PlanSet[], logs: readonly Exerc
       }
       effort = actual.actual_rir != null ? `RIR ${actual.actual_rir}` : actual.rpe == null ? '' : `RPE ${Number(actual.rpe)}`;
     }
+    if (failure) reps = repsLabel(true, actual?.reps ?? 0);
     if (bodyweight || (p.loadMode === 'bodyweight' && (!actual || actual.weight_kg != null))) {
       const kg = Number(actual ? actual.weight_kg : p.weightKg);
       const added = kg > 0 ? weight(kg) : '0';
@@ -148,7 +151,7 @@ export function summarizeExercise(sets: readonly PlanSet[], logs: readonly Exerc
         section,
         drops: [drop],
         align,
-        reps,
+        reps, unfilled: failure && recordedReps(true, actual?.reps ?? 0) == null,
         loads: [load || '—'],
         weightChanges: [weightChanged],
         efforts: [effort],
@@ -176,6 +179,7 @@ export function summarizeExercise(sets: readonly PlanSet[], logs: readonly Exerc
     // Stack the two columns together so independent line wrapping cannot pair different sets.
     if (group.align && (parts.length > 1 || !uniformEffort)) {
       return group.loads.map((load, index) => ({
+        ...(index === 0 && group.unfilled ? { failureCount: group.loads.length } : {}),
         setsReps: index === 0 ? `${group.loads.length}×${group.reps}` : '',
         load, loadParts: [{ text: load, changed: group.weightChanges[index] }], effort: efforts[index],
         repsChanged: group.repsChanged, short: group.short, intensityOnly: group.intensityOnly,
@@ -188,7 +192,7 @@ export function summarizeExercise(sets: readonly PlanSet[], logs: readonly Exerc
       ? prefix + efforts.map(value => value.replace(prefix, '')).join('/')
       : compress(efforts, group.effortChanges).map(part => part.text).join('');
     if (!parts.length) parts.push({ text: '—', changed: false });
-    return { setsReps: `${group.loads.length}×${group.reps}`, load: parts.map(part => part.text).join(''), effort: displayedEffort, loadParts: parts,
+    return { ...(group.unfilled ? { failureCount: group.loads.length } : {}), setsReps: `${group.loads.length}×${group.reps}`, load: parts.map(part => part.text).join(''), effort: displayedEffort, loadParts: parts,
       repsChanged: group.repsChanged, short: group.short, loadChanged: group.loadChanged, effortChanged: group.efforts.some(value => !value.endsWith('—')) && group.effortChanges.some(Boolean), intensityOnly: group.intensityOnly };
   });
 }

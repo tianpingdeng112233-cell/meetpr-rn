@@ -1,3 +1,4 @@
+import { isFailureSet } from '@/domain/plan/failure-reps';
 import { defaultRestPreference, type RestTimerPreference } from '@/features/settings/rest-timer';
 import { plateBreakdown, breakdownText } from '@/design/plate-visual';
 import { decodePrescription } from '@/domain/plan/prescription';
@@ -132,7 +133,7 @@ export function selectWeightSuggestion({
 }): WeightSuggestion {
   const prescription = planSetPrescription(planSet);
   if (
-    prescription.weightKg !== null ||
+    isFailureSet(planSet) || prescription.weightKg !== null ||
     prescription.rpe === null ||
     !Number.isFinite(prescription.rpe)
   ) {

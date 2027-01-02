@@ -1,3 +1,4 @@
+import { failureAt, isFailureSet, orderedPlanSets, recordedReps } from '@/domain/plan/failure-reps';
 import type { PlanDay, PlanExercise, PlanSet } from '@/api/domains/plans';
 import type { SetLog, SetLogUpsertRequest } from '@/api/domains/sets';
 
@@ -15,8 +16,7 @@ export function synthesizeDrafts(
   const prescribed: WorkoutSetDraft[] = [...planDay.exercises]
     .sort((a, b) => a.sort_order - b.sort_order)
     .flatMap((exercise, exerciseOrdinal) =>
-      [...exercise.sets]
-        .sort((a, b) => a.set_number - b.set_number)
+      orderedPlanSets(exercise.sets)
         .map((planSet, setIndex) => {
           const latest = logs.filter(
             (candidate) =>
@@ -54,7 +54,7 @@ export function synthesizeDrafts(
                 : prescription.weightKg === null
                   ? ''
                   : String(prescription.weightKg),
-            repsText: String(log?.reps ?? prescription.reps),
+            repsText: isFailureSet(planSet) ? String(recordedReps(true, log?.reps ?? 0) ?? '') : String(log?.reps ?? prescription.reps),
             effortKind: log?.actual_rir != null || (log?.rpe == null && decodePrescription(planSet).intensity?.kind === 'rir') ? 'rir' : 'rpe',
             rpeText:
               log?.actual_rir != null ? String(log.actual_rir) : log?.rpe != null
@@ -81,11 +81,11 @@ function unprescribedDraft(exercise: PlanExercise, setIndex: number, kind: 'extr
   const stableSetId = `${kind}:${exercise.id}:${setIndex}`;
   const planSet: PlanSet = { id: stableSetId, plan_exercise_id: exercise.id, set_number: setIndex + 1,
     target_reps: 0, target_reps_max: null, intensity_mode: 'weight', target_value: '0',
-    set_type: 'working', rest_seconds: null, coach_note: null, created_at: '' };
+    set_type: kind === 'extra' && failureAt(exercise.sets, setIndex, false, sourceLog?.to_failure) ? 'failed' : 'working', rest_seconds: null, coach_note: null, created_at: '' };
   return { stableSetId, kind, exercise, planSet, exerciseOrdinal, setIndex, sourceLog,
     status: sourceLog?.failed ? 'failed' : sourceLog?.completed ? 'complete' : 'pending',
     weightText: sourceLog?.weight_kg != null ? String(Number(sourceLog.weight_kg)) : '',
-    repsText: sourceLog ? String(sourceLog.reps) : '', effortKind: sourceLog?.actual_rir != null ? 'rir' : 'rpe', rpeText: sourceLog?.actual_rir != null ? String(sourceLog.actual_rir) : sourceLog?.rpe == null ? '' : String(Number(sourceLog.rpe)) };
+    repsText: sourceLog ? String(recordedReps(isFailureSet(planSet), sourceLog.reps) ?? '') : '', effortKind: sourceLog?.actual_rir != null ? 'rir' : 'rpe', rpeText: sourceLog?.actual_rir != null ? String(sourceLog.actual_rir) : sourceLog?.rpe == null ? '' : String(Number(sourceLog.rpe)) };
 }
 
 export function addExtraDraft(exercise: PlanExercise, drafts: readonly WorkoutSetDraft[]): WorkoutSetDraft | null {
@@ -96,8 +96,9 @@ export function addExtraDraft(exercise: PlanExercise, drafts: readonly WorkoutSe
     .sort((a, b) => Date.parse(b.sourceLog!.logged_at) - Date.parse(a.sourceLog!.logged_at) || b.setIndex - a.setIndex)[0];
   const lastPrescription = rows.filter(row => !row.kind).sort((a, b) => b.setIndex - a.setIndex)[0];
   const previous = lastLog ?? lastPrescription;
-  return { ...unprescribedDraft(exercise, index, 'extra', rows[0]?.exerciseOrdinal ?? exercise.sort_order),
-    weightText: previous?.weightText ?? '', repsText: previous?.repsText ?? '' };
+  const extra = unprescribedDraft(exercise, index, 'extra', rows[0]?.exerciseOrdinal ?? exercise.sort_order);
+  return { ...extra,
+    weightText: previous?.weightText ?? '', repsText: isFailureSet(extra.planSet) ? '' : previous?.repsText ?? '' };
 }
 
 /** Shares the post-prescription index space with extra sets (backend 068). */
@@ -110,6 +111,18 @@ export function addWarmupDraft(exercise: PlanExercise, drafts: readonly WorkoutS
   const first = rows.find(row => !row.kind);
   return { ...unprescribedDraft(exercise, Math.max(exercise.sets.length - 1, ...rows.map(row => row.setIndex)) + 1, 'warmup', rows[0]?.exerciseOrdinal ?? exercise.sort_order),
     weightText: previous?.weightText ?? '', repsText: previous?.repsText ?? first?.repsText ?? '', effortKind: previous?.effortKind ?? first?.effortKind ?? 'rpe' };
+}
+
+// Only drafts are upgraded. Queued network requests keep the exact original reps.
+export function restoreExtraDraft(row: WorkoutSetDraft, day?: PlanDay | null): WorkoutSetDraft {
+  if (row.kind !== 'extra') return row;
+  const exercise = day?.exercises.find(item => item.id === row.exercise.id);
+  if (!exercise) return row;
+  const toFailure = failureAt(exercise.sets, row.setIndex);
+  // Reps copied from an ordinary set were never entered for a set to failure.
+  const copied = toFailure && !isFailureSet(row.planSet) && !row.sourceLog;
+  return { ...row, exercise, planSet: { ...row.planSet, set_type: toFailure ? 'failed' : 'working' },
+    repsText: copied || (toFailure && recordedReps(true, Number(row.repsText)) == null) ? '' : row.repsText };
 }
 
 export function mergeLiveDrafts(

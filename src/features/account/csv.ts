@@ -1,3 +1,4 @@
+import { recordedReps } from '@/domain/plan/failure-reps';
 import type { Workout } from '../self-train/engine';
 import type { SetLog } from '@/api/domains/sets';
 import { dateText } from '@/features/onboarding/model';
@@ -11,7 +12,7 @@ export function csvFileName(now = new Date()): string {
 export function trainingLogCSV(logs: readonly SetLog[], names: ReadonlyMap<string, { name: string; name_en: string | null }>, workouts: readonly Workout[] = []): string {
   const rows = [...logs].sort((a, b) => Date.parse(a.logged_at) - Date.parse(b.logged_at)).map((log) => {
     const exercise = names.get(log.exercise_id);
-    return [dateText(new Date(log.logged_at)), exercise?.name ?? log.exercise_id, exercise?.name_en ?? '', String(log.set_index), log.weight_kg ?? '', String(log.reps), log.rpe ?? '', String(log.completed), String(log.failed), String(log.adhoc)].map(csvField).join(',');
+    return [dateText(new Date(log.logged_at)), exercise?.name ?? log.exercise_id, exercise?.name_en ?? '', String(log.set_index), log.weight_kg ?? '', String(recordedReps(!!log.to_failure && !log.is_warmup, log.reps) ?? ''), log.rpe ?? '', String(log.completed), String(log.failed), String(log.adhoc)].map(csvField).join(',');
   });
   for (const workout of workouts) {
     if (workout.coached) continue;
