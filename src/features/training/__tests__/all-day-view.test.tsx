@@ -123,6 +123,8 @@ beforeEach(() => {
   setLocaleOverride('en');
   mockNavigate.mockClear();
   jest.mocked(useFocusEffect).mockClear();
+  // restoreAllMocks keeps this preset mock's calls, so lifecycle events would wake every earlier test's listeners.
+  jest.mocked(AppState.addEventListener).mockClear();
   failCompletion = false;
   jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   servedPlan = plan;
