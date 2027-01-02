@@ -110,7 +110,7 @@ test('the one-page video update uses the approved still at reduced motion and no
   setLocaleOverride('zh-Hant');
   jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
   await act(async () => {
-    tree = create(<UpdateNotesDialog pages={updateNotes.filter(p => p.version === 2)} finish={finish} />);
+    tree = create(<UpdateNotesDialog pages={updateNotes.filter(p => p.demo === 'video')} finish={finish} />);
   });
   expect(tree.root.findAllByProps({ accessibilityLabel: '拍攝不再限 2 分鐘\n次數多的組，一條拍完\n相簿裡的長影片，也能整條上傳' }).length).toBeGreaterThan(0);
   expect(tree.root.findAllByProps({ accessibilityLabel: '第 1 頁，共 1 頁' })).toHaveLength(0);
@@ -127,7 +127,7 @@ test('video update crosses the old limit and cancels frames on page change and h
     return id;
   });
   jest.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(key => { if (key != null) frames.delete(key); });
-  const render = (visible: boolean) => <UpdateNotesDialog pages={updateNotes.filter(p => p.version >= 2)} finish={finish} visible={visible} />;
+  const render = (visible: boolean) => <UpdateNotesDialog pages={updateNotes.filter(p => p.demo === 'video' || p.demo === 'daySkip')} finish={finish} visible={visible} />;
   await act(async () => { tree = create(render(true)); });
   const frame = (time: number) => act(() => {
     for (const [key, callback] of [...frames]) { frames.delete(key); callback(time); }

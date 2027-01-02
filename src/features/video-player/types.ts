@@ -11,6 +11,7 @@ export type VideoBadgeInfo = {
   exerciseName?: string | null;
   weightKg?: number | null;
   reps?: number | null;
+  missingFailureReps?: boolean;
   rpe?: number | null;
   setOrdinal?: number | null;
   coachName?: string | null;

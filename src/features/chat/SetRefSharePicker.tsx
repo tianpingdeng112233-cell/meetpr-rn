@@ -207,7 +207,7 @@ export function SetRefSharePicker({ conversationId, initialSetLogID, loadCandida
               onPress={() => { presentation.select(cell.id); shareEvent('selected'); if (presentation.selectedCandidate?.video?.state==='failed') shareEvent('failed'); setError(''); redraw(); }}
               style={{ flex: 1, padding: spacing.sm, gap: spacing.xs, borderRadius: radius.control, borderWidth: spacing.point2, borderColor: cell.id === selected?.id ? colors.textPrimary : colors.borderDefault, backgroundColor: colors.surfaceCard }}>
               <Text style={{ ...font.body(fontMetrics.size13, 'bold'), color: colors.textPrimary }}>{cell.title}</Text>
-              <Text style={{ ...font.body(fontMetrics.size12), color: colors.textPrimary }}>{cell.metrics}</Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit style={{ ...font.body(fontMetrics.size12), color: colors.textPrimary }}>{cell.metrics}</Text>
               <Text style={{ ...font.body(fontMetrics.size11), color: colors.textSecondary }}>{cell.status}</Text>
             </Pressable>
           </View>)}

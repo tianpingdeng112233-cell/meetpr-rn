@@ -546,3 +546,17 @@ test('145 VBT off: an empty legacy warm-up draft needs no write on ready or send
     expect(write).not.toHaveBeenCalled();
   } finally { s.stop(); }
 });
+
+test('150 restoring a legacy single sends the saved request unchanged', async () => {
+  const sync = setup();
+  sync.offline();
+  const queue = sync.create();
+  const legacy = { ...request, set_index: 4, reps: 1 };
+  await queue.enqueue({ ...input('extra:bench:4'), request: legacy });
+  queue.dispose();
+  await sync.create().ready;
+  sync.reconnect();
+  await flush();
+  expect(sync.send.mock.calls.map(([entry]) => entry.request)).toEqual([legacy]);
+  sync.stop();
+});

@@ -69,7 +69,7 @@ export function totalUnreadCount({ hasPlanNotice, feedbackUnread, chatUnread }: 
 /** Snapshot-only attachment copy also supports historical cards with partial metrics. */
 export function sharedSetAttachment(reference: import('@/api/domains/chat').ChatSetRef, note: string | null, videoURL?: string | null) {
   const position = reference.setTotal == null ? t('chat.setPosition %@', [reference.setNumber]) : t('chat.setPosition %@ of %@', [reference.setNumber, reference.setTotal]);
-  const reps = reference.reps == null ? null : reference.repsMax == null ? `${reference.reps}` : `${reference.reps}–${reference.repsMax}`;
+  const reps = reference.reps === null ? t('loadTypes.failure') : reference.reps == null ? null : reference.repsMax == null ? `${reference.reps}` : `${reference.reps}–${reference.repsMax}`;
   const weight = `${reference.weightKg ?? '—'}kg`;
   const metrics = reps ? `${weight} × ${reps}` : weight;
   return { note: note?.trim() ? note : null, title: reference.exerciseName,

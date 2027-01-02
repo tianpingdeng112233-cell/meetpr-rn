@@ -3,6 +3,10 @@ export function isDemoMode(): boolean {
   return process.env.EXPO_PUBLIC_DEMO_MODE === '1' || selfDemo() !== null;
 }
 
+export function isFailureRepsDemo(): boolean {
+  return process.env.EXPO_PUBLIC_DEMO_MODE === '1' && process.env.EXPO_PUBLIC_DEMO_FAILURE_REPS === '1';
+}
+
 export function isDaySkipDemo(): boolean {
   return process.env.EXPO_PUBLIC_DEMO_MODE === '1' && process.env.EXPO_PUBLIC_DEMO_DAY_SKIP === '1';
 }

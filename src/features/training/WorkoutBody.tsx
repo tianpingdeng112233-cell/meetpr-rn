@@ -1,3 +1,4 @@
+import { isFailureSet, repsLabel, videoReps } from '@/domain/plan/failure-reps';
 import { TrainingAddButton } from './TrainingAddButton';
 import { VideoFailureSummary, useVideoFailures } from './video-upload/VideoFailureSummary';
 import { LoadTypeSummary } from './LoadTypeSummary';
@@ -44,6 +45,10 @@ function usesLoadTypeCard(set: PlanExercise['sets'][number]) {
   return mode === 'bodyweight' || (mode === 'free_weight' && set.top_set_drop_kg == null);
 }
 
+function draftReps(draft: WorkoutSetDraft) {
+  return isFailureSet(draft.planSet) ? repsLabel(true, Number(draft.repsText)) : draft.repsText || '—';
+}
+
 function reference(logs: readonly SetLog[], exerciseId: string): string | null {
   const relevant = logs.filter(
     (log) =>
@@ -56,10 +61,12 @@ function reference(logs: readonly SetLog[], exerciseId: string): string | null {
   const last = [...relevant].sort((a, b) =>
     b.logged_at.localeCompare(a.logged_at),
   )[0];
-  const best = [...relevant].sort(
+  const best = relevant.filter(log => !log.to_failure || log.reps > 0).sort(
     (a, b) => Number(b.weight_kg) - Number(a.weight_kg),
   )[0];
-  return `${t('student.todayWorkoutPresentation.copy004', [Number(last.weight_kg), last.reps])} · ${t('student.todayWorkoutPresentation.copy005', [Number(best.weight_kg), best.reps])}`;
+  const previous = t('student.todayWorkoutPresentation.copy004', [Number(last.weight_kg), repsLabel(!!last.to_failure, last.reps)]);
+  if (!best) return previous;
+  return `${previous} · ${t('student.todayWorkoutPresentation.copy005', [Number(best.weight_kg), repsLabel(!!best.to_failure, best.reps)])}`;
 }
 export function WorkoutBody({
   preview,
@@ -119,7 +126,7 @@ export function WorkoutBody({
   const { colors, scheme } = useTheme();
   const deliverySets = drafts.map(draft => ({ stableSetId: draft.stableSetId, setLogId: draft.sourceLog?.id, exerciseId: draft.exercise.id,
     badge: { exerciseName: exerciseTitle(resolveExerciseMetadata(draft.exercise.exercise_id)), setOrdinal: draft.setIndex + 1,
-      weightKg: Number(draft.weightText) || null, reps: Number(draft.repsText) || null, rpe: Number(draft.rpeText) || null } }));
+      weightKg: Number(draft.weightText) || null, ...videoReps(isFailureSet(draft.planSet), Number(draft.repsText) || null), rpe: Number(draft.rpeText) || null } }));
   const failures = useVideoFailures(studentId, deliverySets);
   // The light success token is below 4.5:1 on successTint; retain a readable existing ink token.
   const completedLabelColor = scheme === 'light' ? colors.textPrimary : colors.successSoft;
@@ -212,7 +219,7 @@ export function WorkoutBody({
   const extrasFor = (exercise: PlanExercise, rows: readonly WorkoutSetDraft[]) => <View style={{ gap: spacing.sm }}>
     {rows.filter(row => row.kind === 'extra').map(draft => <View key={draft.stableSetId} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.sm, borderWidth: spacing.point1, borderColor: colors.borderStrong, borderRadius: radius.inset, backgroundColor: isDraftTerminal(draft) ? colors.successTint : colors.surfaceCard }}>
       <Text style={{ ...font.body(fontMetrics.size11), color: colors.textMuted }}>{t('student.added.extra')}</Text>
-      <Text style={{ flex: 1, ...font.mono(fontMetrics.size13), color: colors.textPrimary }}>{draft.weightText ? unit === 'lb' ? metricDisplay(draft.weightText, POUNDS_PER_KG) : draft.weightText : '—'} {unit} × {draft.repsText || '—'}{draft.rpeText ? ` · ${draft.sourceLog?.actual_rir != null ? 'RIR' : 'RPE'} ${draft.rpeText}` : ''}</Text>
+      <Text style={{ flex: 1, ...font.mono(fontMetrics.size13), color: colors.textPrimary }}>{draft.weightText ? unit === 'lb' ? metricDisplay(draft.weightText, POUNDS_PER_KG) : draft.weightText : '—'} {unit} × {draftReps(draft)}{draft.rpeText ? ` · ${draft.sourceLog?.actual_rir != null ? 'RIR' : 'RPE'} ${draft.rpeText}` : ''}</Text>
       {editable ? <>
         <AppButton variant="link" label={t('student.todayWorkoutScreen.copy015')} onPress={() => onRecord(draft)} />
         <Pressable accessibilityRole="button" accessibilityLabel={t('student.added.removeSet')} onPress={() => onRemoveSet?.(draft)} style={{ minHeight: spacing.minimumHitTarget, minWidth: spacing.minimumHitTarget, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: colors.textMuted }}>×</Text></Pressable>
@@ -312,7 +319,7 @@ export function WorkoutBody({
                 </Text>
                 {[
                   draft.weightText || '—',
-                  draft.repsText || '—',
+                  draftReps(draft),
                   draft.sourceLog?.actual_rir != null ? `RIR ${draft.sourceLog.actual_rir}` : draft.rpeText || '—',
                 ].map((value, i) => (
                   <Text
@@ -450,9 +457,9 @@ export function WorkoutBody({
                 return <View key={draft.stableSetId} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
                   <Text style={{ width: 36, color: colors.textMuted, ...font.mono(12) }}>{draft.kind === 'extra' ? t('student.added.extra') : draft.setIndex + 1}</Text>
                   <Text style={{ flex: 1, color: !terminal ? colors.textMuted : draft.status === 'failed' ? colors.danger : colors.textPrimary, ...font.mono(13) }}>
-                    {terminal ? `${weight} ${unit} × ${draft.repsText || '—'}${draft.rpeText ? ` · ${draft.sourceLog?.actual_rir != null ? 'RIR' : 'RPE'} ${draft.rpeText}` : ''}` : '—'}
+                    {terminal ? `${weight} ${unit} × ${draftReps(draft)}${draft.rpeText ? ` · ${draft.sourceLog?.actual_rir != null ? 'RIR' : 'RPE'} ${draft.rpeText}` : ''}` : '—'}
                   </Text>
-                  <CompletedSetVideo setLogId={draft.sourceLog?.id ?? null} stableSetId={draft.stableSetId} badge={{ exerciseName: title, setOrdinal: draft.setIndex + 1, weightKg: draft.sourceLog ? Number(draft.sourceLog.weight_kg) : null, reps: draft.sourceLog?.reps ?? null, rpe: draft.sourceLog?.rpe != null ? Number(draft.sourceLog.rpe) : null }} />
+                  <CompletedSetVideo setLogId={draft.sourceLog?.id ?? null} stableSetId={draft.stableSetId} badge={{ exerciseName: title, setOrdinal: draft.setIndex + 1, weightKg: draft.sourceLog ? Number(draft.sourceLog.weight_kg) : null, ...videoReps(isFailureSet(draft.planSet), draft.sourceLog?.reps ?? null), rpe: draft.sourceLog?.rpe != null ? Number(draft.sourceLog.rpe) : null }} />
                 </View>;
               })}
             </View> : null}

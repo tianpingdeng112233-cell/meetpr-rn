@@ -1,3 +1,4 @@
+import { isFailureSet } from '@/domain/plan/failure-reps';
 import type { PlanSet } from '@/api/domains/plans';
 import type {
   PctAnchorInput,
@@ -18,6 +19,7 @@ export type Prescription = {
   loadMode?: NonNullable<PlanSet['load_mode']>;
   reps: number;
   repsMax?: number;
+  failure?: boolean;
 };
 const numeric = (
   value: string | number | null | undefined,
@@ -50,6 +52,7 @@ export function prescriptionNote(set: PlanSet): string | null {
 
 export function decodePrescription(set: PlanSet): Prescription {
   const result: Prescription = {
+    ...(isFailureSet(set) ? { failure: true } : {}),
     reps: set.target_reps,
     repsMax: set.target_reps_max ?? undefined,
   };
@@ -176,7 +179,7 @@ export function prescribed(
   p: Prescription,
   resolution?: PctAnchorResolution,
 ): string {
-  const reps =
+  const reps = p.failure ? t('loadTypes.failure') :
     p.repsMax == null
       ? `${p.reps}`
       : `${p.reps}${p.loadMode ? '–' : '-'}${p.repsMax}`;

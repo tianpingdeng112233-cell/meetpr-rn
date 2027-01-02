@@ -15,6 +15,7 @@ export const updateNotes: readonly UpdatePage[] = [
   { version: 1, title: 'updates.dates', description: 'updates.datesBody', demo: 'dates', applies: boundCoached },
   { version: 1, title: 'updates.history', description: 'updates.historyBody', demo: 'history', applies: boundCoached },
   { version: 1, title: 'updates.picker', description: 'updates.pickerBody', demo: 'picker', applies: boundCoached },
+  { version: 2, title: 'updates.failureReps', description: 'updates.failureRepsBody', demo: 'failureReps', applies: boundCoached },
   { version: 2, title: 'updates.video', description: 'updates.videoBody', demo: 'video', applies: boundCoached },
   { version: 3, title: 'updates.daySkip', description: 'updates.daySkipBody', demo: 'daySkip', applies: s => boundCoached(s) && s.daySkipEnabled === true },
 ];

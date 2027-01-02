@@ -21,7 +21,7 @@ export function LoadTypeSummary({ sets }: { sets: readonly PlanSet[] }) {
     if (p.loadMode !== 'free_weight' && p.loadMode !== 'bodyweight')
       return <Text key={key} style={{ ...font.body(fontMetrics.size13), color: colors.textSecondary }}>{`${prescribed(p)} · ${t('student.todayWorkoutScreen.copy019', [count])}`}</Text>;
     const bodyweight = p.loadMode === 'bodyweight';
-    const reps = p.reps === 0 || set.set_type === 'amrap' ? t('loadTypes.failure') : p.repsMax == null ? p.reps : `${p.reps}–${p.repsMax}`;
+    const reps = p.failure || p.reps === 0 || set.set_type === 'amrap' ? t('loadTypes.failure') : p.repsMax == null ? p.reps : `${p.reps}–${p.repsMax}`;
     return <View key={key} style={{ gap: spacing.sm }}>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs }}>
         <Text style={{ ...font.body(fontMetrics.size13), color: colors.textSecondary }}>{`${count} × ${reps}${p.intensity ? ` · ${t('loadTypes.target', [targetIntensityText(p)])}` : ''}`}</Text>

@@ -1,3 +1,4 @@
+import { repsLabel } from '@/domain/plan/failure-reps';
 import type { PlanDay } from '@/api/domains/plans';
 import { decodePrescription } from '@/domain/plan/prescription';
 import { chineseWeekday } from '@/features/history/summary-model';
@@ -26,7 +27,8 @@ function resolved(draft: WorkoutSetDraft) {
   const actual = draft.sourceLog;
   return {
     weight: actual ? parseFiniteDecimal(actual.weight_kg ?? '') : parseFiniteDecimal(draft.weightText) ?? prescribed.weightKg ?? null,
-    reps: actual?.reps ?? parseFiniteDecimal(draft.repsText) ?? prescribed.reps ?? prescribed.repsMax ?? 0,
+    failure: !!prescribed.failure,
+    reps: actual?.reps ?? parseFiniteDecimal(draft.repsText) ?? (prescribed.failure ? 0 : prescribed.reps ?? prescribed.repsMax ?? 0),
     rpe: actual ? parseFiniteDecimal(actual.rpe ?? '') : parseFiniteDecimal(draft.rpeText),
   };
 }
@@ -64,18 +66,19 @@ export function workoutCompletionPresentation({ planDay, drafts: allDrafts, refe
   const compact = (value: number) => new Intl.NumberFormat(getLocale(), { maximumFractionDigits: 2 }).format(value);
   const exercises = planDay.exercises.map(exercise => {
     const sets = completed.filter(draft => draft.exercise.id === exercise.id);
-    const best = sets.map(resolved).reduce<ReturnType<typeof resolved> | null>((best, value) =>
-      !best || (value.weight ?? -1) > (best.weight ?? -1) || (value.weight === best.weight && value.reps > best.reps) ? value : best, null);
+    const actuals = sets.map(resolved);
+    const best = actuals.filter(value => !value.failure || value.reps > 0).reduce<ReturnType<typeof resolved> | null>((best, value) =>
+      !best || (value.weight ?? -1) > (best.weight ?? -1) || (value.weight === best.weight && value.reps > best.reps) ? value : best, null) ?? actuals[0];
     const baseline = references.get(exercise.exercise_id);
     const failedSetCount = sets.filter(draft => draft.status === 'failed').length;
     return {
       id: exercise.id,
       name: exerciseNames.get(exercise.exercise_id) ?? t('student.todayWorkoutView.copy011'),
-      bestSetText: best ? `${best.weight == null ? '—' : compact(best.weight)}kg × ${best.reps} @${best.rpe === null ? '—' : compact(best.rpe)}` : '—',
+      bestSetText: best ? `${best.weight == null ? '—' : compact(best.weight)}kg × ${repsLabel(best.failure, best.reps)} @${best.rpe === null ? '—' : compact(best.rpe)}` : '—',
       isPersonalRecord: Boolean(baseline && sets.some(draft => {
         if (draft.sourceLog ? draft.sourceLog.filled_by : draft.planSet.filled_by) return false;
         const actual = resolved(draft);
-        return actual.weight != null && (actual.weight > baseline.weightKg || (actual.weight === baseline.weightKg && actual.reps > baseline.reps));
+        return actual.reps > 0 && actual.weight != null && (actual.weight > baseline.weightKg || (actual.weight === baseline.weightKg && actual.reps > baseline.reps));
       })),
       completedSetCount: sets.length, failedSetCount,
       statusText: failedSetCount ? t('student.workoutCompletionPresentation.copy001', [sets.length, failedSetCount]) : t('student.workoutCompletionPresentation.copy002', [sets.length]),

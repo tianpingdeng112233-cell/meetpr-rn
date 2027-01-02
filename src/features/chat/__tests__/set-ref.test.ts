@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from '@jest/globals';
-import type { ChatSetRef } from '@/api/domains/chat';
+import { ChatSetRefFromWireSchema, toSetRefWire, type ChatSetRef } from '@/api/domains/chat';
 import { setLocaleOverride } from '@/i18n';
 import {
   buildCandidates,
@@ -11,6 +11,8 @@ import {
   setRefBodyAllowed,
   ChatSetCardPresentation,
 } from '../set-ref';
+import { feedbackVideoBadge } from '../conversation-model';
+import { presentBadge } from '@/features/video-player/badge-presentation';
 import { day, set } from '@/domain/plan/test-fixtures';
 import type { SetLog } from '@/api/domains/sets';
 import { synthesizeDrafts } from '@/features/training/drafts';
@@ -150,4 +152,27 @@ test.each([
 test('null weight uses a dash in display copy without rewriting the frozen historical protocol', () => {
   expect(displayFirstLine({ ...logged, weightKg: null })).toContain('—kg');
   expect(canonicalFirstLine({ ...logged, weightKg: null })).toContain('-kg');
+});
+
+test.each([undefined, 0, 1, 12])('150 failure reference with %s reps round trips without changing the canonical body', reps => {
+  setLocaleOverride('zh');
+  const exercise = { id: 'exercise', exercise_id: 'pull', plan_day_id: 'day', sort_order: 0, is_main_lift: false, notes: null,
+    sets: [set({ id, set_type: 'failed', target_reps: 1, load_mode: 'bodyweight' })] };
+  const planDay = day('day', { exercises: [exercise] });
+  const drafts = synthesizeDrafts(planDay, reps == null ? [] : [
+    { id: id2, plan_exercise_id: exercise.id, set_index: 0, reps, completed: true, weight_kg: null, rpe: null } as SetLog,
+  ]);
+  const [candidate] = buildCandidates({ planDay, drafts, dayDate: '2027-01-01', exerciseNames: new Map([['pull','Pull-up']]), videos: {} });
+  const wire = toSetRefWire(normalizeSetRef(candidate.source));
+  expect(wire.reps).toBe(reps === 12 ? 12 : null);
+  const ref = ChatSetRefFromWireSchema.parse(wire);
+  const body = canonicalFirstLine(ref);
+  expect(body).toContain(reps === 12 ? '×12' : '×-');
+  expect(ChatSetCardPresentation({ kind: 'set_ref', set_ref: ref, body })).not.toBeNull();
+  expect(displayFirstLine(ref)).toContain(reps === 12 ? '×12' : '×力竭');
+});
+
+test('150 shared video badge uses the null snapshot as Failure', () => {
+  setLocaleOverride('en');
+  expect(presentBadge(feedbackVideoBadge({ ...logged, reps: null })!, 'playback')?.reps).toBe('Failure');
 });

@@ -1,3 +1,6 @@
+import { resetLaunchForLogin } from '@/features/update-notes/launch';
+import { FailureRepsDemo } from '@/features/update-notes/FailureRepsDemo';
+import { UpdateNotesDialog } from '@/features/update-notes/UpdateNotesDialog';
 import { readReview, trainingE1RMRepository } from '../storage';
 import { useStudentTabsStore } from '@/features/student-tabs';
 import { registerStudentTelemetry } from '@/analytics/student-action';
@@ -3020,12 +3023,12 @@ test.each(['metadata', 'history'])('133 R2 a hung %s read has a bounded wait and
   }
 });
 
-const anotherBenchDay = () => {
+const anotherBenchDay = (dayId = 'next-day', exerciseId = 'next-press') => {
   const first = servedPlan.days[0];
   const exercise = first.exercises[0];
-  servedPlan.days.push({ ...first, id: 'next-day', day_of_week: 3, exercises: [{
-    ...exercise, id: 'next-press', plan_day_id: 'next-day',
-    sets: [{ ...exercise.sets.at(-1)!, id: 'next-set', plan_exercise_id: 'next-press', set_number: 1 }],
+  servedPlan.days.push({ ...first, id: dayId, day_of_week: 3, exercises: [{
+    ...exercise, id: exerciseId, plan_day_id: dayId,
+    sets: [{ ...exercise.sets.at(-1)!, id: 'next-set', plan_exercise_id: exerciseId, set_number: 1 }],
   }] });
 };
 
@@ -6354,4 +6357,648 @@ test('145 VBT off: syncing a warm-up refreshes a remotely deleted formal video',
   });
   await waitForWorkout(() => sheetRows().some(row => row.sourceLog?.id === '90000000-0000-4000-8000-000000000001'));
   expect(video()?.status ?? 'none').toBe('none');
+});
+
+async function openFailureExercise(last = false) {
+  AppState.currentState = 'active';
+  const { first, second } = serveTwoExercises();
+  const set = first.sets[0];
+  if (last) servedPlan.days[0].exercises = [first];
+  servedPlan.days[0].exercises[0] = { ...first, sets: [
+    { ...set, set_type: 'failed', target_reps: 1, load_mode: 'bodyweight', target_value: null, intensity_mode: null },
+  ] };
+  await renderWorkout();
+  await waitForWorkout(() => renderer.root.findAllByProps({ testID: 'all-day-result-' + set.id }).length > 0);
+  expect(renderer.root.findAllByType(NumberPad)).toHaveLength(0);
+  return { first, second, circle: 'all-day-result-' + set.id, reps: 'all-day-edit-reps-' + set.id };
+}
+
+test('150 a blank circle saves zero and waits for the automatic keypad before advancing and showing rest', async () => {
+  const { first, second, circle, reps } = await openFailureExercise();
+  expect(control(reps).props.accessibilityLabel).toContain('Failure');
+  jest.useFakeTimers();
+  await pressControl(circle);
+  expect(renderer.root.findByType(NumberPad).props).toMatchObject({ field: 'reps', initialValue: '' });
+  expect(sheetRows()[0].sourceLog).toMatchObject({ completed: true, reps: 0 });
+  await elapse(1000);
+  expect(openBlocks()).toEqual([first.id]);
+  expect(ring()).toBeUndefined();
+  await pressPad(t('training.allDay.done'));
+  expect(sheetRows()[0].status).toBe('complete');
+  expect(renderer.root.findAllByType(NumberPad)).toHaveLength(0);
+  expect(openBlocks()).toEqual([second.id]);
+  expect(ring()).toBeDefined();
+});
+
+test('150 edit in place, erase, mark failed and clear without cycling on Done', async () => {
+  const { first, circle, reps } = await openFailureExercise();
+  await pressControl(circle);
+  await pressPad('Hide keyboard');
+  await pressControl(reps);
+  await pressPad('1');
+  await pressPad('2');
+  await pressPad(t('training.allDay.done'));
+  expect(sheetRows()[0].sourceLog).toMatchObject({ completed: true, reps: 12, set_index: 0, plan_exercise_id: first.id });
+  await pressControl(reps);
+  await pressPad(t('designSystem.numberPad.backspace'));
+  await pressPad(t('designSystem.numberPad.backspace'));
+  expect(sheetRows()[0].sourceLog?.reps).toBe(0);
+  await pressControl(circle);
+  expect(sheetRows()[0].status).toBe('failed');
+  expect(renderer.root.findByType(NumberPad).props.field).toBe('reps');
+  await pressControl(circle);
+  expect(sheetRows()[0].status).toBe('pending');
+  expect(renderer.root.findAllByType(NumberPad)).toHaveLength(0);
+});
+
+test.each(['check', 'filled', 'done'])('150 no automatic keypad for %s', async action => {
+  const { first, circle, reps } = await openFailureExercise();
+  if (action === 'check') await pressControl('all-day-check-' + first.id);
+  else {
+    await pressControl(reps);
+    if (action === 'done') await pressPad(t('training.allDay.done'));
+    else {
+      await pressPad('8');
+      await pressControl(circle);
+    }
+  }
+  expect(sheetRows()[0].sourceLog).toMatchObject({ completed: true, reps: action === 'filled' ? 8 : 0 });
+  expect(renderer.root.findAllByType(NumberPad)).toHaveLength(0);
+});
+
+test('150 the final automatic keypad keeps digits through lock and waits until Done', async () => {
+  const listeners = jest.spyOn(AppState, 'addEventListener');
+  const { circle } = await openFailureExercise(true);
+  await pressControl(circle);
+  expect(renderer.root.findAllByType(WorkoutCompletionFlowView)).toHaveLength(0);
+  await pressPad('1');
+  await pressPad('2');
+  for (const state of ['background', 'active'] as const) {
+    await act(async () => { listeners.mock.calls.filter(([event]) => event === 'change').forEach(([, fn]) => fn(state)); });
+  }
+  expect(renderer.root.findByType(NumberPad).props.initialValue).toBe('12');
+  expect(renderer.root.findAllByType(WorkoutCompletionFlowView)).toHaveLength(0);
+  await pressPad(t('training.allDay.done'));
+  await waitForWorkout(() => renderer.root.findAllByType(WorkoutCompletionFlowView).length > 0);
+  expect(sheetRows()[0].sourceLog?.reps).toBe(12);
+});
+
+test('150 an added bodyweight failure set checks off empty and resumes the advance', async () => {
+  const { circle, second } = await openFailureExercise();
+  await press('＋ Add set');
+  await pressPad('Hide keyboard');
+  const extra = sheetRows().find(row => row.kind === 'extra')!;
+  jest.useFakeTimers();
+  await pressControl('all-day-result-' + extra.stableSetId);
+  expect(renderer.root.findByType(NumberPad).props.field).toBe('reps');
+  await pressPad('Hide keyboard');
+  await pressControl(circle);
+  await elapse(1000);
+  await pressPad('Hide keyboard');
+  expect(sheetRows().find(row => row.kind === 'extra')?.sourceLog).toMatchObject({ reps: 0, completed: true });
+  expect(openBlocks()).toEqual([second.id]);
+});
+
+test('150 the combined demo opens only the failure update above an untouched day', async () => {
+  const flags = ['EXPO_PUBLIC_DEMO_MODE', 'EXPO_PUBLIC_DEMO_FAILURE_REPS', 'EXPO_PUBLIC_DEMO_UPDATE_NOTES'];
+  const previous = flags.map(name => process.env[name]);
+  try {
+    flags.forEach(name => { process.env[name] = '1'; });
+    AppState.currentState = 'active';
+    resetLaunchForLogin();
+    const seed = buildDemoSeed(gymDayToday());
+    resetDemoBackend();
+    useSessionStore.setState({ user: seed.user });
+    jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+      const response = await demoResponse(path, options);
+      const body = JSON.parse(await response.text());
+      return (options?.schema ? options.schema.parse(body) : body) as never;
+    });
+    await act(async () => {
+      renderer = create(<SafeAreaInsetsContext.Provider value={{ top: 0, left: 0, right: 0, bottom: 0 }}>
+        <QueryClientProvider client={client}><TodayWorkoutView /></QueryClientProvider>
+      </SafeAreaInsetsContext.Provider>);
+    });
+    await waitForWorkout(() => renderer.root.findAllByType(AllDayBody).length > 0 && sheetRows().length === 3);
+    expect(sheetRows().every(row => row.status === 'pending')).toBe(true);
+    await waitForWorkout(() => renderer.root.findAllByType(UpdateNotesDialog).length > 0);
+    const dialog = renderer.root.findByType(UpdateNotesDialog);
+    expect(dialog.props.pages).toMatchObject([{ demo: 'failureReps', version: 2 }]);
+    await act(async () => dialog.props.finish());
+    expect(renderer.root.findAllByType(UpdateNotesDialog)).toHaveLength(0);
+  } finally {
+    flags.forEach((name, i) => {
+      if (previous[i] == null) delete process.env[name];
+      else process.env[name] = previous[i];
+    });
+    resetDemoBackend();
+    resetLaunchForLogin();
+  }
+});
+
+test('150 an offline blank survives workout and queue recreation then sends once', async () => {
+  const network = jest.mocked(NetInfo.addEventListener).mockClear();
+  const original = network.getMockImplementation();
+  const connect = (online: boolean) => act(async () => {
+    network.mock.calls.forEach(([listener]) => listener({
+      type: online ? 'wifi' : 'none', isConnected: online, isInternetReachable: online, details: null,
+    } as Parameters<typeof listener>[0]));
+  });
+  try {
+    const { circle } = await openFailureExercise();
+    await connect(false);
+    await pressControl(circle);
+    await pressPad('Hide keyboard');
+    expect(logBodies()).toEqual([]);
+    await act(async () => renderer.unmount());
+    client.clear();
+    const user = useSessionStore.getState().user;
+    useSessionStore.setState({ user: null });
+    useSessionStore.setState({ user });
+    network.mockClear().mockImplementation(listener => {
+      listener({ type: 'none', isConnected: false, isInternetReachable: false, details: null } as Parameters<typeof listener>[0]);
+      return () => {};
+    });
+    await renderWorkout();
+    await waitForWorkout(() => !!renderer.root.findAllByType(AllDayBody).length && sheetRows()[0]?.status === 'complete');
+    expect(sheetRows()[0].repsText).toBe('');
+    expect(logBodies()).toEqual([]);
+    await connect(true);
+    await waitForWorkout(() => !accountSetSync(studentId).queue.pending().length);
+    expect(logBodies()).toMatchObject([{ reps: 0, completed: true }]);
+  } finally {
+    if (original) network.mockImplementation(original);
+    else network.mockReset();
+  }
+});
+
+test('150 finishing the day fills untouched failure sets with zero without a keypad', async () => {
+  const { first } = await openFailureExercise();
+  await pressControl('finish-workout');
+  if (renderer.root.findAllByProps({ testID: 'finish-confirmation' }).length) await press(t('training.finish.confirm'));
+  const completion = () => jest.mocked(authenticatedRequest).mock.calls.find(([path]) => path.endsWith('/complete'));
+  await waitForWorkout(() => !!completion());
+  expect(completion()?.[1]?.body).toMatchObject({ fill_remaining: true, fill: [
+    { plan_exercise_id: first.id, set_index: 0, reps: 0 },
+  ] });
+  expect(renderer.root.findAllByType(NumberPad)).toHaveLength(0);
+});
+
+test('150 first video creates the same zero-rep log without opening a keypad', async () => {
+  await openFailureExercise();
+  const camera = renderer.root.findAllByType(VideoAttachmentControls)[0];
+  expect(camera.props.badge).toMatchObject({ missingFailureReps: true, reps: null });
+  expect(camera.props.buildLogRequest()).toMatchObject({ reps: 0, completed: true });
+  await act(async () => { await camera.props.ensureSetLog(); });
+  expect(logBodies()).toMatchObject([{ reps: 0, completed: true }]);
+  expect(renderer.root.findAllByType(NumberPad)).toHaveLength(0);
+});
+
+const failureBench = { set_type: 'failed', target_reps: 1, load_mode: 'fixed_weight', target_weight: '80', intensity_mode: 'weight', target_value: '80' } as const;
+const failureCompletions = () => jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path.endsWith('/complete'));
+
+test.each(['switch', 'restart', 'blur', 'clear'])('150 last circle persists before keypad dismissal and completes exactly once even if cleared (%s)', async action => {
+  serveBench([failureBench]);
+  anotherBenchDay();
+  await mount();
+  await expandFirst();
+  const day = plan.days[0].id;
+  const cleanups: (() => void)[] = [];
+  if (action === 'blur') await act(async () => {
+    for (const [focus] of [...jest.mocked(useFocusEffect).mock.calls]) {
+      const cleanup = focus();
+      if (typeof cleanup === 'function') cleanups.push(cleanup);
+    }
+  });
+  const network = jest.mocked(NetInfo.addEventListener);
+  const connect = async (online: boolean) => act(async () => {
+    network.mock.calls.at(-1)![0]({ isConnected: online, isInternetReachable: online } as Parameters<Parameters<typeof NetInfo.addEventListener>[0]>[0]);
+  });
+  await connect(false);
+  await benchResult(0);
+  expect(renderer.root.findByType(NumberPad).props.field).toBe('reps');
+  expect(renderer.root.findAllByType(WorkoutCompletionFlowView)).toHaveLength(0);
+  const persisted = async () => JSON.parse(await AsyncStorage.getItem('training.completion-gate.v1.' + studentId) ?? '{}')[day];
+  expect(await persisted()).toBeDefined();
+  if (action === 'clear') {
+    await benchResult(0);
+    await benchResult(0);
+    expect(await persisted()).toBeDefined();
+    expect(renderer.root.findAllByType(WorkoutCompletionFlowView)).toHaveLength(0);
+    expect(sheetRows()[0].status).toBe('pending');
+  } else if (action === 'blur') {
+    await act(async () => { cleanups.forEach(blur => blur()); });
+  } else if (action === 'restart') {
+    act(() => renderer.unmount());
+    client.clear();
+    accountSetSync(studentId).stop();
+    await mount();
+  } else {
+    await selectBenchDay('next-day');
+    expect(sheetRows()[0].stableSetId).toBe('next-set');
+  }
+  await connect(true);
+  await waitForWorkout(() => !accountSetSync(studentId).queue.pending().length);
+  await waitForWorkout(() => failureCompletions().length > 0);
+  expect(failureCompletions().map(([path]) => path)).toEqual([expect.stringContaining(day)]);
+});
+
+function delayFirstSetWrite() {
+  const queue = accountSetSync(studentId).queue;
+  const enqueue = queue.enqueue.bind(queue);
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  jest.spyOn(queue, 'enqueue').mockImplementationOnce(async input => { await wait; return enqueue(input); });
+  return release;
+}
+
+test('150 queued reps follow the original set across a day change during the first save', async () => {
+  serveBench([failureBench, {}]);
+  anotherBenchDay();
+  await mount();
+  await expandFirst();
+  const release = delayFirstSetWrite();
+  await benchResult(0);
+  await pressPad('1');
+  await pressPad('2');
+  await selectBenchDay('next-day');
+  await act(async () => { release(); await new Promise(resolve => setTimeout(resolve, 50)); });
+  expect(sheetRows()[0].stableSetId).toBe('next-set');
+  expect(logBodies().at(-1)).toMatchObject({ plan_exercise_id: plan.days[0].exercises[0].id, set_index: 0, reps: 12, completed: true });
+});
+
+test('150 background preserves the advance while the automatic keypad is open', async () => {
+  const listeners = jest.spyOn(AppState, 'addEventListener');
+  const { circle, second } = await openFailureExercise();
+  await press('＋ Add set');
+  await pressPad('Hide keyboard');
+  jest.useFakeTimers();
+  await pressControl(circle);
+  for (const state of ['background', 'active'] as const) {
+    await act(async () => { listeners.mock.calls.filter(([event]) => event === 'change').forEach(([, fn]) => fn(state)); });
+  }
+  await elapse(1000);
+  await pressPad('Hide keyboard');
+  expect(openBlocks()).toEqual([second.id]);
+  expect(logBodies()).toHaveLength(1);
+});
+
+test('150 final circle stops the previous timer while the keypad stays open', async () => {
+  installRestClock();
+  const [first, last] = await mountRestSets('main_lift', [10, failureBench]);
+  const sound = jest.spyOn(restNotifications, 'playRestCompletionSound');
+  await first();
+  expectRest('0:10');
+  await last();
+  act(() => jest.advanceTimersByTime(11000));
+  expect(renderer.root.findByType(NumberPad).props.field).toBe('reps');
+  expect(sound).not.toHaveBeenCalled();
+});
+
+test('150 nonfinal rest runs from the tap during slow storage', async () => {
+  installRestClock();
+  const [first] = await mountRestSets('main_lift', [{ ...failureBench, rest_seconds: 60 }, 90]);
+  const release = delayFirstSetWrite();
+  await first();
+  act(() => jest.advanceTimersByTime(5000));
+  expect(logBodies()).toEqual([]);
+  await act(async () => release());
+  await pressPad('Hide keyboard');
+  expectRest('0:55');
+});
+
+const benchPoints = async () => (await trainingE1RMRepository.historySnapshot(studentId)).points;
+const benchPRs = async () => JSON.parse((await AsyncStorage.getItem(trainingConstants.STORAGE_KEYS.e1rm))!).prs;
+
+test('150 failure bench records only settled reps and clears the estimate when emptied', async () => {
+  serveBench([failureBench, {}]);
+  await mount();
+  await expandFirst();
+  await benchResult(0);
+  expect(await benchPoints()).toEqual([]);
+  await pressPad('2');
+  await press('Reps 2, Failure');
+  expect(await benchPoints()).toEqual([]);
+  expect(await benchPRs()).toEqual([]);
+  await pressPad('0');
+  await pressPad('Hide keyboard');
+  expect(await benchPoints()).toEqual([]);
+  expect(await benchPRs()).toEqual([]);
+  await pressControl('all-day-edit-reps-bench-0');
+  await pressPad(t('designSystem.numberPad.backspace'));
+  await pressPad(t('training.allDay.done'));
+  expect(await benchPoints()).toMatchObject([{ sourceReps: 2 }]);
+  expect(await benchPRs()).toHaveLength(1);
+  await pressControl('all-day-edit-reps-bench-0');
+  await pressPad(t('designSystem.numberPad.backspace'));
+  await pressPad('Hide keyboard');
+  expect(await benchPoints()).toEqual([]);
+  expect(await benchPRs()).toEqual([]);
+});
+
+test.each([false, true])('150 erasing synced reps offline clears the estimate kept under the server ID (closing in between=%s)', async reopen => {
+  const network = jest.mocked(NetInfo.addEventListener).mockClear();
+  serveBench([failureBench, {}]);
+  await mount();
+  await expandFirst();
+  await benchResult(0);
+  await pressPad('1');
+  await pressPad('0');
+  await pressPad('Hide keyboard');
+  await waitForWorkout(() => !accountSetSync(studentId).queue.pending().length);
+  const serverId = '90000000-0000-4000-8000-000000000000';
+  expect(await benchPoints()).toMatchObject([{ setLogId: serverId, sourceReps: 10 }]);
+  serveBenchLogs([{ id: serverId, set_index: 0, reps: 10, completed: true, logged_at: new Date(Date.now() + 1000).toISOString() }]);
+  await act(async () => { await client.invalidateQueries({ queryKey: ['set-logs'] }); await new Promise(resolve => setTimeout(resolve, 60)); });
+  expect(accountSetSync(studentId).queue.snapshot().confirmed).toEqual({});
+  await act(async () => network.mock.calls.forEach(([fn]) =>
+    fn({ isConnected: false, isInternetReachable: false } as Parameters<typeof fn>[0])));
+  await pressControl('all-day-edit-reps-bench-0');
+  await pressPad(t('designSystem.numberPad.backspace'));
+  if (reopen) {
+    await pressPad(t('designSystem.numberPad.backspace'));
+    await pressPad('8');
+    await pressPad('Hide keyboard');
+    await pressControl('all-day-edit-reps-bench-0');
+  }
+  await pressPad(t('designSystem.numberPad.backspace'));
+  await pressPad('Hide keyboard');
+  expect(await benchPoints()).toEqual([]);
+  expect(await benchPRs()).toEqual([]);
+});
+
+test('150 changing an earlier failure bench from five to six keeps both PRs', async () => {
+  serveBench(['100', '105', '110'].map(weight => ({
+    ...failureBench, target_weight: weight, target_value: weight, target_rpe: null,
+  })));
+  await mount();
+  await expandFirst();
+  for (const i of [0, 1]) {
+    await benchResult(i);
+    await pressPad('5');
+    await pressPad('Hide keyboard');
+  }
+  const prs = await benchPRs();
+  expect(prs).toHaveLength(2);
+  await pressControl('all-day-edit-reps-bench-0');
+  await pressPad(t('designSystem.numberPad.backspace'));
+  await pressPad('6');
+  await pressPad('Hide keyboard');
+  expect(await benchPRs()).toEqual(prs);
+  expect(await benchPoints()).toEqual(expect.arrayContaining([expect.objectContaining({ sourceWeightKg: 100, sourceReps: 6 })]));
+});
+
+test('150 warmup copied from an empty failure set waits for both weight and reps', async () => {
+  await openFailureExercise();
+  await press('Add warm-up set');
+  await pressPad('2');
+  await pressPad('0');
+  await pressPad('Hide keyboard');
+  expect(sheetRows()[0]).toMatchObject({ kind: 'warmup', weightText: '20', repsText: '', status: 'pending' });
+  expect(logBodies()).toEqual([]);
+  await pressControl('all-day-edit-reps-' + sheetRows()[0].stableSetId);
+  await pressPad('5');
+  expect(logBodies()).toMatchObject([{ is_warmup: true, weight_kg: '20', reps: 5 }]);
+});
+
+test('150 collapsed mixed segments align the load column', async () => {
+  serveBench([failureBench, {}]);
+  await mount();
+  await expandFirst();
+  const id = sheetRows()[0].exercise.id;
+  await pressControl('all-day-exercise-' + id);
+  const column = (i: number) => {
+    const line = renderer.root.findAllByType(View).find(node => node.props.testID === 'all-day-summary-' + id + '-' + i)!;
+    const style = StyleSheet.flatten(line.props.children[0].props.style);
+    return [style.width, style.minWidth, style.flexBasis, style.flexGrow];
+  };
+  expect(column(0)).toEqual(column(1));
+});
+
+test('150 restored extra draft inherits the current last prescription without a legacy single', async () => {
+  serveBench([failureBench]);
+  const exercise = servedPlan.days[0].exercises[0];
+  const stableSetId = 'extra:' + exercise.id + ':1';
+  const queue = accountSetSync(studentId).queue;
+  await queue.ready;
+  await queue.saveDraft({ stableSetId, exercise, kind: 'extra', planSet: { ...exercise.sets[0], id: stableSetId, set_type: 'working' },
+    exerciseOrdinal: 0, setIndex: 1, sourceLog: null, weightText: '', repsText: '1', rpeText: '', status: 'pending' });
+  await mount();
+  await expandFirst();
+  expect(sheetRows()[1]).toMatchObject({ repsText: '', planSet: { set_type: 'failed' } });
+  expect(control('all-day-result-' + stableSetId)).toBeDefined();
+});
+
+test('150 failure weight and RPE keys retain normal key height', async () => {
+  serveBench([failureBench]);
+  await mount();
+  await expandFirst();
+  for (const field of ['weight', 'effort']) {
+    if (field === 'weight') await press('Edit set 1');
+    else await pressControl('all-day-edit-effort-bench-0');
+    const key = renderer.root.findByType(NumberPad).findAllByType(FeedbackPressable).find(n => n.props.accessibilityLabel === '1')!;
+    expect(StyleSheet.flatten(key.props.style).height).toBe(52);
+    await pressPad('Hide keyboard');
+  }
+});
+
+test('150 demo taps stay centered inside the 1, 2 and Done keys', async () => {
+  await act(async () => { renderer = create(<FailureRepsDemo active={false} />); });
+  for (const label of [1, 2, '✓ ' + t('training.allDay.done')]) {
+    const key = renderer.root.findAllByType(View).find(view => view.props.style?.height === 48 &&
+      view.findAllByType(Text).some(node => node.props.children === label))!;
+    expect(key.props.style).toMatchObject({ alignItems: 'center', justifyContent: 'center' });
+    expect(key.findAll(node => StyleSheet.flatten(node.props.style)?.width === 34).length).toBeGreaterThan(0);
+  }
+});
+
+test.each([false, true])('150 online last circle syncs before Done and does not submit twice, clear=%s', async clear => {
+  const { circle } = await openFailureExercise(true);
+  expect(renderer.root.findAllByType(WorkoutCompletionFlowView)).toHaveLength(0);
+  await pressControl(circle);
+  await waitForWorkout(() => failureCompletions().length > 0);
+  expect(renderer.root.findByType(NumberPad).props.field).toBe('reps');
+  expect(renderer.root.findAllByType(WorkoutCompletionFlowView)).toHaveLength(0);
+  if (clear) {
+    await pressControl(circle);
+    await pressControl(circle);
+    expect(sheetRows()[0].status).toBe('pending');
+    expect(renderer.root.findAllByType(WorkoutCompletionFlowView)).toHaveLength(0);
+  } else {
+    await pressPad('1');
+    await pressPad('2');
+    await pressPad('Hide keyboard');
+    await waitForWorkout(() => renderer.root.findAllByType(WorkoutCompletionFlowView).length === 1);
+  }
+  expect(failureCompletions().map(([, options]) => options?.method)).toEqual(['POST']);
+});
+
+test('150 Done checks off an added set to failure without reps', async () => {
+  serveBench([{}, failureBench]);
+  await mount();
+  await expandFirst();
+  await press('＋ Add set');
+  await pressPad(t('training.allDay.done'));
+  expect(logBodies()).toEqual([expect.objectContaining({ set_index: 2, reps: 0, completed: true })]);
+});
+
+test('150 an extra with only the inherited bench weight stays empty when hidden and on exercise check', async () => {
+  serveBench([{}, failureBench]);
+  await mount();
+  await expandFirst();
+  await press('＋ Add set');
+  await pressPad('Hide keyboard');
+  expect(logBodies()).toEqual([]);
+  const extra = sheetRows().find(row => row.kind === 'extra')!;
+  await pressControl('all-day-edit-reps-' + extra.stableSetId);
+  await pressPad('2');
+  await pressPad(t('designSystem.numberPad.backspace'));
+  await pressPad('Hide keyboard');
+  expect(logBodies().at(-1)).toMatchObject({ reps: 0, completed: false });
+  const id = sheetRows()[0].exercise.id;
+  await pressControl('all-day-exercise-' + id);
+  expect(control('all-day-exercise-' + id).props.accessibilityLabel).not.toContain('2×Failure');
+  await pressControl('all-day-check-' + id);
+  expect(logBodies().map(log => log.set_index)).toEqual([2, 2, 0, 1]);
+});
+
+test('150 a weighted historical zero-rep warmup is never deleted on finish', async () => {
+  serveBench([failureBench]);
+  serveBenchLogs([{ set_index: 1, is_warmup: true, weight_kg: '40', reps: 0 }]);
+  await mount();
+  const remove = jest.spyOn(accountSetSync(studentId).queue, 'remove');
+  await tapFinish();
+  expect(remove).not.toHaveBeenCalled();
+  expect(logBodies().some(log => log.is_warmup)).toBe(false);
+});
+
+test('150 a rejected automatic finish cannot reward the student after dismissal', async () => {
+  const { circle } = await openFailureExercise(true);
+  const original = jest.mocked(authenticatedRequest).getMockImplementation()!;
+  jest.mocked(authenticatedRequest).mockImplementation(async (path, options) => {
+    if (path.endsWith('/complete')) throw new ApiError('backend', 'Rejected', { status: 422 });
+    return original(path, options);
+  });
+  await pressControl(circle);
+  await pressPad('Hide keyboard');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 550)); });
+  expect(renderer.root.findAllByType(WorkoutCompletionFlowView)).toHaveLength(0);
+});
+
+test('150 a queued clear after a day switch keeps the original automatic completion', async () => {
+  serveBench([failureBench]);
+  const nextDayId = '40000000-0000-4000-8000-000000000001';
+  const nextBenchId = '50000000-0000-4000-8000-000000000001';
+  anotherBenchDay(nextDayId, nextBenchId);
+  await mount();
+  await expandFirst();
+  const release = delayFirstSetWrite();
+  await benchResult(0);
+  await benchResult(0);
+  await benchResult(0);
+  await selectBenchDay(nextDayId);
+  await act(async () => { release(); await new Promise(resolve => setTimeout(resolve, 80)); });
+  expect(sheetRows()[0].stableSetId).toBe('next-set');
+  expect(logBodies().at(-1)).toMatchObject({ completed: false, failed: false });
+  expect(failureCompletions().map(([, options]) => options?.method)).toEqual(['POST']);
+  await expandExercise(nextBenchId);
+  await pressControl('all-day-result-next-set');
+  expect(logBodies().at(-1)).toMatchObject({ plan_exercise_id: nextBenchId, completed: true });
+  expect(sheetRows()[0].status).toBe('complete');
+  await waitForWorkout(() => failureCompletions().length === 2);
+  expect(failureCompletions()[1][0]).toContain(nextDayId);
+});
+
+test('150 clearing and rechecking offline after delivery keeps the day finished', async () => {
+  const network = jest.mocked(NetInfo.addEventListener).mockClear();
+  const { circle } = await openFailureExercise(true);
+  await pressControl(circle);
+  await waitForWorkout(() => failureCompletions().length === 1);
+  const connect = (online: boolean) => act(async () => {
+    network.mock.calls.forEach(([fn]) => fn({ isConnected: online, isInternetReachable: online } as Parameters<typeof fn>[0]));
+  });
+  await connect(false);
+  await pressControl(circle);
+  await pressControl(circle);
+  expect(sheetRows()[0].status).toBe('pending');
+  await pressControl(circle);
+  await pressPad('Hide keyboard');
+  await connect(true);
+  await waitForWorkout(() => !accountSetSync(studentId).queue.pending().length);
+  expect(logBodies().at(-1)).toMatchObject({ completed: true, failed: false });
+  expect(failureCompletions().map(([, options]) => options?.method)).toEqual(['POST']);
+});
+
+test.each([false, true])('150 clearing a typed extra overwrites its log even before delivery (offline=%s)', async offline => {
+  const { first } = await openFailureExercise();
+  if (offline) await act(async () => {
+    const listener = jest.mocked(NetInfo.addEventListener).mock.calls.at(-1)![0];
+    listener({ isConnected: false, isInternetReachable: false } as Parameters<typeof listener>[0]);
+  });
+  await press('＋ Add set');
+  await pressPad('Hide keyboard');
+  const extra = () => sheetRows().find(row => row.kind === 'extra')!;
+  await pressControl('all-day-edit-reps-' + extra().stableSetId);
+  await pressPad('2');
+  expect(extra().sourceLog).toMatchObject({ reps: 2, completed: false });
+  await pressPad(t('designSystem.numberPad.backspace'));
+  await pressPad('Hide keyboard');
+  expect(extra().sourceLog).toMatchObject({ reps: 0, completed: false, failed: false });
+  await pressControl('all-day-exercise-' + first.id);
+  await pressControl('all-day-check-' + first.id);
+  const requests = offline ? accountSetSync(studentId).queue.pending().map(entry => entry.request) : logBodies();
+  expect(requests.filter(row => row?.set_index === 1)).toMatchObject([
+    { reps: 2, completed: false }, { reps: 0, completed: false },
+  ]);
+});
+
+test('150 a recorded zero-rep warmup still saves weight and effort edits', async () => {
+  serveBench([failureBench]);
+  serveBenchLogs([{ set_index: 1, is_warmup: true, weight_kg: '40', reps: 0 }]);
+  await mount();
+  await expandFirst();
+  await press('Warm-up set 1');
+  await pressPad('4');
+  await pressPad('5');
+  await pressPad('Hide keyboard');
+  expect(logBodies().at(-1)).toMatchObject({ is_warmup: true, weight_kg: '45', reps: 0 });
+  await pressControl('all-day-edit-effort-' + sheetRows()[0].stableSetId);
+  await pressPad('9');
+  await pressPad('Hide keyboard');
+  expect(logBodies().at(-1)).toMatchObject({ is_warmup: true, weight_kg: '45', reps: 0, rpe: '9' });
+});
+
+test('150 a local extra follows the last prescription after an in-session refresh', async () => {
+  serveBench([{ target_reps: 1 }]);
+  await mount();
+  await expandFirst();
+  await press('＋ Add set');
+  await pressPad('Hide keyboard');
+  const extra = () => sheetRows().find(row => row.kind === 'extra')!;
+  expect(extra().repsText).toBe('1');
+  const day = servedPlan.days[0];
+  const exercise = day.exercises[0];
+  const updated = { ...exercise, sets: [{ ...exercise.sets[0], ...failureBench }] };
+  servedPlan = { ...servedPlan, days: [{ ...day, exercises: [updated] }] };
+  await act(async () => { await client.refetchQueries({ queryKey: planKeys.detail(plan.id) }); });
+  await waitForWorkout(() => sheetRows()[0].planSet.set_type === 'failed');
+  expect(extra()).toMatchObject({ planSet: { set_type: 'failed' }, repsText: '' });
+  await pressControl('all-day-result-' + extra().stableSetId);
+  expect(renderer.root.findByType(NumberPad).props.field).toBe('reps');
+});
+
+test('150 editing effort preserves a legacy failure single until reps are explicitly cleared', async () => {
+  serveBench([failureBench, {}]);
+  serveBenchLogs([{ reps: 1 }]);
+  await mount();
+  await expandFirst();
+  expect(sheetRows()[0].repsText).toBe('');
+  await pressControl('all-day-edit-effort-bench-0');
+  await pressPad('9');
+  await pressPad('Hide keyboard');
+  expect(logBodies().at(-1)).toMatchObject({ reps: 1, rpe: '9' });
+  await pressControl('all-day-edit-reps-bench-0');
+  await pressPad('0');
+  await pressPad('Hide keyboard');
+  expect(logBodies().at(-1)).toMatchObject({ reps: 0 });
 });

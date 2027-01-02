@@ -66,6 +66,7 @@ export const SetLogSchema = z.object({
   set_index: z.number().int(),
   /** Decimal wire value; kept as a string. */
   weight_kg: DecimalStringSchema.nullable(),
+  to_failure: z.boolean().optional(),
   reps: z.number().int(),
   /** Nullable Decimal wire value; kept as a string when present. */
   rpe: DecimalStringSchema.nullable(),

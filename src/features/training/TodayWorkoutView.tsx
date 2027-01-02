@@ -1,3 +1,4 @@
+import { isFailureSet, recordedReps, videoReps } from '@/domain/plan/failure-reps';
 import { coachAlert, ModalActivityProvider } from '@/navigation/student-visibility';
 import { historySetRange } from '@/features/history/summary-model';
 import { historyOffline, useHistoryCache } from '@/features/history/history-cache';
@@ -57,7 +58,7 @@ import { ActivityIndicator, AppState, RefreshControl, ScrollView, StyleSheet, Te
 import { isAccessoryExercise } from './accessory-quick-log';
 import { effortFields, type EffortKind } from './actual-effort';
 import { rangeIntensities } from '@/domain/e1rm/suggested-weight-range';
-import { allDayLogRequest, allDayWeightRanges, buildAllDaySheet, completionWrites, holdCompletionBody, indexRangeHistory, isUnrecordedExtra, nextUnfinishedExercise, prescribedWarmups, rangeLogSnapshot } from './all-day-sheet';
+import { allDayLogRequest, allDayWeightRanges, buildAllDaySheet, completionWrites, holdCompletionBody, indexRangeHistory, incompleteWarmup, isUnrecordedExtra, nextUnfinishedExercise, prescribedWarmups, rangeLogSnapshot } from './all-day-sheet';
 import type { AddedSetSwipeOffer } from './AddedSetSwipeRow';
 import { AllDayBody, allDayVideoBadge, useAllDayEditor } from './AllDayBody';
 import { completionError } from './completion-errors';
@@ -95,7 +96,7 @@ import { localNoon } from './quick-log';
 import { workoutCompletionPresentation, type CompletionReference } from './completion-presentation';
 import { DayCompletionBanner, FinishConfirmation, WorkoutCompletionFlowView, type WorkoutCompletionFlowPhase } from './CompletionControls';
 import { HISTORY_WEIGHT_PREFILL_ENABLED, TRAINING_LIMITS, VBT_ENABLED } from './constants';
-import { addExtraDraft, addWarmupDraft, addStudentExercises, addStudentSet, studentAddedDrafts, synthesizeDrafts } from './drafts';
+import { addExtraDraft, addWarmupDraft, addStudentExercises, addStudentSet, restoreExtraDraft, studentAddedDrafts, synthesizeDrafts } from './drafts';
 import { recordTrainingSetE1RM } from './e1rm-live';
 import { createExerciseMetadataResolver, exerciseTitle } from './exercise-metadata';
 import { LoadGeneration } from './load-generation';
@@ -242,7 +243,9 @@ export function TodayWorkoutView() {
   }>(() => ({ key: '', status: 'loading', value: null }));
   // A reward can wait behind a replay, so it carries the day that earned it.
   const [completionFlow, setCompletionFlow] = useState<{ dayId: string; phase: WorkoutCompletionFlowPhase } | null>(null);
-  const completionPhase = completionFlow?.phase ?? null;
+  const [rewardAfterPad, setRewardAfterPad] = useState<string>();
+  const editedLogIds = useRef(new Map<string, string[]>());
+  const completionPhase = rewardAfterPad === completionFlow?.dayId ? null : completionFlow?.phase ?? null;
   const [e1rmState, setE1rmState] = useState<{
     key: string;
     values: Record<string, number | null>;
@@ -637,6 +640,7 @@ export function TodayWorkoutView() {
     const local = draftOverrides[draft.stableSetId];
     const original = syncSnapshot.originalWeights?.[draft.stableSetId];
     if (original?.loggedDate === (draft.sourceLog?.logged_date ?? today)) draft = { ...draft, originalWeightText: original.weightText };
+    if (draft.kind === 'extra' && !draft.sourceLog) return restoreExtraDraft(draft, planDay);
     if (local && !local.sourceLog && !draft.sourceLog) return local;
     // Empty effort has no RPE/RIR discriminator on the wire; retain this session's choice.
     return local && !local.rpeText && !draft.rpeText
@@ -674,7 +678,7 @@ export function TodayWorkoutView() {
       rpe: fill?.rpe ?? (row.effortKind !== 'rir' && row.rpeText ? row.rpeText : null),
       completed: true, failed: false, assumed: true, filled_by: 'hold', adhoc: false,
       logged_at: heldAt, logged_date: gymDayText(new Date(heldAt)) };
-    return { ...row, weightText: sourceLog.weight_kg ?? '', repsText: String(sourceLog.reps), status: 'complete' as const, sourceLog };
+    return { ...row, weightText: sourceLog.weight_kg ?? '', repsText: String(recordedReps(isFailureSet(row.planSet), sourceLog.reps) ?? ''), status: 'complete' as const, sourceLog };
   });
   const mayShowRanges = canTrain && Boolean(planDay?.exercises.some(exercise => exercise.sets.some(rangeIntensities)));
   // Logs carry no prescribed warm-up mark, so remember the slots after a plan refresh drops their day.
@@ -1051,7 +1055,7 @@ export function TodayWorkoutView() {
   const completionVideos = selectedDayID ? dayVideos(selectedDayID, videoContext).map(row => {
     const draft = liveDrafts.find(draft => draft.stableSetId === row.stableSetId || draft.sourceLog?.id === row.upload.setLogId);
     return { ...row, badge: draft ? { exerciseName: exerciseTitle(resolveExerciseMetadata(draft.exercise.exercise_id)),
-      setOrdinal: draft.setIndex + 1, weightKg: Number(draft.weightText) || null, reps: Number(draft.repsText) || null, rpe: Number(draft.rpeText) || null } : undefined };
+      setOrdinal: draft.setIndex + 1, weightKg: Number(draft.weightText) || null, ...videoReps(isFailureSet(draft.planSet), Number(draft.repsText) || null), rpe: Number(draft.rpeText) || null } : undefined };
   }) : [];
   const waitingForNetwork = Boolean(selectedDayID && completionGate.awaitingNetwork(selectedDayID));
   const waitingForVideos = Boolean(selectedDayID && completionGate.videoIntent(selectedDayID)) || waitingForNetwork;
@@ -1079,13 +1083,16 @@ export function TodayWorkoutView() {
     void setSyncQueue.sendNow(selectedDayID, true);
   };
   const completionCoordinator = useMemo(() => new SetCompletionCoordinator(setSyncQueue, completionGate, {
-    reward: dayId => setCompletionFlow({ dayId, phase: 'celebration' }),
+    reward: dayId => {
+      if (reviewKey === `${studentId}:${dayId}`) setCompletionFlow(current =>
+        current && current.dayId !== dayId ? current : { dayId, phase: 'celebration' });
+    },
     prepareVideos: hydrateVideoUploads,
     videosDelivered: (dayId, context) => completionVideoSummary(dayVideos(dayId, context).map(row => row.upload)).delivered,
-    error: error => { setFillingDay(undefined); setHeldDay(null); setCompletionFlow(null); coachAlert(t('student.todayWorkoutScreen.copy001'), completionError(error, false)); },
-  }), [setSyncQueue, completionGate, setCompletionFlow, dayVideos]);
+    error: error => { setRewardAfterPad(undefined); setFillingDay(undefined); setHeldDay(null); setCompletionFlow(null); coachAlert(t('student.todayWorkoutScreen.copy001'), completionError(error, false)); },
+  }), [setSyncQueue, completionGate, setCompletionFlow, dayVideos, reviewKey, studentId]);
   const syncCompletionState = useSyncExternalStore(completionCoordinator.subscribe, completionCoordinator.snapshot);
-  useEffect(() => () => completionCoordinator.reset(), [completionCoordinator, selectedDayID]);
+  useEffect(() => () => completionCoordinator.reset(), [completionCoordinator]);
   useFocusEffect(useCallback(() => () => completionCoordinator.reset(), [completionCoordinator]));
   if (swipeOffer && (swipeOffer.dayKey !== reviewKey || !trainingVisible || !foreground || !editable
     || trainingModalVisible || outlookOpen || pickerVisible || noteRow || completionPhase)) {
@@ -1188,6 +1195,7 @@ export function TodayWorkoutView() {
       await queryClient.invalidateQueries({ queryKey: setKeys.all });
     } catch (error) { coachAlert(t('student.todayWorkoutScreen.copy001'), completionError(error, true)); }
   };
+  const pendingCircle = (row: WorkoutSetDraft) => needsSetResult(row) || (isFailureSet(row.planSet) && row.kind === 'extra' && row.status === 'pending');
   const commit = (input: {
     stableSetId: string;
     weightText: string;
@@ -1197,13 +1205,16 @@ export function TodayWorkoutView() {
     failed: boolean;
     completed?: boolean;
     attachmentOnly?: boolean;
+    tappedAt?: number;
+    deferEstimate?: boolean;
     accessory?: { request: SetLogUpsertRequest; mode: 'single' | 'all' };
     quickLogDate?: string;
     originalWeightText?: string;
   }) => {
+    // The editor can enqueue multiple digits before the circle write settles.
+    const tappedRows = input.accessory ? accessoryDraftsRef.current : liveDrafts;
     const operation = async () => {
-      // Individual edits already queued on a finished day keep the rows from their tap.
-      const currentDrafts = input.accessory && !leftFinishedDay() ? accessoryDraftsRef.current : liveDrafts;
+      const currentDrafts = input.accessory && activeDay.current === reviewKey ? accessoryDraftsRef.current : tappedRows;
       const draft = currentDrafts.find(
         (candidate) => candidate.stableSetId === input.stableSetId,
       );
@@ -1236,7 +1247,8 @@ export function TodayWorkoutView() {
           : input.quickLogDate ?? gymDayText(new Date()));
       if (draft.kind === 'added') pinnedDates.current.set(draft.exercise.id, logDate);
       const weight = parseFiniteDecimal(input.weightText);
-      const reps = Number(input.repsText);
+      const reps = input.accessory?.request.reps ?? Number(input.repsText);
+      const countedReps = recordedReps(isFailureSet(draft.planSet), reps);
       const actualEffort = input.accessory?.request ?? effortFields(input.effortKind ?? 'rpe', input.rpeText);
       const rpe = actualEffort.rpe == null ? null : Number(actualEffort.rpe);
       const actualRIR = actualEffort.actual_rir ?? null;
@@ -1294,7 +1306,7 @@ export function TodayWorkoutView() {
           request: { ...request, logged_date: logDate },
         });
         if (!input.attachmentOnly && hasNewSetResult(draft.status, nextStatus)) planNotice.trained();
-        const rowsNow = leftFinishedDay() ? currentDrafts : accessoryDraftsRef.current;
+        const rowsNow = activeDay.current === reviewKey ? accessoryDraftsRef.current : currentDrafts;
         const nextDrafts = (finished ? rowsNow : currentDrafts).map((candidate) =>
           candidate.stableSetId === draft.stableSetId
             ? ({
@@ -1302,7 +1314,7 @@ export function TodayWorkoutView() {
                 ...(draft.kind === 'added' ? { loggedDate: logDate } : {}),
                 status: nextStatus,
                 weightText: input.weightText,
-                repsText: input.repsText,
+                repsText: isFailureSet(draft.planSet) ? String(countedReps ?? '') : input.repsText,
                 rpeText: actualRIR == null ? input.rpeText : String(actualRIR),
                 effortKind: input.effortKind ?? (actualRIR == null ? 'rpe' : 'rir'),
                 sourceLog: {
@@ -1327,38 +1339,60 @@ export function TodayWorkoutView() {
               } satisfies WorkoutSetDraft)
             : draft.kind === 'added' && candidate.exercise.id === draft.exercise.id ? { ...candidate, loggedDate: logDate } : candidate,
         );
-        if (!leftFinishedDay()) accessoryDraftsRef.current = nextDrafts;
+        if (activeDay.current === reviewKey) accessoryDraftsRef.current = nextDrafts;
         const updatedDraft = nextDrafts.find(
           (candidate) => candidate.stableSetId === draft.stableSetId,
         );
-        if (updatedDraft) {
+        if (updatedDraft && activeDay.current === reviewKey) {
           setDraftOverrides((current) => ({
             ...current,
             ...Object.fromEntries(nextDrafts.filter(candidate => candidate.stableSetId === updatedDraft.stableSetId || (draft.kind === 'added' && candidate.exercise.id === draft.exercise.id)).map(candidate => [candidate.stableSetId, candidate])),
           }));
         }
-        if (weight === null || !completed || input.failed) {
-          if (draft.sourceLog) await removeRecordedE1RM(draft, draft.sourceLog.id);
-          await removeRecordedE1RM(draft, response.id);
-          await removeRecordedE1RM(draft, `local:${draft.stableSetId}`);
+
+        const clearEstimate = async () => {
+          // Each digit offline replaces the server ID with a local one, and a sync can move it back.
+          const ids = new Set([...(editedLogIds.current.get(draft.stableSetId) ?? []), draft.sourceLog?.id, response.id,
+            `local:${draft.stableSetId}`, setSyncQueue.snapshot().confirmed[draft.stableSetId]?.log.id,
+            accessoryDraftsRef.current.find(row => row.stableSetId === draft.stableSetId)?.sourceLog?.id]);
+          editedLogIds.current.delete(draft.stableSetId);
+          for (const id of ids) if (id) await removeRecordedE1RM(draft, id);
+        };
+        if (input.deferEstimate && draft.sourceLog) {
+          editedLogIds.current.set(draft.stableSetId, [...(editedLogIds.current.get(draft.stableSetId) ?? []), draft.sourceLog.id]);
         }
+        const clearedReps = isFailureSet(draft.planSet) && reps === 0;
+        if (!input.deferEstimate && (weight === null || !completed || input.failed || clearedReps) &&
+            (!isFailureSet(draft.planSet) || draft.sourceLog?.completed)) await clearEstimate();
         let hasPendingPrescribedSets = false;
         if (!finished && !input.quickLogDate && planDay && (completed || input.failed)) {
           const rows = dayResults(planDay);
           hasPendingPrescribedSets = rows.some(needsSetResult);
           if (rows.some(row => !row.kind) && !hasPendingPrescribedSets && useSessionStore.getState().user?.id === studentId) {
-            setRequestedDayID(planDay.id);
-            setAdvance(undefined);
-            if (needsSetResult(draft)) expand(null);
-            setRestCompletionSignal(value => value + 1);
-            if (!reduced && progress.total) setFillingDay(reviewKey);
-            void completionCoordinator.begin(planDay.id, false, videoContext, undefined, true)
+            if (activeDay.current === reviewKey) {
+              setRequestedDayID(dayId);
+              setAdvance(undefined);
+              setRestCompletionSignal(value => value + 1);
+              if (input.tappedAt != null && !countedReps) setRewardAfterPad(dayId);
+              else {
+                if (needsSetResult(draft)) expand(null);
+                if (!reduced && progress.total) setFillingDay(reviewKey);
+              }
+            }
+            void completionCoordinator.begin(dayId, false, videoContext, undefined, true)
               .catch(error => coachAlert(t('student.todayWorkoutScreen.copy001'), completionError(error, false)));
           }
         }
+        if (input.tappedAt != null && activeDay.current === reviewKey) {
+          if (finished) hasPendingPrescribedSets = nextDrafts.some(needsSetResult);
+          if (hasPendingPrescribedSets) {
+            restTimer.current?.startForSet(restTarget(draft.exercise, draft.planSet.id), draft.stableSetId, input.tappedAt);
+          } else if (finished) setRestCompletionSignal(value => value + 1);
+        }
         if (input.attachmentOnly) return { id: response.id, hasPendingPrescribedSets };
-        setEditingPlan(null);
-        if (draft.kind !== 'warmup' && !input.failed && completed && weight !== null) {
+        if (activeDay.current === reviewKey) setEditingPlan(null);
+        const recordEstimate = async () => {
+          if (draft.kind === 'warmup' || input.failed || !completed || weight === null || reps < 1) return;
           const e1rm = await recordTrainingSetE1RM({
             recorder: new E1RMRecorder(estimatesRepository, {
               now: input.quickLogDate ? () => localNoon(input.quickLogDate!) : undefined,
@@ -1397,8 +1431,8 @@ export function TodayWorkoutView() {
           if (e1rm.pr && !input.quickLogDate) {
             await trainingE1RMRepository.acknowledgePR(e1rm.pr.id).catch(() => undefined);
           }
-
-        }
+        };
+        if (!input.deferEstimate) await recordEstimate();
         // A refresh can change the other prescriptions or their results during storage or e1RM work.
         const settledRows = finished ? accessoryDraftsRef.current : rowsNow;
         if (finished && activeDay.current === reviewKey && !input.quickLogDate && (completed || input.failed)) {
@@ -1410,9 +1444,10 @@ export function TodayWorkoutView() {
         }
         // Several taps can share one render, so look at the other sets as they were when this one was saved.
         // A copied extra keeps the exercise open only while the athlete can still record it.
-        const finishedExercise = needsSetResult(draft) && !settledRows.some(row => row.exercise.id === draft.exercise.id &&
+        const finishedExercise = pendingCircle(draft) && !settledRows.some(row => row.exercise.id === draft.exercise.id &&
           row.stableSetId !== draft.stableSetId && (needsSetResult(row) || (editable && isUnrecordedExtra(row))));
-        return { id: response.id, hasPendingPrescribedSets, finishedExercise };
+        return { id: response.id, hasPendingPrescribedSets, finishedExercise,
+          settleEstimate: input.deferEstimate ? (clearedReps || weight === null ? clearEstimate : recordEstimate) : undefined };
       } catch (error) {
         if (!input.attachmentOnly && !input.quickLogDate) coachAlert(t('student.setEntrySheet.copy010'), saveErrorCopy(error), [
           { text: t('student.restTimerExplanationView.copy005') },
@@ -1430,8 +1465,8 @@ export function TodayWorkoutView() {
     }) : saved;
   };
 
-  const saveRow = async (row: WorkoutSetDraft, request = allDayLogRequest(row)) => {
-    if (row.kind === 'warmup' && !row.weightText.trim()) {
+  const saveRow = async (row: WorkoutSetDraft, request = allDayLogRequest(row), options?: { tappedAt?: number; deferEstimate?: boolean }) => {
+    if (incompleteWarmup(row)) {
       accessoryDraftsRef.current = accessoryDraftsRef.current.map(item => item.stableSetId === row.stableSetId ? row : item);
       setDraftOverrides(current => ({ ...current, [row.stableSetId]: row }));
       await setSyncQueue.saveDraft(row);
@@ -1441,7 +1476,7 @@ export function TodayWorkoutView() {
     if (next.weightText !== row.weightText) request = { ...request, weight_kg: null };
     const result = await commit({ stableSetId: row.stableSetId, weightText: next.weightText, repsText: row.repsText,
       rpeText: row.rpeText, effortKind: row.effortKind, failed: Boolean(request.failed), completed: request.completed,
-      originalWeightText: next.originalWeightText, accessory: { request, mode: 'all' } });
+      originalWeightText: next.originalWeightText, ...options, accessory: { request, mode: 'all' } });
     if (!result?.id) throw new Error('Set unavailable');
     return result;
   };
@@ -1452,7 +1487,7 @@ export function TodayWorkoutView() {
     if (!next) return null;
     if (!warmup) {
       const previous = rows.filter(row => row.exercise.id === exercise.id && row.kind !== 'warmup').at(-1);
-      next = { ...next, weightText: previous?.weightText ?? '', repsText: previous?.repsText ?? '' };
+      next = { ...next, weightText: previous?.weightText ?? '', repsText: isFailureSet(next.planSet) ? '' : previous?.repsText ?? '' };
     }
     trainingActions.copied(next);
     accessoryDraftsRef.current = [...rows, next];
@@ -1463,16 +1498,20 @@ export function TodayWorkoutView() {
     setSwipeOffer(current => current ?? offer);
     return next;
   };
-  const saveEditedRow = (row: WorkoutSetDraft) => {
-    const completed = Boolean(row.kind || row.status === 'complete');
+  const saveEditedRow = (row: WorkoutSetDraft, deferEstimate = false) => {
+    const completed = Boolean((row.kind && !isFailureSet(row.planSet)) || row.status === 'complete');
     const edited = { ...row, weightText: pendingEditWeight(row) };
-    void saveRow(edited, { ...allDayLogRequest(edited), completed, failed: row.status === 'failed' }).catch(
-      () => undefined,
-    );
+    const saved = saveRow(edited, { ...allDayLogRequest(edited), completed, failed: row.status === 'failed' }, { deferEstimate }).catch(() => undefined);
+    if (deferEstimate) return () => {
+      void saveQueue.current.enqueue(async () => {
+        const result = await saved;
+        if (result && 'settleEstimate' in result) await result.settleEstimate?.();
+      }).catch(() => undefined);
+    };
   };
   const startSingleResult = (row: WorkoutSetDraft) => {
     if (row.status === 'failed') setAdvance(current => current?.id === row.exercise.id ? undefined : current);
-    if (row.kind || !needsSetResult(row)) return;
+    if (!pendingCircle(row)) return;
     const id = row.exercise.id;
     const tap = ++lastTap.current;
     setAdvance(current => ({ key: reviewKey, id, stage: 'saving',
@@ -1484,12 +1523,13 @@ export function TodayWorkoutView() {
       return current.taps.length > 1 ? { ...current, taps: current.taps.filter(item => item !== tap) } : undefined;
     });
   };
-  const onResult = (row: WorkoutSetDraft) => {
+  const onResult = (row: WorkoutSetDraft, reject?: () => void, pressedAt?: number) => {
     if (expansion.provisional) expand(expansion.id ?? null);
     const recordSingle = trainingActions.prepareResult('single');
     const request = { ...allDayLogRequest(row), completed: row.status === 'pending', failed: row.status === 'complete' };
     const settle = startSingleResult(row);
-    void saveRow(row, request).then(result => {
+    const tappedAt = request.completed && isFailureSet(row.planSet) && pendingCircle(row) ? pressedAt : undefined;
+    void saveRow(row, request, { tappedAt }).then(result => {
       const { hasPendingPrescribedSets } = result;
       // The last set of the day opens the reward instead.
       settle?.((hasPendingPrescribedSets || !!planDay?.completed_at) && 'finishedExercise' in result && result.finishedExercise === true);
@@ -1498,7 +1538,7 @@ export function TodayWorkoutView() {
       if (request.completed) {
         setLastCompletedSetId(row.planSet.id);
         Vibration.vibrate(15);
-        if (hasPendingPrescribedSets && needsSetResult(row) && row.planSet.set_type !== 'warmup') {
+        if (tappedAt == null && hasPendingPrescribedSets && pendingCircle(row) && row.planSet.set_type !== 'warmup') {
           restTimer.current?.startForSet(restTarget(row.exercise, row.planSet.id), row.stableSetId);
         }
       } else {
@@ -1515,11 +1555,26 @@ export function TodayWorkoutView() {
           });
         }
       }
-    }).catch(() => settle?.(false));
+    }).catch(() => {
+      settle?.(false);
+      reject?.();
+    });
   };
   const editor = useAllDayEditor(saveEditedRow, id => exerciseTitle(resolveExerciseMetadata(id)), onAccessoryPadLayout,
     `${reviewKey}:${trainingVisible}:${editable}:${today}:${workoutProfile?.unit_preference}`, unit, rememberEffort,
     liveDrafts, editable ? addSet : undefined, trainingActions, ranges, canEditRow, onResult);
+  // Only the celebration waits for the keypad and its final queued edit.
+  if (rewardAfterPad && (rewardAfterPad !== selectedDayID || !trainingVisible ||
+      (foreground && !editor.editing && !saving && completionFlow?.dayId === rewardAfterPad))) {
+    setRewardAfterPad(undefined);
+    if (rewardAfterPad === selectedDayID) {
+      if (!trainingVisible || liveDrafts.some(needsSetResult)) setCompletionFlow(null);
+      else {
+        expand(null);
+        if (!reduced && progress.total) setFillingDay(reviewKey);
+      }
+    }
+  }
   // A snapshot can open a row immediately. Reconsider it only on the first fresh load.
   const freshRows = planQuery.isFetchedAfterMount && planQuery.isSuccess && logsQuery.isFetchedAfterMount && logsQuery.isSuccess;
   if (trainingVisible && state.kind === 'loaded' && expansion.key === reviewKey) {
@@ -1533,10 +1588,10 @@ export function TodayWorkoutView() {
   }
   // Resolve the destination on the latest sheet, after the last write and any intervening refresh.
   if (advance) {
-    if (advance.key !== reviewKey || !trainingVisible || !foreground || !(canTrain || planDay?.completed_at) || trainingModalVisible ||
-        editor.editing || noteRow || pickerVisible || confirming || dayLocked || syncCompletionState === 'syncing') {
+    if (advance.key !== reviewKey || !trainingVisible || (!foreground && !editor.editing?.automatic) || !(canTrain || planDay?.completed_at) || trainingModalVisible ||
+        (editor.editing && !editor.editing.automatic) || noteRow || pickerVisible || confirming || dayLocked || syncCompletionState === 'syncing') {
       setAdvance(undefined);
-    } else if (advance.stage === 'ready') {
+    } else if (foreground && !editor.editing && advance.stage === 'ready') {
       setAdvance(undefined);
       if (sheet.exercises.some(block => block.exercise.id === advance.id && block.node === 'complete')) {
         expand(nextUnfinishedExercise(sheet.exercises, advance.id, !!planDay?.completed_at), true);
@@ -1974,7 +2029,7 @@ export function TodayWorkoutView() {
             coachName: binding.data?.bind_request?.coach_display_name ?? null,
             exerciseNames: new Map(planDay.exercises.map(exercise => [exercise.exercise_id, exerciseTitle(resolveExerciseMetadata(exercise.exercise_id))])),
             references: (historyQuery.data?.logs ?? []).filter(log => log.logged_date < localDateText(clockNow)).reduce((best, log) => {
-              if (!log.completed || log.failed || log.assumed || log.is_warmup ||
+              if (!log.completed || log.failed || log.assumed || log.is_warmup || !log.reps ||
                 planDay.exercises.some(exercise => exercise.id === log.plan_exercise_id)) return best;
               const weightKg = Number(log.weight_kg);
               const previous = best.get(log.exercise_id);

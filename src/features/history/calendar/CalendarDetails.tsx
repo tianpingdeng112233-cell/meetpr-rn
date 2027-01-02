@@ -1,3 +1,4 @@
+import { videoReps } from '@/domain/plan/failure-reps';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useState } from 'react';
 import { ScrollView, View } from 'react-native';
@@ -13,7 +14,7 @@ import { dateName, Label, Marker, numberText, PageBar, StatusLabel, styles, week
 
 export function badge(row: CalendarSet, name: string) {
   return { exerciseName: name, setOrdinal: (row.log?.set_index ?? 0) + 1,
-    weightKg: row.log?.weight_kg == null ? null : Number(row.log.weight_kg), reps: row.log?.reps,
+    weightKg: row.log?.weight_kg == null ? null : Number(row.log.weight_kg), ...videoReps(!!row.failure, row.log?.reps),
     rpe: row.log?.rpe == null ? null : Number(row.log.rpe) };
 }
 

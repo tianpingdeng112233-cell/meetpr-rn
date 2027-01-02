@@ -1,3 +1,5 @@
+import { recordedReps } from '@/domain/plan/failure-reps';
+import { t } from '@/i18n';
 import { effortFields, effortKindFor, type EffortKind } from './actual-effort';
 import type { SetLog, SetLogUpsertRequest } from '@/api/domains/sets';
 import { metricDisplay, metricStored, POUNDS_PER_KG } from '@/domain/measurement';
@@ -25,7 +27,8 @@ export type AccessoryRow = {
   effortKind: EffortKind;
   rpePlaceholder: string | { kind: 'rir'; value: number };
   isBodyweight: boolean;
-  previous: { weightText: string; reps: number; intensityText: string } | null;
+  failure?: boolean;
+  previous: { weightText: string; reps: number | null; intensityText: string } | null;
   previousText: string;
   extraNote: string | null;
   recorded: Pick<SetLog, 'weight_kg' | 'reps' | 'rpe' | 'actual_rir'> | null;
@@ -45,7 +48,7 @@ export function accessoryRows({ drafts, previousLogs, unit, videoById = {}, allo
     const prescription = decodePrescription(draft.planSet);
     const prior = draft.kind === 'extra' ? undefined : previousLogs.find(log => log.set_index === draft.setIndex);
     const previous = prior ? {
-      weightText: weightText(Number(prior.weight_kg)), reps: prior.reps,
+      weightText: weightText(Number(prior.weight_kg)), reps: recordedReps(!!prior.to_failure, prior.reps),
       intensityText: prior.actual_rir != null ? String(prior.actual_rir)
         : prior.rpe != null ? formatWeight(Number(prior.rpe)) : '',
     } : null;
@@ -63,14 +66,15 @@ export function accessoryRows({ drafts, previousLogs, unit, videoById = {}, allo
       weightText: draft.kind ? (draft.weightText === '' ? '' : weightText(Number(draft.weightText))) : source ? weightText(Number(source.weight_kg))
         : isBodyweight ? '0' : prescription.weightKg == null ? '' : weightText(prescription.weightKg),
       weightPlaceholder: previous?.weightText ?? '',
-      repsText: draft.kind ? draft.repsText : String(source?.reps ?? prescription.reps),
+      failure: prescription.failure,
+      repsText: draft.kind || prescription.failure ? draft.repsText : String(source?.reps ?? prescription.reps),
       rpeText: source?.actual_rir != null ? String(source.actual_rir) : source?.rpe == null ? '' : formatWeight(Number(source.rpe)),
       effortKind: effortKindFor(draft, allowsRIR),
       rpePlaceholder: draft.kind ? '' : intensity?.kind === 'rir' ? (effortKindFor(draft, allowsRIR) === 'rir' ? String(intensity.value) : '')
         : intensity?.kind === 'rpe' ? formatWeight(intensity.value) : '',
       isBodyweight,
       previous,
-      previousText: previous ? `${previous.weightText}×${previous.reps}${previous.intensityText ? `@${previous.intensityText}` : ''}` : '—',
+      previousText: previous ? `${previous.weightText}×${previous.reps ?? t('loadTypes.failure')}${previous.intensityText ? `@${previous.intensityText}` : ''}` : '—',
       extraNote: note?.trim() ? note : null,
       recorded: source ? { weight_kg: source.weight_kg, reps: source.reps, rpe: source.rpe, actual_rir: source.actual_rir } : null,
     };
@@ -79,7 +83,7 @@ export function accessoryRows({ drafts, previousLogs, unit, videoById = {}, allo
 
 export function accessoryRowWritable(row: AccessoryRow, edited: SetLogInput): SetLogValidation {
   const input = { ...edited, effortKind: edited.effortKind ?? row.effortKind };
-  return validateSetLogInput(row.isBodyweight && !input.weightText.trim() ? { ...input, weightText: '0' } : input);
+  return validateSetLogInput(row.isBodyweight && !input.weightText.trim() ? { ...input, weightText: '0' } : input, row.failure);
 }
 
 export type AccessoryLogOptions = { planExerciseId: string; loggedDate?: string; action?: 'complete' | 'cancel' };

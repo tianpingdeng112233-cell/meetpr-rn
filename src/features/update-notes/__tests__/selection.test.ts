@@ -15,13 +15,13 @@ test('skipping a release merges newest first, stable within each release, capped
 test('only returning, bound, coached students see this release', () => {
   const enabled = { ...student, daySkipEnabled: true };
   const video = selectPages(updateNotes, 1, student);
-  expect(video.map(p => [p.demo, p.version])).toEqual([['video', 2]]);
+  expect(video.map(p => [p.demo, p.version])).toEqual([['failureReps', 2], ['video', 2]]);
   expect(selectPages(updateNotes, 2, student)).toEqual([]);
   expect(selectPages(updateNotes, 2, enabled).map(p => [p.demo, p.version])).toEqual([['daySkip', 3]]);
-  expect(selectPages(updateNotes, 1, enabled).map(p => p.demo)).toEqual(['daySkip', 'video']);
+  expect(selectPages(updateNotes, 1, enabled).map(p => p.demo)).toEqual(['daySkip', 'failureReps', 'video']);
   expect(selectPages(updateNotes, 3, enabled)).toEqual([]);
-  expect(selectPages(updateNotes, 0, enabled).map(p => p.demo)).toEqual(['daySkip', 'video', 'dates', 'history', 'picker']);
-  expect(selectPages(updateNotes, 0, student).map((p) => p.demo)).toEqual(['video', 'dates', 'history', 'picker']);
+  expect(selectPages(updateNotes, 0, enabled).map(p => p.demo)).toEqual(['daySkip', 'failureReps', 'video', 'dates', 'history']);
+  expect(selectPages(updateNotes, 0, student).map((p) => p.demo)).toEqual(['failureReps', 'video', 'dates', 'history', 'picker']);
   for (const field of ['bound', 'coached', 'returning']) {
     expect(selectPages(updateNotes, 0, { ...enabled, [field]: false })).toEqual([]);
   }
@@ -42,4 +42,12 @@ test('B5 privacy, plan, updates and phone share one launch slot', () => {
   for (const block of [{ idle: false }, { checked: false }, { needsPhone: false }, { used: true }]) {
     expect(chooseLaunchPrompt({ ...ready, ...block })).toBeNull();
   }
+});
+
+test('150 enabling day skip after the failure page was acknowledged still shows the skip page', () => {
+  const [failure] = selectPages(updateNotes, 1, student);
+  expect(failure).toMatchObject({ demo: 'failureReps', version: 2 });
+  expect(selectPages(updateNotes, failure.version, student)).toHaveLength(0);
+  expect(selectPages(updateNotes, failure.version, { ...student, daySkipEnabled: true }))
+    .toMatchObject([{ demo: 'daySkip', version: 3 }]);
 });
