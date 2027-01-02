@@ -35,6 +35,7 @@ const VideoUploadRecordSchema = z.object({
   lowFile: z.object({ uri: z.string(), sizeBytes: z.number().positive() }).optional(),
   tierDecision: z.enum(['requested', 'low', 'fallback']).optional(),
   hadNetworkFailure: z.boolean().optional(),
+  sessionWeak: z.boolean().optional(),
   sessionPartBytes: z.number().positive().optional(),
   restarts: z.number().optional(),
   invalidPartsCount: z.number().optional(),

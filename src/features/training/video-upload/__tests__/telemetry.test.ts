@@ -7,7 +7,7 @@ import { TrimMetrics, beginDelivery, deliveryEvent } from '../telemetry';
 test('a limit-induced second handle move is one gesture, and restoring the initial selection is explicit', () => {
   const events: AnalyticsProperties[] = [];
   registerStudentTelemetry({scope:()=> 'owner',emit:p=>events.push(p)});
-  const initial = createTrimSelection(180,120);
+  const initial = createTrimSelection(180,90);
   const metrics = new TrimMetrics('album');
   const moved = moveTrimEnd(initial,150);
   metrics.settle('end',initial,moved);

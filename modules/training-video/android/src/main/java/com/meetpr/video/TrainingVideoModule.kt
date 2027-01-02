@@ -123,8 +123,8 @@ class TrainingVideoModule : Module() {
     AsyncFunction("thumbnails") { uri: String, count: Int ->
       VideoTrimMedia.thumbnails(requireNotNull(appContext.reactContext), uri, count)
     }
-    AsyncFunction("trim") { uri: String, startMs: Double, endMs: Double, promise: Promise ->
-      trimExporter.export(requireNotNull(appContext.reactContext), uri, startMs, endMs, promise)
+    AsyncFunction("trim") { uri: String, startMs: Double, endMs: Double, maxDurationMs: Double, promise: Promise ->
+      trimExporter.export(requireNotNull(appContext.reactContext), uri, startMs, endMs, promise, maxDurationMs = maxDurationMs)
     }.runOnQueue(Queues.MAIN)
     AsyncFunction("cancelBadge") { uri: String, jobId: String -> trimExporter.cancelBadge(uri, jobId) }.runOnQueue(Queues.MAIN)
     AsyncFunction("cancelTrim") { uri: String -> trimExporter.cancel(uri) }.runOnQueue(Queues.MAIN)

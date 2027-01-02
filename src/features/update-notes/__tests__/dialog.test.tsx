@@ -105,3 +105,48 @@ test('each page stops its native loop on leaving, including unmount', async () =
   act(() => tree.unmount());
   expect(stop).toHaveBeenCalledTimes(3);
 });
+
+test('the one-page video update uses the approved still at reduced motion and no dots', async () => {
+  setLocaleOverride('zh-Hant');
+  jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
+  await act(async () => {
+    tree = create(<UpdateNotesDialog pages={updateNotes.filter(p => p.demo === 'video')} finish={finish} />);
+  });
+  expect(tree.root.findAllByProps({ accessibilityLabel: '拍攝不再限 2 分鐘\n次數多的組，一條拍完\n相簿裡的長影片，也能整條上傳' }).length).toBeGreaterThan(0);
+  expect(tree.root.findAllByProps({ accessibilityLabel: '第 1 頁，共 1 頁' })).toHaveLength(0);
+  expect(tree.root.findByProps({ testID: 'video-demo-clock' }).props.children).toBe('02:43');
+});
+
+test('video update crosses the old limit and cancels frames on page change and hiding', async () => {
+  setLocaleOverride('en');
+  jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(false);
+  const frames = new Map<number, FrameRequestCallback>();
+  let id = 0;
+  jest.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(callback => {
+    frames.set(++id, callback);
+    return id;
+  });
+  jest.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(key => { if (key != null) frames.delete(key); });
+  const render = (visible: boolean) => <UpdateNotesDialog pages={updateNotes.filter(p => p.demo === 'video' || p.demo === 'daySkip')} finish={finish} visible={visible} />;
+  await act(async () => { tree = create(render(true)); });
+  const frame = (time: number) => act(() => {
+    for (const [key, callback] of [...frames]) { frames.delete(key); callback(time); }
+  });
+  const clock = () => tree.root.findByProps({ testID: 'video-demo-clock' }).props.children;
+  frame(0);
+  expect(clock()).toBe('01:57');
+  frame(2496);
+  expect(clock()).toBe('02:00');
+  frame(5760);
+  expect(clock()).toBe('03:26');
+  frame(6400);
+  expect(clock()).toBe('01:57');
+  const pending = id;
+  press('Next');
+  expect(frames.has(pending)).toBe(false);
+  back();
+  const restarted = id;
+  expect(restarted).toBeGreaterThan(pending);
+  act(() => tree.update(render(false)));
+  expect(frames.has(restarted)).toBe(false);
+});

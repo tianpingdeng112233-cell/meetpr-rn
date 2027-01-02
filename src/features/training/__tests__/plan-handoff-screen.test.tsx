@@ -1223,6 +1223,7 @@ test('134 upgrade with a previous failed set silently accepts, then introduces o
   await press('Next');
   await press('Next');
   await press('Next');
+  await press('Next');
   await press('Got it');
   servedPlan = { ...servedPlan, days: [...servedPlan.days, { ...plan.days[0], id: 'added', day_of_week: 3, shifted_to_date: '2026-12-30' }] };
   await reloadPlans();
@@ -1410,13 +1411,14 @@ test('134 a publication arriving during an open update sheet waits for the next 
   });
   act(() => { void client.invalidateQueries({ queryKey: bindKeys.mine }); });
   await settle();
-  expect(renderer.root.findAllByProps({ accessibilityLabel: 'Page 2 of 4' }).length).toBeGreaterThan(0);
+  expect(renderer.root.findAllByProps({ accessibilityLabel: 'Page 2 of 5' }).length).toBeGreaterThan(0);
   resume();
   await settle();
   fixture.next = true;
   await reloadPlans();
   expect(copy()).toContain('What’s new');
   expect(copy()).not.toContain('Accept plan');
+  await press('Next');
   await press('Next');
   await press('Next');
   await press('Got it');
@@ -2136,7 +2138,7 @@ test('144 a failed date change notice arriving after a slow write preserves the 
   await act(async () => jest.advanceTimersByTimeAsync(2600));
   expect(copy()).not.toContain(t('weekDates.offline'));
   expect(copy().includes('What’s new')).toBe(true);
-  expect(renderer.root.findAllByProps({ accessibilityLabel: 'Page 2 of 4' }).length).toBeGreaterThan(0);
+  expect(renderer.root.findAllByProps({ accessibilityLabel: 'Page 2 of 5' }).length).toBeGreaterThan(0);
 });
 
 test('144 unfinished pages restart at page one, only Got it acknowledges', async () => {
@@ -2146,7 +2148,7 @@ test('144 unfinished pages restart at page one, only Got it acknowledges', async
     path === '/me/intros/student_update_2' && options?.method === 'PUT');
   await openNotices();
   expect(copy()).toContain('What’s new');
-  const page = (i: number) => renderer.root.findAllByProps({ accessibilityLabel: `Page ${i} of 4` }).length;
+  const page = (i: number) => renderer.root.findAllByProps({ accessibilityLabel: `Page ${i} of 5` }).length;
   expect(page(1)).toBeGreaterThan(0);
   await press('Next');
   expect(page(2)).toBeGreaterThan(0);
@@ -2165,6 +2167,8 @@ test('144 unfinished pages restart at page one, only Got it acknowledges', async
   expect(page(3)).toBeGreaterThan(0);
   await press('Next');
   expect(page(4)).toBeGreaterThan(0);
+  await press('Next');
+  expect(page(5)).toBeGreaterThan(0);
   expect(writes()).toHaveLength(0);
   await press('Got it');
   await settle();
@@ -2525,6 +2529,30 @@ test('147 update 3 alone after upgrading from 2, acknowledged once without stack
   await mountCalendarPlan();
   await waitForCalendarView(() => copy().includes('What’s new'));
   expect(copy()).toContain('Ask to skip a missed day');
+  expect(renderer.root.findAllByType(Modal)).toHaveLength(1);
+  await press('Got it');
+  expect(await AsyncStorage.getItem(key)).toBe('3');
+  await writeReason();
+  expect(renderer.root.findAllByType(Modal)).toHaveLength(1);
+  expect(copy()).not.toContain('What’s new');
+  expect(jest.mocked(authenticatedRequest).mock.calls.filter(([path]) => path === '/me/intros/student_update_3')).toHaveLength(1);
+});
+
+test('149 updates 3 and both 2s together after upgrading from 1, acknowledged once without stacking the reason dialog', async () => {
+  const { data } = skipFixture();
+  data.history = [
+    { student_id: studentId, logged_date: '2026-08-21', logged_at: '2026-08-21T16:00:00Z', plan_day_id: 'earlier', completed: true },
+  ];
+  const key = 'training.update-notes.v1.' + studentId;
+  await AsyncStorage.setItem(key, '1');
+  await AsyncStorage.setItem('meetpr.rest-ring.intro.v1.' + studentId, '{"settingsSeen":true}');
+  await mountCalendarPlan();
+  await waitForCalendarView(() => copy().includes('What’s new'));
+  expect(copy()).toContain('Ask to skip a missed day');
+  await press('Next');
+  expect(copy()).toContain('Sets to failure: log reps after');
+  await press('Next');
+  expect(copy()).toContain('Film past 2 minutes');
   expect(renderer.root.findAllByType(Modal)).toHaveLength(1);
   await press('Got it');
   expect(await AsyncStorage.getItem(key)).toBe('3');

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { type VideoRef } from 'react-native-video';
 import { VIDEO_MAX_DURATION_SECONDS } from './model';
-import { createTrimSelection, isTrimSelectionValid, moveTrimEnd, moveTrimStart } from './trim-selection';
+import { createTrimSelection, hasTrimEdit, isTrimSelectionValid, moveTrimEnd, moveTrimStart } from './trim-selection';
 
 /** The same seek gate, handle rules and playback bounds serve both trim presentations. */
 export function useTrimPlayback(loop: boolean) {
@@ -85,6 +85,6 @@ export function useTrimPlayback(loop: boolean) {
     if (playing && isTrimSelectionValid(selection) && currentTime >= selection.endSeconds - 0.03) rewind();
   };
   const onEnd = () => { if (playing && pendingSeek.current === null && isTrimSelectionValid(selection)) rewind(); };
-  return { player, position, scrub, selection, ready, playing, setPlaying, initialize, reset, move, toggle,
+  return { player, position, scrub, selection, edited: hasTrimEdit(selection), ready, playing, setPlaying, initialize, reset, move, toggle,
     onLoad: () => setLoaded(true), onSeek, onProgress, onEnd };
 }

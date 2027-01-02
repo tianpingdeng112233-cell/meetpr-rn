@@ -9,7 +9,7 @@ import * as Compressor from 'react-native-compressor';
 import { Directory, File } from 'expo-file-system';
 import { videosRepository } from '@/api/domains/videos';
 import { prepareTrainingVideo, retainVideoSource, cleanOrphanVideos } from '../native';
-import { Alert, Image, Modal, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Alert, Image, Modal, StatusBar, StyleSheet, Text, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ExpoModules from 'expo-modules-core';
 import * as ImagePicker from 'expo-image-picker';
@@ -91,6 +91,7 @@ async function setUpTrimFixture() {
   mockFiles.clear();
   mockPendingCopies.clear();
   setLocaleOverride('en');
+  await AsyncStorage.removeItem('training.video.trimHintDismissed.v1');
   await AsyncStorage.setItem(VIDEO_UPLOAD_CONSENT_KEY, 'true');
   jest.mocked(ImagePicker.launchImageLibraryAsync).mockResolvedValue({ canceled: false, assets: [
     { uri: 'file:///cache/picked.mp4', width: 1280, height: 720, duration: 8000, type: 'video' },
@@ -242,10 +243,71 @@ test.each(['close', 'back', 'read failure', 'export failure'])('%s never attache
   if (action.includes('failure')) expect(renderer.root.findAllByType(Text).map(n => n.props.children)).toContain(t('student.videoAttachmentViewModel.copy001'));
 });
 
-test('a 180 second source enters trim with ten thumbnails and a two minute selection', async () => {
+const hintKey = 'training.video.trimHintDismissed.v1';
+const hasHint = () => renderer.root.findAllByType(Text).some(n => n.props.children === 'Trim the waiting, upload faster');
+async function openAlbum(seconds: number) {
+  mockMedia.trimInfo.mockResolvedValueOnce({ durationMs: seconds * 1000, videoTrackCount: 1 });
+  await mount();
+  expect(hasHint()).toBe(false);
+  await act(async () => renderer.root.findByType(Video).props.onLoad({ duration: seconds }));
+}
+
+test.each([59, 60, 61])('album reminder only after loading a long clip (%i seconds)', async seconds => {
+  await openAlbum(seconds);
+  expect(hasHint()).toBe(seconds > 60);
+  expect(renderer.root.findByType(Video).props.paused).toBe(true);
+  await press(t('student.cameraRecorderView.copy005'));
+  expect(videoUploadManager.attach).not.toHaveBeenCalled();
+});
+
+test.each<['en' | 'zh' | 'zh-Hant', string, string, string]>([
+  ['en', 'Trim the waiting, upload faster', 'Don’t remind', 'Got it'],
+  ['zh', '剪掉前后等待，上传更快', '不再提醒', '知道了'],
+  ['zh-Hant', '剪掉前後等待，上傳更快', '不再提醒', '知道了'],
+])('the %s reduced-motion reminder exposes its heading and both actions, not the illustrated timeline', async (locale, title, never, ok) => {
+  jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValueOnce(true);
+  setLocaleOverride(locale);
+  await openAlbum(61);
+  const video = renderer.root.findAllByProps({ testID: 'trim-video' })[0];
+  expect(video.findAllByType(Text).some(n => n.props.accessibilityRole === 'header' && n.props.children === title)).toBe(true);
+  for (const label of [never, ok]) {
+    expect(video.findAllByProps({ accessibilityLabel: label, accessibilityRole: 'button' }).length).toBeGreaterThan(0);
+  }
+  const illustration = video.findAllByProps({ importantForAccessibility: 'no-hide-descendants' })[0];
+  expect(illustration.findAllByType(Text).map(n => n.props.children)).toEqual(['1:12', '→', '0:36']);
+  await press(ok);
+  expect(await AsyncStorage.getItem(hintKey)).toBeNull();
+});
+
+test('an existing device opt-out suppresses the first long album reminder', async () => {
+  await AsyncStorage.setItem(hintKey, 'true');
+  await openAlbum(181);
+  expect(hasHint()).toBe(false);
+});
+
+test.each(['shortened', 'untouched', 'failed', 'reverted'] as const)('album export remembers only a successful edit (%s)', async action => {
+  await openAlbum(181);
+  expect(hasHint()).toBe(true);
+  if (action !== 'untouched') {
+    const handle = () => renderer.root.findAllByType(View).find(n => n.props.accessibilityLabel === t('student.videoTrimTimeline.copy003'))!;
+    const touch = { nativeEvent: { pageX: 100 } };
+    act(() => { handle().props.onStartShouldSetResponder(touch); handle().props.onResponderGrant(touch); });
+    expect(hasHint()).toBe(false);
+    act(() => handle().props.onResponderRelease(touch));
+    act(() => handle().props.onAccessibilityAction({ nativeEvent: { actionName: 'increment' } }));
+    if (action === 'reverted') act(() => handle().props.onAccessibilityAction({ nativeEvent: { actionName: 'decrement' } }));
+  }
+  if (action === 'failed') mockMedia.trim.mockRejectedValueOnce(new Error('encoder failed'));
+  await press(t('student.allDay.upload'));
+  expect(hasHint()).toBe(false);
+  expect(await AsyncStorage.getItem(hintKey)).toBe(action === 'shortened' ? 'true' : null);
+  if (action === 'untouched') expect(mockMedia.trim).toHaveBeenCalledWith(expect.any(String), 0, 181000, 1800000);
+});
+
+test('a 180 second source enters trim with ten thumbnails and a full selection', async () => {
   mockMedia.trimInfo.mockResolvedValueOnce({ durationMs: 180000, videoTrackCount: 1 });
   await mount();
-  expect(renderer.root.findAllByType(Text).map(n => n.props.children)).toContain('Selected 2:00');
+  expect(renderer.root.findAllByType(Text).map(n => n.props.children)).toContain('Selected 3:00');
   expect(renderer.root.findAllByType(Image)).toHaveLength(10);
   expect(videoUploadManager.attach).not.toHaveBeenCalled();
 });
@@ -290,7 +352,7 @@ test('handles seek to their edge and Play stays within the selected 2–6 second
   expect(renderer.root.findByType(Video).props.paused).toBe(true);
   expect(mockSeek).toHaveBeenLastCalledWith(2, 0);
   await press(t('student.allDay.upload'));
-  expect(mockMedia.trim).toHaveBeenCalledWith(expect.any(String), 2000, 6000);
+  expect(mockMedia.trim).toHaveBeenCalledWith(expect.any(String), 2000, 6000, 1800000);
 });
 
 test.each([0, 2])('a source with %i video tracks fails before Save', async count => {
@@ -379,20 +441,20 @@ test.each(['close', 'back', 'read failure', 'export failure'])('Replace %s keeps
 });
 
 
-test('a full-limit trim of a 130 second source prepares its actual exported duration within one frame', async () => {
+test('a full-limit trim of a 1900 second source prepares its actual exported duration within one frame', async () => {
   jest.mocked(ImagePicker.launchImageLibraryAsync).mockResolvedValueOnce({ canceled: false, assets: [
-    { uri: 'file:///cache/long.mp4', width: 1280, height: 720, duration: 130000, type: 'video' },
+    { uri: 'file:///cache/long.mp4', width: 1280, height: 720, duration: 1900000, type: 'video' },
   ] });
-  mockMedia.trimInfo.mockResolvedValueOnce({ durationMs: 130000, videoTrackCount: 1 });
-  mockMedia.trim.mockResolvedValueOnce({ uri: 'file:///cache/export.mp4', durationMs: 120021 });
-  jest.mocked(Compressor.getVideoMetaData).mockResolvedValueOnce({ duration: 120.021 } as never);
+  mockMedia.trimInfo.mockResolvedValueOnce({ durationMs: 1900000, videoTrackCount: 1 });
+  mockMedia.trim.mockResolvedValueOnce({ uri: 'file:///cache/export.mp4', durationMs: 1800021 });
+  jest.mocked(Compressor.getVideoMetaData).mockResolvedValueOnce({ duration: 1800.021 } as never);
   mockMedia.readTracks.mockResolvedValueOnce({ codec: 'h264', width: 1280, height: 720, bitrate: 2000000, audio: null, frameRate: 30 });
   await mount();
-  await act(async () => { renderer.root.findByType(Video).props.onLoad({ duration: 130 }); });
+  await act(async () => { renderer.root.findByType(Video).props.onLoad({ duration: 1900 }); });
   await press(t('student.allDay.upload'));
-  expect(mockMedia.trim).toHaveBeenCalledWith(expect.any(String), 0, 120000);
+  expect(mockMedia.trim).toHaveBeenCalledWith(expect.any(String), 0, 1800000, 1800000);
   const exported = jest.mocked(videoUploadManager.attach).mock.calls[0][1];
-  expect(exported.durationMs).toBe(120021);
+  expect(exported.durationMs).toBe(1800021);
   await expect(prepareTrainingVideo(exported, { signal: new AbortController().signal, setCompressionCancellationId: () => {} }))
     .resolves.toEqual({ localUri: 'file:///cache/export.mp4', sizeBytes: 100 });
 });
@@ -442,14 +504,14 @@ test('pre-seek progress cannot end playback while the jump to the selection star
 });
 
 test.each([
-  [30, 120.034], [60, 120.017], [120, 120.009], [0, 120.001], [NaN, 120.001],
+  [30, 1800.034], [60, 1800.017], [120, 1800.009], [0, 1800.001], [NaN, 1800.001],
 ])('duration validation rejects %.0f fps video beyond its frame allowance (%.3fs)', async (frameRate, duration) => {
   jest.mocked(Compressor.getVideoMetaData).mockResolvedValueOnce({ duration } as never);
   mockMedia.readTracks.mockResolvedValueOnce({ codec: 'h264', width: 1280, height: 720, bitrate: 2000000, audio: null, frameRate });
   await expect(prepareTrainingVideo({ uri: 'file:///cache/export.mp4', width: 1280, height: 720,
     durationMs: duration * 1000, mimeType: 'video/mp4', fileName: null, codec: null, rotationDegrees: 0 },
   { signal: new AbortController().signal, setCompressionCancellationId: () => {} }))
-    .rejects.toThrow('The video exceeds the 120-second limit');
+    .rejects.toThrow('The video exceeds the 30-minute limit');
 });
 
 
@@ -459,6 +521,7 @@ test.each(['light', 'dark'] as const)('trim presentation uses %s theme tokens an
   const colors = resolveColors(scheme);
   const node = (id: string) => renderer.root.findAll(n => n.props.testID === id)[0];
   const style = (id: string) => StyleSheet.flatten(node(id).props.style);
+  expect(style('trim-upload')).toMatchObject({ backgroundColor: colors.gold500, minHeight: spacing.minimumHitTarget });
   expect(style('trim-page').backgroundColor).toBe(colors.bgBase);
   expect(style('trim-header').backgroundColor).toBe(colors.bgBase);
   expect(style('trim-video').backgroundColor).toBe(colors.chatImageBackground);

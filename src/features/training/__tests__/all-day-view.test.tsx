@@ -123,6 +123,8 @@ beforeEach(() => {
   setLocaleOverride('en');
   mockNavigate.mockClear();
   jest.mocked(useFocusEffect).mockClear();
+  // restoreAllMocks keeps this preset mock's calls, so lifecycle events would wake every earlier test's listeners.
+  jest.mocked(AppState.addEventListener).mockClear();
   failCompletion = false;
   jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   servedPlan = plan;
@@ -6459,7 +6461,7 @@ test('150 an added bodyweight failure set checks off empty and resumes the advan
   expect(openBlocks()).toEqual([second.id]);
 });
 
-test('150 the combined demo opens only the failure update above an untouched day', async () => {
+test('the combined demo opens the failure and video updates above an untouched day', async () => {
   const flags = ['EXPO_PUBLIC_DEMO_MODE', 'EXPO_PUBLIC_DEMO_FAILURE_REPS', 'EXPO_PUBLIC_DEMO_UPDATE_NOTES'];
   const previous = flags.map(name => process.env[name]);
   try {
@@ -6483,7 +6485,7 @@ test('150 the combined demo opens only the failure update above an untouched day
     expect(sheetRows().every(row => row.status === 'pending')).toBe(true);
     await waitForWorkout(() => renderer.root.findAllByType(UpdateNotesDialog).length > 0);
     const dialog = renderer.root.findByType(UpdateNotesDialog);
-    expect(dialog.props.pages).toMatchObject([{ demo: 'failureReps', version: 2 }]);
+    expect(dialog.props.pages).toMatchObject([{ demo: 'failureReps', version: 2 }, { demo: 'video', version: 2 }]);
     await act(async () => dialog.props.finish());
     expect(renderer.root.findAllByType(UpdateNotesDialog)).toHaveLength(0);
   } finally {

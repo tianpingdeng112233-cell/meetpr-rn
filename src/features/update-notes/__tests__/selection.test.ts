@@ -14,10 +14,14 @@ test('skipping a release merges newest first, stable within each release, capped
 
 test('only returning, bound, coached students see this release', () => {
   const enabled = { ...student, daySkipEnabled: true };
-  expect(selectPages(updateNotes, 1, enabled).map(p => p.demo)).toEqual(['daySkip', 'failureReps']);
-  expect(selectPages(updateNotes, 0, enabled).map(p => p.demo)).toEqual(['daySkip', 'failureReps', 'dates', 'history', 'picker']);
-  expect(selectPages(updateNotes, 1, student).map(page => page.demo)).toEqual(['failureReps']);
-  expect(selectPages(updateNotes, 0, student).map((p) => p.demo)).toEqual(['failureReps', 'dates', 'history', 'picker']);
+  const video = selectPages(updateNotes, 1, student);
+  expect(video.map(p => [p.demo, p.version])).toEqual([['failureReps', 2], ['video', 2]]);
+  expect(selectPages(updateNotes, 2, student)).toEqual([]);
+  expect(selectPages(updateNotes, 2, enabled).map(p => [p.demo, p.version])).toEqual([['daySkip', 3]]);
+  expect(selectPages(updateNotes, 1, enabled).map(p => p.demo)).toEqual(['daySkip', 'failureReps', 'video']);
+  expect(selectPages(updateNotes, 3, enabled)).toEqual([]);
+  expect(selectPages(updateNotes, 0, enabled).map(p => p.demo)).toEqual(['daySkip', 'failureReps', 'video', 'dates', 'history']);
+  expect(selectPages(updateNotes, 0, student).map((p) => p.demo)).toEqual(['failureReps', 'video', 'dates', 'history', 'picker']);
   for (const field of ['bound', 'coached', 'returning']) {
     expect(selectPages(updateNotes, 0, { ...enabled, [field]: false })).toEqual([]);
   }

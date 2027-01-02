@@ -7,6 +7,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import * as FileSystem from 'expo-file-system/legacy';
 import type { UploadCompleteRequest } from '@/api/domains/uploads';
 import {
+  videoPartCount,
   VIDEO_PART_SIZE_BYTES,
   VIDEO_PART_IDLE_TIMEOUT_MS,
   VIDEO_PART_MAX_DURATION_MS,
@@ -76,7 +77,7 @@ export async function uploadFileParts(
   const totalBytes = withPartFileIO(() => file.size);
   if (totalBytes <= 0) throw new MultipartDataError('Video file is empty');
   const chunk = options.partBytes ?? VIDEO_PART_SIZE_BYTES;
-  const count = Math.ceil(totalBytes / chunk);
+  const count = videoPartCount(totalBytes, chunk);
   const urls = [...partUrls].sort((a, b) => a.part_number - b.part_number);
   if (
     urls.length !== count ||

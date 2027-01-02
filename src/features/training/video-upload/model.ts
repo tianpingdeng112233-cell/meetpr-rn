@@ -4,17 +4,19 @@ import type {
   UploadCompleteRequest,
 } from '@/api/domains/uploads';
 import type { RetryState } from './retry-scheduler';
+import { WEAK_PART_BYTES } from './tier';
 import { t } from '@/i18n';
 export const VIDEO_UPLOAD_CONSENT_KEY = 'video_upload_consent_v1';
-export const VIDEO_MAX_DURATION_SECONDS = 120;
+export const VIDEO_MAX_DURATION_SECONDS = 30 * 60;
 export const VIDEO_PART_SIZE_BYTES = 5 * 1024 * 1024;
 export const VIDEO_UPLOAD_CONCURRENCY = 3;
 export const VIDEO_PART_IDLE_TIMEOUT_MS = 30_000;
 export const VIDEO_PART_MAX_DURATION_MS = 10 * 60_000;
 
 export const VIDEO_UPLOAD_ERRORS = Object.freeze({
-  tooLong: (seconds: number) =>
-    t('student.videoAttachmentViewModel.copy003', [seconds]),
+  get tooLong() {
+    return t('student.videoAttachmentViewModel.copy003', [VIDEO_MAX_DURATION_SECONDS / 60]);
+  },
   get transcode() {
     return t('student.videoAttachmentViewModel.copy004');
   },
@@ -52,6 +54,7 @@ export type VideoUploadRecord = {
   tierDecision?: 'requested' | 'low' | 'fallback';
   hadNetworkFailure?: boolean;
   sessionPartBytes?: number;
+  sessionWeak?: boolean;
   restarts?: number;
   invalidPartsCount?: number;
   reportedCodes?: string[];
@@ -73,7 +76,7 @@ export type VideoUploadRecord = {
 };
 
 export type VideoUploadEvent =
-  | { type: 'uploadSession'; session: UploadInitiateResponse; partBytes?: number }
+  | { type: 'uploadSession'; session: UploadInitiateResponse; partBytes?: number; weak?: boolean }
   | { type: 'tierRequested' }
   | { type: 'lowPrepared'; file: { uri: string; sizeBytes: number } }
   | { type: 'tierFallback' }
@@ -154,6 +157,7 @@ export function videoUploadReducer(
         status: 'uploading',
         session: event.session,
         sessionPartBytes: event.partBytes,
+        sessionWeak: event.weak,
         attachmentId: event.session.attachment_id,
         parts: [],
       };
@@ -263,6 +267,11 @@ export function recoverInterruptedVideoUploads(
   records: Record<string, VideoUploadRecord>,
 ): Record<string, VideoUploadRecord> {
   return records;
+}
+
+// Backend 112 accepts at most 200 parts. Round up in whole MiB for weak uploads.
+export function weakPartBytes(sizeBytes: number): number {
+  return Math.max(1, Math.ceil(sizeBytes / (200 * WEAK_PART_BYTES))) * WEAK_PART_BYTES;
 }
 
 export function videoPartCount(sizeBytes: number, partBytes = VIDEO_PART_SIZE_BYTES): number {

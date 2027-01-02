@@ -1,5 +1,6 @@
 import { File, Paths } from 'expo-file-system';
 import { uuid } from 'expo-modules-core';
+import { VIDEO_MAX_DURATION_SECONDS } from './model';
 import { deleteLocalVideo } from './native';
 import { withVideoDeadline } from './video-deadline';
 import type { TrimmedVideo } from './trim-session';
@@ -34,7 +35,7 @@ export function trimVideo(uri: string, startMs: number, endMs: number) {
   return withVideoDeadline(endMs - startMs, async expired => {
     expired.addEventListener('abort', () => { void native.cancelTrim(uri).catch(() => undefined); }, { once: true });
     const release = holdPickerVideo(uri);
-    const result = await native.trim(uri, startMs, endMs).finally(() => release(false));
+    const result = await native.trim(uri, startMs, endMs, VIDEO_MAX_DURATION_SECONDS * 1000).finally(() => release(false));
     if (expired.aborted && result.uri !== uri) deleteLocalVideo(result.uri);
     return result;
   });

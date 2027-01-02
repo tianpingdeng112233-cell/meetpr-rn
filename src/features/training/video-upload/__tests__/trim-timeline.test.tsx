@@ -14,7 +14,7 @@ test('filmstrip taps and drags scrub the whole source while handle targets take 
   const onScrub = jest.fn();
   const onMove = jest.fn();
   const onDraggingChange = jest.fn();
-  const selection = moveTrimEnd(moveTrimStart(createTrimSelection(8, 120), 2), 6);
+  const selection = moveTrimEnd(moveTrimStart(createTrimSelection(8, 8), 2), 6);
   act(() => { renderer = create(<TrimTimeline selection={selection} thumbnails={[]} enabled position={4} onMove={onMove} onScrub={onScrub} onDraggingChange={onDraggingChange} />); });
   act(() => renderer.root.findAllByType(View).find(n => n.props.onLayout)!.props.onLayout({ nativeEvent: { layout: { width: 444 } } }));
   const scrubber = () => renderer.root.findByProps({ testID: 'trim-scrubber' });
@@ -48,7 +48,7 @@ test('filmstrip taps and drags scrub the whole source while handle targets take 
 test('playhead accessibility adjusts by one second and disabled tools ignore touch and accessibility', () => {
   const onScrub = jest.fn();
   const onMove = jest.fn();
-  const render = (enabled: boolean, position: number) => <TrimTimeline selection={createTrimSelection(8, 120)} thumbnails={[]} enabled={enabled} position={position} onMove={onMove} onScrub={onScrub} />;
+  const render = (enabled: boolean, position: number) => <TrimTimeline selection={createTrimSelection(8, 8)} thumbnails={[]} enabled={enabled} position={position} onMove={onMove} onScrub={onScrub} />;
   act(() => { renderer = create(render(true, 4)); });
   const scrubber = () => renderer.root.findByProps({ testID: 'trim-scrubber' });
   expect(scrubber().props.accessibilityRole).toBe('adjustable');

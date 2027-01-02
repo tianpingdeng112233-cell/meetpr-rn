@@ -6,6 +6,7 @@ import { TimestampSchema, UuidSchema } from './shared';
 import { videoKeys } from './videos';
 
 const MEBIBYTE = 1024 * 1024;
+const SET_VIDEO_MAX_BYTES = 1000 * MEBIBYTE;
 const VIDEO_MAX_BYTES = 200 * MEBIBYTE;
 const DOCUMENT_MAX_BYTES = 20 * MEBIBYTE;
 
@@ -46,7 +47,8 @@ export const UploadInitiateRequestSchema = z
         path: ['content_type'],
       });
     }
-    const maxBytes = isImage ? 10 * MEBIBYTE : isDocument ? DOCUMENT_MAX_BYTES : VIDEO_MAX_BYTES;
+    const maxBytes = isImage ? 10 * MEBIBYTE : isDocument ? DOCUMENT_MAX_BYTES
+      : value.kind === 'set_video' ? SET_VIDEO_MAX_BYTES : VIDEO_MAX_BYTES;
     if (value.size_bytes > maxBytes) {
       context.addIssue({
         code: 'too_big',
