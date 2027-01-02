@@ -103,6 +103,7 @@ export function feedbackVideoBadge(reference: ChatSetRef | null | undefined): Vi
     exerciseName: reference.exerciseName,
     weightKg: reference.weightKg == null ? null : Number(reference.weightKg),
     reps: reference.reps ?? null,
+    ...(reference.reps === null ? { missingFailureReps: true } : {}),
     rpe: reference.rpe == null ? null : Number(reference.rpe),
     setOrdinal: reference.setNumber,
     coachName: null,

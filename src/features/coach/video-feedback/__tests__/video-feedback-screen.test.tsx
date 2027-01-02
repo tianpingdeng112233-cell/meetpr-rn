@@ -26,6 +26,7 @@ const annotated = { ...plain, id: id(6), time_ms: 7000, note: 'Annotated marker'
 let markers: (typeof plain & { annotation_url?: string })[] = [plain, annotated];
 let renderer: ReactTestRenderer;
 let client: QueryClient;
+let setValues: { reps: number; to_failure?: boolean };
 let requests: { url: string; method: string; body?: string }[];
 const originalFetch = global.fetch;
 const video = () => renderer.root.find(node => (node.type as unknown) === 'Video');
@@ -33,6 +34,7 @@ const button = (testID: string) => renderer.root.findAll(node => node.props.test
 
 beforeEach(() => {
   requests = [];
+  setValues = { reps: 5 };
   mockSeek.mockClear();
   markers = [plain, annotated];
   useSessionStore.setState({ user: { id: id(9), name: 'Coach Lee', role: 'coach', phone: '', created_at: item.uploadedAt } });
@@ -44,7 +46,7 @@ beforeEach(() => {
     requests.push({ url, method: init?.method ?? 'GET', body: init?.body as string | undefined });
     let data: unknown;
     if (url.endsWith('/url')) data = { url: 'https://video', expires_in: 900 };
-    else if (url.includes('/sets?')) data = { logs: [{ id: id(4), student_id: id(2), plan_exercise_id: id(3), exercise_id: id(8), set_index: 1, weight_kg: '100.00', reps: 5, rpe: '8.0', completed: true, failed: false, assumed: false, adhoc: false, logged_date: item.dayDate, logged_at: item.uploadedAt }] };
+    else if (url.includes('/sets?')) data = { logs: [{ id: id(4), student_id: id(2), plan_exercise_id: id(3), exercise_id: id(8), set_index: 1, weight_kg: '100.00', ...setValues, rpe: '8.0', completed: true, failed: false, assumed: false, adhoc: false, logged_date: item.dayDate, logged_at: item.uploadedAt }] };
     else if (url.endsWith('/markers') && init?.method === 'POST') data = { ...plain, id: id(7), ...JSON.parse(init.body as string) };
     else if (init?.method === 'DELETE') data = null;
     else if (url.endsWith('/markers')) data = { markers };
@@ -126,4 +128,13 @@ test('closing and reopening the same marker ignores an error from its previous i
   act(() => button('coach.video.marker.annotation').props.onPress());
   await act(async () => { oldError(); });
   expect(button('feedback.video.annotationOverlay')).toBeDefined();
+});
+
+test.each([false, true, undefined])('150 the coach badge uses to_failure=%s even with a conflicting cached plan', async to_failure => {
+  setValues = { reps: 1, to_failure };
+  client.setQueryData(['plans', 'detail', id(7)], { trainee_id: item.studentID, days: [{ exercises: [
+    { id: item.planExerciseID, sets: [{ set_number: 1, set_type: to_failure ? 'working' : 'failed' }] },
+  ] }] });
+  await renderWorkbench();
+  expect(renderer.root.findByType(FeedbackVideoPlayer).props.badge.reps).toBe(to_failure ? null : 1);
 });

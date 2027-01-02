@@ -280,3 +280,22 @@ test('135 a failed Do later hold survives offline retry, video delivery and a re
   expect(s.complete).toHaveBeenCalledWith('day');
   restored.dispose();
 });
+
+test('150 leaving during video preparation still sends an immediate finish without showing the reward', async () => {
+  const s = setup();
+  let release!: () => void;
+  const preparing = new Promise<void>(resolve => { release = resolve; });
+  const flow = new SetCompletionCoordinator(s.queue, s.gate, {
+    prepareVideos: () => preparing, videosDelivered: () => true, reward: s.reward,
+  });
+  await s.queue.ready;
+  const saving = flow.begin('day', false, undefined, undefined, true);
+  await flush();
+  flow.reset();
+  release();
+  await saving;
+  expect(s.complete).toHaveBeenCalledTimes(1);
+  expect(s.reward).not.toHaveBeenCalled();
+  expect(flow.snapshot()).toBe('idle');
+  s.stop();
+});

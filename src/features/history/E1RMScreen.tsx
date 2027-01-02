@@ -28,7 +28,7 @@ export function E1RMScreen() {
   useFocusEffect(useCallback(() => { if (vm.state.status === 'loaded') void track(AnalyticsEvent.ProgressViewed, { tab: 'e1rm' }); }, [vm.state.status]));
   const data = vm.state.status === 'loaded' ? vm.state : null;
   const point = selectedPointId ? data?.sourcePoints.get(selectedPointId) : null;
-  const detail = point && data ? growthSourceDetail(point, data.logs, data.exerciseNames) : null;
+  const detail = point && data ? growthSourceDetail(point, data.logs, data.exerciseNames, data.plans) : null;
   const changeRange = (next: GrowthTimeRange) => { setSelectedPointId(null); setRange(next); };
   return <Screen edges={['top', 'left', 'right']}>
     <ProgressPageHeader title={t('student.progressMenu.e1rm')} onBack={() => router.back()} />

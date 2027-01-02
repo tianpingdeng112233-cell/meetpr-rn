@@ -44,6 +44,7 @@ export type WorkoutSetDraft = {
   previousWeightKg?: number | null;
   weightPrefilledFromHistory?: boolean;
   weightEdited?: boolean;
+  repsEdited?: boolean;
   originalWeightText?: string;
 };
 

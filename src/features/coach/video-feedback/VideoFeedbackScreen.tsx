@@ -1,3 +1,4 @@
+import { repsLabel, videoReps } from '@/domain/plan/failure-reps';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { router, useFocusEffect } from 'expo-router';
@@ -69,9 +70,11 @@ function Workbench({ item, now, index, total, onSkip, onSend }: { item: PendingV
     catch { if (alive.current) setBanner('failed'); }
     finally { sendingRef.current = false; if (alive.current) setSending(false); }
   }
+  const toFailure = !!log?.to_failure;
+  const badgeReps = videoReps(toFailure, log?.reps);
   const cells = log ? [
     [t('coach.videoFeedback.weight'), log.weight_kg == null ? '—' : Number(log.weight_kg).toLocaleString(deviceLocale(), { maximumFractionDigits: 1, useGrouping: false }), t('coach.videoFeedback.kilograms')],
-    [t('coach.videoFeedback.reps'), String(log.reps), t('coach.videoFeedback.repsValue %lld', [log.reps])],
+    [t('coach.videoFeedback.reps'), repsLabel(toFailure, log.reps), badgeReps.missingFailureReps ? '' : t('coach.videoFeedback.repsValue %lld', [log.reps])],
     [t('coach.videoFeedback.rpe'), log.rpe === null ? t('coach.videoFeedback.missingValue') : String(Number(log.rpe)), ''],
     [t('coach.videoFeedback.setOrder'), String(log.set_index + 1), t('coach.videoFeedback.setNumber %lld', [log.set_index + 1])],
   ] : [];
@@ -85,7 +88,7 @@ function Workbench({ item, now, index, total, onSkip, onSend }: { item: PendingV
       <VideoWorkbenchPlayer videoId={item.id} url={slice.url} failed={slice.urlFailed} markers={slice.markers}
         markersFailed={slice.markerError === 'load'} onProgress={setSeconds} onRetry={slice.loadURL}
         refreshURL={async videoId => (await uploadsRepository.url(videoId)).url} onMarkersRefresh={slice.loadMarkers}
-        badge={{ exerciseName: item.exerciseName, weightKg: log?.weight_kg != null ? Number(log.weight_kg) : null, reps: log?.reps,
+        badge={{ exerciseName: item.exerciseName, weightKg: log?.weight_kg != null ? Number(log.weight_kg) : null, ...badgeReps,
           rpe: log?.rpe != null ? Number(log.rpe) : null, setOrdinal: log ? log.set_index + 1 : null, coachName }}
         selectedMarkerID={selectedMarkerID} onAnnotationClose={() => setSelectedMarkerID(null)}
         onAddMarker={slice.markers !== null ? () => setMarkerSheet({ time: Math.max(0, Math.round(seconds * 1000)) / 1000, note: '' }) : undefined} />
@@ -95,7 +98,7 @@ function Workbench({ item, now, index, total, onSkip, onSend }: { item: PendingV
       </View>)}</Card></View> : null}
       {slice.markerError ? <Text style={{ ...font.body(12), color: colors.danger }}>{t(slice.markerError === 'load' ? 'coach.videoFeedback.markersLoadFailed' : slice.markerError === 'save' ? 'coach.videoFeedback.markerSaveFailed' : 'coach.videoFeedback.markerDeleteFailed')}</Text> : null}
       {slice.markerError === 'load' ? <Pill haptic="light" label={t('chat.retry')} onPress={() => void slice.loadMarkers()} /> : null}
-      {log ? <View testID="coach.video.setInfo" style={{ flexDirection: 'row', paddingVertical: 16, backgroundColor: colors.surfaceCard, borderRadius: radius.card }}>{cells.map(([label, value, unit], cellIndex) => <View key={label} style={{ flex: 1, paddingHorizontal: 6, gap: 8, borderLeftWidth: cellIndex ? 1 : 0, borderColor: colors.borderDefault }}><Text style={{ ...font.body(10), color: colors.textTertiary }}>{label}</Text><Text style={{ ...font.display(22), color: colors.textPrimary }}>{value}</Text>{unit ? <Text style={{ ...font.body(10), color: colors.textDisabled }}>{unit}</Text> : null}</View>)}</View> : slice.setInfo !== 'loading' ? <Text style={{ ...font.body(12), color: slice.setInfo === 'failed' ? colors.danger : colors.textDisabled }}>{t(slice.setInfo === 'failed' ? 'coach.videoFeedback.setInfoLoadFailed' : 'coach.videoFeedback.setInfoUnavailable')}</Text> : null}
+      {log ? <View testID="coach.video.setInfo" style={{ flexDirection: 'row', paddingVertical: 16, backgroundColor: colors.surfaceCard, borderRadius: radius.card }}>{cells.map(([label, value, unit], cellIndex) => <View key={label} style={{ flex: 1, paddingHorizontal: 6, gap: 8, borderLeftWidth: cellIndex ? 1 : 0, borderColor: colors.borderDefault }}><Text style={{ ...font.body(10), color: colors.textTertiary }}>{label}</Text><Text {...(badgeReps.missingFailureReps && cellIndex === 1 ? { numberOfLines: 1, adjustsFontSizeToFit: true } : {})} style={{ ...font.display(22), color: colors.textPrimary }}>{value}</Text>{unit ? <Text style={{ ...font.body(10), color: colors.textDisabled }}>{unit}</Text> : null}</View>)}</View> : slice.setInfo !== 'loading' ? <Text style={{ ...font.body(12), color: slice.setInfo === 'failed' ? colors.danger : colors.textDisabled }}>{t(slice.setInfo === 'failed' ? 'coach.videoFeedback.setInfoLoadFailed' : 'coach.videoFeedback.setInfoUnavailable')}</Text> : null}
       <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-end' }}><TextInput testID="coach.video.feedbackInput" accessibilityLabel={t('coach.videoFeedback.feedbackPlaceholder', [item.studentName])} placeholder={t('coach.videoFeedback.feedbackPlaceholder', [item.studentName])} placeholderTextColor={colors.textDisabled} value={feedback} onChangeText={setFeedback} editable={!sending} multiline style={{ flex: 1, minHeight: 48, maxHeight: 140, borderRadius: radius.card, padding: 12, backgroundColor: colors.surfaceCard, color: colors.textPrimary, ...font.body(14) }} /><Pill haptic="light" testID="coach.video.send" label={t('coach.videoFeedback.send')} disabled={sending} onPress={() => void send()} /></View>
       {banner ? <Text accessibilityLiveRegion="polite" style={{ ...font.body(12), color: colors.danger }}>{t(banner === 'empty' ? 'coach.videoFeedback.emptyFeedback' : 'coach.videoFeedback.sendFailed')}</Text> : null}
       <Pressable testID="coach.video.skip" accessibilityRole="button" disabled={sending} onPress={onSkip} style={{ minHeight: 44, justifyContent: 'center', alignItems: 'center', borderRadius: radius.pill, borderWidth: 1, borderColor: colors.borderDefault, opacity: sending ? 0.4 : 1 }}><Text style={{ ...font.body(13, 'semibold'), color: colors.textPrimary }}>{t('coach.videoFeedback.skip')}</Text></Pressable>

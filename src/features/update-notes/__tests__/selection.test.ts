@@ -14,10 +14,10 @@ test('skipping a release merges newest first, stable within each release, capped
 
 test('only returning, bound, coached students see this release', () => {
   const enabled = { ...student, daySkipEnabled: true };
-  expect(selectPages(updateNotes, 1, enabled).map(p => p.demo)).toEqual(['daySkip']);
-  expect(selectPages(updateNotes, 0, enabled).map(p => p.demo)).toEqual(['daySkip', 'dates', 'history', 'picker']);
-  expect(selectPages(updateNotes, 1, student)).toEqual([]);
-  expect(selectPages(updateNotes, 0, student).map((p) => p.demo)).toEqual(['dates', 'history', 'picker']);
+  expect(selectPages(updateNotes, 1, enabled).map(p => p.demo)).toEqual(['daySkip', 'failureReps']);
+  expect(selectPages(updateNotes, 0, enabled).map(p => p.demo)).toEqual(['daySkip', 'failureReps', 'dates', 'history', 'picker']);
+  expect(selectPages(updateNotes, 1, student).map(page => page.demo)).toEqual(['failureReps']);
+  expect(selectPages(updateNotes, 0, student).map((p) => p.demo)).toEqual(['failureReps', 'dates', 'history', 'picker']);
   for (const field of ['bound', 'coached', 'returning']) {
     expect(selectPages(updateNotes, 0, { ...enabled, [field]: false })).toEqual([]);
   }
@@ -38,4 +38,12 @@ test('B5 privacy, plan, updates and phone share one launch slot', () => {
   for (const block of [{ idle: false }, { checked: false }, { needsPhone: false }, { used: true }]) {
     expect(chooseLaunchPrompt({ ...ready, ...block })).toBeNull();
   }
+});
+
+test('150 enabling day skip after the failure page was acknowledged still shows the skip page', () => {
+  const [failure] = selectPages(updateNotes, 1, student);
+  expect(failure).toMatchObject({ demo: 'failureReps', version: 2 });
+  expect(selectPages(updateNotes, failure.version, student)).toHaveLength(0);
+  expect(selectPages(updateNotes, failure.version, { ...student, daySkipEnabled: true }))
+    .toMatchObject([{ demo: 'daySkip', version: 3 }]);
 });

@@ -3,7 +3,7 @@ import { localDateText } from '@/domain/plan/workout-date-policy';
 import { expect, test, jest } from '@jest/globals';
 import { act } from 'react-test-renderer';
 import { render, renderer, texts, buttons, button, seedPoints, mockNavigate, textOf } from '../test-support/progress-screen';
-import { onboardingRepository, type OnboardingProfile } from '@/api/domains';
+import { setsRepository, onboardingRepository, type OnboardingProfile } from '@/api/domains';
 import { t } from '@/i18n';
 import { Text } from 'react-native';
 import { Text as SvgText } from 'react-native-svg';
@@ -155,4 +155,20 @@ test('all four training charts exclude meets and end on the last training date',
     expect(endLabel?.props.children).toBe(`${lastTraining.getMonth() + 1}/${lastTraining.getDate()}`);
   }
   expect(meetRepository.list).not.toHaveBeenCalled();
+});
+
+test('150 a legacy failure single keeps its growth point and displays Failure in the source', async () => {
+  const [point] = seedPoints(3, ['bench']);
+  jest.mocked(setsRepository.range).mockResolvedValue({ logs: [{
+    id: point.setLogId, student_id: 'student', exercise_id: 'bench', plan_exercise_id: 'ex', set_index: 0,
+    logged_date: localDateText(point.computedAt), logged_at: point.computedAt.toISOString(), weight_kg: '100',
+    reps: 1, to_failure: true, completed: true, failed: false, assumed: false, adhoc: false, rpe: '10',
+  }] });
+  await render(<E1RMScreen />);
+  act(() => button('Bench').props.onPress());
+  const source = buttons().find(node => node.props.testID === 'growth-point-bench-0');
+  expect(source).toBeDefined();
+  act(() => source!.props.onPress());
+  expect(texts()).toContain('100 kg × Failure');
+  expect(renderer.root.findByType(GrowthSourceSheet).props.detail.point).toMatchObject({ sourceReps: 1, e1RMKg: 100 });
 });

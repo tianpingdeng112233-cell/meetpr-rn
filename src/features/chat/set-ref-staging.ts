@@ -1,3 +1,4 @@
+import { recordedReps } from '@/domain/plan/failure-reps';
 import { studentScope, studentAction } from '@/analytics/student-action';
 import { create } from 'zustand';
 import { chatRepository, type ChatSetRef } from '@/api/domains/chat';
@@ -96,7 +97,7 @@ export async function sendStagedSetRef(intent: SetRefSendIntent, signal?: AbortS
     const snapshot = ChatSetCardPresentation({kind:'set_ref',set_ref:intent.setRef,body:intent.body});
     if (!snapshot) throw new Error('chat.videoUnavailable');
     const logged = normalizeSetRef({...intent.setRef,source:'logged',planSetId:null,setLogId:record.setLogId,
-      weightKg:request.weight_kg,reps:request.reps,repsMax:null,rpe:request.rpe ?? null,dayDate:request.logged_date ?? intent.setRef.dayDate});
+      weightKg:request.weight_kg,reps:recordedReps(intent.setRef.reps === null, request.reps),repsMax:null,rpe:request.rpe ?? null,dayDate:request.logged_date ?? intent.setRef.dayDate});
     const body = canonicalBody(logged,snapshot.note);
     if (!setRefBodyAllowed(body)) throw new Error('chat.videoUnavailable');
     intent.body = body;

@@ -1,3 +1,4 @@
+import { isFailureSet } from '@/domain/plan/failure-reps';
 import type { PlanDay, PlanExercise, PlanSet, PlanSummary } from '@/api/domains/plans';
 import type { SetLog } from '@/api/domains/sets';
 import { metricDisplay, POUNDS_PER_KG } from '@/domain/measurement';
@@ -77,7 +78,7 @@ function referenceName(input: AnchorInput, ref: NonNullable<Prescription['refere
   const name = input.exerciseName?.(target.exercise_id);
   if (!name) return null;
   const repeated = day.exercises.some(ex => ex.id !== target.id && input.exerciseName?.(ex.exercise_id) === name);
-  const count = repeated ? `${target.sets.length}×${set.target_reps}` : '';
+  const count = repeated ? `${target.sets.length}×${isFailureSet(set) ? t('loadTypes.failure') : set.target_reps}` : '';
   let when = '';
   if (day.id !== input.exercise.plan_day_id) {
     const date = input.plan ? recommendedDate(input.plan, day) : day.shifted_to_date;
@@ -246,6 +247,7 @@ export function weightSuggestionOutcome(
             },
     };
   }
+  if (p.failure) return empty;
   if (p.intensity && p.intensity.kind !== 'rpe') return empty;
   if (p.loadMode && p.loadMode !== 'rpe') return empty;
   if (input.exercise.is_main_lift) {

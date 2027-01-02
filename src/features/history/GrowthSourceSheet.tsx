@@ -40,13 +40,16 @@ export function GrowthSourceSheet({ detail, onClose }: { detail: GrowthSourceDet
               {detail.setNumber === null ? <Text style={note}>{t('student.e1rmSourceMissingSet')}</Text> : null}
             </SourceBlock>
             <SourceBlock title={t('student.e1rmSourceRecord')}>
-              <Text style={{ ...font.mono(22, 'semibold'), color: colors.textPrimary }}>{number(point.sourceWeightKg)} kg × {point.sourceReps}</Text>
+              <Text style={{ ...font.mono(22, 'semibold'), color: colors.textPrimary }}>{number(point.sourceWeightKg)} kg × {detail.missingFailureReps ? t('loadTypes.failure') : point.sourceReps}</Text>
               <RPERow label={t('student.e1rmSourceStudentRPE')} value={point.sourceRPE} />
               {point.sourceCoachRPE != null ? <RPERow label={t('student.e1rmSourceCoachRPE')} value={point.sourceCoachRPE} /> : null}
             </SourceBlock>
             <SourceBlock title={t('student.e1rmSourceCalculation')}>
-              <Text style={body}>{calculation?.kind === 'rts' ? t('student.e1rmSourceRTS', [point.sourceReps, number(calculation.rpe), number(calculation.intensity * 100)]) : t(calculation?.kind === 'epley' ? 'student.e1rmSourceEpley' : 'student.e1rmSourceUnavailable')}</Text>
-              {calculation?.kind !== 'unavailable' ? <Text style={{ ...font.mono(16, 'semibold'), color: colors.textPrimary }}>{number(point.sourceWeightKg)}{calculation?.kind === 'rts' ? ` ÷ ${number(calculation.intensity)}` : ` × (1 + ${point.sourceReps} ÷ 30)`} ≈ {point.e1RMKg.toFixed(1)} kg</Text> : null}
+              <Text style={body}>{calculation?.kind === 'rts'
+                ? detail.missingFailureReps ? `${t('loadTypes.failure')} @ RPE ${number(calculation.rpe)} → ${number(calculation.intensity * 100)}% 1RM`
+                  : t('student.e1rmSourceRTS', [point.sourceReps, number(calculation.rpe), number(calculation.intensity * 100)])
+                : t(calculation?.kind === 'epley' ? 'student.e1rmSourceEpley' : 'student.e1rmSourceUnavailable')}</Text>
+              {calculation?.kind !== 'unavailable' && !(detail.missingFailureReps && calculation?.kind === 'epley') ? <Text style={{ ...font.mono(16, 'semibold'), color: colors.textPrimary }}>{number(point.sourceWeightKg)}{calculation?.kind === 'rts' ? ` ÷ ${number(calculation.intensity)}` : ` × (1 + ${point.sourceReps} ÷ 30)`} ≈ {point.e1RMKg.toFixed(1)} kg</Text> : null}
             </SourceBlock>
             <Text style={note}>{t(point.confidence === 'low' ? 'student.e1rmSourceLowNote' : 'student.e1rmSourceNote')}</Text>
             {point.origin === 'imported' ? <Text style={note}>{t('student.e1rmSourceImportedNote')}</Text> : null}
