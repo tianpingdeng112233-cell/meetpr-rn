@@ -153,7 +153,7 @@ test('dismissing an Android update and remounting the root in the same process k
 });
 
 
-test.each([null, '2026-12-12', '2026-12-14'])('a restored student with acceptance %s cannot collect until confirming this policy', async previous => {
+test.each([null, '2026-12-12', '2026-12-15'])('a restored student with acceptance %s cannot collect until confirming this policy', async previous => {
   const student = {
     id: '00000000-0000-4000-8000-000000000002', role: 'self_train_student', phone: null, created_at: '2026-07-19T12:00:00Z',
   };

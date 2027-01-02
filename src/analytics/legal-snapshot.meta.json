@@ -1,11 +1,11 @@
 {
   "privacy": {
-    "version": "v2.4",
-    "effectiveDate": "2026-12-15"
+    "version": "v2.5",
+    "effectiveDate": "2027-01-06"
   },
   "terms": {
     "version": "v1.1",
     "effectiveDate": "2026-12-12"
   },
-  "siteCommit": "a024039c75b505b330ae940e635e3f4de9306e06"
+  "siteCommit": "514a0b2f01a4c9058ae487475d45cc48a0e36365"
 }

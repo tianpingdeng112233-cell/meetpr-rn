@@ -235,7 +235,9 @@ test.each([
   ['previous version', true, null, '2026-12-01', true],
   ['policy v2.2', true, null, '2026-12-12', true],
   ['previous candidate', true, null, '2026-12-14', true],
-  ['policy v2.4', true, null, '2026-12-15', false],
+  ['signed out, policy v2.4', false, null, '2026-12-15', false],
+  ['policy v2.4', true, null, '2026-12-15', true],
+  ['policy v2.5', true, null, '2027-01-06', false],
   ['previous policy version', true, 'true', '2026-12-01', true],
 ] satisfies [string, boolean, string | null, string | null, boolean][])('%s checks the accepted policy version at startup', async (_name, authenticated, legacy, version, visible) => {
   useSessionStore.getState().status = authenticated ? 'authenticated' : 'anonymous';
